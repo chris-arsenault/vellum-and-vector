@@ -90,6 +90,65 @@ pub enum Product {
     Geography(Arc<crate::geography::Outcome>),
 }
 pub type Geology = Checkpoint<Product>;
+
+/// Parent product owners read by `owner` when `owner` runs or inherits on a child map.
+pub fn parent_reads_of(owner: ProcessId, local: Option<LocalScale>) -> Vec<ProcessId> {
+    use ProcessId as P;
+    match owner {
+        P::LandmassTopology => {
+            if local.is_some() {
+                vec![P::LandmassTopology]
+            } else {
+                vec![
+                    P::LandmassTopology,
+                    P::GeologicalProvinces,
+                    P::Elevation,
+                    P::MagicPressure,
+                    P::MagicAurora,
+                ]
+            }
+        }
+        P::GeologicalProvinces => vec![P::GeologicalProvinces],
+        P::LandformDefinitions => {
+            if local.is_some() {
+                vec![
+                    P::LandmassTopology,
+                    P::GeologicalProvinces,
+                    P::LandformDefinitions,
+                    P::Elevation,
+                ]
+            } else {
+                vec![P::LandformDefinitions, P::Elevation]
+            }
+        }
+        P::Elevation => {
+            let mut deps = vec![P::Elevation];
+            for facts in P::after_geology() {
+                if facts.earthworks {
+                    deps.push(facts.entry.key);
+                }
+            }
+            deps
+        }
+        P::Biogeography => vec![P::Biogeography, P::NaturalRegions],
+        P::SurfaceCover if local.is_some() => {
+            vec![P::SurfaceCover, P::ProductiveLand, P::Settlements]
+        }
+        P::StreetLayout | P::LocalHoldings | P::Premises | P::LocalWorks => {
+            let mut deps = vec![P::CityLayout];
+            if let Some(pr) = owner.item().parent_read {
+                if !deps.contains(&pr) {
+                    deps.push(pr);
+                }
+            }
+            deps
+        }
+        other => match other.item().parent_read {
+            Some(pr) => vec![pr],
+            None => vec![other],
+        },
+    }
+}
 pub struct FormAmendment<'a> {
     pub producer: &'a str,
     pub base: Id,
@@ -219,11 +278,26 @@ impl Geology {
             self.ensure_loaded(LandmassTopology)?;
             self.ensure_loaded(GeologicalProvinces)?;
             self.ensure_loaded(LandformDefinitions)?;
+            let sidecar =
+                crate::store::products::geology_climate::parent_surface_key(&stored.pack.key);
+            let has_sidecar = backing.store.exists(&sidecar)?;
+            let parent = if has_sidecar {
+                None
+            } else {
+                match &backing.parent_terrain {
+                    Some(t) => Some(t.clone()),
+                    None => match &backing.parent_terrain_loader {
+                        Some(loader) => loader()?,
+                        None => None,
+                    },
+                }
+            };
             Some(crate::store::ledger::TerrainContext {
                 continents: self.land()?.clone(),
                 structure: self.rock()?.clone(),
                 forms: self.forms()?.clone(),
-                parent: backing.parent_terrain.clone(),
+                parent,
+                slice_bounds: backing.slice_bounds,
             })
         } else {
             None
@@ -504,14 +578,27 @@ impl Stage<'_> {
             base: prior,
         })?;
         for owner in plan.inherit {
-            let revision = self
-                .parent
-                .and_then(|p| p.revision(owner))
-                .ok_or("Missing inherited geology")?;
-            candidate
-                .checkpoint
-                .products
-                .insert(owner.owner().into(), revision.clone());
+            let key = owner.owner();
+            let revision = if let Some(rev) = self.parent.and_then(|p| p.revision(owner)) {
+                rev.clone()
+            } else if let Some((parent, stored)) =
+                self.parent.and_then(|p| p.stored.get(key).map(|s| (p, s)))
+            {
+                let backing = parent.backing.as_ref().ok_or_else(|| {
+                    format!("Missing ByteStore backing for inherited geology {key}")
+                })?;
+                Arc::new(crate::store::ledger::load_product_pack(
+                    backing.store.clone(),
+                    stored,
+                    backing.slice_bounds,
+                    None,
+                )?)
+            } else {
+                return Err("Missing inherited geology".into());
+            };
+            candidate.checkpoint.products.insert(key.into(), revision);
+            candidate.checkpoint.stored.remove(key);
+            candidate.checkpoint.persisted.remove(key);
         }
         for Operation {
             kernel: operation,
@@ -579,7 +666,7 @@ impl Stage<'_> {
                         t.frame,
                         s.scale,
                         t.local.then_some(LocalScale::City),
-                        t.parent.is_some(),
+                        t.has_parent(),
                         None,
                     )
                     .least_region_km2
@@ -771,9 +858,9 @@ impl Stage<'_> {
                 };
                 if source != Source::Local {
                     if self.parent.is_some() {
-                        forms.resolve_in_frame(self.frame, ctx.spacing_m);
+                        forms.resolve_in_frame(self.frame, ctx.resolve_m);
                     } else {
-                        forms.resolve(ctx.spacing_m);
+                        forms.resolve(ctx.resolve_m);
                     }
                 }
                 let refinement = match self.parent {
@@ -783,7 +870,7 @@ impl Stage<'_> {
                     }),
                     None => None,
                 };
-                forms.shape_rims(k, s.seed as u64, ctx.finest_m, refinement)?;
+                forms.shape_rims(k, s.seed as u64, ctx.detail_m, refinement)?;
                 for pin in &pins.forms {
                     forms.forms.retain(|f| f.id != pin.id);
                     forms.forms.push(pin.clone());
@@ -948,14 +1035,31 @@ impl Stage<'_> {
                 belt_width,
             } => {
                 let forms = g.forms()?.clone();
+                let world_frame = self.world_frame()?;
+                let overridden_pins: std::collections::BTreeSet<Id> =
+                    pins.forms.iter().map(|f| f.id).collect();
+                let captured_parent = match self.parent {
+                    Some(p) => {
+                        let parent_eff = p.effective_terrain(k)?;
+                        Some(Terrain::capture_parent(
+                            k,
+                            &parent_eff,
+                            self.frame,
+                            source != Source::Local,
+                            &overridden_pins,
+                        )?)
+                    }
+                    None => None,
+                };
                 Product::Height(Arc::new(Terrain {
                     earthworks: vec![],
-                    sampling_metres: Some(s.scale.measures(self.frame, s.local).spacing),
+                    sampling_metres: Some(s.scale.measures(self.frame, s.local).resolve_m),
                     adaptive_multiplier: Some(s.scale.adaptive_multiplier(s.local)),
                     geography: s.geography,
                     constructed: true,
                     local: source == Source::Local,
                     frame: self.frame,
+                    world_frame: Some(world_frame),
                     footprint: self.footprint.cloned(),
                     wavelength,
                     belt_width,
@@ -980,7 +1084,8 @@ impl Stage<'_> {
                         .into_iter()
                         .chain(pins.heights.iter().copied())
                         .collect(),
-                    parent: self.parent.map(|p| p.effective_terrain(k)).transpose()?,
+                    captured_parent,
+                    parent: None,
                 }))
             }
         })

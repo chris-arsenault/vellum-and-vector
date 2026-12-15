@@ -9,7 +9,7 @@ from typing import Final
 from pydantic import TypeAdapter
 
 from atlas.contracts import MapRef
-from atlas.generation.manifest import read
+from atlas.generation.manifest import live_head, read
 from atlas.generation.packs import Store
 from atlas.generation.processes import PROCESSES, Local, Owner, Process
 from atlas.generation.requests import LocalScale
@@ -68,14 +68,22 @@ class Schedule:
                 override = MapRef.model_validate(request["parent"])
                 if not parent or parent.map_id != override.map_id:
                     raise ValueError("Choose another revision of the same parent")
-                parent = override
+                parent = (
+                    override
+                    if store.exists(f"{override.map_id}/manifests/{override.revision}.avpk")
+                    else live_head(store, override)
+                )
+            elif parent:
+                parent = live_head(store, parent)
             return cls.build(
                 checkpoint.settings.local.kind if checkpoint.settings.local else None,
                 set(read(store, parent).products) if parent else None,
                 adopted_region=checkpoint.settings.instructions.adopted_region,
             )
         if selection := request.get("selection"):
-            ref = MapRef.model_validate(RECORD.validate_python(selection).get("parent"))
+            ref = live_head(
+                store, MapRef.model_validate(RECORD.validate_python(selection).get("parent"))
+            )
             source = read(store, ref)
             inherited = source.settings.local.kind if source.settings.local else None
             child = (

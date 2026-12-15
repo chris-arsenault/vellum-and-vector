@@ -326,20 +326,20 @@ impl<'a, 'd> Glaciers<'a, 'd> {
     }
 
     fn downhill_bearing(&self, p: Point, step_m: f64) -> Result<(f64, f64), String> {
-        let probe = step_m.max(self.scale.finest_m * 2.).max(20.);
-        let h0 = self.domain.height_at(p, self.scale.finest_m)?;
+        let probe = step_m.max(self.scale.detail_m * 2.).max(20.);
+        let h0 = self.domain.height_at(p, self.scale.detail_m)?;
         let hx_pos = self
             .domain
-            .height_at([p[0] + probe, p[1]], self.scale.finest_m)?;
+            .height_at([p[0] + probe, p[1]], self.scale.detail_m)?;
         let hx_neg = self
             .domain
-            .height_at([p[0] - probe, p[1]], self.scale.finest_m)?;
+            .height_at([p[0] - probe, p[1]], self.scale.detail_m)?;
         let hy_pos = self
             .domain
-            .height_at([p[0], p[1] + probe], self.scale.finest_m)?;
+            .height_at([p[0], p[1] + probe], self.scale.detail_m)?;
         let hy_neg = self
             .domain
-            .height_at([p[0], p[1] - probe], self.scale.finest_m)?;
+            .height_at([p[0], p[1] - probe], self.scale.detail_m)?;
         let gx = (hx_pos - hx_neg) / (2. * probe);
         let gy = (hy_pos - hy_neg) / (2. * probe);
         let slope = gx.hypot(gy);
@@ -569,10 +569,10 @@ impl Family for Glaciers<'_, '_> {
             let a = draw.angle([0., 0.]);
             let r = spread * draw.unit([1., 0.]).sqrt();
             let pt = [at[0] + r * a.cos(), at[1] + r * a.sin()];
-            if !self.domain.holds(pt) || self.domain.coast(pt)? <= self.scale.finest_m {
+            if !self.domain.holds(pt) || self.domain.coast(pt)? <= self.scale.detail_m {
                 continue;
             }
-            let (bearing, slope) = self.downhill_bearing(pt, self.scale.spacing_m)?;
+            let (bearing, slope) = self.downhill_bearing(pt, self.scale.resolve_m)?;
             if slope < 0.05 {
                 continue;
             }
@@ -645,7 +645,7 @@ impl Family for Glaciers<'_, '_> {
         if !self.domain.holds(center) || self.domain.coast(center)? < 0. {
             return Ok(Articulation::default());
         }
-        let mesh_m = self.scale.finest_m.min(0.28 * d.half_width_m).max(2.);
+        let mesh_m = self.scale.detail_m.min(0.28 * d.half_width_m).max(2.);
         let edge = Edge::of_map(self.seed ^ 0x61ac_1e75, "glacial landform", mesh_m);
         let mut earthworks = Vec::new();
         let mut meltwater = None;
@@ -976,7 +976,7 @@ mod tests {
         };
         let parent = resolve_glaciers(GlacierContext {
             domain: &coarse_dom,
-            scale: ScaleContext::from_sampling(bounds, 1_500., 1, false, true),
+            scale: ScaleContext::from_lengths(bounds, 1_500., 1, false, true),
             seed: 41,
             density: 0.75,
             freezing_c: 1.0,
@@ -1001,7 +1001,7 @@ mod tests {
         let fine_dom = make_domain(120.);
         let child = resolve_glaciers(GlacierContext {
             domain: &fine_dom,
-            scale: ScaleContext::from_sampling(bounds, 120., 1, false, true),
+            scale: ScaleContext::from_lengths(bounds, 120., 1, false, true),
             seed: 41,
             density: 0.75,
             freezing_c: 1.0,

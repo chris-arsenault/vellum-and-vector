@@ -326,7 +326,7 @@ struct RiverMouths<'a, 'd> {
 impl<'a, 'd> RiverMouths<'a, 'd> {
     fn new(ctx: &'a RiverMouthContext<'a, 'd>) -> Self {
         let mut terminals = Vec::new();
-        let pad = ctx.scale.spacing_m * 3.;
+        let pad = ctx.scale.resolve_m * 3.;
         let search_box = Bounds(
             ctx.scale.frame.0 - pad,
             ctx.scale.frame.1 - pad,
@@ -357,7 +357,7 @@ impl<'a, 'd> RiverMouths<'a, 'd> {
             if ctx
                 .domain
                 .coast(b)
-                .is_ok_and(|c| c.abs() > (ctx.scale.spacing_m * 1.75).max(120.))
+                .is_ok_and(|c| c.abs() > (ctx.scale.resolve_m * 1.75).max(120.))
             {
                 continue;
             }
@@ -480,7 +480,7 @@ impl Family for RiverMouths<'_, '_> {
                 continue;
             }
             let (_, hw) = mouth_axes(budget_km2, 1.4);
-            let support_r = (hw * 0.75).max(scale.spacing_m * 0.5).max(25.);
+            let support_r = (hw * 0.75).max(scale.resolve_m * 0.5).max(25.);
             let Some(support) = self.kernel().buffer(&point(t.outlet_pt), support_r)? else {
                 continue;
             };
@@ -495,7 +495,7 @@ impl Family for RiverMouths<'_, '_> {
                 id: Id::v5(t.reach_id, b"mouth-zone"),
                 kind: MOUTH_ZONE_KIND.into(),
                 distribution: Distribution::new(support, budget_km2 * 1.65, spacing_m)
-                    .with_uncertainty((support_r * 1.85).max(scale.spacing_m * 1.2))
+                    .with_uncertainty((support_r * 1.85).max(scale.resolve_m * 1.2))
                     .with_character(0.88, 0.25),
                 anchor: CarrierAnchor::Free,
                 domain: RiverMouthDomain {
@@ -524,7 +524,7 @@ impl Family for RiverMouths<'_, '_> {
         };
         if let Some(t) = self.find_terminal(host.domain.reach_id, search.at) {
             let dist = (t.outlet_pt[0] - search.at[0]).hypot(t.outlet_pt[1] - search.at[1]);
-            if dist <= search.within_m * 1.5 + self.scale.spacing_m {
+            if dist <= search.within_m * 1.5 + self.scale.resolve_m {
                 return Ok(vec![Site {
                     point: t.outlet_pt,
                     anchor: CarrierAnchor::Free,
@@ -584,7 +584,7 @@ impl Family for RiverMouths<'_, '_> {
         let center = subject.locus_point();
         let d = &subject.domain;
         let facts = d.form.item();
-        let mesh_m = self.scale.finest_m.min(0.28 * d.half_width_m).max(2.);
+        let mesh_m = self.scale.detail_m.min(0.28 * d.half_width_m).max(2.);
         let edge = Edge::of_map(self.seed ^ 0xd317_a5e0, "river mouth", mesh_m);
         let (sin, cos) = d.seaward_rad.sin_cos();
         let mut earthworks = Vec::new();
@@ -907,7 +907,7 @@ mod tests {
         let coarse_dom = make_domain(450., 0.12);
         let parent = resolve_river_mouths(RiverMouthContext {
             domain: &coarse_dom,
-            scale: ScaleContext::from_sampling(bounds, 450., 1, false, true),
+            scale: ScaleContext::from_lengths(bounds, 450., 1, false, true),
             seed: 67,
             deltas_control: 0.75,
             reaches: std::slice::from_ref(&reach),
@@ -941,7 +941,7 @@ mod tests {
         let fine_dom = make_domain(40., 0.12);
         let child = resolve_river_mouths(RiverMouthContext {
             domain: &fine_dom,
-            scale: ScaleContext::from_sampling(bounds, 40., 1, false, true),
+            scale: ScaleContext::from_lengths(bounds, 40., 1, false, true),
             seed: 67,
             deltas_control: 0.75,
             reaches: std::slice::from_ref(&reach),

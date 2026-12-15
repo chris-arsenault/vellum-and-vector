@@ -2,7 +2,11 @@
 
 [ADR 0033](0033-server-execution.md) replaces the browser storage adapter and
 host assignments below. Python supplies LAN file and hosted S3 range reads
-to the Rust pack readers. The container formats remain in use.
+to the Rust pack readers. [ADR 0034](0034-living-parent-boundary-and-multiscale-refinement.md)
+replaces immutable `Manifest.parent` revision pinning with living `parent_map_id`
+(`<map_id>/head.avpk`), per-owner `parent_inputs` watermarks, and bounded garbage
+collection retaining the active head plus 3 prior undo revisions. The container
+formats remain in use.
 
 **Status:** Accepted  
 **Date:** 2026-12-10  
@@ -50,10 +54,10 @@ Every persistent V2 product implements a single `PersistentProduct` trait (`writ
 
 ### 3. Lazy, dependency-scoped revision graph (`Manifest`, `Geology`, `Upstream`)
 
-- A published revision's `Manifest` stores `parent: Option<MapRef>`, `prior: Vec<MapRef>`, `settings`, and `products: BTreeMap<OwnerId, ProductRef>`. It **never** embeds a copy of the parent `Geology` (`ancestor`) or inline `prior` snapshots.
-- `Geology` and `Upstream` resolve products lazily from `ByteStore` using `ProcessSpec.reads`, loading only the upstream products required by the stage or edit being run.
-- Regional and local refinement opens parent products through `Manifest.parent` scoped with `.slice(child_bounds_with_margin)` rather than deserializing the entire parent world.
-- Undo (`Action::Earlier`) resolves earlier states through revision references rather than eagerly loading historical snapshots on normal opens.
+- A published revision's `Manifest` stores living `parent: Option<Id>`, `parent_inputs: BTreeMap<OwnerId, String>`, bounded `prior: Vec<MapRef>` (`<= 3`), `settings`, and `products: BTreeMap<OwnerId, ProductRef>`, with `<map_id>/head.avpk` tracking the active head ([ADR 0034](0034-living-parent-boundary-and-multiscale-refinement.md)). It **never** embeds a copy of the parent `Geology` (`ancestor`) or inline `prior` snapshots.
+- `Geology` and `Upstream` resolve products lazily from `ByteStore` using `ProcessSpec.reads`, loading only the upstream products required by the stage or edit being run, and opening at most the immediate (`depth = 1`) parent manifest.
+- Regional and local refinement slices declared parent products to the child's padded window and captures the immediate parent's effective terrain into a child-owned `.parent-surface` `AdaptiveSurface` sidecar rather than deserializing the entire parent world or walking ancestor chains at runtime.
+- Undo (`Action::Earlier`) resolves earlier states within the bounded 3-prior undo window, while `collect_map_garbage` prunes superseded manifests, packs, and sidecars.
 
 ### 4. Separation from published GIS storage
 

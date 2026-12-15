@@ -15,18 +15,30 @@ if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
 
 
+PACK_KEY = re.compile(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)+\.avpk(?:\.[a-z][a-z0-9-]*)?")
+PACK_PREFIX = re.compile(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*")
+
+
 class Store(Protocol):
     def read(self, key: str, offset: int, length: int) -> bytes: ...
+    def exists(self, key: str) -> bool: ...
+
+
+def is_pack_key(key: str) -> bool:
+    return bool(PACK_KEY.fullmatch(key)) and ".tmp-" not in key
 
 
 def check(key: str, offset: int, length: int) -> None:
     # Scale families persist alongside their product, e.g. <revision>.avpk.islands.
-    if (
-        offset < 0
-        or length <= 0
-        or not re.fullmatch(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)+\.avpk(?:\.[a-z][a-z0-9-]*)?", key)
-    ):
+    if offset < 0 or length <= 0 or not is_pack_key(key):
         raise ValueError("Invalid generation range")
+
+
+def check_prefix(prefix: str) -> str:
+    clean = prefix.strip("/")
+    if not PACK_PREFIX.fullmatch(clean):
+        raise ValueError("Invalid generation prefix")
+    return clean
 
 
 @dataclass(frozen=True)
@@ -55,6 +67,27 @@ class Disk:
 
     def exists(self, key: str) -> bool:
         return self.path(key).is_file()
+
+    def list_prefix(self, prefix: str) -> list[str]:
+        clean = check_prefix(prefix)
+        resolved_root = self.root.resolve()
+        base = (self.root / clean).resolve()
+        if not base.is_relative_to(resolved_root) or not base.exists():
+            return []
+        if base.is_file():
+            rel = base.relative_to(resolved_root).as_posix()
+            return [rel] if is_pack_key(rel) else []
+        keys: list[str] = []
+        for path in sorted(base.rglob("*")):
+            if path.is_file():
+                rel = path.relative_to(resolved_root).as_posix()
+                if is_pack_key(rel):
+                    keys.append(rel)
+        return keys
+
+    def delete_prefix(self, prefix: str) -> None:
+        for key in self.list_prefix(prefix):
+            self.delete(key)
 
     def read(self, key: str, offset: int, length: int) -> bytes:
         check(key, offset, length)
@@ -92,6 +125,37 @@ class Bucket:
                 return False
             raise
         return True
+
+    def list_prefix(self, prefix: str) -> list[str]:
+        clean = check_prefix(prefix)
+        root = self.prefix.rstrip("/")
+        full_prefix = f"{root}/{clean}/" if root else f"{clean}/"
+        strip = f"{root}/" if root else ""
+        keys: list[str] = []
+        token: str | None = None
+        while True:
+            reply = (
+                self.client.list_objects_v2(
+                    Bucket=self.bucket, Prefix=full_prefix, ContinuationToken=token
+                )
+                if token is not None
+                else self.client.list_objects_v2(Bucket=self.bucket, Prefix=full_prefix)
+            )
+            for item in reply.get("Contents", ()):
+                raw_key = item.get("Key", "")
+                rel = raw_key.removeprefix(strip) if strip else raw_key
+                if is_pack_key(rel):
+                    keys.append(rel)
+            if not reply.get("IsTruncated"):
+                break
+            token = reply.get("NextContinuationToken")
+            if not token:
+                break
+        return sorted(keys)
+
+    def delete_prefix(self, prefix: str) -> None:
+        for key in self.list_prefix(prefix):
+            self.delete(key)
 
     def read(self, key: str, offset: int, length: int) -> bytes:
         check(key, offset, length)

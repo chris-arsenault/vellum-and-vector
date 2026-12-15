@@ -538,6 +538,15 @@ impl Surface {
             samples * size_of::<f64>(),
         )
     }
+    /// Sample this surface directly at `p` (clamping `p` to `self.domain`) regardless of
+    /// whether the caller's target fidelity is finer than `self.min_fidelity`.
+    pub fn sample_clamped(&self, p: Point) -> Option<f64> {
+        let q = [
+            p[0].clamp(self.domain.0, self.domain.2),
+            p[1].clamp(self.domain.1, self.domain.3),
+        ];
+        self.tiles.get(&self.key(q)).map(|tile| tile.sample_at(q))
+    }
 }
 impl Sample for Surface {
     type Value = f64;

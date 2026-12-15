@@ -475,19 +475,19 @@ impl<'a, 'd> Lakes<'a, 'd> {
         zone_glaciated: f64,
     ) -> Result<SampledLakeSite, String> {
         let site = (self.domain.sample)(p)?;
-        let probe = (self.scale.spacing_m * 0.5).max(24.);
+        let probe = (self.scale.resolve_m * 0.5).max(24.);
         let h_xp = self
             .domain
-            .height_at([p[0] + probe, p[1]], self.scale.finest_m)?;
+            .height_at([p[0] + probe, p[1]], self.scale.detail_m)?;
         let h_xn = self
             .domain
-            .height_at([p[0] - probe, p[1]], self.scale.finest_m)?;
+            .height_at([p[0] - probe, p[1]], self.scale.detail_m)?;
         let h_yp = self
             .domain
-            .height_at([p[0], p[1] + probe], self.scale.finest_m)?;
+            .height_at([p[0], p[1] + probe], self.scale.detail_m)?;
         let h_yn = self
             .domain
-            .height_at([p[0], p[1] - probe], self.scale.finest_m)?;
+            .height_at([p[0], p[1] - probe], self.scale.detail_m)?;
         let slope = ((h_xp - h_xn).hypot(h_yp - h_yn) / (2. * probe) / 0.14).clamp(0., 1.);
         let (alluvial_corridor, corridor_bearing) = self.corridor_affinity(p);
         let aridity = ((520. - site.climate.rainfall_mm_year) / 480.).clamp(0., 1.);
@@ -523,7 +523,7 @@ impl<'a, 'd> Lakes<'a, 'd> {
         (half_len_m, half_wid_m, bearing_rad): (f64, f64, f64),
         thermal: Option<(Id, f64)>,
     ) -> Result<Occurrence<LakeDomain>, String> {
-        let stage_m = self.domain.height_at(at, self.scale.finest_m)?.max(0.5);
+        let stage_m = self.domain.height_at(at, self.scale.detail_m)?.max(0.5);
         let depth_m = (half_wid_m * facts.bowl_depth_share).clamp(1.2, 65.);
         let extent_m = 2. * half_wid_m;
         let mut radii = Radii::of_extent(extent_m);
@@ -623,7 +623,7 @@ impl<'a, 'd> Lakes<'a, 'd> {
                 half_length_m: hw,
                 half_width_m: hw,
                 bearing_rad: 0.,
-                stage_m: self.domain.height_at(center, self.scale.finest_m)?,
+                stage_m: self.domain.height_at(center, self.scale.detail_m)?,
                 depth_m: 1.5,
                 saline: form == LakeForm::PlayaPan,
                 thermal_cause,
@@ -710,11 +710,11 @@ impl Family for Lakes<'_, '_> {
             let r = spread * draw.unit([1., 0.]).sqrt();
             let pt = [at[0] + r * a.cos(), at[1] + r * a.sin()];
             if !self.domain.holds(pt)
-                || self.domain.coast(pt)? <= (self.scale.finest_m * 1.5).max(8.)
+                || self.domain.coast(pt)? <= (self.scale.detail_m * 1.5).max(8.)
             {
                 continue;
             }
-            let h = self.domain.height_at(pt, self.scale.finest_m)?;
+            let h = self.domain.height_at(pt, self.scale.detail_m)?;
             if h <= 0.5 {
                 continue;
             }
@@ -773,7 +773,7 @@ impl Family for Lakes<'_, '_> {
         subject.domain.bearing_rad = site.bearing_rad;
         subject.domain.stage_m = self
             .domain
-            .height_at(site.point, self.scale.finest_m)?
+            .height_at(site.point, self.scale.detail_m)?
             .max(0.5);
         if matches!(subject.geometry, Geometry::Point { .. }) {
             subject.geometry = point(site.point);
@@ -802,7 +802,7 @@ impl Family for Lakes<'_, '_> {
         }
         let d = &subject.domain;
         let facts = d.form.item();
-        let mesh_m = self.scale.finest_m.min(0.30 * d.half_width_m).max(1.5);
+        let mesh_m = self.scale.detail_m.min(0.30 * d.half_width_m).max(1.5);
         let edge = Edge::of_map(self.seed ^ 0x1a4e_5b0d, "lake and spring ground", mesh_m);
 
         if matches!(d.form, LakeForm::HeadwaterSpring | LakeForm::ThermalSpring) {
@@ -869,7 +869,7 @@ impl Family for Lakes<'_, '_> {
         )];
 
         if facts.open_water {
-            let stage_m = self.domain.height_at(center, self.scale.finest_m)?.max(0.5);
+            let stage_m = self.domain.height_at(center, self.scale.detail_m)?.max(0.5);
             let lake = Lake {
                 id: subject.place_id,
                 geometry: poly,
@@ -1136,7 +1136,7 @@ mod tests {
 
         let resolved = resolve_lakes(LakeContext {
             domain: &dom,
-            scale: ScaleContext::from_sampling(bounds, 80., 1, false, true),
+            scale: ScaleContext::from_lengths(bounds, 80., 1, false, true),
             seed: 53,
             lakes_control: 0.75,
             zones: vec![LakeZoneSpec {

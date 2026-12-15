@@ -441,7 +441,7 @@ impl<'a> MagicLoci<'a> {
                 )?
             }
             FormationShape::ValleySeep => {
-                let scale_m = d.half_width_m.max(self.scale.finest_m);
+                let scale_m = d.half_width_m.max(self.scale.detail_m);
                 let downhill = |q: Point| self.ground.valley_downhill(q, scale_m);
                 plume(
                     k,
@@ -463,9 +463,9 @@ impl<'a> MagicLoci<'a> {
                     &[center],
                     &wind_fn,
                     Carry {
-                        reach_m: (2. * d.half_length_m).max(self.scale.finest_m * 3.),
-                        step_m: (0.4 * d.half_length_m).max(self.scale.finest_m * 0.5),
-                        width_m: d.half_width_m.max(self.scale.finest_m * 0.8),
+                        reach_m: (2. * d.half_length_m).max(self.scale.detail_m * 3.),
+                        step_m: (0.4 * d.half_length_m).max(self.scale.detail_m * 0.5),
+                        width_m: d.half_width_m.max(self.scale.detail_m * 0.8),
                         spread: 0.32,
                     },
                     edge,
@@ -544,7 +544,7 @@ impl Family for MagicLoci<'_> {
                 id: Id::v5(l.id, b"magic-locus-tract"),
                 kind: CRAFT_TRACT_KIND.into(),
                 distribution: Distribution::new(poly, budget_km2, spacing_m)
-                    .with_uncertainty((LOCUS_SEARCH_SHARE * span_m).max(scale.spacing_m * 1.2))
+                    .with_uncertainty((LOCUS_SEARCH_SHARE * span_m).max(scale.resolve_m * 1.2))
                     .with_character(LOCUS_CONCENTRATION, LOCUS_CLUSTERING),
                 anchor: CarrierAnchor::Free,
                 domain: MagicLocusDomain::tract(
@@ -642,7 +642,7 @@ impl Family for MagicLoci<'_> {
             return Ok(Articulation::default());
         }
         let d = &subject.domain;
-        let mesh_m = self.scale.finest_m.max(0.08 * d.half_width_m).max(1.5);
+        let mesh_m = self.scale.detail_m.max(0.08 * d.half_width_m).max(1.5);
         let edge = Edge::of_map(self.seed ^ 0x4d41_6749, "magic locus", mesh_m);
         let Some(geom) = self.shape_locus_geometry(d, center, &edge)? else {
             return Ok(Articulation::default());
@@ -929,7 +929,7 @@ mod tests {
         };
         let coarse = resolve_magic_loci(MagicLocusContext {
             ground: &g,
-            scale: ScaleContext::from_sampling(d.bounds, 1_200., 1, false, true),
+            scale: ScaleContext::from_lengths(d.bounds, 1_200., 1, false, true),
             seed: 73,
             craft: Craft::Salt,
             barrows: true,
@@ -961,7 +961,7 @@ mod tests {
         let fine_g = Ground::new(&d, 73, 120.).unwrap();
         let fine = resolve_magic_loci(MagicLocusContext {
             ground: &fine_g,
-            scale: ScaleContext::from_sampling(d.bounds, 80., 1, false, true),
+            scale: ScaleContext::from_lengths(d.bounds, 80., 1, false, true),
             seed: 73,
             craft: Craft::Salt,
             barrows: true,

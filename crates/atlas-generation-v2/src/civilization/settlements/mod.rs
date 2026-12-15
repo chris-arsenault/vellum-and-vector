@@ -332,6 +332,20 @@ pub struct SettlementInputs<'a> {
     pub height: &'a dyn Fn(Point) -> Result<f64, String>,
 }
 
+impl SettlementInputs<'_> {
+    pub fn scale(&self) -> crate::scale::ScaleContext {
+        let local = matches!(self.detail, Detail::City | Detail::Street)
+            .then_some(crate::geology::LocalScale::City);
+        crate::scale::ScaleContext::of(
+            self.frame,
+            crate::scale::Scale::default(),
+            local,
+            self.detail != Detail::World,
+            None,
+        )
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settlements {
@@ -586,17 +600,7 @@ impl Settlements {
             }
         }
 
-        let area_m2 = ((inputs.frame.2 - inputs.frame.0).abs()
-            * (inputs.frame.3 - inputs.frame.1).abs())
-        .max(1.);
-        let spacing_m = (area_m2 / 75_000.).sqrt().max(1.0);
-        let scale = crate::scale::ScaleContext::from_sampling(
-            inputs.frame,
-            spacing_m,
-            8,
-            matches!(inputs.detail, Detail::City | Detail::Street),
-            inputs.detail != Detail::World,
-        );
+        let scale = inputs.scale();
         let raw_subjects = super::settlements_family::resolve_settlement_subjects(
             inputs,
             scale,
@@ -631,8 +635,11 @@ impl Settlements {
             &mut centers,
             &metas,
         )?;
-        let subjects =
-            super::settlements_family::sync_settlement_subjects(inputs.kernel, raw_subjects, &centers)?;
+        let subjects = super::settlements_family::sync_settlement_subjects(
+            inputs.kernel,
+            raw_subjects,
+            &centers,
+        )?;
 
         Ok(Self {
             centers,

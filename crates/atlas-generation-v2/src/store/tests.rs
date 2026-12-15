@@ -377,6 +377,7 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
         anchors: vec![],
         grades: vec![],
         parent: None,
+        ..crate::elevation::Terrain::default()
     });
     let mut cand = g.branch();
     cand.install(
@@ -411,6 +412,7 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
         settings: Settings::default(),
         checkpoint: g.id,
         products,
+        parent_inputs: Default::default(),
         prior: vec![],
         surface: None,
     };
@@ -791,6 +793,316 @@ fn civilization_and_street_products_slice_and_every_process_maps_to_a_container(
         assert!(
             !err.contains("Unknown generation product owner"),
             "Process {owner} missing from store::products::load_product: {err}"
+        );
+    }
+}
+
+#[test]
+fn living_head_and_bounded_gc_prune_superseded_packs_and_sidecars_safely() {
+    use super::{ledger, ByteStore};
+    use crate::{
+        geography::{Outcome, Owned},
+        geology::{Geology, Product, Settings},
+        past::{Episode, EpisodeKind, WorldPast},
+        stage::{Change, Origin, Revision},
+    };
+    use atlas_map::MapRef;
+    use std::sync::Arc;
+
+    let store = MemoryStore::new();
+    let map_id = Id::from_name("gc-world");
+    let sibling_id = Id::from_name("gc-sibling");
+    let sibling_key = format!("{sibling_id}/manifests/{}.avpk", Id::from_name("sib-r1"));
+    store.put(&sibling_key, b"keep-sibling").unwrap();
+
+    let make_past = |seed: u64| {
+        let origin = Origin {
+            notices: Default::default(),
+            owner: WorldPast::ID.owner().into(),
+            producer: WorldPast::ID.owner().into(),
+            strategy: "test".into(),
+            seed,
+            instructions: Id::NIL,
+            inputs: vec![],
+            base: None,
+            cause: None,
+            change: Change::Whole,
+        };
+        let past = WorldPast {
+            episodes: vec![Episode {
+                kind: EpisodeKind::GlacialMaximum,
+                age_years: 20_000.0 + seed as f64,
+                summer_cooling_c: 5.0,
+                rain: 0.8,
+                sea_level_m: -110.0,
+            }],
+        };
+        Revision::create(origin, Product::Geography(Arc::new(Outcome::Past(past)))).unwrap()
+    };
+
+    let mut prior: Vec<ledger::PriorRef> = Vec::new();
+    let mut published: Vec<(MapRef, String, String, String)> = Vec::new();
+
+    for step in 1..=6u64 {
+        let mut g = Geology::default();
+        let mut cand = g.branch();
+        cand.install(vec![make_past(step)], |_| Ok(())).unwrap();
+        g.accept(cand).unwrap();
+
+        let r = MapRef {
+            map_id,
+            revision: Id::from_name(&format!("rev-{step}")),
+        };
+        let products = ledger::write_geology_products(store.as_ref(), map_id, &g).unwrap();
+        let prod_key = products[WorldPast::ID.owner()].pack.key.clone();
+        let sidecar_key = format!("{prod_key}.volcanics");
+        store.put(&sidecar_key, b"sidecar").unwrap();
+        let surf_key = super::surface_key(map_id, r.revision);
+        store.put(&surf_key, b"surface").unwrap();
+
+        let kept_tail = &prior[prior.len().saturating_sub(ledger::MAX_PRIOR_REVISIONS)..];
+        let manifest = ledger::RevisionManifest {
+            frame: Bounds(0., 0., 1000., 1000.),
+            space: Id::from_name("space"),
+            world: Id::from_name("world"),
+            parent: None,
+            footprint: None,
+            settings: Settings::default(),
+            checkpoint: g.id,
+            products,
+            parent_inputs: Default::default(),
+            prior: kept_tail.to_vec(),
+            surface: Some(surf_key.clone()),
+        };
+        ledger::write_manifest(store.as_ref(), &r, &manifest).unwrap();
+        ledger::write_head(store.as_ref(), &r).unwrap();
+        let _ = ledger::gc_map_packs(store.clone(), &r).unwrap();
+
+        prior.push(ledger::PriorRef {
+            checkpoint: g.id,
+            reference: r.clone(),
+        });
+        published.push((r, prod_key, sidecar_key, surf_key));
+    }
+
+    // Living head resolves old rev-1 reference to rev-6.
+    let stale_ref = published[0].0.clone();
+    let latest_ref = published[5].0.clone();
+    assert_eq!(
+        ledger::live_parent(store.clone(), &stale_ref).unwrap(),
+        latest_ref
+    );
+
+    // Steps 1 and 2 (beyond head + MAX_PRIOR_REVISIONS=3) have manifests, packs, sidecars, and surfaces pruned.
+    for (old_ref, prod, sidecar, surf) in &published[..2] {
+        assert!(!ledger::available(store.as_ref(), old_ref).unwrap());
+        assert!(!store.exists(prod).unwrap());
+        assert!(!store.exists(sidecar).unwrap());
+        assert!(!store.exists(surf).unwrap());
+    }
+    // Steps 3..=6 (3 prior + active head) remain intact along with their sidecars and surfaces.
+    for (kept_ref, prod, sidecar, surf) in &published[2..] {
+        assert!(ledger::available(store.as_ref(), kept_ref).unwrap());
+        assert!(store.exists(prod).unwrap());
+        assert!(store.exists(sidecar).unwrap());
+        assert!(store.exists(surf).unwrap());
+    }
+    // Sibling map objects are untouched.
+    assert!(store.exists(&sibling_key).unwrap());
+}
+
+#[test]
+fn inherited_unloaded_parent_products_persist_under_child_map_prefix() {
+    use super::{ledger, ByteStore};
+    use crate::{
+        geography::{
+            batch::{Inputs, Operation, Plan},
+            Outcome, Owned,
+        },
+        geology::{Geology, Product, Settings, Stage},
+        past::{Episode, EpisodeKind, WorldPast},
+        stage::{Change, Origin, Revision},
+    };
+    use atlas_map::MapRef;
+    use std::sync::Arc;
+
+    let store = MemoryStore::new();
+    let parent_id = Id::from_name("parent-map");
+    let child_id = Id::from_name("child-map");
+
+    let mut parent_geo = Geology::default();
+    let mut cand = parent_geo.branch();
+    let past = WorldPast {
+        episodes: vec![Episode {
+            kind: EpisodeKind::Pluvial,
+            age_years: 12_500.0,
+            summer_cooling_c: 1.5,
+            rain: 1.35,
+            sea_level_m: -25.0,
+        }],
+    };
+    let rev = Revision::create(
+        Origin {
+            notices: Default::default(),
+            owner: WorldPast::ID.owner().into(),
+            producer: WorldPast::ID.owner().into(),
+            strategy: "world".into(),
+            seed: 9,
+            instructions: Id::NIL,
+            inputs: vec![],
+            base: None,
+            cause: None,
+            change: Change::Whole,
+        },
+        Product::Geography(Arc::new(Outcome::Past(past))),
+    )
+    .unwrap();
+    cand.install(vec![rev], |_| Ok(())).unwrap();
+    parent_geo.accept(cand).unwrap();
+
+    let parent_ref = MapRef {
+        map_id: parent_id,
+        revision: Id::from_name("p-r1"),
+    };
+    let parent_products =
+        ledger::write_geology_products(store.as_ref(), parent_id, &parent_geo).unwrap();
+    let parent_manifest = ledger::RevisionManifest {
+        frame: Bounds(0., 0., 10_000., 10_000.),
+        space: Id::from_name("space"),
+        world: Id::from_name("world"),
+        parent: None,
+        footprint: None,
+        settings: Settings::default(),
+        checkpoint: parent_geo.id,
+        products: parent_products,
+        parent_inputs: Default::default(),
+        prior: vec![],
+        surface: None,
+    };
+    ledger::write_manifest(store.as_ref(), &parent_ref, &parent_manifest).unwrap();
+
+    // Open parent lazily (0 products loaded in memory!) and inherit `world-past` into child.
+    let lazy_parent = ledger::open_lazy_geology(store.clone(), &parent_manifest, None, None);
+    assert_eq!(lazy_parent.loaded_count(), 0);
+    let settings = Settings::default();
+    let stage = Stage {
+        frame: Bounds(0., 0., 2_000., 2_000.),
+        footprint: None,
+        parent: Some(&lazy_parent),
+        settings: &settings,
+    };
+    let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
+    let mut child_cand = Geology::default().branch();
+    fn inherit_past_only(_: Inputs<'_>) -> Result<Plan, String> {
+        Ok(Plan {
+            operations: vec![Operation::Inherit {
+                owner: WorldPast::ID,
+            }],
+        })
+    }
+    stage
+        .generate_processes(&k, &mut child_cand, inherit_past_only)
+        .unwrap();
+    let mut child_geo = Geology::default();
+    child_geo.accept(child_cand).unwrap();
+
+    let child_stored =
+        ledger::write_geology_products(store.as_ref(), child_id, &child_geo).unwrap();
+    let child_pack_key = &child_stored[WorldPast::ID.owner()].pack.key;
+    assert!(
+        child_pack_key.starts_with(&format!("{child_id}/products/")),
+        "inherited product must persist under child's own map prefix, got {child_pack_key}"
+    );
+
+    // Deleting the entire parent prefix leaves the child's inherited product readable.
+    store.delete_prefix(&parent_id.to_string()).unwrap();
+    let child_manifest = ledger::RevisionManifest {
+        frame: Bounds(0., 0., 2_000., 2_000.),
+        space: Id::from_name("space"),
+        world: Id::from_name("world"),
+        parent: Some(parent_ref),
+        footprint: None,
+        settings,
+        checkpoint: child_geo.id,
+        products: child_stored,
+        parent_inputs: Default::default(),
+        prior: vec![],
+        surface: None,
+    };
+    let mut reopened = ledger::open_lazy_geology(store.clone(), &child_manifest, None, None);
+    reopened.ensure_loaded(WorldPast::ID).unwrap();
+    assert_eq!(
+        WorldPast::get(&reopened).unwrap().episodes[0].age_years,
+        12_500.0
+    );
+}
+
+#[test]
+fn climate_tiled_field_slices_only_intersecting_tiles_even_with_regional_boundary() {
+    use crate::{
+        climate::{
+            grid::{Field, Grid},
+            Thermal,
+        },
+        store::products::geology_climate,
+    };
+
+    let store = MemoryStore::new();
+    let grid = Grid {
+        bounds: Bounds(0.0, 0.0, 16_000.0, 16_000.0),
+        cols: 161,
+        rows: 161,
+        wrap: None,
+    };
+    let parent_grid = Grid {
+        bounds: Bounds(-4_000.0, -4_000.0, 20_000.0, 20_000.0),
+        cols: 25,
+        rows: 25,
+        wrap: None,
+    };
+    let parent_field = Field::from_fn(&parent_grid, |_, [x, y]| {
+        [8.0 + x * 0.0004, 14.0, y * 0.0001, 0.0]
+    });
+    let weights: Vec<f32> = (0..grid.count())
+        .map(|i| {
+            let [x, y] = grid.point(i);
+            let edge = x.min(16_000.0 - x).min(y).min(16_000.0 - y);
+            ((edge / 3_200.0).clamp(0.0, 1.0)) as f32
+        })
+        .collect();
+    let mut t_field = Field::from_fn(&grid, |_, [x, y]| {
+        [16.0 + (x * 0.002).sin() * 4.0 + y * 0.0003, 11.0, 0.0, 0.0]
+    });
+    t_field.boundary = Some(Box::new((parent_field, weights)));
+    let thermal = Thermal {
+        field: t_field,
+        anchors: vec![],
+    };
+
+    let key = "country/products/temperature/r1.avpk";
+    geology_climate::write_thermal(store.as_ref(), key, &thermal).unwrap();
+    let full_bytes = store.object_len(key).unwrap();
+    store.reset_stats();
+
+    let window = Bounds(1_200.0, 1_200.0, 2_200.0, 2_200.0);
+    let sliced = geology_climate::load_thermal(store.clone(), key.into(), Some(window)).unwrap();
+    assert!(
+        sliced.field.grid.cols < 40 && sliced.field.grid.rows < 40,
+        "regional climate TiledField with boundary must slice to sub-window, got {}x{}",
+        sliced.field.grid.cols,
+        sliced.field.grid.rows
+    );
+    assert!(
+        store.range_bytes() < full_bytes,
+        "expected window tile load ({} B) smaller than full pack ({full_bytes} B)",
+        store.range_bytes()
+    );
+    for p in [[1_350.0, 1_450.0], [1_700.0, 1_800.0], [2_100.0, 1_950.0]] {
+        let a = thermal.sample(p).unwrap().mean_c;
+        let b = sliced.sample(p).unwrap().mean_c;
+        assert!(
+            (a - b).abs() < 1e-4,
+            "sliced regional climate with boundary collar drifted at {p:?}: {a} vs {b}"
         );
     }
 }

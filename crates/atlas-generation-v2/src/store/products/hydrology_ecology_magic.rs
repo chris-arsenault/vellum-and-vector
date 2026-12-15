@@ -8,7 +8,7 @@ use crate::{
     detail::DetailTrigger,
     ecology::{
         Arena, Biomes, Biota, Body, Catena, Community, Cover, CoverObject, Danger, Dangerous,
-        DepositDomain, Fixed, FaunaDomain, Habitat, Held, Lair, Link, LoessSheet, NaturalRegion,
+        DepositDomain, FaunaDomain, Fixed, Habitat, Held, Lair, Link, LoessSheet, NaturalRegion,
         NaturalRegions, Patch, Regime, ResourceSite, Resources, Scar, Signature, SoilKind,
         SoilRegion, Soils, Species, StandDomain, StandSample, Taxon, WildRange, Wildlife, Zone,
     },
@@ -184,12 +184,16 @@ pub fn load_water(
         ),
         None => (meta.lakes, meta.landforms),
     };
+    let reshaping = match (meta.reshaping, slice) {
+        (Some(r), Some(b)) => Some(Arc::new(r.cropped(b))),
+        (other, _) => other,
+    };
     Ok(WaterNetwork {
         reaches,
         lakes,
         landforms,
         amendments: meta.amendments,
-        reshaping: meta.reshaping,
+        reshaping,
         bindings: meta.bindings,
         notices: meta.notices,
         detail_triggers: meta.detail_triggers,
@@ -255,12 +259,16 @@ pub fn load_ice(
         Some(b) => set.query(b)?,
         None => set.load_all()?,
     };
+    let reshaping = match (meta.reshaping, slice) {
+        (Some(r), Some(b)) => Some(Arc::new(r.cropped(b))),
+        (other, _) => other,
+    };
     Ok(IceGeography {
         records,
         meltwater: meta.meltwater,
         aurora: meta.aurora,
         amendments: meta.amendments,
-        reshaping: meta.reshaping,
+        reshaping,
         detail_triggers: meta.detail_triggers,
         glaciers,
     })

@@ -628,9 +628,7 @@ impl Form {
         let along = (c * dx + s * dy) / self.length.max(1.);
         let across = (-s * dx + c * dy) / self.width.max(1.);
         let raw = if self.kind.linear() && !self.ridges.edges.is_empty() {
-            index
-                .nearest(p)
-                .map_or(2., |(_, d)| d / self.width.max(1.))
+            index.nearest(p).map_or(2., |(_, d)| d / self.width.max(1.))
         } else {
             let d = along.hypot(across);
             if d == 0. {
@@ -839,11 +837,7 @@ impl Form {
             (Some(Corridor::Suture), _) => &[(Range, 0.65), (FoldBelt, 0.35)],
             (Some(Corridor::Rift), _) => &[(Valley, 0.45), (FaultBlocks, 0.55)],
             (Some(Corridor::Fault), _) => &[(Escarpment, 0.45), (FaultBlocks, 0.35), (Range, 0.2)],
-            (None, Crust::Volcanic) => &[
-                (LavaPlateau, 0.58),
-                (Range, 0.24),
-                (Plateau, 0.18),
-            ],
+            (None, Crust::Volcanic) => &[(LavaPlateau, 0.58), (Range, 0.24), (Plateau, 0.18)],
             (None, Crust::Sedimentary) => {
                 &[(Basin, 0.4), (Cuesta, 0.3), (Valley, 0.15), (Plateau, 0.15)]
             }
@@ -907,7 +901,9 @@ impl Form {
             .about(&id.to_bytes())
             .unit([0., 0.]);
         let width_mult = match (corridor, kind) {
-            (Some(Corridor::Suture), Shape::Range | Shape::FoldBelt) => 0.55 + 1.65 * w_roll * w_roll,
+            (Some(Corridor::Suture), Shape::Range | Shape::FoldBelt) => {
+                0.55 + 1.65 * w_roll * w_roll
+            }
             (Some(Corridor::Margin), Shape::Range) => 0.42 + 0.65 * w_roll,
             (_, Shape::FaultBlocks) => 0.38 + 1.18 * w_roll,
             (_, Shape::FoldBelt) => 0.65 + 1.40 * w_roll,
@@ -1211,14 +1207,12 @@ impl Landforms {
             .iter()
             .filter(|f| intersects(f.support(), frame))
             .map(|f| -> Result<Arc<Form>, String> {
-                if f.pinned
-                    || !(matches!(f.kind, Shape::Range | Shape::Valley | Shape::Ledge))
-                {
+                if f.pinned || !(matches!(f.kind, Shape::Range | Shape::Valley | Shape::Ledge)) {
                     return Ok(f.clone());
                 }
                 let spur_width = (f.width * 0.35)
                     .min(ctx.span_m * 0.12)
-                    .max(ctx.spacing_m * 2.);
+                    .max(ctx.resolve_m * 2.);
                 let spur_len = (f.length * 0.30)
                     .min(ctx.span_m * 0.24)
                     .max(spur_width * 1.5);

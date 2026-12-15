@@ -94,7 +94,13 @@ pub(crate) fn lerp(a: f64, b: f64, t: f64) -> f64 {
 }
 
 /// Normalize `values` into `[0, 1]` between approximate `[lo_pct, hi_pct]` quantiles (`0..=100`).
-pub(crate) fn norm01_into(values: &[f64], lo_pct: f64, hi_pct: f64, scratch: &mut Vec<f64>, out: &mut [f64]) {
+pub(crate) fn norm01_into(
+    values: &[f64],
+    lo_pct: f64,
+    hi_pct: f64,
+    scratch: &mut Vec<f64>,
+    out: &mut [f64],
+) {
     assert_eq!(values.len(), out.len());
     if values.is_empty() {
         return;
@@ -224,8 +230,8 @@ pub fn vector_ridge_hardness(
             continue;
         }
         let wmax_sqrt = wmax.sqrt();
-        let reach = (r0_world * (0.3 + 0.7 * wmax) * max_mult)
-            .max(lam_world * (0.4 + 0.6 * wmax) * 4.2);
+        let reach =
+            (r0_world * (0.3 + 0.7 * wmax) * max_mult).max(lam_world * (0.4 + 0.6 * wmax) * 4.2);
         let reach2 = reach * reach;
         let min_x = a[0].min(b[0]) - reach;
         let max_x = a[0].max(b[0]) + reach;
@@ -235,9 +241,11 @@ pub fn vector_ridge_hardness(
             continue;
         }
         let c0 = (((min_x - bounds.0) / dx_px).floor() as isize).max(0) as usize;
-        let c1 = (((max_x - bounds.0) / dx_px).ceil() as isize).clamp(0, cols as isize - 1) as usize;
+        let c1 =
+            (((max_x - bounds.0) / dx_px).ceil() as isize).clamp(0, cols as isize - 1) as usize;
         let r0 = (((min_y - bounds.1) / dy_px).floor() as isize).max(0) as usize;
-        let r1 = (((max_y - bounds.1) / dy_px).ceil() as isize).clamp(0, rows as isize - 1) as usize;
+        let r1 =
+            (((max_y - bounds.1) / dy_px).ceil() as isize).clamp(0, rows as isize - 1) as usize;
 
         let (vx, vy) = (b[0] - a[0], b[1] - a[1]);
         let l2 = vx * vx + vy * vy;
@@ -299,16 +307,22 @@ pub fn vector_ridge_hardness(
             continue;
         }
         let ph_sqrt = ph.sqrt();
-        let reach = (rp0_world * (0.3 + 0.7 * ph) * max_mult)
-            .max(lam_world * (0.4 + 0.6 * ph) * 4.2);
+        let reach =
+            (rp0_world * (0.3 + 0.7 * ph) * max_mult).max(lam_world * (0.4 + 0.6 * ph) * 4.2);
         let reach2 = reach * reach;
-        if qx + reach < bounds.0 || qx - reach > bounds.2 || qy + reach < bounds.1 || qy - reach > bounds.3 {
+        if qx + reach < bounds.0
+            || qx - reach > bounds.2
+            || qy + reach < bounds.1
+            || qy - reach > bounds.3
+        {
             continue;
         }
         let c0 = (((qx - reach - bounds.0) / dx_px).floor() as isize).max(0) as usize;
-        let c1 = (((qx + reach - bounds.0) / dx_px).ceil() as isize).clamp(0, cols as isize - 1) as usize;
+        let c1 = (((qx + reach - bounds.0) / dx_px).ceil() as isize).clamp(0, cols as isize - 1)
+            as usize;
         let r0 = (((qy - reach - bounds.1) / dy_px).floor() as isize).max(0) as usize;
-        let r1 = (((qy + reach - bounds.1) / dy_px).ceil() as isize).clamp(0, rows as isize - 1) as usize;
+        let r1 = (((qy + reach - bounds.1) / dy_px).ceil() as isize).clamp(0, rows as isize - 1)
+            as usize;
 
         for r in r0..=r1 {
             let py = bounds.1 + r as f64 * dy_px;
@@ -353,6 +367,61 @@ pub fn vector_ridge_hardness(
     }
 }
 
+fn box_blur_1d_h(src: &[f64], dst: &mut [f64], rows: usize, cols: usize, r: usize) {
+    let win = (2 * r + 1) as f64;
+    let inv = 1.0 / win;
+    let max_c = cols - 1;
+    for row in 0..rows {
+        let base = row * cols;
+        let first = src[base];
+        let last = src[base + max_c];
+        let mut sum = first * (r + 1) as f64;
+        for c in 1..=r {
+            sum += src[base + c.min(max_c)];
+        }
+        for c in 0..cols {
+            dst[base + c] = sum * inv;
+            let rem = if c >= r { src[base + (c - r)] } else { first };
+            let add_idx = c + r + 1;
+            let add = if add_idx <= max_c {
+                src[base + add_idx]
+            } else {
+                last
+            };
+            sum += add - rem;
+        }
+    }
+}
+
+fn box_blur_1d_v(src: &[f64], dst: &mut [f64], rows: usize, cols: usize, r: usize) {
+    let win = (2 * r + 1) as f64;
+    let inv = 1.0 / win;
+    let max_r = rows - 1;
+    for col in 0..cols {
+        let first = src[col];
+        let last = src[max_r * cols + col];
+        let mut sum = first * (r + 1) as f64;
+        for row in 1..=r {
+            sum += src[row.min(max_r) * cols + col];
+        }
+        for row in 0..rows {
+            dst[row * cols + col] = sum * inv;
+            let rem = if row >= r {
+                src[(row - r) * cols + col]
+            } else {
+                first
+            };
+            let add_idx = row + r + 1;
+            let add = if add_idx <= max_r {
+                src[add_idx * cols + col]
+            } else {
+                last
+            };
+            sum += add - rem;
+        }
+    }
+}
+
 /// Fast separable 2D Gaussian blur with clamp-to-edge boundaries.
 pub(crate) fn gaussian_blur_2d(
     src: &[f64],
@@ -367,6 +436,16 @@ pub(crate) fn gaussian_blur_2d(
     assert_eq!(dst.len(), n);
     if sigma <= 0.15 || rows < 2 || cols < 2 {
         dst.copy_from_slice(src);
+        return;
+    }
+    if sigma > 8.0 {
+        let box_r = (sigma - 0.5).round().max(1.0) as usize;
+        tmp.resize(n, 0.0);
+        dst.copy_from_slice(src);
+        for _ in 0..3 {
+            box_blur_1d_h(dst, tmp, rows, cols, box_r);
+            box_blur_1d_v(tmp, dst, rows, cols, box_r);
+        }
         return;
     }
     let radius = ((sigma * 3.0).ceil() as usize).clamp(1, 24);
@@ -471,11 +550,7 @@ pub(crate) fn exact_edt_2d(
     exact_edt_from_scratch_mask(rows, cols, scratch)
 }
 
-fn exact_edt_from_scratch_mask(
-    rows: usize,
-    cols: usize,
-    scratch: &mut GridScratch,
-) -> bool {
+fn exact_edt_from_scratch_mask(rows: usize, cols: usize, scratch: &mut GridScratch) -> bool {
     const INF: f64 = 1e18;
     let n = rows * cols;
     if scratch.edt_mask.len() < n || !scratch.edt_mask[..n].iter().any(|&b| b) {
@@ -686,9 +761,11 @@ pub(crate) fn priority_flood_mfd(
         }
     }
 
-    let _ = scratch
-        .radix
-        .order_into(&[NumericKey::Float(&scratch.filled)], Direction::Descending, &mut scratch.order);
+    let _ = scratch.radix.order_into(
+        &[NumericKey::Float(&scratch.filled)],
+        Direction::Descending,
+        &mut scratch.order,
+    );
 
     scratch.area.clear();
     scratch.area.resize(n, 1.0);
@@ -774,7 +851,9 @@ pub fn evolve_stream_power(
         scratch.sp_buf.clear();
         scratch.sp_buf.reserve(n);
         for i in 0..n {
-            scratch.sp_buf.push(scratch.area[i].sqrt() * scratch.slope[i]);
+            scratch
+                .sp_buf
+                .push(scratch.area[i].sqrt() * scratch.slope[i]);
         }
         // 99.5th percentile stream power over active sloped cells (frame-clip invariant)
         let stride = (n / 3072).max(1);
@@ -805,7 +884,14 @@ pub fn evolve_stream_power(
         }
         let mut e_blur = std::mem::take(&mut scratch.blur_a);
         let mut blur_tmp = std::mem::take(&mut scratch.blur_b);
-        gaussian_blur_2d(&scratch.erosion, &mut e_blur, &mut blur_tmp, rows, cols, 1.6);
+        gaussian_blur_2d(
+            &scratch.erosion,
+            &mut e_blur,
+            &mut blur_tmp,
+            rows,
+            cols,
+            1.6,
+        );
         for i in 0..n {
             h[i] -= 0.40 * scratch.erosion[i] + 0.60 * e_blur[i];
         }
@@ -847,7 +933,8 @@ pub fn talus_relax(
                 let mut ex = [0.0_f64; 8];
                 let mut j_idx = [0usize; 8];
                 for d in 0..8 {
-                    let j = ((r as isize + DY[d]) as usize) * cols + ((c as isize + DX[d]) as usize);
+                    let j =
+                        ((r as isize + DY[d]) as usize) * cols + ((c as isize + DX[d]) as usize);
                     j_idx[d] = j;
                     let diff = (h[i] - h[j]) - crit * DIST8[d];
                     if diff > 0.0 {

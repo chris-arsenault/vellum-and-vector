@@ -915,12 +915,19 @@ and accept one later. The Python publisher writes the effective features and
 terrain raster to the same finished-map format on both servers. The host retains
 the generator checkpoint separately for later authoring.
 
-A regional candidate captures the selected parent revision and polygon. It
-evaluates the parent's effective terrain directly along the boundary. Local
-maps use that evaluator throughout their interior and add finer relief.
-Reopening a child reconstructs the evaluators from the ancestors' native
-products and amendments. An authored world or region can also supply the
-initial land polygons. Those coasts become pinned inputs in a new map.
+A child candidate references its living `parent_map_id` and selected polygon
+([ADR 0034](adr/0034-living-parent-boundary-and-multiscale-refinement.md)). During child
+Geology, `Terrain::capture_parent` samples the immediate (`depth = 1`) parent's effective
+terrain — including parent river/glacial reshaping and height anchors — into a child-owned
+adaptive `f64` `.parent-surface` sidecar so runtime terrain evaluation needs no ancestor
+packs in memory (`Terrain.parent = None`). Both Regional (`Country`, `Province`, `Local`)
+and Local (`City`, `Street`, `Ground`) maps use this captured parent surface as their
+macro baseline across the entire interior, adapting smoothly across the `0 m` shore datum
+where regional coastlines refined, adding zero-mean centered band-pass relief residuals,
+synthesizing finer feature-owned dendritic ridges, canyons, and volcanic barrancos on
+overlapping and off-screen `Landforms`, and composing child `Reshaping` as residual height
+deltas so inherited trunk valleys never double-carve. An authored world or region can also
+supply the initial land polygons; those coasts become pinned inputs in a new map.
 
 Publication measures summit height and prominence on the terrain's adaptive
 detail cells. The descending contour sweep joins neighbouring cells across
@@ -980,12 +987,15 @@ down to a street or ground map is resolved by
 - **The scale step (`resolve`).** On every map the library inherits parent subjects
   (including off-map bodies and effects reaching into the frame), opens aggregate
   `Distribution`s discounted against inherited distributions and established occurrences,
-  localizes occurrences whose `localize_m` spans `ScaleContext.spacing_m`, settles coarse
-  loci within `uncertainty_m` onto finer carrier sites, articulates `Body` and typed
-  physical `Ground` **once** when `extent_m` spans `ScaleContext.finest_m`, recursively
-  decomposes complexes into `PartOf` constituents when `constituent_m` spans
-  `ScaleContext.spacing_m`, and shapes `Effect` footprints when `reach_m` spans
-  `ScaleContext.finest_m`.
+  localizes occurrences whose `localize_m` spans `ScaleContext.resolve_m` (skipping any
+  `Id` already recorded in the parent's pack-header `id_index` via `contains_id` with zero
+  off-map chunk reads), settles coarse loci within `uncertainty_m` onto finer carrier
+  sites, articulates `Body` and typed physical `Ground` **once** when `extent_m` spans
+  `ScaleContext.detail_m`, recursively decomposes complexes into `PartOf` constituents
+  when `constituent_m` spans `ScaleContext.resolve_m`, and shapes `Effect` footprints when
+  `reach_m` spans `ScaleContext.detail_m`. Articulated waterfalls/mouths and road
+  bridges/passes co-lock as fixed corridor waypoints during child river and road
+  refinement.
 - **Rank-ordered occurrence streams.** A distribution's support holds about one occurrence
   per `spacing_m`, so a river twice as long holds twice as many falls rather than falls
   twice as tall. Occurrences draw deterministically in rank order (largest first) from the

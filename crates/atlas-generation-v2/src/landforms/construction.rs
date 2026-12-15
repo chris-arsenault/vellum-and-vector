@@ -304,9 +304,8 @@ fn framework_on(
             let base_ring = if f.kind == Shape::StructuralDome || spine_pts.len() < 2 {
                 oval(f.center, (f.length, f.width), f.bearing, step_m)
             } else {
-                corridor_ring(k, &spine_pts, f.width, step_m)?.unwrap_or_else(|| {
-                    oval(f.center, (f.length, f.width), f.bearing, step_m)
-                })
+                corridor_ring(k, &spine_pts, f.width, step_m)?
+                    .unwrap_or_else(|| oval(f.center, (f.length, f.width), f.bearing, step_m))
             };
             let outline = close_ring(base_ring);
             let bounds = k.bounds(&outline)?;
@@ -353,7 +352,11 @@ fn framework_on(
                 bounds,
                 shoulder: (f.width * 0.45).max(8.),
                 tilt: if f.kind.linear() { 0.72 } else { 0.06 },
-                steps: if p.crust == Crust::Sedimentary { 3. } else { 1. },
+                steps: if p.crust == Crust::Sedimentary {
+                    3.
+                } else {
+                    1.
+                },
                 fill_metres: 0.,
                 rim: Some(Rim {
                     form: rim_form,
@@ -435,7 +438,12 @@ fn framework_on(
                 .about(&f.id.to_bytes())
                 .item(&CRATER_FORMS, [0., 0.], &ground)
                 .map(|i| i.entry.key);
-            let ring = oval(f.center, (f.length, f.width), f.bearing, (f.width * 0.08).max(20.));
+            let ring = oval(
+                f.center,
+                (f.length, f.width),
+                f.bearing,
+                (f.width * 0.08).max(20.),
+            );
             let outline = close_ring(ring);
             let bounds = k.bounds(&outline)?;
             f.framework = Some(Framework::Impact {
@@ -502,7 +510,8 @@ impl Form {
             }
             Shape::Trench => {
                 let rise = 0.20 * smooth(1. - ((x - 0.58) / 0.28).abs());
-                let foredeep = smooth(1. - ((x + 0.14) / 0.46).abs()) * (0.88 + 0.18 * blocks.abs());
+                let foredeep =
+                    smooth(1. - ((x + 0.14) / 0.46).abs()) * (0.88 + 0.18 * blocks.abs());
                 envelope * (rise - foredeep)
             }
             Shape::Transform => -envelope * (0.62 + 0.12 * t + 0.14 * blocks),
@@ -797,8 +806,7 @@ fn discrete_sites(
             continue;
         };
         let span = area.sqrt();
-        let radius = (span * site.between([2., 2.], [0.010, 0.032]))
-            / (1.0 + span / 1_300_000.0)
+        let radius = (span * site.between([2., 2.], [0.010, 0.032])) / (1.0 + span / 1_300_000.0)
             * (0.7 + c.width);
         let volcanic = matches!(p.crust, Crust::Volcanic)
             || p.corridors
@@ -877,7 +885,13 @@ impl Group<'_> {
                 f.length *= 1.6;
                 f.height *= 0.6;
             }
-            framework(self.k, &mut f, self.p, vent.seed() as u32 as u64, c.branching)?;
+            framework(
+                self.k,
+                &mut f,
+                self.p,
+                vent.seed() as u32 as u64,
+                c.branching,
+            )?;
             forms.push(f);
             fissure.advance(
                 0.5 * vent.signed([3., 3.]),

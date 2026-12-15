@@ -53,9 +53,9 @@ or run post-`resolve` ground-shaping loops.
 2. **Distinct physical dimensions (The Radius Test).** Four physical lengths remain
    separate and are never collapsed into a sheet-fraction decluttering score:
    - `Radii.extent_m`: physical body span, governing when `Articulate` builds the local
-     `Body` and physical `Ground` deformation against `ScaleContext.finest_m`.
+     `Body` and physical `Ground` deformation against `ScaleContext.detail_m` ([ADR 0034](0034-living-parent-boundary-and-multiscale-refinement.md)).
    - `Radii.localize_m` (and `Radii.constituent_m`): physical system-anomaly scale at
-     which a map's base sampling lattice (`ScaleContext.spacing_m`) localizes an
+     which a map's observable resolution length (`ScaleContext.resolve_m`) localizes an
      occurrence out of a `Distribution` or decomposes a complex into `PartOf`
      constituents.
    - `Locus.uncertainty_m`: positional uncertainty left by a coarse map within which a
@@ -70,9 +70,12 @@ or run post-`resolve` ground-shaping loops.
      occurrences first.
    - **Localize:** draw a deterministic rank-ordered occurrence stream (`Sequence`) from
      each distribution's own lineage `Id` (largest first), stopping once occurrences fall
-     below `ScaleContext.spacing_m`. Longer or wider supports with fixed `spacing_m` yield
+     below `ScaleContext.resolve_m` and skipping any `Id` already present in the immediate
+     parent's resident pack-header `id_index` (`SubjectSet::contains_id`, zero off-map
+     chunk reads). Longer or wider supports with fixed `spacing_m` yield
      more occurrences rather than oversized giants, and neighboring crops localize the
-     same occurrences without double-spending the budget.
+     same occurrences without double-spending the budget or duplicating off-screen settled
+     features.
    - **Settle:** narrow un-articulated inherited loci within `uncertainty_m` onto finer
      carrier sites (`organize_along_course`, `organize_on_network`), staying put once
      articulated.

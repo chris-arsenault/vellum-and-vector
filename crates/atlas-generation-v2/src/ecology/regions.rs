@@ -240,7 +240,8 @@ fn bodies(
         {
             continue;
         }
-        let max_area_km2 = ((fb.2 - fb.0).abs() + 2. * pad) * ((fb.3 - fb.1).abs() + 2. * pad) / 1e6;
+        let max_area_km2 =
+            ((fb.2 - fb.0).abs() + 2. * pad) * ((fb.3 - fb.1).abs() + 2. * pad) / 1e6;
         if max_area_km2 < least_km2 {
             continue;
         }

@@ -42,10 +42,9 @@ def open_floors(maps: Maps, parent: MapRef, building_id: UUID) -> Record:
     existing = maps.records(
         """SELECT jsonb_build_object('mapId',r.map_id,'revision',r.revision)
         FROM map.revisions r JOIN map.heads h USING(map_id,revision)
-        WHERE r.parent_map_id=%s AND r.parent_revision=%s AND r.real_scale#>>'{site,buildingId}'=%s
+        WHERE r.parent_map_id=%s AND r.real_scale#>>'{site,buildingId}'=%s
         ORDER BY r.map_id""",
         parent.map_id,
-        parent.revision,
         str(building_id),
     )
     for row in existing:

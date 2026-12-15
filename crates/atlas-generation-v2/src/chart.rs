@@ -104,7 +104,7 @@ where
             .map(Arc::unwrap_or_clone)
         })
         .collect();
-    SubjectSet::from_subjects(shifted)
+    SubjectSet::from_subjects(shifted).with_known_ids(set.known_ids_arc())
 }
 
 impl Continents {

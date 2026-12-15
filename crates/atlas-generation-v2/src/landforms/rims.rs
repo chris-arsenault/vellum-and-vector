@@ -153,17 +153,11 @@ pub(super) fn corridor_ring(
         return Ok(None);
     };
     let parts = polygons(&buffered)?;
-    let Some(best_ring) = parts
-        .iter()
-        .filter_map(|p| p.first())
-        .max_by(|a, b| {
-            let pa: Vec<Point> = a.iter().map(|&q| xy(q)).collect();
-            let pb: Vec<Point> = b.iter().map(|&q| xy(q)).collect();
-            signed_area(&pa)
-                .abs()
-                .total_cmp(&signed_area(&pb).abs())
-        })
-    else {
+    let Some(best_ring) = parts.iter().filter_map(|p| p.first()).max_by(|a, b| {
+        let pa: Vec<Point> = a.iter().map(|&q| xy(q)).collect();
+        let pb: Vec<Point> = b.iter().map(|&q| xy(q)).collect();
+        signed_area(&pa).abs().total_cmp(&signed_area(&pb).abs())
+    }) else {
         return Ok(None);
     };
     let mut pts: Vec<Point> = best_ring.iter().map(|&q| xy(q)).collect();
@@ -294,8 +288,7 @@ impl Landforms {
             let Some((outline, bounds, raw_coarsest, character, tag, hollow)) = spec else {
                 continue;
             };
-            let coarsest =
-                refinement.map_or(raw_coarsest, |r| r.parent_finest_m.min(raw_coarsest));
+            let coarsest = refinement.map_or(raw_coarsest, |r| r.parent_finest_m.min(raw_coarsest));
             if coarsest < 2. * finest_m {
                 continue;
             }

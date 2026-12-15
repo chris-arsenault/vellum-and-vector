@@ -204,10 +204,10 @@ impl WaterNetwork {
                 course: &r.geometry,
                 course_len_m: reach_len_m,
                 base_width_m: r.width_m,
-                finest_m: scale.finest_m,
+                detail_m: scale.detail_m,
                 excluded_along_m: &excluded_along_m,
             },
-            &|pt, _| sample_course_station(d, scale.finest_m, r.width_m, pt),
+            &|pt, _| sample_course_station(d, scale.detail_m, r.width_m, pt),
         )?);
 
         if mods.is_empty() {
@@ -216,7 +216,7 @@ impl WaterNetwork {
         let edge = crate::forming::Edge::of_map(
             seed ^ 0xca5c_c077,
             "modulated channel surface",
-            scale.finest_m.min(0.5 * r.width_m.max(2.)),
+            scale.detail_m.min(0.5 * r.width_m.max(2.)),
         );
         match crate::resolution::shape_modulated_corridor(
             d.kernel,

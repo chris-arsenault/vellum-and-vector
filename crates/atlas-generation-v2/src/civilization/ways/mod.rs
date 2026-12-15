@@ -479,8 +479,15 @@ fn inherit_parent_ways(
         let (geom, crossings, passes) = if pw.mode.overland() {
             let form = inputs.realms.holder(midpoint_of(&clipped)).map(|p| p.form);
             let style = WayStyle::for_corridor(pw.mode, form, pw.id, draw);
-            let (geom, crossings, passes) =
-                overland::refine_inherited_overland(inputs, surface, trunks, pw, &clipped, style)?;
+            let (geom, crossings, passes) = overland::refine_inherited_overland(
+                inputs,
+                surface,
+                trunks,
+                pw,
+                &parent.passes,
+                &clipped,
+                style,
+            )?;
             let Some(geom) = linear_only(geom) else {
                 continue;
             };

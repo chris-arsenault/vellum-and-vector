@@ -544,7 +544,7 @@ impl Continents {
         seed: u64,
         cx: &CoastContext<'_>,
     ) -> Result<Self, String> {
-        let finest = cx.scale.finest_m.max(8.);
+        let finest = cx.scale.detail_m.max(8.);
         let spacing = finest / 2.;
         let coarsest = cx.coarsest_m.max(4. * finest);
         let inside = |p: Point| -> Result<bool, String> {
@@ -660,9 +660,36 @@ impl Continents {
         seed: u64,
         cx: &CoastContext<'_>,
     ) -> Result<Arc<Landmass>, String> {
-        let finest = cx.scale.finest_m.max(cx.coarsest_m / 32.).max(8.);
+        let polys = polygons(&mass.geometry)?;
+        let mut total_perim = 0.0_f64;
+        let mut min_minor_r = cx.coarsest_m;
+        for poly in polys {
+            if let Some(outer) = poly.first() {
+                let pts = land_left(outer, true);
+                let perim: f64 = (0..pts.len())
+                    .map(|i| {
+                        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+                        (b[0] - a[0]).hypot(b[1] - a[1])
+                    })
+                    .sum();
+                let area = signed_area(&pts).abs();
+                if perim > 1.0 && area > 1.0 {
+                    // Hydraulic minor half-width `~ 2 * area / perim` keeps inlet motifs smaller than thin keys/forks!
+                    let minor_r = (1.75 * area / perim).max(12.0);
+                    min_minor_r = min_minor_r.min(minor_r);
+                    total_perim += perim;
+                }
+            }
+        }
+        let eff_coarsest = cx.coarsest_m.min(min_minor_r);
+        let finest = cx
+            .scale
+            .detail_m
+            .max(eff_coarsest / 28.)
+            .max(total_perim / 240.)
+            .max(8.);
         let spacing = finest / 2.;
-        let coarsest = cx.coarsest_m.max(finest);
+        let coarsest = eff_coarsest.max(finest);
         let inside = |p: Point| -> Result<bool, String> {
             Ok(match boundary {
                 Some(b) => b.inside_distance(p)? > spacing,
@@ -699,11 +726,15 @@ impl Continents {
         if lines.is_empty() {
             return Ok(mass);
         }
+        let local_cx = CoastContext {
+            coarsest_m: eff_coarsest,
+            ..*cx
+        };
         let mut drawn = Vec::with_capacity(lines.len());
         for l in &lines {
-            drawn.push(single.draw_reaches(l, cx)?);
+            drawn.push(single.draw_reaches(l, &local_cx)?);
         }
-        if cx.coarsest_m < 2. * finest || lines.iter().all(|l| l.runs.is_empty()) {
+        if eff_coarsest < 2. * finest || lines.iter().all(|l| l.runs.is_empty()) {
             return Ok(Arc::new(Landmass {
                 reaches: drawn.into_iter().flatten().map(|d| d.reach).collect(),
                 ..(*mass).clone()
@@ -757,8 +788,8 @@ impl Continents {
         }
         let setting = Setting {
             finest,
-            coarsest: cx.coarsest_m,
-            blend: cx.coarsest_m,
+            coarsest: eff_coarsest,
+            blend: eff_coarsest,
             field: Chance::for_seed(seed, "coast.regional.field"),
         };
         let shaped = shape(&courses, &fences, &setting);

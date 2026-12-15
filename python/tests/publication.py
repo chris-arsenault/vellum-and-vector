@@ -184,6 +184,138 @@ def publication(db: Database, root: Path) -> None:
     assert head(maps, r.map_id) == third.revision
     generated_terrain(maps, template)
     hosted_jobs(db, root, template, original)
+    living_hierarchy_and_bounded_revision_gc(maps, template)
+
+
+def living_hierarchy_and_bounded_revision_gc(maps: Maps, template: Descriptor) -> None:
+    from atlas.gis.inventory import map_index
+    from atlas.gis.library import SaveRequest, find, related, save
+    from atlas.gis.navigation import Region, State
+    from atlas.gis.publication import MAX_PRIOR_REVISIONS
+    from atlas.gis.queries import Polygon
+
+    publisher = Publisher(maps)
+    parent_id = MapId(uuid4())
+    child_id = MapId(uuid4())
+
+    parent_r0 = revision(parent_id)
+    publisher.begin(
+        staged(template, parent_r0).model_copy(update={"parent": None, "layers": []}),
+        None,
+        False,
+    )
+    assert publisher.finish(parent_r0)
+
+    child_r0 = revision(child_id)
+    publisher.begin(
+        staged(template, child_r0).model_copy(update={"parent": parent_r0, "layers": []}),
+        None,
+        False,
+    )
+    assert publisher.finish(child_r0)
+
+    # Attach child to a region on parent and save navigation.
+    nav = State(
+        version=1,
+        regions=[
+            Region(
+                id="reach-1",
+                name="Western Reach",
+                space_id=template.primary_space_id,
+                parent_id=None,
+                geometry=Polygon(
+                    type="Polygon",
+                    coordinates=[[[1.0, 1.0], [4.0, 1.0], [4.0, 4.0], [1.0, 4.0], [1.0, 1.0]]],
+                ),
+                child=child_r0,
+            )
+        ],
+        views=[],
+    )
+    saved_doc = save(
+        maps,
+        SaveRequest(reference=parent_r0, expected_version=None, navigation=nav, settings={"k": 1}),
+    )
+    assert saved_doc["version"] == 1
+
+    # Advance parent 5 more times with unique assets; old revisions beyond 1 + MAX_PRIOR_REVISIONS prune.
+    parent_curr = parent_r0
+    parent_assets: list[str] = []
+    for step in range(5):
+        nxt = revision(parent_id)
+        loc = f"parent-step-{step}.geojson"
+        maps.storage.put(loc, b'{"features":[]}', "application/geo+json")
+        parent_assets.append(loc)
+        publisher.begin(
+            staged(template, nxt).model_copy(update={"parent": None, "layers": []}),
+            parent_curr,
+            False,
+        )
+        publisher.append(
+            nxt,
+            Batch(
+                assets=[
+                    Asset(
+                        id=f"asset-{step}",
+                        location=loc,
+                        media_type="application/geo+json",
+                        byte_length=15,
+                        illustration=True,
+                    )
+                ]
+            ),
+        )
+        assert publisher.finish(nxt)
+        parent_curr = nxt
+
+    kept_count = maps.db.execute(
+        "SELECT count(*) FROM map.revisions WHERE map_id=%s", (parent_id,)
+    ).fetchone()
+    assert kept_count == (1 + MAX_PRIOR_REVISIONS,)
+    assert isinstance(maps.storage, Files)
+    assert not (maps.storage.root / parent_assets[0]).exists()
+    assert (maps.storage.root / parent_assets[-1]).exists()
+
+    # Advance child twice as well so child_r0 is no longer child's head.
+    child_curr = child_r0
+    for _ in range(2):
+        nxt = revision(child_id)
+        publisher.begin(
+            staged(template, nxt).model_copy(update={"parent": parent_r0, "layers": []}),
+            child_curr,
+            False,
+        )
+        assert publisher.finish(nxt)
+        child_curr = nxt
+
+    # Living parent_map_id resolves to current heads across related, describe, inventory, and library.find.
+    rel_parent = related(maps, parent_curr)
+    assert rel_parent["children"] == [child_curr.model_dump(mode="json")]
+    rel_child = related(maps, child_curr)
+    assert rel_child["parent"] == parent_curr.model_dump(mode="json")
+    assert describe(maps, child_curr)["parent"] == parent_curr.model_dump(mode="json")
+    idx_child = next(
+        row for row in map_index(maps) if row["reference"] == child_curr.model_dump(mode="json")
+    )
+    assert idx_child["parent"] == parent_curr.model_dump(mode="json")
+
+    found_parent = find(maps, parent_id)
+    assert found_parent is not None
+    assert found_parent.reference == parent_curr
+    assert found_parent.settings == {"k": 1}
+    assert found_parent.navigation.regions[0].child == child_curr
+
+    # Saving parent again succeeds even when caller passes the stale child_r0 reference.
+    resaved = save(
+        maps,
+        SaveRequest(
+            reference=parent_curr,
+            expected_version=found_parent.version,
+            navigation=nav,
+            settings={"k": 2},
+        ),
+    )
+    assert resaved["version"] == 2
 
 
 def hosted_jobs(db: Database, root: Path, m: Descriptor, current: MapRef) -> None:

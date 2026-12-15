@@ -193,7 +193,7 @@ impl<const N: usize> Field<N> {
     }
     /// Extract the exact sub-grid of this field covering `target` with any ancestor
     /// boundary baked in, preserving bit-accurate bilinear interpolation on `target`.
-    fn cropped_flat(&self, target: Bounds) -> Self {
+    pub(crate) fn cropped_flat(&self, target: Bounds) -> Self {
         let [sx, sy] = self.grid.steps();
         let b = self.grid.bounds;
         if self.grid.full_wrap() {

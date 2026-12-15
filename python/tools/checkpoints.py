@@ -7,7 +7,7 @@ from time import perf_counter
 
 from atlas.contracts import MapRef
 from atlas.generation.geology import GEOLOGY, Inputs, select
-from atlas.generation.manifest import Manifest, read
+from atlas.generation.manifest import Manifest, live_head, read
 from atlas.generation.packs import Disk, Pack
 from atlas.generation.processes import Owner
 from atlas.gis.database import RECORD
@@ -18,6 +18,9 @@ class Measure:
     store: Disk
     size: int = 0
     reads: int = 0
+
+    def exists(self, key: str) -> bool:
+        return self.store.exists(key)
 
     def read(self, key: str, offset: int, length: int) -> bytes:
         result = self.store.read(key, offset, length)
@@ -93,7 +96,7 @@ def inspect(home: Path, folder: str) -> None:
             "manifest bytes",
         )
         chain.append(manifest)
-        ref = manifest.parent
+        ref = live_head(store, manifest.parent) if manifest.parent else None
     for i, child in enumerate(chain):
         verify_geology(child, chain[i + 1] if i + 1 < len(chain) else None, chain[-1])
     print(

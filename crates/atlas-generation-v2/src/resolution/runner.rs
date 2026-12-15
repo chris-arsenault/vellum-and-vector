@@ -6,7 +6,7 @@
 //! 2. **Open distributions:** Register new aggregate [`Distribution`]s discovered on this map,
 //!    discounting overlapping parent distributions and accounting for established subjects.
 //! 3. **Localize:** Draw rank-ordered occurrences from each distribution down to what this map's
-//!    base sampling lattice physically resolves (`radii.localize_m >= scale.spacing_m`).
+//!    observable extent physically resolves (`radii.localize_m >= scale.resolve_m`).
 //! 4. **Settle:** Narrow positional uncertainty (`uncertainty_m`) of un-articulated inherited
 //!    subjects onto finer physical sites while keeping identities put.
 //! 5. **Articulate, Decompose & Manifest:** Build `Body` and physical `Ground` **once** when a
@@ -243,19 +243,19 @@ impl Occupied {
 }
 
 /// Sole localization scale test: true when an occurrence or constituent of anomaly scale
-/// `localize_m` spans the map's base sampling lattice (`spacing_m`).
+/// `localize_m` reaches the map's physical localization length (`resolve_m`).
 fn resolves_localization(scale: ScaleContext, localize_m: f64) -> bool {
-    localize_m >= scale.spacing_m
+    localize_m >= scale.resolve_m
 }
 
 /// Sole articulation scale test: true when an occupied `Body`, `Ground` landform, or `Effect`
-/// footprint of span `extent_m` resolves across the map's fine adaptive mesh (`finest_m`).
+/// footprint of span `extent_m` reaches the map's physical detail length (`detail_m`).
 fn resolves_articulation(scale: ScaleContext, extent_m: f64) -> bool {
-    extent_m >= scale.finest_m
+    extent_m >= scale.detail_m
 }
 
 fn settled_uncertainty_m(scale: ScaleContext) -> f64 {
-    scale.finest_m
+    scale.detail_m
 }
 
 const CLEAR_SHARE: f64 = 0.5;
@@ -513,10 +513,7 @@ impl<F: Family> Step<'_, F> {
                     break;
                 }
                 let inherited = self.by_id.contains_key(&drawn.id)
-                    || match self.parent {
-                        Some(set) => set.get(drawn.id)?.is_some(),
-                        None => false,
-                    };
+                    || self.parent.is_some_and(|set| set.contains_id(drawn.id));
                 if inherited || !contains(frame, drawn.nominal) {
                     continue;
                 }
@@ -709,7 +706,9 @@ impl<F: Family> Step<'_, F> {
             self.records[at].decided = decided;
             for (number, part) in parts.into_iter().enumerate() {
                 let id = constituent_id(whole, number);
-                if self.by_id.contains_key(&id) {
+                if self.by_id.contains_key(&id)
+                    || self.parent.is_some_and(|set| set.contains_id(id))
+                {
                     continue;
                 }
                 let on_map = contains(self.scale.frame, part.at);

@@ -438,7 +438,7 @@ impl Family for CraftMeetings<'_> {
                 id: Id::v5(m.id, b"meeting-front"),
                 kind: MEETING_FRONT_KIND.into(),
                 distribution: Distribution::new(poly, budget_km2, spacing_m)
-                    .with_uncertainty((0.20 * span_m).max(scale.spacing_m * 1.2))
+                    .with_uncertainty((0.20 * span_m).max(scale.resolve_m * 1.2))
                     .with_character(0.74, 0.34),
                 anchor: CarrierAnchor::Free,
                 domain: CraftMeetingDomain {
@@ -474,7 +474,7 @@ impl Family for CraftMeetings<'_> {
                 id: Id::v5(wz.id, b"wild-zone-front"),
                 kind: MEETING_FRONT_KIND.into(),
                 distribution: Distribution::new(poly, budget_km2, spacing_m)
-                    .with_uncertainty((0.20 * span_m).max(scale.spacing_m * 1.2))
+                    .with_uncertainty((0.20 * span_m).max(scale.resolve_m * 1.2))
                     .with_character(0.74, 0.34),
                 anchor: CarrierAnchor::Free,
                 domain: CraftMeetingDomain {
@@ -579,7 +579,7 @@ impl Family for CraftMeetings<'_> {
         }
         let d = &subject.domain;
         let facts = d.form.item();
-        let mesh_m = self.scale.finest_m.max(0.08 * d.half_width_m).max(1.5);
+        let mesh_m = self.scale.detail_m.max(0.08 * d.half_width_m).max(1.5);
         let edge = Edge::of_map(self.seed ^ 0x434f_4e46, "craft meeting", mesh_m);
         let mut earthworks = Vec::new();
 
@@ -902,7 +902,7 @@ mod tests {
         };
         let coarse = resolve_craft_meetings(CraftMeetingContext {
             ground: &g,
-            scale: ScaleContext::from_sampling(d.bounds, 2_500., 1, false, true),
+            scale: ScaleContext::from_lengths(d.bounds, 2_500., 1, false, true),
             seed: 91,
             meetings: std::slice::from_ref(&meet),
             wild_zones: &[],
@@ -922,7 +922,7 @@ mod tests {
         let fine_g = Ground::new(&d, 91, 200.).unwrap();
         let fine = resolve_craft_meetings(CraftMeetingContext {
             ground: &fine_g,
-            scale: ScaleContext::from_sampling(d.bounds, 200., 1, false, true),
+            scale: ScaleContext::from_lengths(d.bounds, 200., 1, false, true),
             seed: 91,
             meetings: std::slice::from_ref(&meet),
             wild_zones: &[],
@@ -949,7 +949,7 @@ mod tests {
         let local_g = Ground::new(&d, 91, 60.).unwrap();
         let local = resolve_craft_meetings(CraftMeetingContext {
             ground: &local_g,
-            scale: ScaleContext::from_sampling(d.bounds, 40., 1, false, true),
+            scale: ScaleContext::from_lengths(d.bounds, 40., 1, false, true),
             seed: 91,
             meetings: std::slice::from_ref(&meet),
             wild_zones: &[],

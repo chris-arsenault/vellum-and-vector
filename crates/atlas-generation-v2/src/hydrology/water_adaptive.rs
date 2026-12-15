@@ -90,6 +90,7 @@ fn refine_all_courses(reader: &BedReader<'_>, water: &mut WaterNetwork) -> Resul
         return Ok(());
     }
     let order = trunk_first_order(&water.reaches);
+    let pinned_by_reach = collect_reach_pinned_landmarks(water)?;
     // Pre-populate `settled` with ALL reaches (inherited + newly drawn) and update each
     // slot in-place so refining one reach can NEVER jump sideways across another reach.
     let mut settled = collect_all_reaches(d, &water.reaches)?;
@@ -131,9 +132,15 @@ fn refine_all_courses(reader: &BedReader<'_>, water: &mut WaterNetwork) -> Resul
                 1
             };
         let mut chosen = None;
+        let pinned_pts = pinned_by_reach.get(&my_id).map_or(&[][..], Vec::as_slice);
         for try_oct in (1..=reach_octaves).rev() {
-            let refined =
-                refine_reach_geometry(reader, reach, parent_geom.as_ref(), (try_oct, floor_m))?;
+            let refined = refine_reach_geometry(
+                reader,
+                reach,
+                parent_geom.as_ref(),
+                pinned_pts,
+                (try_oct, floor_m),
+            )?;
             if let Some(geom) = accept_candidate(d, my_id, refined, &others, &lakes)? {
                 chosen = Some(geom);
                 break;
@@ -289,10 +296,126 @@ fn accept_candidate(
     Ok(Some(trimmed))
 }
 
+fn collect_reach_pinned_landmarks(
+    water: &WaterNetwork,
+) -> Result<BTreeMap<Id, Vec<Point>>, String> {
+    let mut out: BTreeMap<Id, Vec<Point>> = BTreeMap::new();
+    for subj in water.cascades.all()? {
+        if subj.is_distribution() || (!subj.articulated && !subj.authority.locks_position()) {
+            continue;
+        }
+        if let crate::resolution::CarrierAnchor::OnCourse { course_id, .. } = subj.anchor {
+            out.entry(course_id).or_default().push(subj.locus_point());
+        }
+    }
+    for subj in water.mouths.all()? {
+        if subj.is_distribution() || (!subj.articulated && !subj.authority.locks_position()) {
+            continue;
+        }
+        if let crate::resolution::CarrierAnchor::OnCourse { course_id, .. } = subj.anchor {
+            out.entry(course_id).or_default().push(subj.locus_point());
+        }
+    }
+    Ok(out)
+}
+
+fn split_path_at_waypoints(
+    pts: &[Point],
+    stages_m: [f64; 2],
+    waypoints: &[Point],
+    max_snap_m: f64,
+    min_gap_m: f64,
+) -> Vec<(Vec<Point>, [f64; 2])> {
+    if waypoints.is_empty() || pts.len() < 2 {
+        return vec![(pts.to_vec(), stages_m)];
+    }
+    let mut cum = Vec::with_capacity(pts.len());
+    cum.push(0.0_f64);
+    for w in pts.windows(2) {
+        cum.push(cum.last().copied().unwrap_or(0.) + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+    }
+    let total = cum.last().copied().unwrap_or(0.);
+    if total <= min_gap_m * 2.0 {
+        return vec![(pts.to_vec(), stages_m)];
+    }
+    let mut pins: Vec<(f64, Point)> = Vec::new();
+    for &wp in waypoints {
+        let mut best: Option<(f64, f64)> = None;
+        for (i, w) in pts.windows(2).enumerate() {
+            let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0. {
+                (((wp[0] - w[0][0]) * dx + (wp[1] - w[0][1]) * dy) / len2).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let q = [w[0][0] + t * dx, w[0][1] + t * dy];
+            let dist = (wp[0] - q[0]).hypot(wp[1] - q[1]);
+            let s = cum[i] + t * len2.sqrt();
+            if best.is_none_or(|(bd, _)| dist < bd) {
+                best = Some((dist, s));
+            }
+        }
+        if let Some((dist, s)) = best {
+            if dist <= max_snap_m && s > min_gap_m && s < total - min_gap_m {
+                pins.push((s, wp));
+            }
+        }
+    }
+    if pins.is_empty() {
+        return vec![(pts.to_vec(), stages_m)];
+    }
+    // hpc-exempt: tiny list of articulated waterfalls/mouths (0..8) along a single river reach.
+    pins.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut ordered: Vec<(f64, Point)> = Vec::with_capacity(pins.len());
+    for (s, wp) in pins {
+        if ordered.last().is_none_or(|&(ps, _)| s - ps >= min_gap_m) {
+            ordered.push((s, wp));
+        }
+    }
+    if ordered.is_empty() {
+        return vec![(pts.to_vec(), stages_m)];
+    }
+
+    let mut spans = Vec::with_capacity(ordered.len() + 1);
+    let mut cur_s = 0.0;
+    let mut cur_start = pts[0];
+    for (pin_s, pin_pt) in ordered {
+        let mut sub = vec![cur_start];
+        for (i, &p) in pts.iter().enumerate() {
+            if cum[i] > cur_s + 1e-3 && cum[i] < pin_s - 1e-3 {
+                sub.push(p);
+            }
+        }
+        sub.push(pin_pt);
+        let st = [
+            mix(stages_m[0], stages_m[1], (cur_s / total).clamp(0., 1.)),
+            mix(stages_m[0], stages_m[1], (pin_s / total).clamp(0., 1.)),
+        ];
+        spans.push((sub, st));
+        cur_s = pin_s;
+        cur_start = pin_pt;
+    }
+    let mut tail = vec![cur_start];
+    for (i, &p) in pts.iter().enumerate() {
+        if cum[i] > cur_s + 1e-3 && i + 1 < pts.len() {
+            tail.push(p);
+        }
+    }
+    tail.push(*pts.last().expect("non-empty"));
+    let tail_st = [
+        mix(stages_m[0], stages_m[1], (cur_s / total).clamp(0., 1.)),
+        stages_m[1],
+    ];
+    spans.push((tail, tail_st));
+    spans
+}
+
 fn refine_reach_geometry(
     reader: &BedReader<'_>,
     reach: &Reach,
     parent_geom: Option<&Geometry>,
+    pinned_waypoints: &[Point],
     (octaves, floor_m): (usize, f64),
 ) -> Result<Geometry, String> {
     let paths = crate::spatial::trace_paths(&reach.geometry);
@@ -300,6 +423,7 @@ fn refine_reach_geometry(
         return Ok(reach.geometry.clone());
     }
     let last_idx = paths.len() - 1;
+    let max_snap_m = (reader.d.spacing * 1.35).max(floor_m * 4.0);
     let mut refined_pts: Vec<Vec<Point>> = Vec::with_capacity(paths.len());
     for (p_idx, raw) in paths.into_iter().enumerate() {
         let mut pts: Vec<Point> = raw.into_iter().map(xy).collect();
@@ -311,13 +435,24 @@ fn refine_reach_geometry(
                 snap_end_to_parent(reader.d, &mut pts, pg);
             }
         }
+        let spans =
+            split_path_at_waypoints(&pts, reach.stages_m, pinned_waypoints, max_snap_m, floor_m);
         let mut kept = pts.clone();
         for try_oct in (1..=octaves).rev() {
-            let candidate =
-                refine_single_path(reader, reach.stages_m, pts.clone(), try_oct, floor_m)?;
-            if !refined_pts
-                .iter()
-                .any(|prev| paths_cross_internally(prev, &candidate))
+            let mut candidate: Vec<Point> = Vec::new();
+            for (sub_pts, sub_stages) in &spans {
+                let seg =
+                    refine_single_path(reader, *sub_stages, sub_pts.clone(), try_oct, floor_m)?;
+                if candidate.is_empty() {
+                    candidate.extend(seg);
+                } else {
+                    candidate.extend(seg.into_iter().skip(1));
+                }
+            }
+            if !has_self_intersection(&candidate)
+                && !refined_pts
+                    .iter()
+                    .any(|prev| paths_cross_internally(prev, &candidate))
             {
                 kept = candidate;
                 break;
@@ -888,5 +1023,47 @@ fn populate_triggers(d: &Domain<'_>, water: &mut WaterNetwork) {
             0.3 * base_m,
             2,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hydrology::Reshaping;
+
+    #[test]
+    fn split_path_at_waypoints_pins_articulated_waterfall_and_residual_reshaping_avoids_double_carving(
+    ) {
+        let coarse = vec![[0., 5_000.], [10_000., 5_000.], [20_000., 5_000.]];
+        let waterfall_pt = [9_600., 4_720.];
+        let spans = split_path_at_waypoints(&coarse, [420., 180.], &[waterfall_pt], 1_200., 50.);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(*spans[0].0.last().unwrap(), waterfall_pt);
+        assert_eq!(spans[1].0[0], waterfall_pt);
+        assert!((spans[0].1[1] - spans[1].1[0]).abs() < 1e-9);
+
+        // Residual Reshaping::compose_over prevents double-carving parent trunk valleys while
+        // preserving newly incised child tributaries.
+        let bounds = Bounds(0., 0., 20_000., 20_000.);
+        let mut parent_r = Reshaping::empty(bounds, 20, 20, None, 11);
+        let mut child_r = Reshaping::empty(bounds, 20, 20, None, 22);
+        for c in 0..20 {
+            // Trunk river along row 10 carved -180 m on both parent and child.
+            parent_r.moved[10 * 20 + c] = -180.0;
+            child_r.moved[10 * 20 + c] = -180.0;
+            // Newly resolved child tributary along row 4 carves -75 m on child only.
+            child_r.moved[4 * 20 + c] = -75.0;
+        }
+        let composed = Reshaping::compose_over(&parent_r, child_r);
+        let trunk_delta = composed.moved_at([10_000., 10_500.]);
+        let trib_delta = composed.moved_at([10_000., 4_500.]);
+        assert!(
+            trunk_delta.abs() < 1.0,
+            "already-carved parent trunk valley must have ~0 residual delta (no double carving), got {trunk_delta:.2} m"
+        );
+        assert!(
+            (trib_delta + 75.0).abs() < 5.0,
+            "newly resolved child tributary must retain full -75 m incision, got {trib_delta:.2} m"
+        );
     }
 }

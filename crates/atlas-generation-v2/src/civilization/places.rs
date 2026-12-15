@@ -385,9 +385,7 @@ impl RegionalPlaces {
             inputs.ways,
             &result.sites,
             seed,
-            parent
-                .map(|p| &p.crossings_works)
-                .filter(|s| !s.is_empty()),
+            parent.map(|p| &p.crossings_works).filter(|s| !s.is_empty()),
         )?;
         let (lm_set, lm_ground) = super::landmarks_family::resolve_landmarks(
             d,

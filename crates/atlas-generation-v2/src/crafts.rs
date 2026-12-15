@@ -627,8 +627,8 @@ impl CraftProduct {
                 });
             }
         }
-        *self.loci = parent.loci.slice_bounds(d.bounds)?;
-        *self.meeting_subjects = parent.meeting_subjects.slice_bounds(d.bounds)?;
+        *self.loci = parent.loci.scoped(d.bounds);
+        *self.meeting_subjects = parent.meeting_subjects.scoped(d.bounds);
         Ok(())
     }
     fn protect(

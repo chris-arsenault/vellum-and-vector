@@ -36,6 +36,10 @@ pub(super) struct StationGrid {
     pub wrap: Option<f64>,
 }
 impl StationGrid {
+    pub fn full_wrap(&self) -> bool {
+        self.wrap
+            .is_some_and(|w| (self.bounds.2 - self.bounds.0 - w).abs() < 1.)
+    }
     pub fn step(&self) -> Point {
         [
             (self.bounds.2 - self.bounds.0) / self.cols as f64,
@@ -55,9 +59,10 @@ impl StationGrid {
         }
         let (x0, y0) = (fx.floor(), fy.floor());
         let (tx, ty) = (fx - x0, fy - y0);
+        let full_wrap = self.full_wrap();
         let col = |x: f64| {
             let x = x as isize;
-            if self.wrap.is_some() {
+            if full_wrap {
                 x.rem_euclid(self.cols as isize) as usize
             } else {
                 x.clamp(0, self.cols as isize - 1) as usize
@@ -209,13 +214,13 @@ impl Reshaping {
         };
         (self.grid.blend(&self.relief, p), self.texture[i])
     }
-    /// Bake an immediate parent's reshaping into a child's single flat reshaping grid so
-    /// queries stay O(1) at any zoom depth. When `include_parent_height` is true (regional
-    /// zooms whose interior elevation is rebuilt from geology), parent carving and deposition
-    /// are preserved via signed envelope dominance (avoiding both loss and double-carving).
-    /// When false (City/Ground maps that evaluate parent terrain directly),
-    /// only new local height deltas are kept while parent deposits carry forward for Soils.
-    pub fn compose_over(parent: &Self, mut local: Self, include_parent_height: bool) -> Self {
+    /// Compose a child's reshaping over its immediate parent's reshaping as a pure residual
+    /// height delta (`envelope(parent, child) - parent`) while carrying forward parent glacial
+    /// and fluvial deposits for `Soils`. Since every child map's captured parent `Surface`
+    /// already includes the parent's reshaping, storing only the newly resolved residual avoids
+    /// double-carving trunk valleys or glacial shields at any zoom depth while preserving fine
+    /// newly incised tributary canyons, cirques, and corridor `FinePatch`es.
+    pub fn compose_over(parent: &Self, mut local: Self) -> Self {
         let [sx, sy] = local.grid.step();
         let cols = local.grid.cols;
         let rows = local.grid.rows;
@@ -225,19 +230,15 @@ impl Reshaping {
                 let x = local.grid.bounds.0 + (col as f64 + 0.5) * sx;
                 let p = [x, y];
                 let i = row * cols + col;
-                if include_parent_height {
-                    let pm = parent.moved_at(p);
-                    let lm = f64::from(local.moved[i]);
-                    let down = pm.min(0.).min(lm.min(0.));
-                    let up = pm.max(0.).max(lm.max(0.));
-                    local.moved[i] = (down + up) as f32;
-                    if local.texture[i] == Texture::None || local.relief[i] <= 0.1 {
-                        let (pr, pt) = parent.relief_at(p);
-                        if pt != Texture::None && pr > 0.1 {
-                            local.relief[i] = pr as f32;
-                            local.texture[i] = pt;
-                        }
-                    }
+                let pm = parent.moved_at(p);
+                let lm = f64::from(local.moved[i]);
+                let total = pm.min(0.).min(lm.min(0.)) + pm.max(0.).max(lm.max(0.));
+                local.moved[i] = (total - pm) as f32;
+                let (pr, _) = parent.relief_at(p);
+                let extra_r = (f64::from(local.relief[i]) - pr).max(0.);
+                local.relief[i] = extra_r as f32;
+                if extra_r <= 0.05 {
+                    local.texture[i] = Texture::None;
                 }
                 if let Some((pdep, plaid)) = parent.deposit_at(p) {
                     if local.deposit[i].is_none() || plaid > f64::from(local.laid[i]) {
@@ -247,7 +248,159 @@ impl Reshaping {
                 }
             }
         }
+        for patch in &mut local.patches {
+            let [psx, psy] = patch.grid.step();
+            let pcols = patch.grid.cols;
+            let prows = patch.grid.rows;
+            for row in 0..prows {
+                let y = patch.grid.bounds.1 + (row as f64 + 0.5) * psy;
+                for col in 0..pcols {
+                    let x = patch.grid.bounds.0 + (col as f64 + 0.5) * psx;
+                    let q = [x, y];
+                    let idx = row * pcols + col;
+                    let pm = parent.moved_at(q);
+                    let lm = f64::from(patch.moved[idx]);
+                    let total = pm.min(0.).min(lm.min(0.)) + pm.max(0.).max(lm.max(0.));
+                    patch.moved[idx] = (total - pm) as f32;
+                    let (pr, _) = parent.relief_at(q);
+                    let extra_r = (f64::from(patch.relief[idx]) - pr).max(0.);
+                    patch.relief[idx] = extra_r as f32;
+                    if extra_r <= 0.05 {
+                        patch.texture[idx] = Texture::None;
+                    }
+                    if let Some((pdep, plaid)) = parent.deposit_at(q) {
+                        if patch.deposit[idx].is_none() || plaid > f64::from(patch.laid[idx]) {
+                            patch.deposit[idx] = Some(pdep);
+                            patch.laid[idx] = plaid as f32;
+                        }
+                    }
+                }
+            }
+        }
         local
+    }
+
+    /// Crop this reshaping field and its intersecting fine corridor patches to `target`,
+    /// preserving the exact station spacing and cell-centre alignment so bilinear samples and
+    /// procedural textures match identically inside `target` without carrying whole-world grids.
+    pub fn cropped(&self, target: Bounds) -> Self {
+        if self.grid.cols <= 4 && self.grid.rows <= 4 {
+            return self.clone();
+        }
+        let [sx, sy] = self.grid.step();
+        if sx <= 0. || sy <= 0. {
+            return self.clone();
+        }
+        let b = self.grid.bounds;
+        let r0 = (((target.1 - b.1) / sy).floor() as isize - 2)
+            .clamp(0, (self.grid.rows as isize - 2).max(0)) as usize;
+        let r1 = (((target.3 - b.1) / sy).ceil() as isize + 2).clamp(
+            (r0 + 2).min(self.grid.rows) as isize,
+            self.grid.rows as isize,
+        ) as usize;
+        let sub_rows = (r1 - r0).max(1);
+
+        let (c0, sub_cols, sub_wrap) = if let Some(w) = self.grid.wrap {
+            let raw_c0 = ((target.0 - b.0) / sx).floor() as isize - 2;
+            let raw_c1 = ((target.2 - b.0) / sx).ceil() as isize + 2;
+            let span_cols = (raw_c1 - raw_c0).max(2) as usize;
+            if self.grid.full_wrap() && span_cols >= self.grid.cols {
+                (0isize, self.grid.cols, Some(w))
+            } else if span_cols >= self.grid.cols && sub_rows >= self.grid.rows {
+                return self.clone();
+            } else {
+                (raw_c0, span_cols, Some(w))
+            }
+        } else {
+            let c0 = (((target.0 - b.0) / sx).floor() as isize - 2)
+                .clamp(0, (self.grid.cols as isize - 2).max(0)) as usize;
+            let c1 = (((target.2 - b.0) / sx).ceil() as isize + 2).clamp(
+                (c0 + 2).min(self.grid.cols) as isize,
+                self.grid.cols as isize,
+            ) as usize;
+            let cols = (c1 - c0).max(1);
+            if cols >= self.grid.cols && sub_rows >= self.grid.rows {
+                return self.clone();
+            }
+            (c0 as isize, cols, None)
+        };
+
+        let sub_bounds = Bounds(
+            b.0 + c0 as f64 * sx,
+            b.1 + r0 as f64 * sy,
+            b.0 + (c0 + sub_cols as isize) as f64 * sx,
+            b.1 + r1 as f64 * sy,
+        );
+        let n = sub_cols * sub_rows;
+        let mut moved = Vec::with_capacity(n);
+        let mut laid = Vec::with_capacity(n);
+        let mut deposit = Vec::with_capacity(n);
+        let mut relief = Vec::with_capacity(n);
+        let mut texture = Vec::with_capacity(n);
+        let full_cols = self.grid.cols;
+        let full_wrap = self.grid.full_wrap();
+
+        for r in r0..r1 {
+            for k in 0..sub_cols {
+                let col_idx = c0 + k as isize;
+                let src_c = if full_wrap {
+                    col_idx.rem_euclid(full_cols as isize) as usize
+                } else {
+                    col_idx.clamp(0, full_cols as isize - 1) as usize
+                };
+                let src = r * full_cols + src_c;
+                moved.push(self.moved[src]);
+                laid.push(self.laid[src]);
+                deposit.push(self.deposit[src]);
+                relief.push(self.relief[src]);
+                texture.push(self.texture[src]);
+            }
+        }
+
+        let patch_intersects = |pb: Bounds| -> bool {
+            let y_ok = pb.1 <= sub_bounds.3 && pb.3 >= sub_bounds.1;
+            if !y_ok {
+                return false;
+            }
+            if let Some(w) = sub_wrap {
+                let mid = 0.5 * (sub_bounds.0 + sub_bounds.2);
+                let p_mid = 0.5 * (pb.0 + pb.2);
+                let shift = ((mid - p_mid) / w).round() * w;
+                (pb.0 + shift) <= sub_bounds.2 && (pb.2 + shift) >= sub_bounds.0
+            } else {
+                pb.0 <= sub_bounds.2 && pb.2 >= sub_bounds.0
+            }
+        };
+        let patches = self
+            .patches
+            .iter()
+            .filter(|p| patch_intersects(p.grid.bounds))
+            .cloned()
+            .collect();
+        let protected = self
+            .protected
+            .iter()
+            .filter(|g| patch_intersects(crate::store::geometry_bounds(g)))
+            .cloned()
+            .collect();
+
+        Self {
+            grid: StationGrid {
+                bounds: sub_bounds,
+                cols: sub_cols,
+                rows: sub_rows,
+                wrap: sub_wrap,
+            },
+            seed: self.seed,
+            moved,
+            laid,
+            deposit,
+            relief,
+            texture,
+            patches,
+            protected,
+            footprint: self.footprint.clone(),
+        }
     }
 }
 
@@ -397,5 +550,76 @@ mod tests {
         assert!((at([0., 25.]) + 20.).abs() < 1e-9);
         assert!((at([100., 25.]) + 20.).abs() < 1e-9);
         assert_eq!(at([5., 500.]), 0.);
+    }
+
+    #[test]
+    fn cropped_reshaping_matches_samples_across_seam_and_drops_distant_stations() {
+        let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
+        let mut full = Reshaping::empty(Bounds(0., 0., 1_000., 500.), 100, 50, Some(1_000.), 77);
+        for r in 0..50 {
+            for c in 0..100 {
+                let i = r * 100 + c;
+                full.moved[i] = ((c as f32 * 0.2).sin() * 18.0) - (r as f32 * 0.15);
+                full.laid[i] = 3.5;
+                full.deposit[i] = Some(Deposit::Alluvium);
+                full.relief[i] = 4.0;
+                full.texture[i] = Texture::Dissection;
+            }
+        }
+        full.patches.push(FinePatch {
+            grid: StationGrid {
+                bounds: Bounds(985., 140., 1_015., 180.),
+                cols: 6,
+                rows: 6,
+                wrap: None,
+            },
+            weight: vec![0.9; 36],
+            moved: vec![-28.0; 36],
+            laid: vec![6.0; 36],
+            deposit: vec![Some(Deposit::Outwash); 36],
+            relief: vec![2.5; 36],
+            texture: vec![Texture::Dissection; 36],
+        });
+        full.patches.push(FinePatch {
+            grid: StationGrid {
+                bounds: Bounds(480., 200., 520., 240.),
+                cols: 6,
+                rows: 6,
+                wrap: None,
+            },
+            weight: vec![1.0; 36],
+            moved: vec![-90.0; 36],
+            laid: vec![9.0; 36],
+            deposit: vec![Some(Deposit::Till); 36],
+            relief: vec![8.0; 36],
+            texture: vec![Texture::Scour; 36],
+        });
+
+        let target = Bounds(-30., 120., 35., 210.);
+        let cropped = full.cropped(target);
+        assert!(
+            cropped.moved.len() < full.moved.len() / 5,
+            "cropped grid retained too many stations: {} vs {}",
+            cropped.moved.len(),
+            full.moved.len()
+        );
+        assert_eq!(
+            cropped.patches.len(),
+            1,
+            "distant patch at x=500 must be dropped while seam patch is retained"
+        );
+
+        let r_full = Reshaped::new(&full, &k).unwrap();
+        let r_crop = Reshaped::new(&cropped, &k).unwrap();
+        for p in [[-20., 150.], [0., 160.], [995., 160.], [22., 195.]] {
+            assert!((full.moved_at(p) - cropped.moved_at(p)).abs() < 1e-6);
+            assert_eq!(full.deposit_at(p), cropped.deposit_at(p));
+            let df = r_full.displacement(p, 2.0).unwrap();
+            let dc = r_crop.displacement(p, 2.0).unwrap();
+            assert!(
+                (df - dc).abs() < 1e-6,
+                "Reshaped displacement differed at {p:?}: {df} vs {dc}"
+            );
+        }
     }
 }

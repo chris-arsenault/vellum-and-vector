@@ -474,7 +474,7 @@ impl Family for Landmarks<'_, '_> {
                 ),
             );
             let distribution = Distribution::new(clipped, budget, spacing_m)
-                .with_uncertainty((0.20 * span_m).max(scale.spacing_m * 1.1));
+                .with_uncertainty((0.20 * span_m).max(scale.resolve_m * 1.1));
             out.push(DistributionSpec {
                 id,
                 kind: format!("regional-landmarks-{octave}"),
@@ -491,7 +491,7 @@ impl Family for Landmarks<'_, '_> {
     }
 
     fn radii(&self, distribution: &Subject<Self::Domain>, magnitude: f64) -> Radii {
-        let floor_m = self.scale.finest_m.max(8.);
+        let floor_m = self.scale.detail_m.max(8.);
         let scale_mult = 0.65 + 0.85 * self.controls.scale;
         let hw = (60.0 * scale_mult).max(floor_m);
         let hl = hw * 1.35;
@@ -525,7 +525,7 @@ impl Family for Landmarks<'_, '_> {
         let spread = search
             .within_m
             .min(self.scale.span_m * 0.45)
-            .max(self.scale.finest_m * 3.);
+            .max(self.scale.detail_m * 3.);
         let scatter = Chance::for_seed(self.seed ^ 0x1A4D_11A4, "landmark.sites")
             .about(&search.at[0].to_bits().to_le_bytes())
             .about(&search.at[1].to_bits().to_le_bytes());
@@ -578,8 +578,12 @@ impl Family for Landmarks<'_, '_> {
         let road_hit = self.nearest_in(self.road_index.as_ref(), &self.roads, site.point, 2_200.);
         let river_hit =
             self.nearest_in(self.river_index.as_ref(), &self.rivers, site.point, 1_600.);
-        let dep_hit =
-            self.nearest_in(self.deposit_index.as_ref(), &self.deposits, site.point, 2_200.);
+        let dep_hit = self.nearest_in(
+            self.deposit_index.as_ref(),
+            &self.deposits,
+            site.point,
+            2_200.,
+        );
         let h = (self.d.height)(site.point).unwrap_or(80.);
         let setting = LandmarkSetting {
             road_access: road_hit.map_or(0.05, |(_, _, d, _)| (1. - d / 2_200.).clamp(0.1, 1.)),
@@ -633,7 +637,7 @@ impl Family for Landmarks<'_, '_> {
             pt = site.point;
         }
         let scale_mult = 0.65 + 0.85 * self.controls.scale;
-        let floor_m = self.scale.finest_m.max(8.);
+        let floor_m = self.scale.detail_m.max(8.);
         let base_half_w = match form {
             LandmarkForm::WaterMill => 28.0,
             LandmarkForm::RoadWaystation => 42.0,
@@ -665,9 +669,7 @@ impl Family for Landmarks<'_, '_> {
             LandmarkForm::SacredTemple => ("Country shrine", "rural shrine kept by nearby folk"),
             LandmarkForm::StoneQuarry => ("Stone quarry", "local building-stone cutting"),
             LandmarkForm::OreMine => ("Mine", "adit worked on a prospectable vein"),
-            LandmarkForm::AncientRuin => {
-                ("Overgrown ruin", "abandoned stones of an older holding")
-            }
+            LandmarkForm::AncientRuin => ("Overgrown ruin", "abandoned stones of an older holding"),
             _ => (facts.entry.name, "regional site"),
         };
         let condition = if form == LandmarkForm::AncientRuin {
@@ -722,11 +724,7 @@ impl Family for Landmarks<'_, '_> {
         }
         let k = self.kernel();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self
-            .scale
-            .finest_m
-            .max(0.10 * dom.half_width_m)
-            .max(2.5);
+        let mesh_m = self.scale.detail_m.max(0.10 * dom.half_width_m).max(2.5);
         let mut edge = FormEdge::of_map(seed, "landmark-precinct", mesh_m);
         edge.pull_m = edge.pull_m.max(0.12 * dom.half_width_m);
         edge.scale_m = edge.scale_m.max(0.55 * dom.half_width_m);
@@ -1135,13 +1133,14 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
+            ..Terrain::default()
         };
         let civil = CivilInputs {
             rivers: &[],
             opportunities: &[],
         };
         let d = Domain::new(&k, &terrain, Detail::City, Lineage::of_world(13), &civil).unwrap();
-        let scale = ScaleContext::from_sampling(frame, 25., 4, true, true);
+        let scale = ScaleContext::from_lengths(frame, 25., 4, true, true);
         let water = WaterNetwork {
             reaches: vec![Reach {
                 id: Id::from_name("mill-stream"),

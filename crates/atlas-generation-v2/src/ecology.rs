@@ -43,9 +43,7 @@ pub use bestiary::{
 };
 pub use cover::*;
 pub use danger::{Danger, Dangerous};
-pub use deposits::{
-    DepositDomain, DepositForm, DepositFormFacts, DepositSetting, DEPOSIT_FORMS,
-};
+pub use deposits::{DepositDomain, DepositForm, DepositFormFacts, DepositSetting, DEPOSIT_FORMS};
 pub use fauna::*;
 pub use fauna_family::{FaunaDomain, FaunaForm, FaunaFormFacts, FaunaSetting, FAUNA_FORMS};
 pub use habitats::*;
@@ -233,13 +231,13 @@ impl<'a> Domain<'a> {
         self.terrain.reading_m()
     }
     pub(crate) fn scale(&self) -> crate::scale::ScaleContext {
-        let spacing_m = self.fidelity();
+        let resolve_m = self.fidelity();
         let adaptive = self.terrain.adaptive_multiplier.unwrap_or(1).max(1);
         let local_metric = matches!(self.detail, Detail::City | Detail::Street | Detail::Ground);
         let regional = self.detail != Detail::World;
-        crate::scale::ScaleContext::from_sampling(
+        crate::scale::ScaleContext::from_lengths(
             self.frame,
-            spacing_m,
+            resolve_m,
             adaptive,
             local_metric,
             regional,

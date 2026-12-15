@@ -273,7 +273,12 @@ pub(crate) fn build_draped_orogen_graph(
     let pad_w = half_wid * 1.45;
     let reach = pad_l.max(pad_w);
     let bounds = if spine.len() >= 2 {
-        let mut b = Bounds(f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut b = Bounds(
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
         for &pt in spine {
             b.0 = b.0.min(pt[0] - pad_w);
             b.1 = b.1.min(pt[1] - pad_w);
@@ -304,10 +309,10 @@ pub(crate) fn build_draped_orogen_graph(
         },
     )
     .map_err(String::from)?;
-    let soft_f =
-        Fractal::new(draw.nth(2), wl_base * 0.9, 5, 2.0, 0.88, FractalShape::Fbm).map_err(String::from)?;
-    let warp_f =
-        Fractal::new(draw.nth(3), wl_base * 1.3, 3, 2.0, 0.90, FractalShape::Fbm).map_err(String::from)?;
+    let soft_f = Fractal::new(draw.nth(2), wl_base * 0.9, 5, 2.0, 0.88, FractalShape::Fbm)
+        .map_err(String::from)?;
+    let warp_f = Fractal::new(draw.nth(3), wl_base * 1.3, 3, 2.0, 0.90, FractalShape::Fbm)
+        .map_err(String::from)?;
 
     let sigma0 = match style.plan {
         MountainPlan::Spine | MountainPlan::SpreadingRidge | MountainPlan::SubductionTrench => 0.22,
@@ -353,7 +358,14 @@ pub(crate) fn build_draped_orogen_graph(
     let mut rid_n = vec![0.0_f64; nc * nc];
     let mut soft_n = vec![0.0_f64; nc * nc];
     norm01_active(&rid_raw, &active_env, 1.0, 99.0, &mut q_scratch, &mut rid_n);
-    norm01_active(&soft_raw, &active_env, 1.0, 99.0, &mut q_scratch, &mut soft_n);
+    norm01_active(
+        &soft_raw,
+        &active_env,
+        1.0,
+        99.0,
+        &mut q_scratch,
+        &mut soft_n,
+    );
     let mut b_raw = vec![0.0_f64; nc * nc];
     for idx in 0..(nc * nc) {
         if active_env[idx] {
@@ -406,14 +418,21 @@ pub(crate) fn build_draped_orogen_graph(
                 roots.push((nc * nc) / 2);
             }
             let particles = ((nc * nc) / 7).clamp(320, 3200);
-            if let Ok(tree) = dla_tree(draw.nth(10), nc, &stick, &spawn, &roots, particles, 18_000) {
+            if let Ok(tree) = dla_tree(draw.nth(10), nc, &stick, &spawn, &roots, particles, 18_000)
+            {
                 for (k, &par) in tree.parent.iter().enumerate() {
                     if let Some(p) = par {
                         if tree.hierarchy[k] < 0.14 && k % 2 == 1 {
                             continue;
                         }
-                        let a = to_world(tree.positions[p][0] * nc as f64, tree.positions[p][1] * nc as f64);
-                        let b = to_world(tree.positions[k][0] * nc as f64, tree.positions[k][1] * nc as f64);
+                        let a = to_world(
+                            tree.positions[p][0] * nc as f64,
+                            tree.positions[p][1] * nc as f64,
+                        );
+                        let b = to_world(
+                            tree.positions[k][0] * nc as f64,
+                            tree.positions[k][1] * nc as f64,
+                        );
                         raw_segs.push((a, b, tree.hierarchy[p], tree.hierarchy[k], 0));
                     }
                 }
@@ -454,7 +473,10 @@ pub(crate) fn build_draped_orogen_graph(
                 let mut grp = 1_i64;
                 for k in 0..n_lanes {
                     let t = -1.0 + 2.0 * (k as f64 / (n_lanes - 1).max(1) as f64);
-                    let lane = t * 0.92 * sigma0 * (1.0 + 0.42 * style.asym * t.signum() * style.tilt_sign);
+                    let lane = t
+                        * 0.92
+                        * sigma0
+                        * (1.0 + 0.42 * style.asym * t.signum() * style.tilt_sign);
                     let w_fold = (1.0 - 0.28 * t.abs()).clamp(0.62, 1.0);
                     let u0 = -0.46 + rng.uniform() * 0.14;
                     let u1 = 0.32 + rng.uniform() * 0.14;
@@ -477,7 +499,10 @@ pub(crate) fn build_draped_orogen_graph(
                 let n_flank = (((belt_ratio - 1.35) / 1.45).floor().max(0.0) as usize).min(3);
                 for fk in 1..=n_flank {
                     for &sgn in &[-1.0_f64, 1.0_f64] {
-                        let lane_m = sgn * fk as f64 * 1.45 * r0_phys
+                        let lane_m = sgn
+                            * fk as f64
+                            * 1.45
+                            * r0_phys
                             * (1.0 + 0.32 * style.asym * sgn * style.tilt_sign);
                         let lane_da = (lane_m / (2.2 * half_wid.max(20.0))).clamp(-0.34, 0.34);
                         let w_sub = (1.0 - 0.18 * fk as f64).clamp(0.52, 0.88);
@@ -508,7 +533,11 @@ pub(crate) fn build_draped_orogen_graph(
                 let p1_g = to_grid(p1_w);
                 let mut heading = (p1_g[1] - p[1]).atan2(p1_g[0] - p[0]);
                 let mut s = 0.0;
-                let spacing0 = if is_folds { spacing_phys_g * 1.35 } else { spacing_phys_g };
+                let spacing0 = if is_folds {
+                    spacing_phys_g * 1.35
+                } else {
+                    spacing_phys_g
+                };
                 let mut next_b = spacing0 * (0.55 + 0.70 * rng.uniform());
                 let mut side = if rng.uniform() < 0.5 { -1.0 } else { 1.0 };
                 let mut spur_queue: Vec<([f64; 2], f64, f64, usize, f64)> = Vec::new();
@@ -524,16 +553,34 @@ pub(crate) fn build_draped_orogen_graph(
                     let mut d_ang = (lane_ang - heading + PI).rem_euclid(2.0 * PI) - PI;
                     d_ang = d_ang.clamp(-0.6, 0.6);
                     let perp = heading + 0.5 * PI;
-                    let drape = sample_bilinear(&b_grid, nc, nc, p[0] + 3.2 * perp.cos(), p[1] + 3.2 * perp.sin())
-                        - sample_bilinear(&b_grid, nc, nc, p[0] - 3.2 * perp.cos(), p[1] - 3.2 * perp.sin());
+                    let drape = sample_bilinear(
+                        &b_grid,
+                        nc,
+                        nc,
+                        p[0] + 3.2 * perp.cos(),
+                        p[1] + 3.2 * perp.sin(),
+                    ) - sample_bilinear(
+                        &b_grid,
+                        nc,
+                        nc,
+                        p[0] - 3.2 * perp.cos(),
+                        p[1] - 3.2 * perp.sin(),
+                    );
                     let gain = if is_folds { 0.34 } else { 0.24 };
                     let drape_w = if is_folds { 0.30 } else { 1.25 };
                     heading += gain * d_ang + drape_w * drape + (rng.uniform() - 0.5) * 0.09;
                     let q = [p[0] + step_g * heading.cos(), p[1] + step_g * heading.sin()];
-                    if q[0] < 3.0 || q[0] > (nc - 4) as f64 || q[1] < 3.0 || q[1] > (nc - 4) as f64 {
+                    if q[0] < 3.0 || q[0] > (nc - 4) as f64 || q[1] < 3.0 || q[1] > (nc - 4) as f64
+                    {
                         break;
                     }
-                    raw_segs.push((to_world(p[0], p[1]), to_world(q[0], q[1]), w_trunk, w_trunk, grp));
+                    raw_segs.push((
+                        to_world(p[0], p[1]),
+                        to_world(q[0], q[1]),
+                        w_trunk,
+                        w_trunk,
+                        grp,
+                    ));
                     p = q;
                     s += step_g;
 
@@ -543,7 +590,8 @@ pub(crate) fn build_draped_orogen_graph(
                         let ahead_w = to_world(p[0] + 4.0 * s_ang.cos(), p[1] + 4.0 * s_ang.sin());
                         let (_, da_ahead, _) = axis.to_uv(ahead_w, phase);
                         let gentle = (da_ahead - da_here) * style.tilt_sign > 0.0;
-                        let mut len_g = spur_phys_g * (0.72 + 0.65 * rng.uniform()) * (0.55 + 0.45 * w_trunk);
+                        let mut len_g =
+                            spur_phys_g * (0.72 + 0.65 * rng.uniform()) * (0.55 + 0.45 * w_trunk);
                         len_g *= if gentle {
                             1.0 + 0.50 * style.asym
                         } else {
@@ -568,11 +616,26 @@ pub(crate) fn build_draped_orogen_graph(
                     let mut forked = false;
                     for step_i in 0..n_steps {
                         let perp = sang + 0.5 * PI;
-                        let dr = sample_bilinear(&b_grid, nc, nc, sp[0] + 2.8 * perp.cos(), sp[1] + 2.8 * perp.sin())
-                            - sample_bilinear(&b_grid, nc, nc, sp[0] - 2.8 * perp.cos(), sp[1] - 2.8 * perp.sin());
+                        let dr = sample_bilinear(
+                            &b_grid,
+                            nc,
+                            nc,
+                            sp[0] + 2.8 * perp.cos(),
+                            sp[1] + 2.8 * perp.sin(),
+                        ) - sample_bilinear(
+                            &b_grid,
+                            nc,
+                            nc,
+                            sp[0] - 2.8 * perp.cos(),
+                            sp[1] - 2.8 * perp.sin(),
+                        );
                         sang += 0.75 * dr + 0.12 * (h0 - sang) + (rng.uniform() - 0.5) * 0.11;
                         let sq = [sp[0] + step_g * sang.cos(), sp[1] + step_g * sang.sin()];
-                        if sq[0] < 3.0 || sq[0] > (nc - 4) as f64 || sq[1] < 3.0 || sq[1] > (nc - 4) as f64 {
+                        if sq[0] < 3.0
+                            || sq[0] > (nc - 4) as f64
+                            || sq[1] < 3.0
+                            || sq[1] > (nc - 4) as f64
+                        {
                             break;
                         }
                         if !is_folds && sample_bilinear(&env_grid, nc, nc, sq[0], sq[1]) < 0.04 {
@@ -580,12 +643,30 @@ pub(crate) fn build_draped_orogen_graph(
                         }
                         let frac = (step_i + 1) as f64 / n_steps as f64;
                         let w_cur = (w0 * (1.0 - 0.72 * frac)).max(0.14);
-                        raw_segs.push((to_world(sp[0], sp[1]), to_world(sq[0], sq[1]), w_prev, w_cur, grp));
-                        if gen < max_gen && !forked && frac > 0.34 && frac < 0.72 && n_steps >= 5 && rng.uniform() < 0.72 {
+                        raw_segs.push((
+                            to_world(sp[0], sp[1]),
+                            to_world(sq[0], sq[1]),
+                            w_prev,
+                            w_cur,
+                            grp,
+                        ));
+                        if gen < max_gen
+                            && !forked
+                            && frac > 0.34
+                            && frac < 0.72
+                            && n_steps >= 5
+                            && rng.uniform() < 0.72
+                        {
                             forked = true;
                             let f_side = if rng.uniform() < 0.5 { 1.0 } else { -1.0 };
                             let f_ang = sang + f_side * (48.0 + 24.0 * rng.uniform()).to_radians();
-                            spur_queue.push((sq, f_ang, slen * (0.40 + 0.20 * rng.uniform()), gen + 1, w_cur * 0.74));
+                            spur_queue.push((
+                                sq,
+                                f_ang,
+                                slen * (0.40 + 0.20 * rng.uniform()),
+                                gen + 1,
+                                w_cur * 0.74,
+                            ));
                         }
                         sp = sq;
                         w_prev = w_cur;
@@ -596,9 +677,17 @@ pub(crate) fn build_draped_orogen_graph(
     }
 
     // Build Graph<f64> with Poisson-disk summit accordance & sagging-col station heights at physical spacing!
-    let is_marine = matches!(style.plan, MountainPlan::SpreadingRidge | MountainPlan::SubductionTrench);
+    let is_marine = matches!(
+        style.plan,
+        MountainPlan::SpreadingRidge | MountainPlan::SubductionTrench
+    );
     let col_delta = lerp(0.32, 0.08, style.smooth);
-    let lam0_m = ((if style.plan == MountainPlan::Folds { 1.45 } else { 0.92 }) * r0_phys).max(160.0);
+    let lam0_m = ((if style.plan == MountainPlan::Folds {
+        1.45
+    } else {
+        0.92
+    }) * r0_phys)
+        .max(160.0);
 
     // Smooth B for summit accordance envelope
     let mut b_smooth_raw = vec![0.0_f64; nc * nc];
@@ -612,10 +701,22 @@ pub(crate) fn build_draped_orogen_graph(
     let mut deg_counts: BTreeMap<(i64, i64, i64), usize> = BTreeMap::new();
     for &(a, b, h0, h1, grp) in &raw_segs {
         if h0 >= 0.30 {
-            *deg_counts.entry((grp, (a[0] * 2.0).round() as i64, (a[1] * 2.0).round() as i64)).or_default() += 1;
+            *deg_counts
+                .entry((
+                    grp,
+                    (a[0] * 2.0).round() as i64,
+                    (a[1] * 2.0).round() as i64,
+                ))
+                .or_default() += 1;
         }
         if h1 >= 0.30 {
-            *deg_counts.entry((grp, (b[0] * 2.0).round() as i64, (b[1] * 2.0).round() as i64)).or_default() += 1;
+            *deg_counts
+                .entry((
+                    grp,
+                    (b[0] * 2.0).round() as i64,
+                    (b[1] * 2.0).round() as i64,
+                ))
+                .or_default() += 1;
         }
     }
     let mut s_rng = draw.stream(0x5A11_7001);
@@ -626,10 +727,18 @@ pub(crate) fn build_draped_orogen_graph(
             let w = bs.powf(0.80) * (0.45 + 0.55 * h);
             if w > 0.22 {
                 let deg = deg_counts
-                    .get(&(grp, (pt[0] * 2.0).round() as i64, (pt[1] * 2.0).round() as i64))
+                    .get(&(
+                        grp,
+                        (pt[0] * 2.0).round() as i64,
+                        (pt[1] * 2.0).round() as i64,
+                    ))
                     .copied()
                     .unwrap_or(1);
-                let pri = if deg >= 3 { 2.0 + w } else { w * (0.72 + 0.28 * s_rng.uniform()) };
+                let pri = if deg >= 3 {
+                    2.0 + w
+                } else {
+                    w * (0.72 + 0.28 * s_rng.uniform())
+                };
                 cand_pts.push((pt, w, pri));
             }
         }
@@ -671,7 +780,11 @@ pub(crate) fn build_draped_orogen_graph(
     let mut vertex_ids: BTreeMap<(i64, i64, i64), Id> = BTreeMap::new();
     let mut next_vid = 0usize;
     let mut node_for = |grp: i64, pt: Point, graph: &mut Graph<f64>| -> Id {
-        let key = (grp, (pt[0] * 10.0).round() as i64, (pt[1] * 10.0).round() as i64);
+        let key = (
+            grp,
+            (pt[0] * 10.0).round() as i64,
+            (pt[1] * 10.0).round() as i64,
+        );
         if let Some(&id) = vertex_ids.get(&key) {
             id
         } else {
@@ -713,12 +826,23 @@ pub(crate) fn build_draped_orogen_graph(
     if graph.edges.is_empty() && !is_marine {
         let a = axis.from_uv(-0.35, 0.0, phase);
         let b = axis.from_uv(0.35, 0.0, phase);
-        let na = Node { id: Id::v5(place_id, b"fallback-a"), position: a };
-        let nb = Node { id: Id::v5(place_id, b"fallback-b"), position: b };
+        let na = Node {
+            id: Id::v5(place_id, b"fallback-a"),
+            position: a,
+        };
+        let nb = Node {
+            id: Id::v5(place_id, b"fallback-b"),
+            position: b,
+        };
         let eid = Id::v5(place_id, b"fallback-e");
         graph.nodes.insert(na.id, na.position);
         graph.nodes.insert(nb.id, nb.position);
-        graph.edges.push(Edge { id: eid, from: na.id, to: nb.id, attribute: 1.0 });
+        graph.edges.push(Edge {
+            id: eid,
+            from: na.id,
+            to: nb.id,
+            attribute: 1.0,
+        });
         stations.insert(eid, [0.85, 0.80]);
     }
 
@@ -727,19 +851,35 @@ pub(crate) fn build_draped_orogen_graph(
 
 /// Choose grid dimensions `(cols, rows, padded_bounds)` covering the active map window at native
 /// pixel spacing (`finest_m`, up to `608 × 608` cells) so features are never stretched from a
-/// coarser feature-wide buffer.
+/// coarser feature-wide buffer, while preserving full horizontal `support` on cylindrical worlds
+/// so periodic images across the longitude seam remain identical.
 fn patch_grid_for(
     support: Bounds,
     active_frame: Bounds,
+    world: WorldFrame,
     finest_m: f64,
-    _feature_scale_m: f64,
+    parent_resolved_m: Option<f64>,
 ) -> Option<(Bounds, usize, usize, f64)> {
     let active_span = (active_frame.2 - active_frame.0).max(active_frame.3 - active_frame.1);
-    let margin = (finest_m * 6.0).min(active_span * 0.06).max(finest_m * 2.0);
+    let margin = (finest_m * 24.0)
+        .max(parent_resolved_m.unwrap_or(0.0) * 1.6)
+        .min(active_span * 0.25)
+        .max(finest_m * 4.0);
+    let full_wrap_x = world.width().is_some_and(|ww| {
+        (active_frame.2 - active_frame.0) >= ww * 0.9 && (support.2 - support.0) <= ww * 1.5
+    });
     let win = Bounds(
-        support.0.max(active_frame.0 - margin),
+        if full_wrap_x {
+            support.0
+        } else {
+            support.0.max(active_frame.0 - margin)
+        },
         support.1.max(active_frame.1 - margin),
-        support.2.min(active_frame.2 + margin),
+        if full_wrap_x {
+            support.2
+        } else {
+            support.2.min(active_frame.2 + margin)
+        },
         support.3.min(active_frame.3 + margin),
     );
     let w = win.2 - win.0;
@@ -774,7 +914,7 @@ fn build_coarse_band(
     if parent_m <= step_m * 1.15 {
         return None;
     }
-    let sigma_px = (0.55 * parent_m / step_m).clamp(0.8, 18.0);
+    let sigma_px = (0.55 * parent_m / step_m).max(0.8);
     let mut blurred = vec![0.0_f64; rows * cols];
     let mut tmp = Vec::new();
     let _ = scratch;
@@ -804,7 +944,9 @@ pub(crate) fn synthesize_orogen_patch(
     let hw = f.width.max(20.0);
     let hl = f.length.max(hw);
     let support = f.support();
-    let Some((bounds, cols, rows, step_m)) = patch_grid_for(support, active_frame, finest_m, hw) else {
+    let Some((bounds, cols, rows, step_m)) =
+        patch_grid_for(support, active_frame, world, finest_m, parent_resolved_m)
+    else {
         return Ok(None);
     };
     let n = rows * cols;
@@ -817,10 +959,24 @@ pub(crate) fn synthesize_orogen_patch(
 
     // Submarine Subduction Trench: deep asymmetric foredeep (< 0) + outer flexural rise!
     if style.plan == MountainPlan::SubductionTrench {
-        let turb = Fractal::new(draw.nth(2), (hw * 0.75).max(80.0), 8, 2.0, 0.80, FractalShape::Turbulence)
-            .map_err(String::from)?;
-        let fbm = Fractal::new(draw.nth(3), (hw * 1.1).max(120.0), 7, 2.0, 0.82, FractalShape::Fbm)
-            .map_err(String::from)?;
+        let turb = Fractal::new(
+            draw.nth(2),
+            (hw * 0.75).max(80.0),
+            8,
+            2.0,
+            0.80,
+            FractalShape::Turbulence,
+        )
+        .map_err(String::from)?;
+        let fbm = Fractal::new(
+            draw.nth(3),
+            (hw * 1.1).max(120.0),
+            7,
+            2.0,
+            0.82,
+            FractalShape::Fbm,
+        )
+        .map_err(String::from)?;
         let spine_idx = f.ridge_index();
         let mut h_buf = vec![0.0_f64; n];
         for r in 0..rows {
@@ -844,7 +1000,8 @@ pub(crate) fn synthesize_orogen_patch(
                 }
                 let tv = world.sample(p, |q| turb.sample(q, step_m));
                 let fv = world.sample(p, |q| fbm.sample(q, step_m));
-                let foredeep = (1.0 - smoothstep(0.15, 1.15, (u + 0.12).abs())) * (0.72 + 0.34 * tv + 0.16 * fv);
+                let foredeep = (1.0 - smoothstep(0.15, 1.15, (u + 0.12).abs()))
+                    * (0.72 + 0.34 * tv + 0.16 * fv);
                 let outer_rise = 0.16 * (1.0 - smoothstep(0.0, 0.45, (u - 0.82).abs()));
                 h_buf[r * cols + c] = f.height * (outer_rise - foredeep);
             }
@@ -875,10 +1032,17 @@ pub(crate) fn synthesize_orogen_patch(
         },
     )
     .map_err(String::from)?;
-    let soft_f =
-        Fractal::new(draw.nth(2), wl_base * 0.88, 11, 2.0, 0.90, FractalShape::Fbm).map_err(String::from)?;
-    let warp_f =
-        Fractal::new(draw.nth(3), wl_base * 1.35, 8, 2.0, 0.88, FractalShape::Fbm).map_err(String::from)?;
+    let soft_f = Fractal::new(
+        draw.nth(2),
+        wl_base * 0.88,
+        11,
+        2.0,
+        0.90,
+        FractalShape::Fbm,
+    )
+    .map_err(String::from)?;
+    let warp_f = Fractal::new(draw.nth(3), wl_base * 1.35, 8, 2.0, 0.88, FractalShape::Fbm)
+        .map_err(String::from)?;
     let lith_f = Fractal::new(
         draw.nth(4),
         (0.72 * r0_phys).max(28.0),
@@ -903,7 +1067,11 @@ pub(crate) fn synthesize_orogen_patch(
         MountainPlan::Folds => 0.32,
         _ => 0.22,
     };
-    let u_end = if style.plan == MountainPlan::Massif { 0.44 } else { 0.54 };
+    let u_end = if style.plan == MountainPlan::Massif {
+        0.44
+    } else {
+        0.54
+    };
     let v_div = -0.10 * style.asym * style.tilt_sign;
     let ridged_w = lerp(0.75, 0.15, style.smooth);
     let spine_idx = f.ridge_index();
@@ -967,7 +1135,9 @@ pub(crate) fn synthesize_orogen_patch(
             m_env[idx] = m;
             active_m[idx] = true;
             let wx = world.sample(p, |q| warp_f.sample(q, step_m)) * wl_base * 0.22;
-            let wy = world.sample([p[0] + 1913.0, p[1] - 877.0], |q| warp_f.sample(q, step_m)) * wl_base * 0.22;
+            let wy = world.sample([p[0] + 1913.0, p[1] - 877.0], |q| warp_f.sample(q, step_m))
+                * wl_base
+                * 0.22;
             let pw = [p[0] + wx, p[1] + wy];
             rid_raw[idx] = world.sample(pw, |q| rid_f.sample(q, step_m));
             soft_raw[idx] = world.sample(pw, |q| soft_f.sample(q, step_m));
@@ -994,7 +1164,10 @@ pub(crate) fn synthesize_orogen_patch(
     let reach_pad = (1.35 * r0_phys).max(step_m * 6.0);
     let mut world_segs: Vec<(Point, Point, f64, f64)> = Vec::new();
     for e in &active_ridges.edges {
-        let (Some(&a), Some(&b)) = (active_ridges.nodes.get(&e.from), active_ridges.nodes.get(&e.to)) else {
+        let (Some(&a), Some(&b)) = (
+            active_ridges.nodes.get(&e.from),
+            active_ridges.nodes.get(&e.to),
+        ) else {
             continue;
         };
         if a[0].max(b[0]) < bounds.0 - reach_pad
@@ -1008,7 +1181,8 @@ pub(crate) fn synthesize_orogen_patch(
         world_segs.push((a, b, wa, wb));
     }
 
-    let to_px = |pt: Point| -> [f64; 2] { [(pt[0] - bounds.0) / step_m, (pt[1] - bounds.1) / step_m] };
+    let to_px =
+        |pt: Point| -> [f64; 2] { [(pt[0] - bounds.0) / step_m, (pt[1] - bounds.1) / step_m] };
     let b_at_world = |pt: Point| -> f64 {
         let px = (pt[0] - bounds.0) / step_m;
         let py = (pt[1] - bounds.1) / step_m;
@@ -1082,7 +1256,10 @@ pub(crate) fn synthesize_orogen_patch(
         let step_spur_m = (step_m * 2.2).max(10.0);
         let inside_halo = |pt: Point| -> bool {
             let m = 2.5 * step_m;
-            pt[0] > bounds.0 + m && pt[0] < bounds.2 - m && pt[1] > bounds.1 + m && pt[1] < bounds.3 - m
+            pt[0] > bounds.0 + m
+                && pt[0] < bounds.2 - m
+                && pt[1] > bounds.1 + m
+                && pt[1] < bounds.3 - m
         };
         let mut side = 1.0_f64;
 
@@ -1112,10 +1289,18 @@ pub(crate) fn synthesize_orogen_patch(
                 + (gp[0].round().clamp(0.0, (cols - 1) as f64) as usize);
             let gentle = sang.cos() * nx_grid[idx_here] + sang.sin() * ny_grid[idx_here] > 0.0;
             let mut s_len = spur_len_base_m * (0.72 + 0.58 * rng.uniform()) * (0.45 + 0.55 * wm);
-            s_len *= if gentle { 1.0 + 0.45 * style.asym } else { 1.0 - 0.35 * style.asym };
+            s_len *= if gentle {
+                1.0 + 0.45 * style.asym
+            } else {
+                1.0 - 0.35 * style.asym
+            };
 
             if style.smooth < 0.84 && rng.uniform() < 0.52 {
-                child_peaks.push([sp[0], sp[1], wm * (0.95 + summit_f * rng.uniform().powf(1.3))]);
+                child_peaks.push([
+                    sp[0],
+                    sp[1],
+                    wm * (0.95 + summit_f * rng.uniform().powf(1.3)),
+                ]);
             }
 
             let h0 = sang;
@@ -1128,7 +1313,10 @@ pub(crate) fn synthesize_orogen_patch(
                 let dr = b_at_world([sp[0] + pr * perp.cos(), sp[1] + pr * perp.sin()])
                     - b_at_world([sp[0] - pr * perp.cos(), sp[1] - pr * perp.sin()]);
                 sang += 1.05 * dr + 0.12 * (h0 - sang) + (rng.uniform() - 0.5) * 0.13;
-                let sq = [sp[0] + step_spur_m * sang.cos(), sp[1] + step_spur_m * sang.sin()];
+                let sq = [
+                    sp[0] + step_spur_m * sang.cos(),
+                    sp[1] + step_spur_m * sang.sin(),
+                ];
                 if !inside_halo(sq) {
                     break;
                 }
@@ -1149,14 +1337,22 @@ pub(crate) fn synthesize_orogen_patch(
                     let mut sw_prev = w_cur * 0.78;
                     for sk in 0..sub_steps {
                         let sperp = sub_ang + 0.5 * PI;
-                        let sdr = b_at_world([sx_pt[0] + pr * sperp.cos(), sx_pt[1] + pr * sperp.sin()])
-                            - b_at_world([sx_pt[0] - pr * sperp.cos(), sx_pt[1] - pr * sperp.sin()]);
+                        let sdr =
+                            b_at_world([sx_pt[0] + pr * sperp.cos(), sx_pt[1] + pr * sperp.sin()])
+                                - b_at_world([
+                                    sx_pt[0] - pr * sperp.cos(),
+                                    sx_pt[1] - pr * sperp.sin(),
+                                ]);
                         sub_ang += 0.80 * sdr + (rng.uniform() - 0.5) * 0.14;
-                        let sq_sub = [sx_pt[0] + step_spur_m * sub_ang.cos(), sx_pt[1] + step_spur_m * sub_ang.sin()];
+                        let sq_sub = [
+                            sx_pt[0] + step_spur_m * sub_ang.cos(),
+                            sx_pt[1] + step_spur_m * sub_ang.sin(),
+                        ];
                         if !inside_halo(sq_sub) {
                             break;
                         }
-                        let sw_cur = (w_cur * 0.78) * (1.0 - 0.76 * ((sk + 1) as f64 / sub_steps as f64));
+                        let sw_cur =
+                            (w_cur * 0.78) * (1.0 - 0.76 * ((sk + 1) as f64 / sub_steps as f64));
                         child_segs.push((sx_pt, sq_sub, sw_prev, sw_cur));
                         sx_pt = sq_sub;
                         sw_prev = sw_cur;
@@ -1170,7 +1366,11 @@ pub(crate) fn synthesize_orogen_patch(
 
     // 2b. Poisson-disk discrete summit pyramids along high-weight macro crest vertices inside the patch!
     if style.plan != MountainPlan::SpreadingRidge {
-        let peak_lam0_m = ((if style.plan == MountainPlan::Folds { 1.35 } else { 0.88 }) * r0_phys)
+        let peak_lam0_m = ((if style.plan == MountainPlan::Folds {
+            1.35
+        } else {
+            0.88
+        }) * r0_phys)
             .max(step_m * 6.0);
         let mut p_cands: Vec<(Point, f64, f64)> = Vec::new();
         for &(a, b, wa, wb) in &refined_segs {
@@ -1283,7 +1483,8 @@ pub(crate) fn synthesize_orogen_patch(
             lith_raw[idx] = world.sample(p, |q| lith_f.sample(q, step_m));
             if style.plan != MountainPlan::SpreadingRidge {
                 let wx = world.sample(p, |q| warp_f.sample(q, step_m)) * weath_warp_m;
-                let wy = world.sample([p[0] + 977.0, p[1] + 1511.0], |q| warp_f.sample(q, step_m)) * weath_warp_m;
+                let wy = world.sample([p[0] + 977.0, p[1] + 1511.0], |q| warp_f.sample(q, step_m))
+                    * weath_warp_m;
                 bill_raw[idx] = world.sample([p[0] + wx, p[1] + wy], |q| weath_f.sample(q, step_m));
             }
         }
@@ -1291,8 +1492,22 @@ pub(crate) fn synthesize_orogen_patch(
 
     let mut bill_norm = vec![0.0_f64; n];
     let mut lith_norm = vec![0.0_f64; n];
-    norm01_active(&bill_raw, &active_up, 1.0, 99.0, &mut q_scratch, &mut bill_norm);
-    norm01_active(&lith_raw, &active_up, 2.0, 98.0, &mut q_scratch, &mut lith_norm);
+    norm01_active(
+        &bill_raw,
+        &active_up,
+        1.0,
+        99.0,
+        &mut q_scratch,
+        &mut bill_norm,
+    );
+    norm01_active(
+        &lith_raw,
+        &active_up,
+        2.0,
+        98.0,
+        &mut q_scratch,
+        &mut lith_norm,
+    );
 
     let mut h_work = vec![0.0_f64; n];
     for idx in 0..n {
@@ -1313,7 +1528,11 @@ pub(crate) fn synthesize_orogen_patch(
 
     if style.plan != MountainPlan::SpreadingRidge {
         let kappa = 0.052 * lerp(1.0, 0.58, style.smooth) / detail_ratio.powf(0.18);
-        let diff_scale = if style.plan == MountainPlan::Folds { 0.22 } else { 1.0 };
+        let diff_scale = if style.plan == MountainPlan::Folds {
+            0.22
+        } else {
+            1.0
+        };
         let diff = diff_scale * lerp(0.0, 0.46, style.smooth) / detail_ratio.powf(0.16);
         evolve_stream_power(&mut h_work, &r_hard, rows, cols, kappa, diff, 8, scratch);
     }
@@ -1396,7 +1615,9 @@ pub(crate) fn synthesize_platform_patch(
     let hw = f.width.max(shoulder * 1.5).max(16.0);
     let hl = f.length.max(hw);
     let support = f.support();
-    let Some((bounds, cols, rows, step_m)) = patch_grid_for(support, active_frame, finest_m, hw) else {
+    let Some((bounds, cols, rows, step_m)) =
+        patch_grid_for(support, active_frame, world, finest_m, parent_resolved_m)
+    else {
         return Ok(None);
     };
     let n = rows * cols;
@@ -1405,7 +1626,9 @@ pub(crate) fn synthesize_platform_patch(
     // Map 3 continuous style axes (dip x retreat x bedding) from Form & province stratigraphy!
     let dip: f64 = match f.kind {
         Shape::Plateau | Shape::LavaPlateau => (0.08 * tilt.abs()).clamp(0.0, 0.12),
-        Shape::Escarpment | Shape::Cuesta => (0.30 + 0.38 * tilt.abs().max(f.asymmetry * 0.7)).clamp(0.28, 0.75),
+        Shape::Escarpment | Shape::Cuesta => {
+            (0.30 + 0.38 * tilt.abs().max(f.asymmetry * 0.7)).clamp(0.28, 0.75)
+        }
         Shape::Mesa | Shape::Inselberg => (0.14 * tilt.abs()).clamp(0.0, 0.22),
         _ => (0.25 * tilt.abs() + 0.20 * f.asymmetry).clamp(0.0, 0.65),
     };
@@ -1431,28 +1654,47 @@ pub(crate) fn synthesize_platform_patch(
         PlateauBedding::Stepped
     };
 
-    let r_joint = (2.6 * f.height.max(180.0)).clamp((0.055 * hw).max(380.0), (0.30 * hw).max(550.0));
+    let r_joint =
+        (2.6 * f.height.max(180.0)).clamp((0.055 * hw).max(380.0), (0.30 * hw).max(550.0));
     let wl = (2.4 * r_joint).max(30.0);
-    let warp_f = Fractal::new(draw.nth(1), wl * 1.1, 7, 2.0, 0.88, FractalShape::Fbm).map_err(String::from)?;
+    let warp_f = Fractal::new(draw.nth(1), wl * 1.1, 7, 2.0, 0.88, FractalShape::Fbm)
+        .map_err(String::from)?;
     let j1_f = Fractal::new(
         draw.nth(2),
         (0.85 * r_joint).max(18.0),
         8,
         2.0,
         0.82,
-        FractalShape::SignalRidges { offset: 1.0, gain: 1.5 },
+        FractalShape::SignalRidges {
+            offset: 1.0,
+            gain: 1.5,
+        },
     )
     .map_err(String::from)?;
-    let swell_f = Fractal::new(draw.nth(3), wl * 1.6, 6, 2.0, 0.92, FractalShape::Fbm).map_err(String::from)?;
-    let weath_f = Fractal::new(draw.nth(4), (0.95 * r_joint).max(16.0), 9, 2.0, 0.85, FractalShape::Turbulence)
+    let swell_f = Fractal::new(draw.nth(3), wl * 1.6, 6, 2.0, 0.92, FractalShape::Fbm)
         .map_err(String::from)?;
+    let weath_f = Fractal::new(
+        draw.nth(4),
+        (0.95 * r_joint).max(16.0),
+        9,
+        2.0,
+        0.85,
+        FractalShape::Turbulence,
+    )
+    .map_err(String::from)?;
     let cells = Cellular::new(draw.nth(5), (1.05 * r_joint).max(20.0)).map_err(String::from)?;
 
     let (sin_b, cos_b) = f.bearing.sin_cos();
     let tilt_sign = if tilt >= 0.0 { 1.0 } else { -1.0 };
-    let base_hog = if bedding == PlateauBedding::Friable { 1.25 } else { 0.95 };
+    let base_hog = if bedding == PlateauBedding::Friable {
+        1.25
+    } else {
+        0.95
+    };
     let n_hog = (base_hog * (1.6 * hw / r_joint)).clamp(3.2, 12.0);
-    let phys_ramp_m = (1.45 * f.height.max(150.0)).min(shoulder.min(0.16 * hw)).max(step_m * 2.3);
+    let phys_ramp_m = (1.45 * f.height.max(150.0))
+        .min(shoulder.min(0.16 * hw))
+        .max(step_m * 2.3);
 
     let mut plateau_mask = vec![0.0_f64; n];
     let mut active_pm = vec![false; n];
@@ -1475,7 +1717,8 @@ pub(crate) fn synthesize_platform_patch(
             let da0 = v - scarp_w;
 
             let wx = world.sample(p, |q| warp_f.sample(q, step_m)) * 2.2;
-            let wy = world.sample([p[0] + 1310.0, p[1] - 790.0], |q| warp_f.sample(q, step_m)) * 2.2;
+            let wy =
+                world.sample([p[0] + 1310.0, p[1] - 790.0], |q| warp_f.sample(q, step_m)) * 2.2;
             let daw = da0 + 0.08 * wx + 0.04 * wy;
             let uw = u + 0.08 * wy - 0.03 * wx;
             let swell = world.sample(p, |q| swell_f.sample(q, step_m)) * 2.0;
@@ -1487,7 +1730,10 @@ pub(crate) fn synthesize_platform_patch(
                     (mask, (0.90 + 0.06 * swell).clamp(0.2, 1.0))
                 } else {
                     let rad = (uw / 0.38).hypot(daw / 0.34) - 0.16 * wx;
-                    ((1.0 - smoothstep(0.78, 0.92, rad)), (0.90 + 0.06 * swell).clamp(0.2, 1.0))
+                    (
+                        (1.0 - smoothstep(0.78, 0.92, rad)),
+                        (0.90 + 0.06 * swell).clamp(0.2, 1.0),
+                    )
                 }
             } else if dip < 0.56 {
                 // Asymmetric Cuesta: sharp front scarp + continuous back dip-slope grading to 0 (no back cliff!)
@@ -1495,16 +1741,23 @@ pub(crate) fn synthesize_platform_patch(
                 let along_env = 1.0 - smoothstep(0.32, 0.47, uw.abs() - 0.08 * wx);
                 let scarp_front = smoothstep(-0.14 - scarp_w_norm, -0.14, daw + 0.04 * wy);
                 let dip_back = (1.0 - (daw + 0.14) / 0.54).clamp(0.0, 1.0).powf(1.15);
-                (along_env * scarp_front * dip_back, ((0.94 + 0.06 * swell) * dip_back).clamp(0.0, 1.0))
+                (
+                    along_env * scarp_front * dip_back,
+                    ((0.94 + 0.06 * swell) * dip_back).clamp(0.0, 1.0),
+                )
             } else {
                 // Tilted Hogback / Flatiron strike ridges scaled to physical extent
                 let along_env = 1.0 - smoothstep(0.30, 0.46, uw.abs() - 0.08 * wx);
                 let s_c = (daw + 0.24) * n_hog / 0.54;
-                let in_belt = smoothstep(-0.12, 0.10, s_c) * (1.0 - smoothstep(n_hog - 0.15, n_hog + 0.25, s_c));
+                let in_belt = smoothstep(-0.12, 0.10, s_c)
+                    * (1.0 - smoothstep(n_hog - 0.15, n_hog + 0.25, s_c));
                 let fr = s_c - s_c.floor();
                 let saw = smoothstep(0.0, 0.16, fr) * (1.0 - 0.88 * smoothstep(0.16, 0.98, fr));
                 let st_env = 0.65 + 0.35 * (PI * (s_c / n_hog).clamp(0.0, 1.0)).sin();
-                (along_env * in_belt * saw * st_env, ((0.90 + 0.08 * swell) * st_env).clamp(0.0, 1.0))
+                (
+                    along_env * in_belt * saw * st_env,
+                    ((0.90 + 0.08 * swell) * st_env).clamp(0.0, 1.0),
+                )
             };
 
             let idx = r * cols + c;
@@ -1513,7 +1766,9 @@ pub(crate) fn synthesize_platform_patch(
             daw_grid[idx] = daw;
             if pm > 0.005 {
                 active_pm[idx] = true;
-                j1_raw[idx] = world.sample([p[0] + wx * wl * 0.12, p[1] + wy * wl * 0.12], |q| j1_f.sample(q, step_m));
+                j1_raw[idx] = world.sample([p[0] + wx * wl * 0.12, p[1] + wy * wl * 0.12], |q| {
+                    j1_f.sample(q, step_m)
+                });
                 weath_raw[idx] = world.sample(p, |q| weath_f.sample(q, step_m));
                 let wb = world.sample([p[0] + wx * wl * 0.15, p[1] + wy * wl * 0.15], |q| {
                     let cs = cells.sample(q);
@@ -1528,7 +1783,14 @@ pub(crate) fn synthesize_platform_patch(
     let mut j1_norm = vec![0.0_f64; n];
     let mut weath_norm = vec![0.0_f64; n];
     norm01_active(&j1_raw, &active_pm, 1.0, 99.0, &mut q_scratch, &mut j1_norm);
-    norm01_active(&weath_raw, &active_pm, 1.0, 99.0, &mut q_scratch, &mut weath_norm);
+    norm01_active(
+        &weath_raw,
+        &active_pm,
+        1.0,
+        99.0,
+        &mut q_scratch,
+        &mut weath_norm,
+    );
     let mut joints = vec![0.0_f64; n];
     for idx in 0..n {
         if active_pm[idx] {
@@ -1574,7 +1836,10 @@ pub(crate) fn synthesize_platform_patch(
             let pick = ((rng.uniform() * cand_len as f64) as usize).min(cand_len - 1);
             let (cx, cy) = rim_candidates[pick];
             let pt = [cx as f64, cy as f64];
-            if chosen.iter().any(|o| (o[0] - pt[0]).hypot(o[1] - pt[1]) < min_sep) {
+            if chosen
+                .iter()
+                .any(|o| (o[0] - pt[0]).hypot(o[1] - pt[1]) < min_sep)
+            {
                 continue;
             }
             chosen.push(pt);
@@ -1595,11 +1860,26 @@ pub(crate) fn synthesize_platform_patch(
                 let mut side = if rng.uniform() < 0.5 { -1.0 } else { 1.0 };
                 for si in 0..steps_c {
                     let perp = cang + 0.5 * PI;
-                    let jp = sample_bilinear(&joints, rows, cols, cp[0] + 3.0 * perp.cos(), cp[1] + 3.0 * perp.sin())
-                        - sample_bilinear(&joints, rows, cols, cp[0] - 3.0 * perp.cos(), cp[1] - 3.0 * perp.sin());
+                    let jp = sample_bilinear(
+                        &joints,
+                        rows,
+                        cols,
+                        cp[0] + 3.0 * perp.cos(),
+                        cp[1] + 3.0 * perp.sin(),
+                    ) - sample_bilinear(
+                        &joints,
+                        rows,
+                        cols,
+                        cp[0] - 3.0 * perp.cos(),
+                        cp[1] - 3.0 * perp.sin(),
+                    );
                     cang += 0.90 * jp + 0.08 * (h0 - cang) + (rng.uniform() - 0.5) * 0.12;
                     let cq = [cp[0] + 1.8 * cang.cos(), cp[1] + 1.8 * cang.sin()];
-                    if cq[0] < 3.0 || cq[0] > (cols - 4) as f64 || cq[1] < 3.0 || cq[1] > (rows - 4) as f64 {
+                    if cq[0] < 3.0
+                        || cq[0] > (cols - 4) as f64
+                        || cq[1] < 3.0
+                        || cq[1] > (rows - 4) as f64
+                    {
                         break;
                     }
                     if si > 5 && sample_bilinear(&plateau_mask, rows, cols, cq[0], cq[1]) < 0.04 {
@@ -1611,7 +1891,13 @@ pub(crate) fn synthesize_platform_patch(
                     dist_acc += 1.8;
                     if gen < max_g && dist_acc >= next_b && frac < 0.85 {
                         let bang = cang + side * (54.0 + 30.0 * rng.uniform()).to_radians();
-                        queue.push((cq, bang, clen * (0.38 + 0.20 * rng.uniform()), gen + 1, w_cur * 0.76));
+                        queue.push((
+                            cq,
+                            bang,
+                            clen * (0.38 + 0.20 * rng.uniform()),
+                            gen + 1,
+                            w_cur * 0.76,
+                        ));
                         side = -side;
                         next_b = dist_acc + 8.0 + 7.0 * rng.uniform();
                     }
@@ -1627,14 +1913,24 @@ pub(crate) fn synthesize_platform_patch(
     let canyon_w_m = (0.55 * r_joint * lerp(0.65, 1.25, retreat)).max(step_m * 2.8);
     let canyon_w_px = (canyon_w_m / step_m).clamp(2.8, 28.0);
     let mut canyon_cut = vec![0.0_f64; n];
-    profile_max_edt(&canyon_sk, &up_x, &up_y, rows, cols, 8, scratch, &mut canyon_cut, |d, w, _| {
-        let rad = canyon_w_px * (0.28 + 0.72 * w);
-        if d >= rad {
-            0.0
-        } else {
-            w * (1.0 - smoothstep(0.18, 1.0, d / rad))
-        }
-    });
+    profile_max_edt(
+        &canyon_sk,
+        &up_x,
+        &up_y,
+        rows,
+        cols,
+        8,
+        scratch,
+        &mut canyon_cut,
+        |d, w, _| {
+            let rad = canyon_w_px * (0.28 + 0.72 * w);
+            if d >= rad {
+                0.0
+            } else {
+                w * (1.0 - smoothstep(0.18, 1.0, d / rad))
+            }
+        },
+    );
 
     // Inward distance from original plateau rim for joint-corridor mesa/butte isolation
     let outside_mask: Vec<bool> = plateau_mask.iter().map(|&v| v <= 0.22).collect();
@@ -1671,7 +1967,11 @@ pub(crate) fn synthesize_platform_patch(
             if pm <= 0.005 {
                 continue;
             }
-            let d_in = if has_out { scratch.edt_dist[idx] } else { max_inward };
+            let d_in = if has_out {
+                scratch.edt_dist[idx]
+            } else {
+                max_inward
+            };
             let margin_exp = (1.0 - d_in / retreat_reach.max(1.0)).clamp(0.0, 1.0);
             let wv = weath_norm[idx];
             let attack = 0.52 * joints[idx] + 0.30 * worley_b[idx] + 0.20 * wv;
@@ -1680,7 +1980,8 @@ pub(crate) fn synthesize_platform_patch(
                 lerp(1.15, 0.80, retreat),
                 attack + 0.44 * margin_exp,
             );
-            let cw = canyon_cut[idx] * (if dip > 0.6 { 0.55 } else { 1.0 }) * lerp(0.85, 1.0, retreat);
+            let cw =
+                canyon_cut[idx] * (if dip > 0.6 { 0.55 } else { 1.0 }) * lerp(0.85, 1.0, retreat);
             let mut surv = (1.0 - cw.max(j_breach)).clamp(0.0, 1.0);
             if bedding != PlateauBedding::Friable {
                 surv = smoothstep(0.20, 0.58, surv);
@@ -1723,7 +2024,10 @@ pub(crate) fn synthesize_platform_patch(
                     let ph = (zeta * n_beds).max(0.0);
                     let fr = ph - ph.floor();
                     let micro = 0.012 * (2.0 * PI * fr).sin() * smoothstep(0.04, 0.18, above);
-                    (above + micro, shale_hard + 0.17 * (0.5 + 0.5 * (2.0 * PI * fr).cos()))
+                    (
+                        above + micro,
+                        shale_hard + 0.17 * (0.5 + 0.5 * (2.0 * PI * fr).cos()),
+                    )
                 }
             };
             rh = (rh * (1.0 - 0.28 * joints[idx] * (1.0 - 0.55 * rh))).clamp(0.05, 0.98);
@@ -1741,7 +2045,17 @@ pub(crate) fn synthesize_platform_patch(
         _ => 0.03,
     };
     evolve_stream_power(&mut h_work, &r_hard, rows, cols, kappa, diff, 8, scratch);
-    talus_relax(&mut h_work, &r_hard, rows, cols, 0.014, 4.6, 0.36, 10, scratch);
+    talus_relax(
+        &mut h_work,
+        &r_hard,
+        rows,
+        cols,
+        0.014,
+        4.6,
+        0.36,
+        10,
+        scratch,
+    );
 
     let mut h_final = vec![0.0_f64; n];
     let mut blur_tmp = Vec::new();
@@ -1800,7 +2114,9 @@ pub(crate) fn synthesize_edifice_patch(
     let hw = (0.5 * f.width).max(18.0);
     let hl = (0.5 * f.length).max(hw);
     let support = f.support();
-    let Some((bounds, cols, rows, step_m)) = patch_grid_for(support, active_frame, finest_m, hw) else {
+    let Some((bounds, cols, rows, step_m)) =
+        patch_grid_for(support, active_frame, world, finest_m, parent_resolved_m)
+    else {
         return Ok(None);
     };
     let n = rows * cols;
@@ -1821,22 +2137,41 @@ pub(crate) fn synthesize_edifice_patch(
         0.0
     };
 
-    let r_gully = (0.85 * f.height.max(150.0)).clamp((0.08 * hw).max(180.0), (0.34 * hw).max(320.0));
+    let r_gully =
+        (0.85 * f.height.max(150.0)).clamp((0.08 * hw).max(180.0), (0.34 * hw).max(320.0));
     let wl = (2.1 * r_gully).max(24.0);
-    let warp_f = Fractal::new(draw.nth(1), wl * 1.1, 6, 2.0, 0.88, FractalShape::Fbm).map_err(String::from)?;
+    let warp_f = Fractal::new(draw.nth(1), wl * 1.1, 6, 2.0, 0.88, FractalShape::Fbm)
+        .map_err(String::from)?;
     let tex_f = Fractal::new(
         draw.nth(2),
         (1.45 * r_gully).max(24.0),
         8,
         2.0,
         0.85,
-        FractalShape::SignalRidges { offset: 1.0, gain: 1.5 },
+        FractalShape::SignalRidges {
+            offset: 1.0,
+            gain: 1.5,
+        },
     )
     .map_err(String::from)?;
-    let lith_f = Fractal::new(draw.nth(3), (0.95 * r_gully).max(20.0), 8, 2.0, 0.88, FractalShape::Fbm)
-        .map_err(String::from)?;
-    let weath_f = Fractal::new(draw.nth(4), (0.80 * r_gully).max(18.0), 9, 2.0, 0.85, FractalShape::Turbulence)
-        .map_err(String::from)?;
+    let lith_f = Fractal::new(
+        draw.nth(3),
+        (0.95 * r_gully).max(20.0),
+        8,
+        2.0,
+        0.88,
+        FractalShape::Fbm,
+    )
+    .map_err(String::from)?;
+    let weath_f = Fractal::new(
+        draw.nth(4),
+        (0.80 * r_gully).max(18.0),
+        9,
+        2.0,
+        0.85,
+        FractalShape::Turbulence,
+    )
+    .map_err(String::from)?;
     let cells = Cellular::new(draw.nth(5), (0.42 * r_gully).max(12.0)).map_err(String::from)?;
 
     let (sin_b, cos_b) = f.bearing.sin_cos();
@@ -1855,7 +2190,9 @@ pub(crate) fn synthesize_edifice_patch(
             let n_fiss = ((2.4 * hl / hw).round() as usize).clamp(5, 14);
             let prim_idx = n_fiss / 2;
             for k in 0..n_fiss {
-                let u0 = -0.60 + 1.20 * (k as f64 / (n_fiss - 1).max(1) as f64) + (rng.uniform() - 0.5) * 0.05;
+                let u0 = -0.60
+                    + 1.20 * (k as f64 / (n_fiss - 1).max(1) as f64)
+                    + (rng.uniform() - 0.5) * 0.05;
                 let v0 = 0.05 * (2.4 * PI * u0).sin() + (rng.uniform() - 0.5) * 0.04;
                 let w = 0.68 + 0.32 * (PI * (k as f64 + 0.7) / (n_fiss as f64 + 0.4)).sin();
                 vents.push((u0, v0, w, k == prim_idx));
@@ -1875,7 +2212,8 @@ pub(crate) fn synthesize_edifice_patch(
             let dx = px - f.center[0];
             let dy = py - f.center[1];
             let wx = world.sample(p, |q| warp_f.sample(q, step_m)) * 0.08;
-            let wy = world.sample([p[0] + 1190.0, p[1] - 630.0], |q| warp_f.sample(q, step_m)) * 0.08;
+            let wy =
+                world.sample([p[0] + 1190.0, p[1] - 630.0], |q| warp_f.sample(q, step_m)) * 0.08;
             let u = (dx * cos_b + dy * sin_b) / hl.max(1.0) + wx;
             let v = (-dx * sin_b + dy * cos_b) / hw.max(1.0) + wy;
             let tex = 0.07 * world.sample(p, |q| tex_f.sample(q, step_m)).clamp(0.0, 1.2);
@@ -1899,7 +2237,9 @@ pub(crate) fn synthesize_edifice_patch(
                         let rc = (u - vu).hypot(v - vv) / (0.34 + 0.12 * vw);
                         acc = acc.max(vw * (1.0 - rc).clamp(0.0, 1.0).powf(1.45));
                     }
-                    let sheet = 0.32 * (-(v / 0.48).powi(2)).exp() * (1.0 - smoothstep(0.55, 0.96, u.abs()));
+                    let sheet = 0.32
+                        * (-(v / 0.48).powi(2)).exp()
+                        * (1.0 - smoothstep(0.55, 0.96, u.abs()));
                     acc.max(sheet) + 0.08 * sheet
                 }
             };
@@ -1940,12 +2280,17 @@ pub(crate) fn synthesize_edifice_patch(
         VolcanicBuild::Stratocone => 24.0,
     };
     let lobe_count = ((base_lobes * radial_density).round() as usize).clamp(24, 72);
-    let min_stop = if build == VolcanicBuild::Stratocone { 0.07 } else { 0.035 };
+    let min_stop = if build == VolcanicBuild::Stratocone {
+        0.07
+    } else {
+        0.035
+    };
     let mut lobe_segs: Vec<([f64; 2], [f64; 2], f64, f64)> = Vec::new();
     let max_lobe_steps = (cols.min(rows) / 3).clamp(14, 72);
 
     for _ in 0..lobe_count {
-        let &(vu, vv, vw, _) = &vents[((rng.uniform() * vents.len() as f64) as usize).min(vents.len() - 1)];
+        let &(vu, vv, vw, _) =
+            &vents[((rng.uniform() * vents.len() as f64) as usize).min(vents.len() - 1)];
         let ang0 = rng.uniform() * 2.0 * PI;
         let mut p = vent_to_px(vu + 0.05 * ang0.cos(), vv + 0.05 * ang0.sin());
         if p[0] < 4.0 || p[0] > (cols - 5) as f64 || p[1] < 4.0 || p[1] > (rows - 5) as f64 {
@@ -1973,7 +2318,8 @@ pub(crate) fn synthesize_edifice_patch(
                 break;
             }
             let frac = (k + 1) as f64 / steps_l as f64;
-            let w_cur = w0 * (0.55 + 0.45 * (PI * frac.powf(0.8)).sin()) * (1.0 - 0.55 * frac.powi(3));
+            let w_cur =
+                w0 * (0.55 + 0.45 * (PI * frac.powf(0.8)).sin()) * (1.0 - 0.55 * frac.powi(3));
             lobe_segs.push((p, q, w_prev, w_cur));
             p = q;
             w_prev = w_cur;
@@ -1985,7 +2331,8 @@ pub(crate) fn synthesize_edifice_patch(
     let prim_dk = ((7.0 * radial_density.sqrt()).round() as usize).clamp(7, 15);
     for &(vu, vv, vw, is_prim) in &vents {
         let pc = vent_to_px(vu, vv);
-        if pc[0] >= 2.0 && pc[0] <= (cols - 3) as f64 && pc[1] >= 2.0 && pc[1] <= (rows - 3) as f64 {
+        if pc[0] >= 2.0 && pc[0] <= (cols - 3) as f64 && pc[1] >= 2.0 && pc[1] <= (rows - 3) as f64
+        {
             let idx = (pc[1].round() as usize) * cols + (pc[0].round() as usize);
             plug_grid[idx] = plug_grid[idx].max(if is_prim { vw } else { 0.65 * vw });
             let n_dk = if is_prim { prim_dk } else { 3 };
@@ -2020,38 +2367,71 @@ pub(crate) fn synthesize_edifice_patch(
 
     let mut lobe_sk = vec![0.0_f64; n];
     rasterize_segments(&lobe_segs, &mut lobe_sk, rows, cols);
-    let lobe_w_px = ((0.44 * r_gully) / step_m).clamp(3.0, (cols.min(rows) as f64 * 0.065).max(3.5));
+    let lobe_w_px =
+        ((0.44 * r_gully) / step_m).clamp(3.0, (cols.min(rows) as f64 * 0.065).max(3.5));
     let mut lobes = vec![0.0_f64; n];
-    profile_max_edt(&lobe_sk, &down_x, &down_y, rows, cols, 6, scratch, &mut lobes, |d, w, _| {
-        let rad = lobe_w_px * (0.35 + 0.65 * w);
-        if d >= rad {
-            0.0
-        } else {
-            w * (1.0 - smoothstep(0.15, 1.0, d / rad)).powf(0.85)
-        }
-    });
+    profile_max_edt(
+        &lobe_sk,
+        &down_x,
+        &down_y,
+        rows,
+        cols,
+        6,
+        scratch,
+        &mut lobes,
+        |d, w, _| {
+            let rad = lobe_w_px * (0.35 + 0.65 * w);
+            if d >= rad {
+                0.0
+            } else {
+                w * (1.0 - smoothstep(0.15, 1.0, d / rad)).powf(0.85)
+            }
+        },
+    );
 
     let mut dike_sk = vec![0.0_f64; n];
     rasterize_segments(&dike_segs, &mut dike_sk, rows, cols);
     let mut dike_hard = vec![0.0_f64; n];
-    profile_max_edt(&dike_sk, &down_x, &down_y, rows, cols, 6, scratch, &mut dike_hard, |d, w, _| {
-        w * (-d / (2.6 * (0.4 + 0.6 * w))).exp()
-    });
+    profile_max_edt(
+        &dike_sk,
+        &down_x,
+        &down_y,
+        rows,
+        cols,
+        6,
+        scratch,
+        &mut dike_hard,
+        |d, w, _| w * (-d / (2.6 * (0.4 + 0.6 * w))).exp(),
+    );
     let mut plug_hard = vec![0.0_f64; n];
     let plug_r_px = (cols.min(rows) as f64 * 0.032).max(2.5);
-    profile_max_edt(&plug_grid, &down_x, &down_y, rows, cols, 4, scratch, &mut plug_hard, |d, w, _| {
-        let rad = plug_r_px * w;
-        if d >= rad {
-            0.0
-        } else {
-            w * (1.0 - smoothstep(0.25, 1.0, d / rad))
-        }
-    });
+    profile_max_edt(
+        &plug_grid,
+        &down_x,
+        &down_y,
+        rows,
+        cols,
+        4,
+        scratch,
+        &mut plug_hard,
+        |d, w, _| {
+            let rad = plug_r_px * w;
+            if d >= rad {
+                0.0
+            } else {
+                w * (1.0 - smoothstep(0.25, 1.0, d / rad))
+            }
+        },
+    );
 
     // Ring-fault caldera arcs (drawn deterministically when collapse >= 0.8)
     let mut cal_rings: Vec<(f64, f64, f64)> = Vec::new();
     if collapse >= 0.8 {
-        let n_rings = if build == VolcanicBuild::Fissure { 5 } else { 4 };
+        let n_rings = if build == VolcanicBuild::Fissure {
+            5
+        } else {
+            4
+        };
         let r_base = summit.clamp(0.22, 0.42);
         for k in 0..n_rings {
             if build == VolcanicBuild::Fissure {
@@ -2060,7 +2440,11 @@ pub(crate) fn synthesize_edifice_patch(
             } else {
                 let ang_r = 2.0 * PI * (k as f64 / n_rings as f64) + (rng.uniform() - 0.5) * 0.4;
                 let off_r = 0.08 + 0.06 * rng.uniform();
-                cal_rings.push((off_r * ang_r.cos(), off_r * ang_r.sin(), r_base * (0.85 + 0.25 * rng.uniform())));
+                cal_rings.push((
+                    off_r * ang_r.cos(),
+                    off_r * ang_r.sin(),
+                    r_base * (0.85 + 0.25 * rng.uniform()),
+                ));
             }
         }
     }
@@ -2087,7 +2471,8 @@ pub(crate) fn synthesize_edifice_patch(
             let p = [px, py];
             let u = uw_grid[idx];
             let v = vw_grid[idx];
-            let mut h = edifice[idx] + lobe_relief * lobes[idx] * smoothstep(0.01, 0.12, edifice[idx]);
+            let mut h =
+                edifice[idx] + lobe_relief * lobes[idx] * smoothstep(0.01, 0.12, edifice[idx]);
             if h <= 1e-4 && collapse < 0.25 {
                 continue;
             }
@@ -2099,7 +2484,11 @@ pub(crate) fn synthesize_edifice_patch(
                 let pit_keep = 1.0 - 0.85 * smoothstep(0.55, 1.0, age);
                 if pit_keep > 0.02 {
                     for &(vu, vv, vw, is_prim) in &vents {
-                        let r_pit = if !is_prim && build == VolcanicBuild::Shield { 0.04 } else { 0.08 * (0.65 + 0.35 * vw) };
+                        let r_pit = if !is_prim && build == VolcanicBuild::Shield {
+                            0.04
+                        } else {
+                            0.08 * (0.65 + 0.35 * vw)
+                        };
                         let dp = (u - vu).hypot(v - vv) / r_pit;
                         let in_pit = (1.0 - smoothstep(0.30, 1.0, dp)) * pit_keep;
                         let rim = (-((dp - 1.08) / 0.26).powi(2)).exp() * pit_keep;
@@ -2111,7 +2500,8 @@ pub(crate) fn synthesize_edifice_patch(
                 let along_b = u * bx_d + v * by_d;
                 let across_b = -u * by_d + v * bx_d;
                 let chute_hw = 0.15 + 0.48 * (along_b + 0.12).clamp(0.0, 0.9);
-                let in_head = smoothstep(-0.16, -0.06, along_b) * (1.0 - smoothstep(0.45, 0.78, along_b));
+                let in_head =
+                    smoothstep(-0.16, -0.06, along_b) * (1.0 - smoothstep(0.45, 0.78, along_b));
                 let in_walls = 1.0 - smoothstep(0.74, 1.02, across_b.abs() / chute_hw);
                 let amph = in_head * in_walls;
                 let sole = (0.34 - 0.38 * (along_b + 0.08)).clamp(0.05, 0.38);
@@ -2123,7 +2513,8 @@ pub(crate) fn synthesize_edifice_patch(
                 let wall_e = in_head * (-((across_b.abs() / chute_hw - 0.90) / 0.14).powi(2)).exp();
                 rim_h = 0.85 * wall_e;
 
-                let fan_env = smoothstep(0.12, 0.34, along_b) * (1.0 - smoothstep(0.68, 0.98, along_b));
+                let fan_env =
+                    smoothstep(0.12, 0.34, along_b) * (1.0 - smoothstep(0.68, 0.98, along_b));
                 if fan_env > 0.01 {
                     let fan_lat = (-(across_b / (0.20 + 0.55 * along_b.max(0.0))).powi(2)).exp();
                     let hum = world.sample(p, |q| {
@@ -2138,7 +2529,8 @@ pub(crate) fn synthesize_edifice_patch(
                     let dr = (u - cu).hypot(v - cv) / cr.max(0.05);
                     cal_m = cal_m.max(1.0 - smoothstep(0.80, 1.00, dr));
                 }
-                let rim_collar = smoothstep(0.01, 0.18, cal_m) * (1.0 - smoothstep(0.22, 0.58, cal_m));
+                let rim_collar =
+                    smoothstep(0.01, 0.18, cal_m) * (1.0 - smoothstep(0.22, 0.58, cal_m));
                 let interior = smoothstep(0.18, 0.78, cal_m);
                 let z_floor = 0.22 + 0.025 * world.sample(p, |q| lith_f.sample(q, step_m));
                 let d_wiz = (u - 0.09).hypot(v + 0.06) / 0.085;
@@ -2167,7 +2559,7 @@ pub(crate) fn synthesize_edifice_patch(
                 + 0.95 * surv_plug
                 + 0.88 * rim_h
                 + 0.14 * lith.clamp(0.0, 1.0))
-                .clamp(0.06, 0.98);
+            .clamp(0.06, 0.98);
             r_hard[idx] = rh;
             h_pre[idx] = h;
             active_ed[idx] = true;
@@ -2177,7 +2569,14 @@ pub(crate) fn synthesize_edifice_patch(
 
     let mut q_scratch = Vec::new();
     let mut weath_norm = vec![0.0_f64; n];
-    norm01_active(&weath_raw, &active_ed, 1.0, 99.0, &mut q_scratch, &mut weath_norm);
+    norm01_active(
+        &weath_raw,
+        &active_ed,
+        1.0,
+        99.0,
+        &mut q_scratch,
+        &mut weath_norm,
+    );
 
     let mut h_work = vec![0.0_f64; n];
     for idx in 0..n {
@@ -2187,10 +2586,25 @@ pub(crate) fn synthesize_edifice_patch(
         }
     }
 
-    let kappa = lerp(0.024, 0.074, age) * if build == VolcanicBuild::Stratocone { 1.15 } else { 0.88 };
+    let kappa = lerp(0.024, 0.074, age)
+        * if build == VolcanicBuild::Stratocone {
+            1.15
+        } else {
+            0.88
+        };
     let diff = lerp(0.015, 0.10, age);
     evolve_stream_power(&mut h_work, &r_hard, rows, cols, kappa, diff, 8, scratch);
-    talus_relax(&mut h_work, &r_hard, rows, cols, 0.016, 4.0, 0.36, 8, scratch);
+    talus_relax(
+        &mut h_work,
+        &r_hard,
+        rows,
+        cols,
+        0.016,
+        4.0,
+        0.36,
+        8,
+        scratch,
+    );
 
     let mut h_final = vec![0.0_f64; n];
     let mut blur_tmp = Vec::new();
@@ -2240,7 +2654,9 @@ pub(crate) fn synthesize_impact_patch(
     let r_rim = f.width.max(24.0);
     let r_long = f.length.max(r_rim);
     let support = f.support();
-    let Some((bounds, cols, rows, step_m)) = patch_grid_for(support, active_frame, finest_m, r_rim) else {
+    let Some((bounds, cols, rows, step_m)) =
+        patch_grid_for(support, active_frame, world, finest_m, parent_resolved_m)
+    else {
         return Ok(None);
     };
     let n = rows * cols;
@@ -2273,7 +2689,9 @@ pub(crate) fn synthesize_impact_patch(
 
     // Arcuate listric slump-bite scallops along complex/peak-ring rims
     let n_bites = match crater_form {
-        CraterForm::TerracedComplex | CraterForm::PeakRingBasin => 6 + (rng.uniform() * 7.0) as usize,
+        CraterForm::TerracedComplex | CraterForm::PeakRingBasin => {
+            6 + (rng.uniform() * 7.0) as usize
+        }
         CraterForm::ErodedAstrobleme => 4 + (rng.uniform() * 4.0) as usize,
         CraterForm::FreshEjecta => 2 + (rng.uniform() * 3.0) as usize,
     };
@@ -2290,8 +2708,15 @@ pub(crate) fn synthesize_impact_patch(
 
     // Fish-scale arcuate slump terrace blocks on TerracedComplex & PeakRingBasin inner walls
     let mut terraces: Vec<(f64, f64, f64, f64)> = Vec::new();
-    if matches!(crater_form, CraterForm::TerracedComplex | CraterForm::PeakRingBasin) {
-        let tiers = if crater_form == CraterForm::PeakRingBasin { 4 } else { 3 };
+    if matches!(
+        crater_form,
+        CraterForm::TerracedComplex | CraterForm::PeakRingBasin
+    ) {
+        let tiers = if crater_form == CraterForm::PeakRingBasin {
+            4
+        } else {
+            3
+        };
         for t in 0..tiers {
             let r_tier = lerp(0.66, 0.92, t as f64 / (tiers - 1).max(1) as f64);
             let arcs = 4 + t * 2;
@@ -2363,14 +2788,12 @@ pub(crate) fn synthesize_impact_patch(
             let r_pr = r_rim * (0.43 + 0.07 * rng.uniform());
             let base_a = rng.uniform() * 2.0 * PI;
             for k in 0..n_arcs {
-                let a0 = base_a + 2.0 * PI * (k as f64 / n_arcs as f64) + (rng.uniform() - 0.5) * 0.22;
+                let a0 =
+                    base_a + 2.0 * PI * (k as f64 / n_arcs as f64) + (rng.uniform() - 0.5) * 0.22;
                 let span_a = (2.0 * PI / n_arcs as f64) * (0.52 + 0.30 * rng.uniform());
                 let steps_a = 6usize;
                 let amp_arc = 0.62 + 0.38 * rng.uniform();
-                let mut prev = [
-                    f.center[0] + r_pr * a0.cos(),
-                    f.center[1] + r_pr * a0.sin(),
-                ];
+                let mut prev = [f.center[0] + r_pr * a0.cos(), f.center[1] + r_pr * a0.sin()];
                 for s in 1..=steps_a {
                     let frac = s as f64 / steps_a as f64;
                     let ang = a0 + frac * span_a;
@@ -2392,21 +2815,45 @@ pub(crate) fn synthesize_impact_patch(
     }
 
     let r_scale = (0.22 * r_rim).clamp(120.0, 12_000.0);
-    let warp_f = Fractal::new(draw.nth(1), (1.8 * r_scale).max(24.0), 6, 2.0, 0.84, FractalShape::Fbm)
-        .map_err(String::from)?;
+    let warp_f = Fractal::new(
+        draw.nth(1),
+        (1.8 * r_scale).max(24.0),
+        6,
+        2.0,
+        0.84,
+        FractalShape::Fbm,
+    )
+    .map_err(String::from)?;
     let ray_f = Fractal::new(
         draw.nth(2),
         (1.15 * r_scale).max(20.0),
         7,
         2.0,
         0.82,
-        FractalShape::SignalRidges { offset: 1.0, gain: 1.6 },
+        FractalShape::SignalRidges {
+            offset: 1.0,
+            gain: 1.6,
+        },
     )
     .map_err(String::from)?;
-    let lith_f = Fractal::new(draw.nth(3), (0.95 * r_scale).max(18.0), 7, 2.0, 0.85, FractalShape::Fbm)
-        .map_err(String::from)?;
-    let weath_f = Fractal::new(draw.nth(4), (0.75 * r_scale).max(16.0), 8, 2.0, 0.82, FractalShape::Turbulence)
-        .map_err(String::from)?;
+    let lith_f = Fractal::new(
+        draw.nth(3),
+        (0.95 * r_scale).max(18.0),
+        7,
+        2.0,
+        0.85,
+        FractalShape::Fbm,
+    )
+    .map_err(String::from)?;
+    let weath_f = Fractal::new(
+        draw.nth(4),
+        (0.75 * r_scale).max(16.0),
+        8,
+        2.0,
+        0.82,
+        FractalShape::Turbulence,
+    )
+    .map_err(String::from)?;
     let cells = Cellular::new(draw.nth(5), (0.48 * r_scale).max(14.0)).map_err(String::from)?;
 
     let mut uplift_s = vec![0.0_f64; n];
@@ -2439,23 +2886,23 @@ pub(crate) fn synthesize_impact_patch(
 
     let (rim_gain, depth_gain, ejecta_gain) = match crater_form {
         CraterForm::FreshEjecta => (
-            0.42 * lerp(1.0, 0.62, age),
-            0.88 * (1.0 - 0.72 * fill_u),
-            0.24 * lerp(1.0, 0.25, age),
+            0.48 * lerp(1.0, 0.65, age),
+            0.58 * (1.0 - 0.70 * fill_u),
+            0.25 * lerp(1.0, 0.25, age),
         ),
         CraterForm::TerracedComplex => (
-            0.36 * lerp(1.0, 0.58, age),
-            0.66 * (1.0 - 0.68 * fill_u),
-            0.16 * lerp(1.0, 0.20, age),
+            0.46 * lerp(1.0, 0.60, age),
+            0.35 * (1.0 - 0.68 * fill_u),
+            0.17 * lerp(1.0, 0.20, age),
         ),
         CraterForm::PeakRingBasin => (
-            0.34 * lerp(1.0, 0.55, age),
-            0.58 * (1.0 - 0.65 * fill_u),
-            0.14 * lerp(1.0, 0.18, age),
+            0.44 * lerp(1.0, 0.58, age),
+            0.31 * (1.0 - 0.65 * fill_u),
+            0.15 * lerp(1.0, 0.18, age),
         ),
         CraterForm::ErodedAstrobleme => (
-            0.28 * lerp(0.85, 0.42, age),
-            0.26 * (1.0 - 0.75 * fill_u),
+            0.34 * lerp(0.88, 0.46, age),
+            0.18 * (1.0 - 0.75 * fill_u),
             0.03,
         ),
     };
@@ -2469,7 +2916,8 @@ pub(crate) fn synthesize_impact_patch(
             let dx = px - f.center[0];
             let dy = py - f.center[1];
             let wx = world.sample(p, |q| warp_f.sample(q, step_m)) * 0.065;
-            let wy = world.sample([p[0] + 970.0, p[1] - 530.0], |q| warp_f.sample(q, step_m)) * 0.065;
+            let wy =
+                world.sample([p[0] + 970.0, p[1] - 530.0], |q| warp_f.sample(q, step_m)) * 0.065;
             let u = (dx * cos_o + dy * sin_o) / (r_rim * ecc) + wx;
             let v = (-dx * sin_o + dy * cos_o) / r_rim + wy;
             let rad_raw = u.hypot(v);
@@ -2481,8 +2929,8 @@ pub(crate) fn synthesize_impact_patch(
             // Polygonal fault-faceted + slump-scalloped local rim radius R(theta)
             let poly = (n_facets * theta + facet_phase).cos();
             let mut bite_shift = 0.0_f64;
-            for &(baz, bhw, bamp) in &bites {
-                let da = ((theta - baz + PI).rem_euclid(2.0 * PI) - PI).abs();
+            for &(bite_az, bhw, bamp) in &bites {
+                let da = ((theta - bite_az + PI).rem_euclid(2.0 * PI) - PI).abs();
                 if da < bhw {
                     let s = 1.0 - (da / bhw).powi(2);
                     bite_shift = bite_shift.max(bamp * s * s);
@@ -2506,7 +2954,9 @@ pub(crate) fn synthesize_impact_patch(
                 f.center[0] + dir_x * r_scale * 2.2 + 0.18 * dx,
                 f.center[1] + dir_y * r_scale * 2.2 + 0.18 * dy,
             ];
-            let ray_tex = world.sample(ray_q, |q| ray_f.sample(q, step_m)).clamp(0.0, 1.2);
+            let ray_tex = world
+                .sample(ray_q, |q| ray_f.sample(q, step_m))
+                .clamp(0.0, 1.2);
             let hummock = world.sample(p, |q| {
                 let cs = cells.sample(q);
                 (1.0 - (cs.nearest / (0.38 * r_scale).max(10.0)).clamp(0.0, 1.0)).powf(1.5)
@@ -2532,7 +2982,11 @@ pub(crate) fn synthesize_impact_patch(
                 }
                 CraterForm::TerracedComplex | CraterForm::PeakRingBasin => {
                     // Flat impact-melt / sediment floor + fish-scale arcuate listric slump terraces!
-                    let r_floor = if crater_form == CraterForm::PeakRingBasin { 0.64 } else { 0.58 };
+                    let r_floor = if crater_form == CraterForm::PeakRingBasin {
+                        0.64
+                    } else {
+                        0.58
+                    };
                     let wall_u = ((1.0 - rn) / (1.0 - r_floor)).clamp(0.0, 1.0);
                     let mut drop = smoothstep(0.0, 1.0, wall_u);
                     for &(rt, taz, tspan, tdrop) in &terraces {
@@ -2547,11 +3001,11 @@ pub(crate) fn synthesize_impact_patch(
                     let floor_rough = 0.035 * lith * smoothstep(r_floor + 0.06, r_floor - 0.08, rn);
                     dh -= depth_gain * drop - floor_rough;
 
-                    // Craggy Central Peak or Ragged Peak-Ring Uplift emerging from the flat crater floor
+                    // Craggy Central Peak or Ragged Peak-Ring Uplift emerging well above the flat crater floor
                     let up_gain = if crater_form == CraterForm::PeakRingBasin {
-                        0.46 * lerp(1.0, 0.55, age)
+                        0.50 * lerp(1.0, 0.58, age)
                     } else {
-                        0.52 * lerp(1.0, 0.58, age)
+                        0.56 * lerp(1.0, 0.60, age)
                     };
                     dh += up_gain * uplift_s[idx] * (0.82 + 0.28 * ray_tex);
                     rh = rh.max(0.90 * uplift_rh[idx]);
@@ -2561,7 +3015,8 @@ pub(crate) fn synthesize_impact_patch(
                     let shock_ring = (-((rn - 0.92) / 0.16).powi(2)).exp()
                         + 0.55 * (-((rn - 0.48) / 0.12).powi(2)).exp();
                     let ring_gaps = (0.42 + 0.65 * ray_tex + 0.35 * lith).clamp(0.0, 1.15);
-                    dh = rim_gain * shock_ring * ring_gaps - depth_gain * (1.0 - smoothstep(0.25, 0.96, rn));
+                    dh = rim_gain * shock_ring * ring_gaps
+                        - depth_gain * (1.0 - smoothstep(0.25, 0.96, rn));
                     rh = (0.22 + 0.72 * shock_ring * ring_gaps).clamp(0.12, 0.94);
                 }
             }
@@ -2584,21 +3039,31 @@ pub(crate) fn synthesize_impact_patch(
                 let d_sub = ((u - scx).hypot(v - scy)) / srad;
                 if d_sub < 1.45 {
                     let sub_rim = 0.16 * (-((d_sub - 1.0) / 0.18).powi(2)).exp();
-                    let sub_bowl = 0.32 * (1.0 - d_sub.min(1.0).powf(1.8)) * (1.0 - smoothstep(0.85, 1.05, d_sub));
+                    let sub_bowl = 0.32
+                        * (1.0 - d_sub.min(1.0).powf(1.8))
+                        * (1.0 - smoothstep(0.85, 1.05, d_sub));
                     dh += sub_rim - sub_bowl;
                     rh = rh.max(0.75 * (-((d_sub - 1.0) / 0.18).powi(2)).exp());
                 }
             }
 
             // Differential weathering on softer breccia/ejecta
-            let w_loss = lerp(0.08, 0.32, age) * (0.7 + 0.3 * roughness.clamp(0.2, 1.2)) * weath * (1.0 - rh);
+            let w_loss = lerp(0.08, 0.32, age)
+                * (0.7 + 0.3 * roughness.clamp(0.2, 1.2))
+                * weath
+                * (1.0 - rh);
             dh -= w_loss * dh.max(0.0);
 
             h_work[idx] = (datum + dh * outer_fade).max(0.05);
             r_hard[idx] = rh.clamp(0.08, 0.96);
 
             // Cavity override suppresses underlying mountain spines inside the crater bowl & inner rim!
-            let cav_w = (1.0 - smoothstep(0.90, 1.14, rn)) * lerp(1.0, 0.55, (crater_form == CraterForm::ErodedAstrobleme) as u8 as f64);
+            let cav_w = (1.0 - smoothstep(0.90, 1.14, rn))
+                * lerp(
+                    1.0,
+                    0.55,
+                    (crater_form == CraterForm::ErodedAstrobleme) as u8 as f64,
+                );
             collapse_w[idx] = (cav_w * outer_fade).clamp(0.0, 1.0) as f32;
         }
     }
@@ -2606,7 +3071,17 @@ pub(crate) fn synthesize_impact_patch(
     let kappa = lerp(0.018, 0.056, age);
     let diff = lerp(0.012, 0.065, age);
     evolve_stream_power(&mut h_work, &r_hard, rows, cols, kappa, diff, 6, scratch);
-    talus_relax(&mut h_work, &r_hard, rows, cols, 0.016, 4.2, 0.34, 6, scratch);
+    talus_relax(
+        &mut h_work,
+        &r_hard,
+        rows,
+        cols,
+        0.016,
+        4.2,
+        0.34,
+        6,
+        scratch,
+    );
 
     let mut h_blur = vec![datum; n];
     let mut blur_tmp = Vec::new();

@@ -161,6 +161,14 @@ impl ByteStore for Packs {
         Python::attach(|py| self.0.call_method1(py, "delete", (key,)).map(|_| ()))
             .map_err(|e| e.to_string())
     }
+    fn list_prefix(&self, prefix: &str) -> Result<Vec<String>, String> {
+        Python::attach(|py| {
+            self.0
+                .call_method1(py, "list_prefix", (prefix,))?
+                .extract(py)
+        })
+        .map_err(|e: PyErr| e.to_string())
+    }
 }
 
 #[pyclass(frozen)]

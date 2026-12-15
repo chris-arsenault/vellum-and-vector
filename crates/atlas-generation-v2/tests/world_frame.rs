@@ -31,18 +31,22 @@ fn hierarchy_and_selected_quality_both_control_the_physical_sampling() {
     use atlas_generation_v2::scale::{ScaleBand, ScaleContext};
     let standard = Scale::default().child(7.2e11, 1, None);
     let fine = Scale::default().child(7.2e11, 1, Some(Quality::Fine));
-    assert!((standard.cell_area(None) / 1e6 - 8.).abs() < 1e-6);
-    assert!((standard.cell_area(None) / fine.cell_area(None) - 4.).abs() < 1e-6);
+    assert!((standard.nominal_resolve_m(None).powi(2) / 1e6 - 8.).abs() < 1e-6);
+    assert!((standard.nominal_resolve_m(None) / fine.nominal_resolve_m(None) - 2.).abs() < 1e-6);
     let nested = fine.child(2.88e10, 1, None);
-    assert!(nested.level > fine.level && nested.spacing(None) < fine.spacing(None) / 4.);
+    assert!(
+        nested.level > fine.level
+            && nested.nominal_resolve_m(None) < fine.nominal_resolve_m(None) / 4.
+    );
 
-    // Continuous physical-extent spacing: a 200x150 km province jumped directly from World
-    // gets the exact same base spacing and ScaleBand as one stepped through Country.
+    // Continuous physical-extent observable length: a 200x150 km province jumped directly from
+    // World gets the exact same resolve_m and ScaleBand as one stepped through Country.
     let province = Bounds(0., 0., 200_000., 150_000.);
     let direct = Scale::default().child(200_000. * 150_000., 1, None);
     let stepped = standard.child(200_000. * 150_000., 1, None);
     assert!(
-        (direct.measures(province, None).spacing - stepped.measures(province, None).spacing).abs()
+        (direct.measures(province, None).resolve_m - stepped.measures(province, None).resolve_m)
+            .abs()
             < 1e-6
     );
 

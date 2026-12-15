@@ -1,7 +1,11 @@
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Annotated, Final, Literal
+from uuid import UUID
 
+import psycopg
+from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
 from atlas.contracts import (
@@ -9,6 +13,7 @@ from atlas.contracts import (
     MapId,
     MapRef,
     ReferenceRead,
+    RevisionId,
     arguments,
     decode_cbor,
     identifier,
@@ -89,25 +94,52 @@ LEFT JOIN map.saved s ON s.map_id=h.map_id WHERE r.complete
 
 def document(row: Record) -> Document:
     current = MapRef.model_validate({"mapId": row["mapId"], "revision": row["revision"]})
+    name = row["name"]
+    if not isinstance(name, str):
+        raise ValueError("Missing map name")
     saved = row["saved"]
-    version = 0
     if saved is not None:
         previous = Document.model_validate(saved, by_name=False, by_alias=True)
         if previous.reference == current:
             return previous
-        version = previous.version
-    name = row["name"]
-    if not isinstance(name, str):
-        raise ValueError("Missing map name")
+        return previous.model_copy(update={"reference": current, "name": name})
     return Document(
-        reference=current, name=name, version=version, saved_at="", navigation=State(), settings={}
+        reference=current, name=name, version=0, saved_at="", navigation=State(), settings={}
     )
+
+
+def resolve_navigation(maps: Maps, state: State) -> State:
+    child_ids = [r.child.map_id for r in state.regions if r.child is not None]
+    if not child_ids:
+        return state
+    heads: dict[MapId, RevisionId] = {}
+    for row in maps.db.execute(
+        "SELECT map_id, revision FROM map.heads WHERE map_id=ANY(%s)", (child_ids,)
+    ).fetchall():
+        if isinstance(row[0], UUID) and isinstance(row[1], UUID):
+            heads[MapId(row[0])] = RevisionId(row[1])
+    regions = [
+        r.model_copy(
+            update={
+                "child": MapRef(
+                    map_id=r.child.map_id, revision=heads.get(r.child.map_id, r.child.revision)
+                )
+            }
+        )
+        if r.child is not None and heads.get(r.child.map_id, r.child.revision) != r.child.revision
+        else r
+        for r in state.regions
+    ]
+    return state.model_copy(update={"regions": regions})
 
 
 def find(maps: Maps, map_id: MapId) -> Document | None:
     maps.require(map_id)
     rows = maps.records(HEADS + " AND h.map_id=%s", map_id)
-    return document(rows[0]) if rows else None
+    if not rows:
+        return None
+    doc = document(rows[0])
+    return doc.model_copy(update={"navigation": resolve_navigation(maps, doc.navigation)})
 
 
 def browse(maps: Maps, cursor: MapId | None) -> Record:
@@ -140,16 +172,20 @@ def related(maps: Maps, ref: MapRef) -> Record:
     maps.require(ref.map_id)
     parent = first(
         maps.revision(
-            """SELECT jsonb_build_object('mapId',parent_map_id,'revision',parent_revision)
-        FROM map.revisions WHERE map_id=%s AND revision=%s""",
+            """SELECT jsonb_build_object(
+                'mapId',r.parent_map_id,
+                'revision',coalesce(ph.revision,r.parent_revision)
+            )
+            FROM map.revisions r LEFT JOIN map.heads ph ON ph.map_id=r.parent_map_id
+            WHERE r.map_id=%s AND r.revision=%s""",
             ref,
         )
     )
-    children = maps.revision(
+    children = maps.records(
         """SELECT jsonb_build_object('mapId',r.map_id,'revision',r.revision)
         FROM map.revisions r JOIN map.heads h USING(map_id,revision)
-        WHERE parent_map_id=%s AND parent_revision=%s ORDER BY r.map_id""",
-        ref,
+        WHERE r.parent_map_id=%s ORDER BY r.map_id""",
+        ref.map_id,
     )
     return {
         "parent": parent
@@ -229,7 +265,7 @@ def save(maps: Maps, request: SaveRequest) -> Record:
             name=name,
             saved_at=datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             version=(request.expected_version or 0) + 1,
-            navigation=request.navigation,
+            navigation=resolve_navigation(maps, request.navigation),
             settings=request.settings,
         )
         result = store(maps, doc)
@@ -243,6 +279,7 @@ def save(maps: Maps, request: SaveRequest) -> Record:
 def delete_map(maps: Maps, map_id: MapId) -> None:
     """Drop the chosen geography. Pinned descendants remain independently openable."""
     maps.require(map_id)
+    retired: list[str] = []
     with maps.db.transaction():
         lock(maps, map_id)
         for row in maps.records(
@@ -262,6 +299,27 @@ def delete_map(maps: Maps, map_id: MapId) -> None:
                 version=doc.navigation.version + 1, regions=regions, views=doc.navigation.views
             )
             store(maps, doc.model_copy(update={"version": doc.version + 1, "navigation": state}))
+        candidates = [
+            str(row[0])
+            for row in maps.db.execute(
+                "SELECT DISTINCT location FROM map.assets WHERE map_id=%s", (map_id,)
+            ).fetchall()
+        ]
         maps.db.execute("DELETE FROM map.saved WHERE map_id=%s", (map_id,))
         maps.db.execute("DELETE FROM map.heads WHERE map_id=%s", (map_id,))
         maps.db.execute("DELETE FROM map.revisions WHERE map_id=%s", (map_id,))
+        if candidates:
+            still_used = {
+                str(row[0])
+                for row in maps.db.execute(
+                    "SELECT DISTINCT location FROM map.assets WHERE location=ANY(%s)",
+                    (candidates,),
+                ).fetchall()
+            }
+            retired = [loc for loc in candidates if loc not in still_used]
+    if maps.db.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
+        for loc in retired:
+            try:
+                maps.storage.remove(loc)
+            except (OSError, BotoCoreError, ClientError):
+                logging.exception("Could not remove unreferenced asset %s", loc)

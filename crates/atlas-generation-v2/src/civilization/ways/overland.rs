@@ -338,16 +338,23 @@ pub(super) fn realize_overland(
 }
 
 /// Refine a clipped parent World overland way onto finer Region terrain while preserving
-/// exact clipped boundary entry/exit endpoints.
+/// exact clipped boundary entry/exit endpoints and co-locking inherited river crossings and
+/// mountain passes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Inherited overland corridor refinement reads ways inputs, terrain/water surface, trunk sharing grid, parent way, parent mountain passes, clipped geometry, and corridor style"
+)]
 pub(super) fn refine_inherited_overland(
     inputs: &WaysInputs<'_>,
     surface: &OverlandSurface<'_>,
     trunks: &mut TrunkGrid,
     parent: &Way,
+    parent_passes: &[Pass],
     clipped: &Geometry,
     style: WayStyle,
 ) -> Result<RefinedOverland, String> {
     let (id, mode) = (parent.id, parent.mode);
+    let pinned_waypoints = collect_way_waypoints(surface, parent, parent_passes);
     let runs = crate::spatial::trace_paths(clipped);
     let mut refined_runs: Vec<Vec<Position>> = vec![];
     let mut all_crossings = vec![];
@@ -357,7 +364,7 @@ pub(super) fn refine_inherited_overland(
         if raw.len() < 2 {
             continue;
         }
-        let anchors = subsample_anchors(&raw, 180_000.);
+        let anchors = anchors_with_waypoints(&raw, 180_000., &pinned_waypoints, 28_000.);
         let mut combined: Vec<Point> = vec![];
         for pair in anchors.windows(2) {
             let (seg, _) = route_overland_path(surface, trunks, pair[0], pair[1], style, true);
@@ -369,8 +376,12 @@ pub(super) fn refine_inherited_overland(
         }
         if combined.len() >= 2 {
             trunks.mark_points(&combined);
-            all_crossings.extend(detect_crossings(surface, &combined, mode));
-            all_passes.extend(detect_passes(inputs, surface, id, mode, &combined));
+            let mut crossings = detect_crossings(surface, &combined, mode);
+            retain_pinned_crossings(&mut crossings, &parent.crossings, &combined);
+            all_crossings.extend(crossings);
+            let mut passes = detect_passes(inputs, surface, id, mode, &combined);
+            retain_pinned_passes(surface, &mut passes, parent_passes, id, &combined);
+            all_passes.extend(passes);
             refined_runs.push(combined.into_iter().map(Position::XY).collect());
         }
     }
@@ -817,6 +828,184 @@ fn subsample_anchors(pts: &[Point], max_span_m: f64) -> Vec<Point> {
         out.push(last);
     }
     out
+}
+
+fn collect_way_waypoints(
+    surface: &OverlandSurface<'_>,
+    parent: &Way,
+    parent_passes: &[Pass],
+) -> Vec<Point> {
+    let mut out = Vec::new();
+    for c in &parent.crossings {
+        let mut best_on_river: Option<(f64, Point)> = None;
+        for r in surface.reaches.iter().filter(|r| r.id == c.water) {
+            for rw in r.pts.windows(2) {
+                let q = closest_point_on_seg(c.point, rw[0], rw[1]);
+                let d = (q[0] - c.point[0]).hypot(q[1] - c.point[1]);
+                if best_on_river.is_none_or(|(bd, _)| d < bd) {
+                    best_on_river = Some((d, q));
+                }
+            }
+        }
+        let target = match best_on_river {
+            // Keep already-articulated fine crossing sites exact; snap coarse unarticulated
+            // crossings onto the refined river throat so bridge and river stay co-located.
+            Some((d, _)) if d <= 120. => c.point,
+            Some((d, q)) if d <= 18_000. => q,
+            _ => c.point,
+        };
+        out.push(target);
+    }
+    for p in parent_passes.iter().filter(|p| p.way == parent.id) {
+        out.push(p.point);
+    }
+    out
+}
+
+fn anchors_with_waypoints(
+    raw: &[Point],
+    max_span_m: f64,
+    waypoints: &[Point],
+    max_snap_m: f64,
+) -> Vec<Point> {
+    if waypoints.is_empty() || raw.len() < 2 {
+        return subsample_anchors(raw, max_span_m);
+    }
+    let mut cum = Vec::with_capacity(raw.len());
+    cum.push(0.0_f64);
+    for w in raw.windows(2) {
+        cum.push(cum.last().copied().unwrap_or(0.) + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+    }
+    let total = cum.last().copied().unwrap_or(0.);
+    if total <= 50. {
+        return subsample_anchors(raw, max_span_m);
+    }
+    let mut pins: Vec<(f64, Point)> = Vec::new();
+    for &wp in waypoints {
+        let mut best: Option<(f64, f64)> = None;
+        for (i, w) in raw.windows(2).enumerate() {
+            let q = closest_point_on_seg(wp, w[0], w[1]);
+            let d = (wp[0] - q[0]).hypot(wp[1] - q[1]);
+            let seg_len = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            let t = if seg_len > 1e-6 {
+                ((q[0] - w[0][0]).hypot(q[1] - w[0][1]) / seg_len).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let s = cum[i] + t * seg_len;
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, s));
+            }
+        }
+        if let Some((d, s)) = best {
+            if d <= max_snap_m && s > 25. && s < total - 25. {
+                pins.push((s, wp));
+            }
+        }
+    }
+    if pins.is_empty() {
+        return subsample_anchors(raw, max_span_m);
+    }
+    // hpc-exempt: tiny list of crossings/passes (0..12) along a single inherited road corridor.
+    pins.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut anchors = vec![raw[0]];
+    let mut prev_s = 0.0;
+    for (pin_s, pin_pt) in pins {
+        if pin_s - prev_s < 25. {
+            continue;
+        }
+        let mut step_s = prev_s + max_span_m;
+        while step_s < pin_s - max_span_m * 0.35 {
+            anchors.push(point_at_arc_s(raw, &cum, step_s));
+            step_s += max_span_m;
+        }
+        anchors.push(pin_pt);
+        prev_s = pin_s;
+    }
+    let mut step_s = prev_s + max_span_m;
+    while step_s < total - max_span_m * 0.35 {
+        anchors.push(point_at_arc_s(raw, &cum, step_s));
+        step_s += max_span_m;
+    }
+    let last = *raw.last().unwrap();
+    if (anchors.last().unwrap()[0] - last[0]).hypot(anchors.last().unwrap()[1] - last[1]) > 1. {
+        anchors.push(last);
+    }
+    anchors
+}
+
+fn point_at_arc_s(pts: &[Point], cum: &[f64], s: f64) -> Point {
+    let idx = cum
+        .partition_point(|&c| c < s)
+        .saturating_sub(1)
+        .min(pts.len().saturating_sub(2));
+    let seg_len = (cum[idx + 1] - cum[idx]).max(1e-9);
+    let t = ((s - cum[idx]) / seg_len).clamp(0., 1.);
+    [
+        pts[idx][0] + t * (pts[idx + 1][0] - pts[idx][0]),
+        pts[idx][1] + t * (pts[idx + 1][1] - pts[idx][1]),
+    ]
+}
+
+fn closest_point_on_seg(p: Point, a: Point, b: Point) -> Point {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0. {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0., 1.)
+    } else {
+        0.
+    };
+    [a[0] + t * dx, a[1] + t * dy]
+}
+
+fn dist_to_polyline(p: Point, pts: &[Point]) -> f64 {
+    pts.windows(2)
+        .map(|w| point_seg_dist(p, w[0], w[1]))
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn retain_pinned_crossings(
+    detected: &mut Vec<Crossing>,
+    inherited: &[Crossing],
+    polyline: &[Point],
+) {
+    for pc in inherited {
+        if dist_to_polyline(pc.point, polyline) <= 35.
+            && !detected.iter().any(|c| c.water == pc.water)
+        {
+            detected.push(pc.clone());
+        }
+    }
+}
+
+fn retain_pinned_passes(
+    surface: &OverlandSurface<'_>,
+    detected: &mut Vec<Pass>,
+    parent_passes: &[Pass],
+    way_id: Id,
+    polyline: &[Point],
+) {
+    for pp in parent_passes.iter().filter(|p| p.way == way_id) {
+        if dist_to_polyline(pp.point, polyline) > 500. {
+            continue;
+        }
+        if let Some(existing) = detected
+            .iter_mut()
+            .find(|dp| (dp.point[0] - pp.point[0]).hypot(dp.point[1] - pp.point[1]) <= 15_000.)
+        {
+            existing.id = pp.id;
+            existing.point = pp.point;
+        } else {
+            let h = surface.height(pp.point, surface.detail_map.at(pp.point).max(250.));
+            detected.push(Pass {
+                id: pp.id,
+                point: pp.point,
+                height_m: h.max(pp.height_m),
+                way: way_id,
+            });
+        }
+    }
 }
 
 fn in_any(list: &[(Bounds, &Geometry)], p: Point) -> bool {

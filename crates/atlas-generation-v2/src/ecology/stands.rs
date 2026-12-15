@@ -133,9 +133,7 @@ impl Weighed<StandSetting> for StandFormFacts {
                 if at.wooded_share < 0.08 {
                     0.0
                 } else {
-                    at.wooded_share
-                        * (0.45 + 0.85 * at.great)
-                        * (1.0 - 0.55 * at.wetness).max(0.15)
+                    at.wooded_share * (0.45 + 0.85 * at.great) * (1.0 - 0.55 * at.wetness).max(0.15)
                 }
             }
             StandForm::RiparianGallery => {
@@ -493,14 +491,19 @@ impl Family for Stands<'_> {
             if habitat.is_some_and(Habitat::aquatic) {
                 continue;
             }
-            let stand_density = sample.woodland.max(sample.fungal).max(if matches!(
-                sample.kind,
-                CoverKind::Woodland | CoverKind::Fungal | CoverKind::Reeds | CoverKind::WetGround
-            ) {
-                sample.abundance * 0.75
-            } else {
-                0.
-            });
+            let stand_density = sample.woodland.max(sample.fungal).max(
+                if matches!(
+                    sample.kind,
+                    CoverKind::Woodland
+                        | CoverKind::Fungal
+                        | CoverKind::Reeds
+                        | CoverKind::WetGround
+                ) {
+                    sample.abundance * 0.75
+                } else {
+                    0.
+                },
+            );
             if stand_density < 0.10 {
                 continue;
             }
@@ -528,7 +531,7 @@ impl Family for Stands<'_> {
                 .lineage
                 .own("stand-tract", &format!("{place_id}:stands:{octave}"));
             let distribution = Distribution::new(poly, total_km2, spacing_m)
-                .with_uncertainty((0.22 * span_m).max(scale.spacing_m * 1.2))
+                .with_uncertainty((0.22 * span_m).max(scale.resolve_m * 1.2))
                 .with_character(
                     STAND_CONCENTRATION,
                     (STAND_CLUSTERING + 0.35 * (1. - self.controls.openness)).clamp(0.1, 0.9),
@@ -569,7 +572,10 @@ impl Family for Stands<'_> {
             return Ok(Vec::new());
         };
         let place_pair = self.place_by_id(subj.domain.place_id);
-        let spread = search.within_m.min(self.scale.span_m * 0.45).max(self.scale.finest_m * 3.);
+        let spread = search
+            .within_m
+            .min(self.scale.span_m * 0.45)
+            .max(self.scale.detail_m * 3.);
         let scatter = Chance::for_seed(self.seed ^ 0x5741_4e44, "stand.sites")
             .about(&search.at[0].to_bits().to_le_bytes())
             .about(&search.at[1].to_bits().to_le_bytes());
@@ -687,7 +693,7 @@ impl Family for Stands<'_> {
     fn settle(&self, subject: &mut Subject<Self::Domain>, site: &Site) -> Result<(), String> {
         subject.domain.bearing_rad = site.bearing_rad;
         if subject.domain.form == StandForm::RiparianGallery {
-            let reach = (subject.domain.half_length_m * 1.5).max(self.scale.finest_m * 3.);
+            let reach = (subject.domain.half_length_m * 1.5).max(self.scale.detail_m * 3.);
             if let Some((_, _, bearing)) = self.nearest_river(site.point, reach) {
                 subject.domain.bearing_rad = bearing;
             }
@@ -714,11 +720,7 @@ impl Family for Stands<'_> {
         }
         let k = self.kernel();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self
-            .scale
-            .finest_m
-            .max(0.08 * dom.half_width_m)
-            .max(2.5);
+        let mesh_m = self.scale.detail_m.max(0.08 * dom.half_width_m).max(2.5);
         let mut edge = self.d.edge(seed, "stand-edge");
         edge.mesh_m = edge.mesh_m.max(mesh_m);
         edge.pull_m = edge.pull_m.max(0.14 * dom.half_width_m);
@@ -833,7 +835,7 @@ impl Family for Stands<'_> {
                 None => return Ok(Articulation::default()),
             }
         }
-        if k.area(&geom)? < (self.scale.finest_m * 1.5).powi(2) {
+        if k.area(&geom)? < (self.scale.detail_m * 1.5).powi(2) {
             return Ok(Articulation::default());
         }
         subject.geometry = geom.clone();
@@ -964,10 +966,9 @@ fn oval_reach(dir: [f64; 2], bearing_rad: f64, half_length_m: f64, half_width_m:
     let (s, c) = bearing_rad.sin_cos();
     let along = dir[0] * c + dir[1] * s;
     let across = -dir[0] * s + dir[1] * c;
-    let denom = ((along / half_length_m.max(1.)).powi(2)
-        + (across / half_width_m.max(1.)).powi(2))
-    .sqrt()
-    .max(1e-6);
+    let denom = ((along / half_length_m.max(1.)).powi(2) + (across / half_width_m.max(1.)).powi(2))
+        .sqrt()
+        .max(1e-6);
     1. / denom
 }
 
@@ -1078,7 +1079,7 @@ pub(super) fn resolve_stands(ctx: StandContext<'_>) -> Result<SubjectSet<StandDo
     if family.exclusions.is_empty() && ctx.parent.is_none() {
         return Ok(resolved.set);
     }
-    let min_area_m2 = (ctx.scale.finest_m * 1.5).powi(2);
+    let min_area_m2 = (ctx.scale.detail_m * 1.5).powi(2);
     let mut trimmed = Vec::new();
     for mut subj in resolved.set.all()? {
         if !subj.is_distribution() && !subj.domain.is_tract {
@@ -1279,6 +1280,7 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
+            ..Terrain::default()
         };
         let farm_box = rectangle(Bounds(4_500., 0., 7_500., 12_000.));
         let supports = vec![Support::new(

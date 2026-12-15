@@ -9,16 +9,17 @@ from atlas.gis.database import Maps, Record, first
 
 REVISION: Final = """
 SELECT jsonb_build_object(
- 'reference',jsonb_build_object('mapId',map_id,'revision',revision),
- 'worldId',world_id,'name',name,'primarySpaceId',primary_space_id,'profile',profile,
- 'regionScale',jsonb_build_object('level',region_level,'nextArea',region_next_area,
-    'subdivision',region_subdivision,'minimumWidth',region_minimum_width,'enabled',region_enabled),
- 'bounds',bounds,'footprint',ST_AsGeoJSON(footprint,17)::jsonb,
- 'parent',CASE WHEN parent_map_id IS NOT NULL THEN
-    jsonb_build_object('mapId',parent_map_id,'revision',parent_revision) END,
- 'state',CASE WHEN complete THEN 'complete' ELSE 'incomplete' END)
- || CASE WHEN real_scale IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('realScale',real_scale) END
- FROM map.revisions WHERE map_id=%s AND revision=%s
+ 'reference',jsonb_build_object('mapId',r.map_id,'revision',r.revision),
+ 'worldId',r.world_id,'name',r.name,'primarySpaceId',r.primary_space_id,'profile',r.profile,
+ 'regionScale',jsonb_build_object('level',r.region_level,'nextArea',r.region_next_area,
+    'subdivision',r.region_subdivision,'minimumWidth',r.region_minimum_width,'enabled',r.region_enabled),
+ 'bounds',r.bounds,'footprint',ST_AsGeoJSON(r.footprint,17)::jsonb,
+ 'parent',CASE WHEN r.parent_map_id IS NOT NULL THEN
+    jsonb_build_object('mapId',r.parent_map_id,'revision',coalesce(ph.revision,r.parent_revision)) END,
+ 'state',CASE WHEN r.complete THEN 'complete' ELSE 'incomplete' END)
+ || CASE WHEN r.real_scale IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('realScale',r.real_scale) END
+ FROM map.revisions r LEFT JOIN map.heads ph ON ph.map_id=r.parent_map_id
+ WHERE r.map_id=%s AND r.revision=%s
 """
 
 SPACES: Final = """

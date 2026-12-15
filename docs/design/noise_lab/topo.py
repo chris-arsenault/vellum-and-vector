@@ -450,9 +450,21 @@ def pick_feature_windows(
                 hs = float(np.clip(52.0 * dx, min_hs, min(max_hs, 64.0 * dx)))
                 tx, ty = cx, cy
             elif k == "crater":
-                if feat_span > 0.85 * max(mb[2] - mb[0], mb[3] - mb[1]):
+                map_span = max(mb[2] - mb[0], mb[3] - mb[1])
+                if feat_span > 0.85 * map_span or feat_span < 7.0 * dx:
                     continue
-                hs = float(np.clip(0.95 * feat_span, min_hs, max(max_hs, min_hs)))
+                edge_tol = 0.025 * map_span
+                border_clipped = (
+                    bb[0] <= mb[0] + edge_tol
+                    or bb[2] >= mb[2] - edge_tol
+                    or bb[1] <= mb[1] + edge_tol
+                    or bb[3] >= mb[3] - edge_tol
+                )
+                if border_clipped:
+                    search_e, swin = crop_window(bnd, bb)
+                    if search_e.size >= 25:
+                        cx, cy = _best_caldera_center(search_e, swin)
+                hs = float(np.clip(0.88 * feat_span, min_hs, max(max_hs, min_hs)))
                 tx, ty = cx, cy
             else:
                 tx, ty = cx, cy
@@ -490,10 +502,35 @@ def pick_feature_windows(
                 upper_flat = float(np.mean((sub_e >= z_med) & (slope_deg < 3.5)))
                 table_bonus = 0.35 + 2.2 * upper_flat
 
+            # For craters, score by radial rim-to-bowl prominence and level host setting rather than adjacent mountains
+            crater_metric = None
+            if k == "crater":
+                rr, cc = sub_e.shape
+                yy, xx = np.ogrid[0:rr, 0:cc]
+                cy_px = (exact_win[3] - ty) / max(exact_win[3] - exact_win[1], 1.0) * max(rr - 1, 1)
+                cx_px = (tx - exact_win[0]) / max(exact_win[2] - exact_win[0], 1.0) * max(cc - 1, 1)
+                r_cr = max(0.5 * feat_span / max(dx, 1.0), 3.0)
+                rn = np.hypot(xx - cx_px, yy - cy_px) / r_cr
+                rim_mask = (rn >= 0.82) & (rn <= 1.18)
+                cav_mask = (rn >= 0.16) & (rn <= 0.72)
+                out_mask = (rn >= 1.32) & (rn <= 1.75)
+                if not (np.any(rim_mask) and np.any(cav_mask)):
+                    continue
+                rim_h = float(np.nanpercentile(sub_e[rim_mask], 70.0))
+                cav_h = float(np.nanpercentile(sub_e[cav_mask], 25.0))
+                rim_drop = max(rim_h - cav_h, 0.0)
+                tilt_pen = 1.0
+                if np.any(out_mask):
+                    host_iqr = float(np.nanpercentile(sub_e[out_mask], 88.0) - np.nanpercentile(sub_e[out_mask], 12.0))
+                    tilt_pen = 1.0 / (1.0 + max(host_iqr - 1.4 * rim_drop, 0.0) / 450.0)
+                px_span = min(feat_span / max(dx, 1.0), 120.0)
+                crater_metric = rim_drop * tilt_pen * (0.65 + 0.35 * np.sqrt(px_span / 12.0))
+
             named_bonus = 1.25 if not (props.get("name") or "").startswith(("Mountain ranges ", "Hills ")) else 0.85
             kind_bonus = 1.25 if k in ("range", "caldera", "plateau", "escarpment") else 1.0
             res_bonus = 1.38 if dx < 100.0 else (1.24 if dx < 400.0 else 1.0)
-            score = relief * table_bonus * named_bonus * kind_bonus * res_bonus
+            base_score = crater_metric if crater_metric is not None else relief * table_bonus
+            score = base_score * named_bonus * kind_bonus * res_bonus
             candidates.append((score, relief, bnd, f, exact_win, (tx, ty)))
 
     candidates.sort(key=lambda t: t[0], reverse=True)
@@ -862,7 +899,7 @@ def _render(bundles, out_dir, windows):
             out_dir / "product_coasts_islands_plan_3d_sections.png",
         ))
 
-    crater_picks = pick_feature_windows(bundles, ("crater",), min_px=34, count=3)
+    crater_picks = pick_feature_windows(bundles, ("crater",), min_px=42, count=3)
     if crater_picks:
         written.append(render_family_sheet(
             crater_picks,

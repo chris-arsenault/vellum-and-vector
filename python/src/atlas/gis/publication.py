@@ -1,14 +1,20 @@
 """One producer per open revision. Postgres locks arbitrate across workers and edits."""
 
+import logging
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Final, Literal
 from uuid import UUID
+
+import psycopg
+from botocore.exceptions import BotoCoreError, ClientError
 
 from atlas.contracts import Contract, MapId, MapRef, RevisionId
 from atlas.gis.batches import Asset, Batch, PackedBatch, write_asset, write_batch
 from atlas.gis.database import Hosted, Maps, lock
 from atlas.gis.layout import Descriptor, Layer, PackedDescriptor, write_layers, write_revision
 from atlas.gis.queries import Identity
+
+MAX_PRIOR_REVISIONS: Final = 3
 
 
 class JobGuard(Contract):
@@ -35,6 +41,50 @@ def set_head(maps: Maps, r: MapRef) -> None:
         ON CONFLICT(map_id) DO UPDATE SET revision=excluded.revision""",
         (r.map_id, r.revision),
     )
+
+
+def prune_revisions(maps: Maps, current: MapRef) -> list[str]:
+    maps.db.execute(
+        """UPDATE map.saved
+        SET revision=%s,
+            data=jsonb_set(data,'{reference,revision}',to_jsonb(%s::text))
+        WHERE map_id=%s""",
+        (current.revision, str(current.revision), current.map_id),
+    )
+    obsolete = [
+        row[0]
+        for row in maps.db.execute(
+            """SELECT revision FROM map.revisions
+            WHERE map_id=%s AND complete AND revision<>%s
+            AND revision NOT IN (SELECT revision FROM map.saved WHERE map_id=%s)
+            ORDER BY updated_at DESC, created_at DESC, revision DESC
+            OFFSET %s""",
+            (current.map_id, current.revision, current.map_id, MAX_PRIOR_REVISIONS),
+        ).fetchall()
+    ]
+    if not obsolete:
+        return []
+    candidates = [
+        str(row[0])
+        for row in maps.db.execute(
+            "SELECT DISTINCT location FROM map.assets WHERE map_id=%s AND revision=ANY(%s)",
+            (current.map_id, obsolete),
+        ).fetchall()
+    ]
+    maps.db.execute(
+        "DELETE FROM map.revisions WHERE map_id=%s AND revision=ANY(%s)",
+        (current.map_id, obsolete),
+    )
+    if not candidates:
+        return []
+    still_used = {
+        str(row[0])
+        for row in maps.db.execute(
+            "SELECT DISTINCT location FROM map.assets WHERE location=ANY(%s)",
+            (candidates,),
+        ).fetchall()
+    }
+    return [loc for loc in candidates if loc not in still_used]
 
 
 def refuse_authored(maps: Maps, identity: MapId, revision: RevisionId) -> None:
@@ -179,6 +229,7 @@ class Publisher:
     def finish(self, r: MapRef, guard: JobGuard | None = None) -> bool:
         self._require(r)
         maps = self.maps
+        retired: list[str] = []
         with maps.db.transaction():
             if guard and not guard_job(maps, guard):
                 return False
@@ -204,6 +255,13 @@ class Publisher:
                 maps.require(r.map_id)
             if guard:
                 advance_job(maps, r, guard)
+            retired = prune_revisions(maps, r)
+        if maps.db.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
+            for loc in retired:
+                try:
+                    maps.storage.remove(loc)
+                except (OSError, BotoCoreError, ClientError):
+                    logging.exception("Could not remove unreferenced asset %s", loc)
         self._opened = None
         return True
 

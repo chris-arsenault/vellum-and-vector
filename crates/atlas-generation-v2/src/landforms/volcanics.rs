@@ -8,9 +8,7 @@
 //! [`super::edifice_form::EDIFICE_FORMS`] profile) and [`Form`] relief **once**, decomposes
 //! resolved edifices into summit craters/resurgent cones and anisotropic flank fissure vents
 //! (`PartOf`), and manifests conductive `Heat` along fracture strike via [`Presences`].
-use super::edifice_form::{
-    footprint_with_form, oval, EdificeForm, EdificeGround, Footing, Vent,
-};
+use super::edifice_form::{footprint_with_form, oval, EdificeForm, EdificeGround, Footing, Vent};
 use super::*;
 use crate::{
     chance::Chance,
@@ -636,7 +634,7 @@ impl<'a> Volcanics<'a> {
     /// How much of a junction `p` is: nought on a single fracture or where one runs on into the
     /// next, one where three or more end together.
     fn junction(&self, ends: &[(usize, Point)], p: Point) -> f64 {
-        let near_m = self.scale.finest_m;
+        let near_m = self.scale.detail_m;
         let mut meeting: Vec<usize> = Vec::new();
         for &(n, end) in ends {
             if (end[0] - p[0]).hypot(end[1] - p[1]) <= near_m && !meeting.contains(&n) {
@@ -648,7 +646,7 @@ impl<'a> Volcanics<'a> {
 
     /// Where a member of this much ground breaks ground at `p`.
     fn setting_at(&self, p: Point, ground_km2: f64, submarine: bool) -> VentSetting {
-        let near_m = self.scale.finest_m;
+        let near_m = self.scale.detail_m;
         let window = Bounds(p[0] - near_m, p[1] - near_m, p[0] + near_m, p[1] + near_m);
         let on_arc = self.fractures.iter().any(|fracture| {
             fracture.arc
@@ -666,7 +664,7 @@ impl<'a> Volcanics<'a> {
     fn footprints(&self) -> Footprints {
         Footprints {
             seed: self.seed,
-            finest_m: self.scale.finest_m,
+            finest_m: self.scale.detail_m,
         }
     }
 
@@ -913,7 +911,7 @@ impl Family for Volcanics<'_> {
             at[0] + within_m,
             at[1] + within_m,
         );
-        let clear_m = self.scale.finest_m;
+        let clear_m = self.scale.detail_m;
         let step_m = clear_m.max(within_m / SEARCH_READINGS);
         let ends = self.ends_in(window);
         let mut sites = Vec::new();
@@ -1166,7 +1164,7 @@ impl Family for Volcanics<'_> {
         let edge = Edge::of_map(
             self.seed ^ 0x4ea7_ed00,
             "volcanic heat",
-            self.scale.finest_m.min(0.25 * across_m),
+            self.scale.detail_m.min(0.25 * across_m),
         );
         let reach = |dir: Point| oval_reach(dir, strike, along_m, across_m);
         halo(self.kernel, effect.origin, &reach, &edge)
@@ -1215,8 +1213,9 @@ impl Landforms {
                         None | Some(Framework::Edifice { outline: None, .. })
                     );
                     if needs_outline && !f.pinned {
-                        let (ef_form, geom, coarsest_m) =
-                            family.footprints().of_form_with_profile(f, dom.last_eruption_years);
+                        let (ef_form, geom, coarsest_m) = family
+                            .footprints()
+                            .of_form_with_profile(f, dom.last_eruption_years);
                         let bounds = ctx.kernel.bounds(&geom)?;
                         let f_mut = Arc::make_mut(f);
                         f_mut.framework = Some(Framework::Edifice {
@@ -1418,7 +1417,7 @@ mod tests {
 
     /// A map of `frame` whose finest reading is `finest_m`.
     fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
-        ScaleContext::from_sampling(frame, finest_m, 1, false, true)
+        ScaleContext::from_lengths(frame, finest_m, 1, false, true)
     }
 
     /// The rifts of a province over `frame`: three across and three up it, meeting in nine
@@ -2035,6 +2034,7 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
+            ..Terrain::default()
         };
 
         let host_only = make_terrain(vec![host.clone()]);
@@ -2139,7 +2139,12 @@ mod tests {
             controls: FormControls::default(),
         };
         let family = Volcanics::new(&ctx);
-        let form = great_centre(Id::from_name("shaped-caldera"), Shape::Caldera, [0., 0.], 12_000.);
+        let form = great_centre(
+            Id::from_name("shaped-caldera"),
+            Shape::Caldera,
+            [0., 0.],
+            12_000.,
+        );
         let body = |f: &Form| family.known(f).unwrap().roles.body.unwrap().geometry;
         assert_ne!(body(&form), form.geometry());
         let mut pinned = (*form).clone();

@@ -95,11 +95,28 @@ class Manifest(Contract):
     settings: Settings
     checkpoint: Checkpoint
     products: dict[str, Product]
+    parent_inputs: dict[str, Id] = Field(default_factory=dict[str, Id])
     prior: list[Prior] = Field(default_factory=list[Prior])
     surface: str | None
 
 
 MANIFEST = TypeAdapter(Manifest)
+HEAD = TypeAdapter(MapRef)
+
+
+def live_head(store: Store, ref: MapRef) -> MapRef:
+    key = f"{ref.map_id}/head.avpk"
+    if not store.exists(key):
+        return ref
+    document = Pack.open(store, key, 6)
+    if len(document.spans) != 1:
+        raise ValueError("Expected a map head document")
+    resolved = decode_cbor(document.chunk(0), HEAD)
+    if resolved.map_id != ref.map_id:
+        raise ValueError("Map head identity mismatch")
+    if store.exists(f"{resolved.map_id}/manifests/{resolved.revision}.avpk"):
+        return resolved
+    return ref
 
 
 def read(store: Store, ref: MapRef) -> Manifest:

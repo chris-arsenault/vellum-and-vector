@@ -73,13 +73,15 @@ def validate(maps: Maps, ref: MapRef, state: State, descriptor: str) -> None:
         if child := region.child:
             maps.require(child.map_id)
             parent = first(
-                maps.revision(
-                    """SELECT jsonb_build_object('mapId',parent_map_id,'revision',parent_revision)
-            FROM map.revisions WHERE map_id=%s AND revision=%s""",
-                    child,
+                maps.records(
+                    """SELECT jsonb_build_object('parentMapId',r.parent_map_id)
+                    FROM map.revisions r LEFT JOIN map.heads h ON h.map_id=r.map_id
+                    WHERE r.map_id=%s AND r.revision=coalesce(h.revision,%s)""",
+                    child.map_id,
+                    child.revision,
                 )
             )
-            if MapRef.model_validate(parent) != ref:
+            if parent["parentMapId"] != str(ref.map_id):
                 raise ValueError("The finer map belongs to another parent")
 
 

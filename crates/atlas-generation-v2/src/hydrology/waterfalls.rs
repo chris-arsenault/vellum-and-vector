@@ -283,7 +283,7 @@ pub static FLOW_SPLITS: Catalogue<FlowSplitFacts> = Catalogue {
                 "One or two resistant caprock remnants dividing a broad waterfall brink into separate channels.",
             ),
             op: SplitOp::MidObstacle {
-                min_cells_across: 4.5,
+                min_detail_spans: 4.5,
                 length_per_width: 0.74,
                 width_share: 0.28,
                 max_islands: 2,
@@ -963,7 +963,7 @@ fn cascade_corridor_locus<'a>(
         relief_m: subject.domain.drop_m,
         base_incision_m,
         rim_competence: subject.domain.resistance,
-        finest_m: d.scale_context().finest_m,
+        detail_m: d.scale_context().detail_m,
         shape_corridor: true,
         assembly: assembly.to_locus_assembly(),
     })
@@ -1070,7 +1070,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
     }
 
     fn reading(&self, carrier: &Carrier<'_>, pt: Point) -> Result<CourseStationSample, String> {
-        sample_course_station(self.d, self.scale.finest_m, carrier.reach.width_m, pt)
+        sample_course_station(self.d, self.scale.detail_m, carrier.reach.width_m, pt)
     }
 
     fn context(
@@ -1081,7 +1081,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
     ) -> Result<SiteContext, String> {
         sample_cascade_context(
             (self.d, self.ice, self.c),
-            self.scale.finest_m,
+            self.scale.detail_m,
             carrier.reach,
             (carrier.length_m, frac, drop_m),
         )
@@ -1237,7 +1237,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
         let edge = Edge::of_map(
             self.seed ^ 0xca5c_ade0,
             "cascade ground",
-            self.scale.finest_m.min(half_m),
+            self.scale.detail_m.min(half_m),
         );
         let Some(raw) = corridor(self.d.kernel, &axis, &|_, _| half_m, &edge)? else {
             return Ok(None);
@@ -1253,15 +1253,15 @@ impl<'a, 'd> Cascades<'a, 'd> {
         &self,
         subject: &mut Subject<CascadeDomain>,
     ) -> Result<Articulation<CascadeGround>, String> {
-        let width_m = subject.domain.width_m.max(self.scale.finest_m);
+        let width_m = subject.domain.width_m.max(self.scale.detail_m);
         subject.domain.width_m = width_m;
         let half_m = (ARM_BODY_HALF_WIDTHS * width_m
             + ARM_BODY_HALF_PER_DROP * subject.domain.drop_m)
-            .max(self.scale.finest_m);
+            .max(self.scale.detail_m);
         let edge = Edge::of_map(
             self.seed ^ 0xca5c_a711,
             "cascade arm ground",
-            self.scale.finest_m.min(half_m),
+            self.scale.detail_m.min(half_m),
         );
         let body = halo(self.d.kernel, subject.locus_point(), &|_| half_m, &edge)?
             .map(|raw| self.d.clip(&raw))
@@ -1304,7 +1304,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
         let edge = Edge::of_map(
             world_locus_seed(self.d) ^ 0xca5c_b71c,
             "cascade local channel",
-            self.scale.finest_m.min(0.5 * reach.width_m.max(2.)),
+            self.scale.detail_m.min(0.5 * reach.width_m.max(2.)),
         );
         let local_corridor = shape_modulated_corridor(
             self.d.kernel,
@@ -1345,7 +1345,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
                     form,
                     place_id: subject.place_id,
                     seed: self.seed,
-                    finest_m: self.scale.finest_m,
+                    finest_m: self.scale.detail_m,
                 },
             )?;
         }
@@ -1404,7 +1404,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
                 axis: axis.clone(),
                 radius_m: (STEPPED_EARTHWORK_WIDTHS * reach.width_m
                     + STEPPED_EARTHWORK_PER_DROP * drop_m)
-                    .max(self.scale.finest_m),
+                    .max(self.scale.detail_m),
                 displacement_m: -(base_incision_m + STEPPED_INCISION_DROP_SHARE * drop_m),
             });
             if subject.domain.resistance >= GORGE_HOLDING_RESISTANCE
@@ -1456,7 +1456,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
                 end_frac: to,
                 total_drop_m: whole.domain.drop_m,
                 corridor_width_m: carrier.reach.width_m,
-                finest_m: self.scale.finest_m,
+                detail_m: self.scale.detail_m,
             },
             &|pt, _| self.reading(carrier, pt),
         )?;
@@ -1485,7 +1485,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
         let (center, flow_dir) = sample_line_fraction(&carrier.reach.geometry, from)
             .unwrap_or((whole.locus_point(), [1., 0.]));
         let normal = [-flow_dir[1], flow_dir[0]];
-        let half_w = 0.5 * carrier.reach.width_m.max(self.scale.finest_m);
+        let half_w = 0.5 * carrier.reach.width_m.max(self.scale.detail_m);
         let mut edges: Vec<(f64, f64)> = islands
             .iter()
             .map(|isl| {
@@ -1500,7 +1500,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
             .collect();
         edges.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        let min_gap_m = ARM_MIN_GAP_FINEST_SHARE * self.scale.finest_m;
+        let min_gap_m = ARM_MIN_GAP_FINEST_SHARE * self.scale.detail_m;
         let mut gaps: Vec<(f64, f64)> = Vec::with_capacity(edges.len() + 1);
         let mut cursor = -half_w;
         for (lo, hi) in edges {
@@ -1515,7 +1515,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
 
         let mut arms = Vec::with_capacity(gaps.len());
         for (lo, hi) in gaps {
-            let arm_w = (hi - lo).max(self.scale.finest_m);
+            let arm_w = (hi - lo).max(self.scale.detail_m);
             let mid = 0.5 * (lo + hi);
             let arm_pt = [center[0] + normal[0] * mid, center[1] + normal[1] * mid];
             let bow = ARM_CREST_BOW_SHARE * arm_w;
@@ -1565,7 +1565,7 @@ impl Family for Cascades<'_, '_> {
 
         for carrier in &self.carriers {
             let reach = carrier.reach;
-            let step_m = scale.spacing_m.max(reach.width_m);
+            let step_m = scale.resolve_m.max(reach.width_m);
             let short_w = SHORT_PROFILE_STEPS * step_m;
             let graded = graded_slope(reach.runoff_m3_s);
             let spec = CourseOrganizeSpec {
@@ -1653,7 +1653,7 @@ impl Family for Cascades<'_, '_> {
                         seg.total_change,
                         CASCADE_SPACING_WIDTHS * reach.width_m,
                     )
-                    .with_uncertainty(scale.spacing_m)
+                    .with_uncertainty(scale.resolve_m)
                     .with_character(concentration, clustering),
                     anchor: CarrierAnchor::course_stretch(reach.id, from, to),
                     domain: CascadeDomain {
@@ -1705,7 +1705,7 @@ impl Family for Cascades<'_, '_> {
             }
             let station_m = self
                 .scale
-                .finest_m
+                .detail_m
                 .max(reach.width_m)
                 .max(reach_m / SEARCH_READINGS);
             let each_way = (reach_m / station_m).floor() as i64 + 1;
@@ -1867,7 +1867,7 @@ impl Family for Cascades<'_, '_> {
         let edge = Edge::of_map(
             self.seed ^ 0x5b7a_11ed,
             "cascade spray",
-            self.scale.finest_m,
+            self.scale.detail_m,
         );
         halo(self.d.kernel, effect.origin, &reach, &edge)
     }
@@ -1980,7 +1980,7 @@ fn build_gorge_feature(
     gorge_axis: &Geometry,
     (width_m, drop_m): (f64, f64),
 ) -> Result<Option<HydroFeature>, String> {
-    let mesh_m = scale.finest_m.max(1.);
+    let mesh_m = scale.detail_m.max(1.);
     let axis_len_m = d.kernel.length(gorge_axis)?.max(1.);
     let gorge_half_w = (BODY_HALF_WIDTHS * width_m + BODY_HALF_PER_DROP * drop_m)
         .max(mesh_m * GORGE_MIN_MESH_HALF_WIDTH)
@@ -2092,7 +2092,8 @@ impl WaterNetwork {
             .retain(|f| !matches!(f.kind.as_str(), "waterfall" | "cataract" | "rapids"));
 
         let scale = d.scale_context();
-        let parent = (!self.cascades.is_empty()).then(|| self.cascades.clone());
+        let parent = (!self.cascades.is_empty() || self.cascades.has_known_ids())
+            .then(|| self.cascades.clone());
         let resolved = {
             let family = Cascades::new((d, ice, c), seed, scale, &self.reaches)?;
             let known = family.authored()?;
@@ -2164,7 +2165,7 @@ impl WaterNetwork {
                     subj.locus_point(),
                     (subj.domain.width_m * DETAIL_TRIGGER_WIDTHS
                         + DETAIL_TRIGGER_PER_DROP * subj.domain.drop_m)
-                        .max(scale.finest_m * DETAIL_TRIGGER_MIN_FINEST),
+                        .max(scale.detail_m * DETAIL_TRIGGER_MIN_FINEST),
                 ));
             }
         }
@@ -2258,7 +2259,7 @@ mod tests {
     }
 
     fn map_scale(across_m: f64) -> ScaleContext {
-        ScaleContext::from_sampling(
+        ScaleContext::from_lengths(
             Bounds(0., 0., across_m, across_m),
             across_m / 200.,
             1,
@@ -2489,21 +2490,21 @@ mod tests {
             )
             .localize_m;
             assert!(
-                localize_m >= map_scale(resolved_on).spacing_m,
+                localize_m >= map_scale(resolved_on).resolve_m,
                 "a {drop_m} m fall on a {width_m} m river (localize_m={localize_m:.0} m) must \
                  localize at spacing {:.0} m",
-                map_scale(resolved_on).spacing_m
+                map_scale(resolved_on).resolve_m
             );
             assert!(
-                localize_m < map_scale(subgrid_on).spacing_m,
+                localize_m < map_scale(subgrid_on).resolve_m,
                 "a {drop_m} m fall on a {width_m} m river (localize_m={localize_m:.0} m) must \
                  remain in its distribution at spacing {:.0} m",
-                map_scale(subgrid_on).spacing_m
+                map_scale(subgrid_on).resolve_m
             );
         }
         assert!(
             cascade_radii(50., (100., depth_of_width(100.)), runoff_of_width(100.),).localize_m
-                >= map_scale(WORLD_M).spacing_m,
+                >= map_scale(WORLD_M).resolve_m,
             "fifty metres over a hundred-metre trunk river localizes on the world lattice"
         );
 
@@ -2526,9 +2527,9 @@ mod tests {
             )
             .localize_m;
             assert!(
-                localize_m < map_scale(across_m).spacing_m,
+                localize_m < map_scale(across_m).resolve_m,
                 "ordinary pool-riffle step ({step_m:.1} m on {width_m} m river) stays sub-grid at spacing {:.0} m",
-                map_scale(across_m).spacing_m
+                map_scale(across_m).resolve_m
             );
         }
     }
@@ -2824,6 +2825,7 @@ mod tests {
                 anchors: vec![],
                 grades: vec![],
                 parent: None,
+                ..Terrain::default()
             }
         };
 

@@ -311,14 +311,7 @@ impl WaterNetwork {
             field.relief.fill(0.);
             field.texture.fill(Texture::None);
         }
-        let composed = match parent_reshaping.as_deref() {
-            // Regional maps compose parent + fine reshaping into one flat grid; City/Ground
-            // maps evaluate the parent terrain directly, so keep only
-            // local deposits + parent deposits for Soils without double-applying height.
-            Some(pr) => Reshaping::compose_over(pr, field, d.detail != Detail::Metric),
-            None => field,
-        };
-        water.reshaping = Some(std::sync::Arc::new(composed));
+        water.reshaping = Some(std::sync::Arc::new(field));
         if d.detail != Detail::Metric {
             water.push_dedup_landforms(d, forms)?;
         }
@@ -332,6 +325,14 @@ impl WaterNetwork {
         water.pin_courses(d, c)?;
         water.realize_rivers(d, seed, declarations)?;
         adaptive::refine_network(d, ice, c, (seed, inherited), &mut water)?;
+        if let Some(pr) = parent_reshaping.as_deref() {
+            if let Some(local_field) = water.reshaping.take() {
+                water.reshaping = Some(std::sync::Arc::new(Reshaping::compose_over(
+                    pr,
+                    std::sync::Arc::unwrap_or_clone(local_field),
+                )));
+            }
+        }
         let before_twigs = water.reaches.len();
         if d.adaptive > 1 && d.detail != Detail::Metric {
             for i in inherited..before_twigs {
@@ -404,8 +405,12 @@ impl WaterNetwork {
         Ok(())
     }
     pub(super) fn capture(&mut self, d: &Domain<'_>, p: &Self) -> Result<(), String> {
-        // A region stands on ground its world's water already reshaped.
-        self.reshaping = p.reshaping.clone();
+        // A region stands on ground its world's water already reshaped; crop to this window.
+        let window = crate::store::ledger::refinement_slice_bounds(d.bounds);
+        self.reshaping = p
+            .reshaping
+            .as_deref()
+            .map(|r| std::sync::Arc::new(r.cropped(window)));
         for r in &p.reaches {
             if let Some(geometry) = d.clip(&r.geometry)? {
                 let mut local = Reach {
@@ -426,10 +431,10 @@ impl WaterNetwork {
             }
         }
         self.capture_bindings(p);
-        self.cascades = p.cascades.slice_bounds(d.bounds)?;
-        *self.lake_subjects = p.lake_subjects.slice_bounds(d.bounds)?;
-        *self.mouths = p.mouths.slice_bounds(d.bounds)?;
-        *self.karst = p.karst.slice_bounds(d.bounds)?;
+        self.cascades = p.cascades.scoped(d.bounds);
+        *self.lake_subjects = p.lake_subjects.scoped(d.bounds);
+        *self.mouths = p.mouths.scoped(d.bounds);
+        *self.karst = p.karst.scoped(d.bounds);
         for f in &p.landforms {
             // Reach-derived channel surfaces and floodplains are regenerated along the child's
             // thalweg-aligned courses rather than carried as coarse unaligned parent strips.

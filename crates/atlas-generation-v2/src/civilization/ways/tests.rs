@@ -61,6 +61,7 @@ fn flat_terrain(frame: Bounds, continents: Continents, anchors: Vec<HeightAnchor
         anchors,
         grades: vec![],
         parent: None,
+        ..Terrain::default()
     }
 }
 
@@ -1016,5 +1017,175 @@ fn seam_split_multilinestring_river_and_unpublished_creek_spawn_zero_phantom_bri
         road.crossings.is_empty(),
         "mid-continent highway must not cross seam-split river chord or <4m creek: {:?}",
         road.crossings
+    );
+}
+
+#[test]
+fn refined_inherited_overland_way_threads_through_pinned_bridge_and_mountain_pass() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let frame = Bounds(20_000., 40_000., 280_000., 160_000.);
+    let outline = rectangle(frame);
+    let continents = Continents {
+        land: vec![Arc::new(Landmass {
+            id: Id::from_name("land"),
+            origin: LandOrigin::default(),
+            geometry: rectangle(Bounds(0., 0., 320_000., 200_000.)),
+            pinned: false,
+            reaches: Vec::new(),
+        })],
+        ..Default::default()
+    };
+    let terrain = flat_terrain(frame, continents.clone(), vec![]);
+    let natural = NaturalRegions {
+        regions: vec![plain_region("plain", frame, 60.)],
+        ..Default::default()
+    };
+    let river_id = Id::from_name("great-river");
+    let bridge_pt = [130_000., 108_000.];
+    let pass_pt = [205_000., 93_000.];
+    let river = Reach {
+        id: river_id,
+        pinned: false,
+        downstream: None,
+        outlet: Outlet {
+            kind: OutletKind::Ocean,
+            position: [130_000., 45_000.],
+            id: Id::NIL,
+        },
+        geometry: Geometry::LineString {
+            coordinates: vec![
+                Position::XY([130_000., 45_000.]),
+                Position::XY(bridge_pt),
+                Position::XY([130_000., 155_000.]),
+            ],
+        },
+        contributing_area_m2: 1e10,
+        runoff_m3_s: 210.,
+        perennial: true,
+        width_m: 34.,
+        depth_m: 2.4,
+        stages_m: [110., 60.],
+        slope: 0.002,
+        metric: false,
+    };
+    let water = WaterNetwork {
+        reaches: vec![river],
+        ..Default::default()
+    };
+    let west = make_town(
+        "west",
+        [40_000., 100_000.],
+        70_000,
+        SettlementRole::Market,
+        None,
+    );
+    let east = make_town(
+        "east",
+        [260_000., 100_000.],
+        70_000,
+        SettlementRole::Market,
+        None,
+    );
+    let settlements = Settlements {
+        centers: vec![west.clone(), east.clone()],
+        ..Default::default()
+    };
+    let way_id = Id::from_name("imperial-road");
+    let pass_id = Id::from_name("high-col");
+    let parent = RegionalWays {
+        segments: vec![Way {
+            id: way_id,
+            from: west.id,
+            to: east.id,
+            geometry: Geometry::LineString {
+                coordinates: vec![
+                    Position::XY([10_000., 100_000.]),
+                    Position::XY(bridge_pt),
+                    Position::XY(pass_pt),
+                    Position::XY([290_000., 100_000.]),
+                ],
+            },
+            mode: Passage::Highway,
+            use_weight: 2.5,
+            crossings: vec![Crossing {
+                water: river_id,
+                point: bridge_pt,
+                ferry: false,
+                bridge: true,
+            }],
+            causes: vec![],
+        }],
+        journeys: vec![],
+        passes: vec![Pass {
+            id: pass_id,
+            point: pass_pt,
+            height_m: 880.,
+            way: way_id,
+        }],
+    };
+    let veil = CraftProduct::default();
+    let magic = Magic::from_products(vec![(crate::processes::ProcessId::MagicVeil, &veil)]);
+    let cultures = Cultures::default();
+    let economy = Economy::default();
+    let realms = Realms::default();
+    let inputs = WaysInputs {
+        kernel: &k,
+        frame,
+        wrap: None,
+        outline: &outline,
+        detail: Detail::Region,
+        terrain: &terrain,
+        continents: &continents,
+        natural: &natural,
+        water: &water,
+        ice: None,
+        wind: None,
+        ocean: None,
+        wildlife: None,
+        resources: None,
+        magic: &magic,
+        cultures: &cultures,
+        chronicle: None,
+        settlements: &settlements,
+        economy: &economy,
+        realms: &realms,
+    };
+    let child =
+        RegionalWays::generate(&inputs, 83, &WayControls::default(), Some(&parent)).unwrap();
+    let refined = child
+        .segments
+        .iter()
+        .find(|w| w.id == way_id)
+        .expect("inherited highway preserved");
+    let pts: Vec<Point> = crate::spatial::trace_paths(&refined.geometry)
+        .into_iter()
+        .flatten()
+        .map(xy)
+        .collect();
+    let dist_to = |target: Point| {
+        pts.windows(2)
+            .map(|w| overland::point_seg_dist(target, w[0], w[1]))
+            .fold(f64::INFINITY, f64::min)
+    };
+    assert!(
+        dist_to(bridge_pt) < 1.0,
+        "refined highway drifted {:.2} m off pinned bridge crossing",
+        dist_to(bridge_pt)
+    );
+    assert!(
+        dist_to(pass_pt) < 1.0,
+        "refined highway drifted {:.2} m off pinned mountain pass",
+        dist_to(pass_pt)
+    );
+    assert!(
+        refined
+            .crossings
+            .iter()
+            .any(|c| c.water == river_id && c.bridge),
+        "refined highway must retain river bridge crossing"
+    );
+    assert!(
+        child.passes.iter().any(|p| p.id == pass_id),
+        "refined highway must preserve inherited Pass identity"
     );
 }

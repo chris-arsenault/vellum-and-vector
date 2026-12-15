@@ -109,6 +109,97 @@ impl Stage<'_> {
         })
     }
 
+    /// Determine which post-geology processes will execute during [`Self::generate_processes`]
+    /// without faulting in existing product packs, so the host can lazily load only those
+    /// processes' declared `parent_read` slices from the immediate parent.
+    pub fn dirty_process_owners(
+        &self,
+        k: &dyn SpatialKernel,
+        current: &Geology,
+        planner: Planner,
+    ) -> Result<Vec<ProcessId>, String> {
+        let lineage = Lineage::of_world(self.settings.seed).refined(
+            &serde_json::to_vec(&(self.frame, self.footprint)).map_err(|e| e.to_string())?,
+        );
+        let plan = planner(self.process_inputs(k, lineage)?)?;
+        let mut changed = std::collections::BTreeSet::new();
+        let mut dirty = Vec::new();
+        for operation in plan.operations {
+            match operation {
+                Operation::Inherit { owner } => {
+                    if self.parent.and_then(|p| p.revision_id(owner)) != current.revision_id(owner)
+                    {
+                        changed.insert(owner);
+                    }
+                }
+                Operation::Withdraw { owner } => {
+                    if current.has_product(owner) {
+                        changed.insert(owner);
+                    }
+                }
+                Operation::Run {
+                    owner: id,
+                    origin,
+                    reads,
+                    worked_ground,
+                    ..
+                } => {
+                    if reads.iter().any(|r| changed.contains(r))
+                        || (worked_ground
+                            && crate::processes::PROCESSES
+                                .iter()
+                                .take_while(|p| p.entry.key < id)
+                                .any(|p| p.earthworks && changed.contains(&p.entry.key)))
+                    {
+                        changed.insert(id);
+                        dirty.push(id);
+                        continue;
+                    }
+                    let mut expected_inputs = origin.inputs;
+                    if !worked_ground {
+                        expected_inputs
+                            .extend(reads.iter().filter_map(|&r| current.revision_id(r)));
+                    }
+                    let clean = current.origin_of(id).is_some_and(|o| {
+                        o.strategy == origin.strategy
+                            && o.seed == origin.seed
+                            && o.instructions == origin.instructions
+                            && if worked_ground {
+                                let elev_ok = current
+                                    .revision_id(ProcessId::Elevation)
+                                    .is_some_and(|eid| o.inputs.contains(&eid))
+                                    || (current
+                                        .origin_of(ProcessId::Elevation)
+                                        .is_none_or(|eo| eo.base.is_none())
+                                        && crate::processes::PROCESSES
+                                            .iter()
+                                            .take_while(|p| p.entry.key < id)
+                                            .any(|p| {
+                                                p.earthworks && current.has_product(p.entry.key)
+                                            }));
+                                elev_ok
+                                    && o.inputs.starts_with(&expected_inputs)
+                                    && reads.iter().filter(|&&r| r != ProcessId::Elevation).all(
+                                        |&r| {
+                                            current
+                                                .revision_id(r)
+                                                .is_some_and(|rid| o.inputs.contains(&rid))
+                                        },
+                                    )
+                            } else {
+                                o.inputs == expected_inputs
+                            }
+                    });
+                    if !clean {
+                        changed.insert(id);
+                        dirty.push(id);
+                    }
+                }
+            }
+        }
+        Ok(dirty)
+    }
+
     pub fn generate_processes(
         &self,
         k: &dyn SpatialKernel,
@@ -130,7 +221,7 @@ impl Stage<'_> {
             let (id, mut origin, reads, controls, worked_ground, load_geology) = match operation {
                 Operation::Inherit { owner } => {
                     if let Some(parent) = self.parent {
-                        inherit_parent_product(parent, candidate, owner);
+                        inherit_parent_product(parent, candidate, owner)?;
                     }
                     continue;
                 }

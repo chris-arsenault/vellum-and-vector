@@ -183,6 +183,7 @@ fn deep_water_has_offset_crests_transform_cuts_and_quiet_floor() {
         grades: vec![],
         anchors: vec![],
         parent: None,
+        ..Terrain::default()
     };
     let surface = terrain.evaluator(&k).unwrap();
     let ridge = crests.iter().max_by_key(|b| b.axis.len()).unwrap();
@@ -227,9 +228,8 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
             ..Default::default()
         };
         let mut forms = Landforms::world(&k, &rock, seed, controls, &[]).unwrap();
-        let scale = atlas_generation_v2::scale::ScaleContext::from_sampling(
-            frame, 2_000., 1, false, true,
-        );
+        let scale =
+            atlas_generation_v2::scale::ScaleContext::from_lengths(frame, 2_000., 1, false, true);
         forms
             .resolve_impacts(atlas_generation_v2::landforms::ImpactContext {
                 kernel: &k,
@@ -278,6 +278,7 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
         grades: vec![],
         anchors: vec![],
         parent: None,
+        ..Terrain::default()
     };
     let terrain = build(table.clone());
     let surface = terrain.evaluator(&k).unwrap();
@@ -365,6 +366,7 @@ fn the_same_bent_trace_produces_a_range_or_a_rift_floor_and_changes_offshore_dep
             grades: vec![],
             anchors: vec![],
             parent: None,
+            ..Terrain::default()
         }
     };
     let arc = build(Corridor::Margin);

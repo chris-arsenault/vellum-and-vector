@@ -164,6 +164,15 @@ enum IslandCrownKind {
     CarbonateKey,
 }
 
+struct LagoonShoal {
+    center: Point,
+    rx_m: f64,
+    ry_m: f64,
+    bearing_rad: f64,
+    depth_m: f64,
+    key_seed: u64,
+}
+
 struct IndexedIsland {
     mask: std::rc::Rc<dyn atlas_map::spatial::AreaMask>,
     center: Point,
@@ -415,6 +424,35 @@ impl ProvinceField {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturedParent {
+    /// Adaptive `f64` surface capturing the immediate parent's effective terrain (excluding
+    /// sharp vector `Displacement` cuts inherited by child hydrology/works) over this child's
+    /// padded frame. Stored out-of-line at `<elevation_pack_key>.parent-surface`.
+    #[serde(skip)]
+    pub surface: Option<Arc<Surface>>,
+    /// Parent's finest ground fractal reading spacing (`m`) inside this child's frame.
+    pub ground_resolved_m: f64,
+    /// Parent's landform `PhysicalPatch` synthesis step (`m`) inside this child's frame.
+    pub patch_resolved_m: f64,
+    /// Number of leading `Terrain.anchors` inherited from the parent.
+    pub anchor_count: usize,
+    /// Landform IDs already baked into the captured parent terrain.
+    #[serde(default)]
+    pub inherited_forms: std::collections::BTreeSet<Id>,
+    /// Geological province IDs already present on the immediate parent.
+    #[serde(default)]
+    pub inherited_provinces: std::collections::BTreeSet<Id>,
+    /// Closed inland-sea polygons intersecting this child's padded frame.
+    #[serde(default)]
+    pub inland_seas: Vec<atlas_map::Geometry>,
+    /// True when the child refined coastlines (`Source::Regional`); false when coastlines
+    /// were inherited verbatim (`Source::Local`).
+    #[serde(default)]
+    pub refined_coasts: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Terrain {
     /// Effective surface views resolve these from the checkpoint's immutable amendment groups.
@@ -431,6 +469,8 @@ pub struct Terrain {
     #[serde(default)]
     pub local: bool,
     pub frame: Bounds,
+    #[serde(default)]
+    pub world_frame: Option<Bounds>,
     pub footprint: Option<atlas_map::RegionGeometry>,
     pub wavelength: f64,
     /// Lateral influence of tectonic belts, in metres. A surface without this
@@ -445,7 +485,39 @@ pub struct Terrain {
     pub anchors: Vec<HeightAnchor>,
     #[serde(default)]
     pub grades: Vec<RegionalGrade>,
+    #[serde(default)]
+    pub captured_parent: Option<CapturedParent>,
     pub parent: Option<Arc<Terrain>>,
+}
+
+impl Default for Terrain {
+    fn default() -> Self {
+        Self {
+            earthworks: vec![],
+            geography: None,
+            sampling_metres: None,
+            adaptive_multiplier: None,
+            constructed: false,
+            local: false,
+            frame: Bounds(0., 0., 1., 1.),
+            world_frame: None,
+            footprint: None,
+            wavelength: 1.,
+            belt_width: None,
+            seed: 0,
+            roughness: 0.65,
+            continents: Arc::new(Continents::default()),
+            structure: Arc::new(Structure {
+                provinces: vec![],
+                belts: vec![],
+            }),
+            forms: Arc::new(Landforms::default()),
+            anchors: vec![],
+            grades: vec![],
+            captured_parent: None,
+            parent: None,
+        }
+    }
 }
 /// Prepared masks of post-ice/water effective landmasses, queried only when reshaping
 /// pushes dry land near or below sea level.
@@ -497,8 +569,10 @@ pub struct Evaluator<'a> {
     coasts: CoastIndex,
     shore_forms: crate::continents::ShoreForms,
     small_islands: Vec<IndexedIsland>,
+    lagoon_shoals: Vec<LagoonShoal>,
     island_envelopes: BoundsIndex,
     shoal_envelopes: BoundsIndex,
+    lagoon_envelopes: BoundsIndex,
     island_hits: RefCell<Vec<usize>>,
     belts: Option<BeltRelief>,
     province_field: ProvinceField,
@@ -509,9 +583,8 @@ pub struct Evaluator<'a> {
     grades: Vec<Platform>,
     relief: relief::Relief,
     seafloor: Option<Seafloor>,
-    parent: Option<Box<Evaluator<'a>>>,
-    changed_forms: Vec<bool>,
-    replaced_forms: Vec<bool>,
+    captured_parent: Option<CapturedParent>,
+    added_forms: Vec<bool>,
 }
 struct Seafloor {
     shelf: Option<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
@@ -609,13 +682,22 @@ impl Seafloor {
         &self,
         p: Point,
         offshore: f64,
+        crust_is_marine: bool,
         terrain: &Terrain,
         fidelity: f64,
     ) -> Result<f64, String> {
+        let wiggle = terrain.band(terrain.seed, p, terrain.wavelength * 0.32, fidelity);
+        // Water drowned over continental crust (embayments, bottleneck bays, sounds, fjords, straits)
+        // rests on shallow continental shelf/bay floor rather than -3,600 m abyssal oceanic basalt.
+        if !crust_is_marine {
+            let bay_reach = (terrain.wavelength * 0.038).clamp(2_500., 65_000.);
+            return Ok(
+                -(72. + 52. * (0.5 + 0.5 * wiggle)) * smooth((offshore / bay_reach).clamp(0., 1.))
+            );
+        }
         let point = atlas_map::Geometry::Point {
             coordinates: Position::XY(p),
         };
-        let wiggle = terrain.band(terrain.seed, p, terrain.wavelength * 0.32, fidelity);
         if self
             .inland
             .as_ref()
@@ -643,7 +725,8 @@ impl Seafloor {
             };
             return Ok(-185. * smooth(fraction));
         }
-        // The slope is steep off some coasts and runs out in a long rise off others.
+        // The slope is steep off active margins and runs out in a long rise off passive shelves,
+        // always grading smoothly from 0 m at the shoreline across a narrow nearshore shelf.
         let world = terrain.coordinates();
         let reach = span(terrain.world_frame())
             * 0.088
@@ -655,7 +738,18 @@ impl Seafloor {
                     fidelity,
                 ))
             .exp();
-        let slope = smooth(d / reach);
+        let narrow_shelf = (terrain.wavelength * 0.016).clamp(1_200., 24_000.);
+        let slope_span = (terrain.wavelength * 0.085).clamp(8_000., 135_000.);
+        let near_ramp = smooth((offshore / narrow_shelf).clamp(0., 1.));
+        let shelf_edge_blend = if d.is_finite() {
+            1. - smooth((d / narrow_shelf).clamp(0., 1.))
+        } else {
+            0.
+        };
+        let shelf_drop = near_ramp
+            .max(shelf_edge_blend * smooth((offshore / (narrow_shelf * 0.35)).clamp(0., 1.)));
+        let off_slope = smooth(((offshore - narrow_shelf * 0.45) / slope_span).clamp(0., 1.));
+        let slope = smooth(d / reach).min(off_slope);
         // Gullies and canyons score the slope where the gully field crosses nought.
         let z = world.sample(p, |q| self.gullies.sample(q, fidelity)) / 0.09;
         let gully = (1. - z.abs() / 0.35).max(0.).powi(2) * 4. * slope * (1. - slope);
@@ -665,7 +759,10 @@ impl Seafloor {
             .map_or(0., |(_, d)| (-d / 350_000.).exp() * smooth(d / 40_000.));
         let hills =
             world.sample(p, |q| self.hills.sample(q, fidelity)) / 0.09 * (20. + 140. * young);
-        Ok(-185. - slope * (3410. + 300. * wiggle) - 650. * gully + slope * slope * hills)
+        Ok(
+            -185. * shelf_drop - slope * (3410. + 300. * wiggle) - 650. * gully
+                + slope * slope * hills,
+        )
     }
 }
 struct Platform {
@@ -761,8 +858,140 @@ impl BeltRelief {
     }
 }
 impl Terrain {
+    pub fn has_parent(&self) -> bool {
+        self.captured_parent.is_some() || self.parent.is_some()
+    }
     pub fn world_frame(&self) -> Bounds {
-        self.parent.as_ref().map_or(self.frame, |p| p.world_frame())
+        self.world_frame
+            .or_else(|| self.parent.as_ref().map(|p| p.world_frame()))
+            .unwrap_or(self.frame)
+    }
+    pub fn parent_had_feature(&self, id: Id) -> bool {
+        if let Some(cp) = &self.captured_parent {
+            return cp.inherited_forms.contains(&id) || cp.inherited_provinces.contains(&id);
+        }
+        self.parent.as_ref().is_some_and(|p| {
+            p.structure.provinces.iter().any(|s| s.id == id)
+                || p.forms.forms.iter().any(|s| s.id == id)
+        })
+    }
+    pub fn inland_sea_geometries(
+        &self,
+        k: &dyn SpatialKernel,
+    ) -> Result<Vec<atlas_map::Geometry>, String> {
+        if let Some(cp) = &self.captured_parent {
+            return Ok(cp.inland_seas.clone());
+        }
+        let mut root = self;
+        while let Some(p) = &root.parent {
+            root = p;
+        }
+        Ok(root
+            .continents
+            .waters_in(k, self.coordinates())?
+            .into_iter()
+            .filter(|w| !w.open)
+            .map(|w| w.geometry)
+            .collect())
+    }
+    pub(crate) fn patch_step_for(&self, detail: &crate::detail::DetailMap) -> f64 {
+        (self.reading_m() * 0.38).max(detail.finest_in(self.frame))
+    }
+    /// Capture the immediate parent's effective terrain (excluding sharp vector `Displacement`
+    /// cuts inherited by the child) into a child-owned adaptive `f64` [`Surface`] so child
+    /// evaluation runs in `O(1)` with `Terrain.parent == None` and zero ancestor pack loading.
+    pub fn capture_parent(
+        kernel: &dyn SpatialKernel,
+        parent: &Self,
+        child_frame: Bounds,
+        refined_coasts: bool,
+        overridden_pins: &std::collections::BTreeSet<Id>,
+    ) -> Result<CapturedParent, String> {
+        let parent_ev = parent.build_evaluator(kernel, true)?;
+        let parent_quiet_m = parent.reading_m() / f64::from(parent.adaptive_multiplier().min(4));
+        let pad = (span(child_frame) * 0.14).max(parent_quiet_m * 1.2);
+        let domain = Bounds(
+            child_frame.0 - pad,
+            child_frame.1 - pad,
+            child_frame.2 + pad,
+            child_frame.3 + pad,
+        );
+        let parent_finest = parent_ev.detail.finest_in(domain).min(parent_quiet_m);
+        let base_fidelity = (parent_quiet_m * 0.25)
+            .min(span(domain) * 0.03)
+            .max(parent_finest * 0.16)
+            .min(parent_quiet_m * 0.25)
+            .max(0.25);
+        let tolerance = (0.0005 * parent_finest).clamp(0.005, 0.05);
+        let overridden_mask: Vec<bool> = parent_ev
+            .source
+            .forms
+            .forms
+            .iter()
+            .map(|f| overridden_pins.contains(&f.id))
+            .collect();
+        let has_overridden = overridden_mask.iter().any(|&b| b);
+        let mut surface = Surface::new(domain, base_fidelity, tolerance)?;
+        let error = RefCell::new(None);
+        surface.materialize_adaptive(
+            domain,
+            &parent_ev.detail,
+            (parent_finest * 0.5).max(0.25),
+            &|p, _fid| {
+                let fid = parent_ev.fidelity_floor(p);
+                match parent_ev.height(p, fid) {
+                    Ok(mut h) => {
+                        if has_overridden {
+                            h -= parent_ev.selected_relief(p, &overridden_mask, fid);
+                        }
+                        h
+                    }
+                    Err(e) => {
+                        *error.borrow_mut() = Some(e);
+                        0.
+                    }
+                }
+            },
+        );
+        if let Some(e) = error.into_inner() {
+            return Err(e);
+        }
+        let ground_resolved_m = if parent.adaptive_multiplier() > 1 {
+            parent_ev
+                .detail
+                .finest_in(child_frame)
+                .min(parent.reading_m() / f64::from(parent.adaptive_multiplier().min(4)))
+        } else {
+            parent.reading_m()
+        };
+        let patch_resolved_m = parent.patch_step_for(&parent_ev.detail);
+        let inherited_forms = parent
+            .forms
+            .forms
+            .iter()
+            .map(|f| f.id)
+            .filter(|id| !overridden_pins.contains(id))
+            .collect();
+        let inherited_provinces = parent.structure.provinces.iter().map(|p| p.id).collect();
+        let mut inland_seas = Vec::new();
+        for geom in parent.inland_sea_geometries(kernel)? {
+            if let Some(clipped) = kernel
+                .clip_by_rect(&geom, domain)?
+                .and_then(atlas_map::regions::polygon)
+            {
+                inland_seas.push(clipped);
+            }
+        }
+        Ok(CapturedParent {
+            surface: Some(Arc::new(surface)),
+            ground_resolved_m,
+            patch_resolved_m,
+            anchor_count: parent.anchors.len(),
+            inherited_forms,
+            inherited_provinces,
+            inland_seas,
+            refined_coasts,
+        })
     }
     pub fn coordinates(&self) -> crate::scale::WorldFrame {
         crate::scale::WorldFrame {
@@ -949,13 +1178,18 @@ impl Terrain {
         kernel: &'a dyn SpatialKernel,
         inherited_displacements: bool,
     ) -> Result<Evaluator<'a>, String> {
-        // Local processes inherit vector cuts as amendments. Evaluate the parent's
-        // shaping and grading here, then apply each cut once on the child.
-        let parent = self
-            .parent
-            .as_ref()
-            .map(|p| p.build_evaluator(kernel, self.local).map(Box::new))
-            .transpose()?;
+        let captured = match (&self.captured_parent, &self.parent) {
+            (Some(cp), _) if cp.surface.is_some() => Some(cp.clone()),
+            (_, Some(p)) => Some(Self::capture_parent(
+                kernel,
+                p,
+                self.frame,
+                !self.local,
+                &std::collections::BTreeSet::new(),
+            )?),
+            (Some(cp), None) => Some(cp.clone()),
+            (None, None) => None,
+        };
         let mut source = self.clone();
         let has_reshaping = self
             .earthworks
@@ -985,7 +1219,7 @@ impl Terrain {
             .map(|c| EffectiveLand::new(kernel, c))
             .transpose()?;
         let detail = self.detail();
-        let mut evaluator = source.indexed(kernel, parent, detail)?;
+        let mut evaluator = source.indexed(kernel, captured, detail)?;
         evaluator.effective_land = effective_land;
         evaluator.earthworks = self
             .earthworks
@@ -1010,14 +1244,14 @@ impl Terrain {
     fn indexed<'a>(
         self,
         kernel: &'a dyn SpatialKernel,
-        parent: Option<Box<Evaluator<'a>>>,
+        captured_parent: Option<CapturedParent>,
         detail: crate::detail::DetailMap,
     ) -> Result<Evaluator<'a>, String> {
         let coasts = self.continents.index_in(kernel, Some(self.coordinates()))?;
         let shore_forms = crate::continents::ShoreForms::of(&self.continents);
         let seafloor = Seafloor::new(kernel, &self, &coasts)?;
         let provinces = crate::structure::ProvinceLocator::new(kernel, &self.structure.provinces)?;
-        let wrap_x = if self.parent.is_none() {
+        let wrap_x = if !self.has_parent() {
             self.coordinates().width()
         } else {
             None
@@ -1033,15 +1267,45 @@ impl Terrain {
             .collect();
         let small_limit = (self.wavelength * 0.20).max(45_000.);
         let mut small_islands = Vec::new();
+        let mut lagoon_shoals = Vec::new();
         let mut island_envelopes = BoundsIndex::default();
         let mut shoal_envelopes = BoundsIndex::default();
-        for (m_idx, mass) in self.continents.land.iter().enumerate() {
-            let is_island_origin = matches!(
-                mass.origin,
-                crate::continents::LandOrigin::ShelfChain { .. }
-                    | crate::continents::LandOrigin::OceanicIsland { .. }
-            );
-            for (p_idx, rings) in crate::continents::polygons(&mass.geometry)?.iter().enumerate() {
+        let mut lagoon_envelopes = BoundsIndex::default();
+        for s in &island_subjects {
+            if !s.articulated {
+                continue;
+            }
+            if matches!(
+                s.domain.form,
+                crate::continents::IslandForm::CoralAtollIsle
+                    | crate::continents::IslandForm::PeninsulaKeyChain
+            ) {
+                let c = s.locus_point();
+                let rx = (s.domain.rx_m * 1.18).clamp(400., 26_000.);
+                let ry = (s.domain.ry_m * 1.22).clamp(400., 16_000.);
+                let reach = rx.max(ry);
+                let lseed = self
+                    .seed
+                    .wrapping_add((s.place_id.0 as u64).rotate_left(17));
+                let lroll = Chance::for_seed(lseed, "lagoon.shoal");
+                lagoon_envelopes.push(Bounds(
+                    c[0] - reach,
+                    c[1] - reach,
+                    c[0] + reach,
+                    c[1] + reach,
+                ));
+                lagoon_shoals.push(LagoonShoal {
+                    center: c,
+                    rx_m: rx,
+                    ry_m: ry,
+                    bearing_rad: s.domain.bearing_rad,
+                    depth_m: -lroll.between([0., 0.], [5.5, 14.5]),
+                    key_seed: lseed,
+                });
+            }
+        }
+        for mass in &self.continents.land {
+            for rings in crate::continents::polygons(&mass.geometry)? {
                 let part = atlas_map::Geometry::Polygon {
                     coordinates: rings.clone(),
                 };
@@ -1049,12 +1313,12 @@ impl Terrain {
                 let dx_b = (b.2 - b.0).max(1.);
                 let dy_b = (b.3 - b.1).max(1.);
                 let extent = dx_b.max(dy_b);
-                if !is_island_origin && extent >= small_limit {
+                if extent >= small_limit {
                     continue;
                 }
                 let area = kernel.area(&part)?;
                 let width = area.sqrt().max(1.);
-                if !is_island_origin && width >= small_limit * 0.72 {
+                if width >= (small_limit * 0.55).min(30_000.) {
                     continue;
                 }
                 let center = [0.5 * (b.0 + b.2), 0.5 * (b.1 + b.3)];
@@ -1066,7 +1330,8 @@ impl Terrain {
                             .iter()
                             .filter(|s| {
                                 let lp = s.locus_point();
-                                (lp[0] - center[0]).hypot(lp[1] - center[1]) <= extent * 1.35 + 2_000.
+                                (lp[0] - center[0]).hypot(lp[1] - center[1])
+                                    <= extent * 1.35 + 2_000.
                             })
                             .min_by(|a, b_s| {
                                 let da = {
@@ -1082,14 +1347,21 @@ impl Terrain {
                     });
 
                 let (_rock_rel, crust, strike) = province_field.sample(center);
-                let sm = shore_forms.margin_at(center, width.max(1_000.), (width * 4.).max(20_000.));
+                let sm =
+                    shore_forms.margin_at(center, width.max(1_000.), (width * 4.).max(20_000.));
                 let warm_lat = world_coords
                     .geography
                     .is_some_and(|g| g.latitude(world_coords.bounds, center[1]).abs() < 29.0);
+                let norm_cx = world_coords.width().map_or(center[0], |w| {
+                    world_coords.bounds.0 + (center[0] - world_coords.bounds.0).rem_euclid(w)
+                });
+                let part_hash = ((norm_cx / 250.).round() as i64 as u64)
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ ((center[1] / 250.).round() as i64 as u64).rotate_left(29);
                 let key_seed = self
                     .seed
                     .wrapping_add((mass.id.0 as u64).rotate_left(13))
-                    .wrapping_add((m_idx * 97 + p_idx * 31) as u64);
+                    .wrapping_add(part_hash);
                 let roll = Chance::for_seed(key_seed, "island.3d.crown");
 
                 let bearing_rad = matched_subj
@@ -1132,7 +1404,9 @@ impl Terrain {
                         }
                     }
                     _ => {
-                        if sm.reef > 0.45 || (warm_lat && sm.barrier > 0.35 && width < 8_000.) {
+                        if (sm.reef > 0.45 && width < 6_500.)
+                            || (warm_lat && sm.barrier > 0.35 && width < 6_500.)
+                        {
                             IslandCrownKind::CarbonateKey
                         } else if matches!(
                             mass.origin,
@@ -1156,54 +1430,65 @@ impl Terrain {
                     }
                 };
 
-                let size_km = (width / 1_000.).max(0.08);
+                let size_km = (width / 1_000.).max(0.05);
                 let (peak_m, shoal_depth_m, shoal_mult) = match crown {
                     IslandCrownKind::CarbonateKey => (
-                        roll.between([1., 0.], [4.0, 17.0]),
+                        (4.0 + 9.5 * size_km.powf(0.45))
+                            .min(22.0)
+                            .min((width * 0.06).max(3.5))
+                            * roll.between([1., 0.], [0.78, 1.22]),
                         -roll.between([1., 1.], [4.5, 14.0]),
                         1.75,
                     ),
                     IslandCrownKind::MoraineOutwash => {
                         let sandy_bar = sm.barrier > 0.48 && size_km < 6.0;
                         let h = if sandy_bar {
-                            roll.between([2., 0.], [6.0, 22.0])
+                            (5.0 + 8.5 * size_km.powf(0.55))
+                                .min(26.0)
+                                .min((width * 0.08).max(4.0))
+                                * roll.between([2., 0.], [0.80, 1.22])
                         } else {
-                            (34.0 + 36.0 * size_km.powf(0.55))
-                                .min(240.0)
-                                * roll.between([2., 0.], [0.75, 1.25])
+                            (28.0 * size_km.powf(0.68))
+                                .min(250.0)
+                                .min((width * 0.14).max(6.0))
+                                * roll.between([2., 0.], [0.78, 1.25])
                         };
                         (h, -roll.between([2., 1.], [10.0, 28.0]), 1.35)
                     }
                     IslandCrownKind::VolcanicCone => {
-                        let h = (120.0 + 185.0 * size_km.powf(0.66) * relief_mult)
+                        let h = (112.0 * size_km.powf(0.76) * relief_mult)
                             .min(2_650.0 * relief_mult)
-                            * roll.between([3., 0.], [0.80, 1.25]);
+                            .min((width * 0.25).max(10.0))
+                            * roll.between([3., 0.], [0.82, 1.24]);
                         (h, -roll.between([3., 1.], [28.0, 75.0]), 0.65)
                     }
                     IslandCrownKind::SteppedMesa => {
-                        let h = (65.0 + 78.0 * size_km.powf(0.56) * relief_mult)
-                            .min(720.0 * relief_mult)
+                        let h = (68.0 * size_km.powf(0.68) * relief_mult)
+                            .min(760.0 * relief_mult)
+                            .min((width * 0.20).max(8.0))
                             * roll.between([4., 0.], [0.80, 1.22]);
                         (h, -roll.between([4., 1.], [16.0, 42.0]), 0.95)
                     }
                     IslandCrownKind::CordilleranSpine => {
-                        let h = (75.0 + 135.0 * size_km.powf(0.64) * relief_mult)
-                            .min(2_100.0 * relief_mult)
-                            * roll.between([5., 0.], [0.78, 1.26]);
+                        let h = (92.0 * size_km.powf(0.74) * relief_mult)
+                            .min(2_200.0 * relief_mult)
+                            .min((width * 0.22).max(9.0))
+                            * roll.between([5., 0.], [0.80, 1.25]);
                         (h, -roll.between([5., 1.], [18.0, 48.0]), 1.15)
                     }
                 };
                 let breach_az = (crown == IslandCrownKind::VolcanicCone
                     && roll.happens([6., 0.], 0.36))
                 .then(|| roll.angle([6., 1.]));
-                let shoal_reach_m = (width * shoal_mult).clamp(350.0, 42_000.0);
+                let shoal_reach_m = (width * shoal_mult).clamp(250.0, 6_500.0);
                 let mask = kernel.prepare_area(&part)?;
                 island_envelopes.push(b);
+                let env_r = rx_m.max(ry_m) + shoal_reach_m;
                 shoal_envelopes.push(Bounds(
-                    b.0 - shoal_reach_m,
-                    b.1 - shoal_reach_m,
-                    b.2 + shoal_reach_m,
-                    b.3 + shoal_reach_m,
+                    center[0] - env_r,
+                    center[1] - env_r,
+                    center[0] + env_r,
+                    center[1] + env_r,
                 ));
                 small_islands.push(IndexedIsland {
                     mask,
@@ -1221,7 +1506,7 @@ impl Terrain {
                 });
             }
         }
-        let relief = if wrap_x.is_none() && self.parent.is_some() {
+        let relief = if wrap_x.is_none() && self.has_parent() {
             relief::Relief::for_frame(self.seed, self.frame, |p| province_field.strike_at(p))?
         } else {
             relief::Relief::world_only(self.seed)?
@@ -1236,13 +1521,8 @@ impl Terrain {
                 f.ridge_index()
             })
             .collect();
-        let finest_m = detail.finest_in(self.frame);
-        let patch_step_m = (self.reading_m() * 0.78).max(finest_m);
-        let local_parent_m = parent.as_ref().filter(|_| self.local).map(|p| {
-            p.detail
-                .finest_in(self.frame)
-                .min(p.source.reading_m() / f64::from(p.source.adaptive_multiplier().min(4)))
-        });
+        let patch_step_m = self.patch_step_for(&detail);
+        let parent_patch_m = captured_parent.as_ref().map(|cp| cp.patch_resolved_m);
         let world_coords = self.coordinates();
         let form_fields = crate::landforms::fields::LandformFields::new(
             kernel,
@@ -1252,37 +1532,16 @@ impl Terrain {
             &self.forms.forms,
             self.roughness,
             patch_step_m,
-            local_parent_m,
+            parent_patch_m,
         )?;
-        let parent_source = parent.as_ref().map(|p| &p.source);
-        let (changed_forms, replaced_forms) = match parent_source.filter(|_| self.local) {
-            Some(p) => {
-                let by_id: std::collections::BTreeMap<_, _> =
-                    p.forms.forms.iter().map(|f| (f.id, f)).collect();
-                let mut replaced = std::collections::BTreeSet::new();
-                let changed = self
-                    .forms
-                    .forms
-                    .iter()
-                    .map(|f| match by_id.get(&f.id) {
-                        None => true,
-                        Some(old) if old.as_ref() == f.as_ref() => false,
-                        Some(_) => {
-                            replaced.insert(f.id);
-                            true
-                        }
-                    })
-                    .collect();
-                (
-                    changed,
-                    p.forms
-                        .forms
-                        .iter()
-                        .map(|f| replaced.contains(&f.id))
-                        .collect(),
-                )
-            }
-            None => (vec![], vec![]),
+        let added_forms = match &captured_parent {
+            Some(cp) => self
+                .forms
+                .forms
+                .iter()
+                .map(|f| !cp.inherited_forms.contains(&f.id))
+                .collect(),
+            None => vec![],
         };
         Ok(Evaluator {
             earthworks: vec![],
@@ -1306,8 +1565,10 @@ impl Terrain {
             coasts,
             shore_forms,
             small_islands,
+            lagoon_shoals,
             island_envelopes,
             shoal_envelopes,
+            lagoon_envelopes,
             island_hits: RefCell::default(),
             province_field,
             envelopes,
@@ -1316,9 +1577,8 @@ impl Terrain {
             form_fields,
             relief,
             seafloor,
-            parent,
-            changed_forms,
-            replaced_forms,
+            captured_parent,
+            added_forms,
         })
     }
 }
@@ -1341,6 +1601,7 @@ impl Evaluator<'_> {
         let mut parasitic_crest: f64 = 0.;
         let mut excavation: f64 = 0.;
         let mut collapse_override: Option<(f64, f64)> = None;
+        let mut impact_smooth: f64 = 0.;
         let mut pin = None;
         let world = self.source.coordinates();
         for &i in nearby.iter() {
@@ -1383,8 +1644,12 @@ impl Evaluator<'_> {
             if f.pinned && h != 0. {
                 pin = Some(base + h);
             }
-            if matches!(f.kind, Shape::CinderCone | Shape::Outcrop) {
+            if matches!(f.kind, Shape::CinderCone | Shape::Outcrop | Shape::Crater) {
                 parasitic_crest = parasitic_crest.max(h);
+                if f.kind == Shape::Crater {
+                    let cw = self.form_fields.evaluate_collapse_weight(i, p);
+                    impact_smooth = impact_smooth.max(cw * f.height * 0.38);
+                }
             } else {
                 crest = crest.max(h);
                 let cw = self.form_fields.evaluate_collapse_weight(i, p);
@@ -1396,6 +1661,9 @@ impl Evaluator<'_> {
         }
         if let Some((cw, cal_h)) = collapse_override {
             crest = mix(crest, cal_h, cw);
+        }
+        if impact_smooth > 0. {
+            crest = (crest - impact_smooth.min(crest * 0.55)).max(0.);
         }
         let bed = basins.iter().fold(platform, |h, &(w, target, _)| {
             h.min(target + (1. - w) * (platform - base))
@@ -1415,6 +1683,7 @@ impl Evaluator<'_> {
         let mut parasitic_crest: f64 = 0.;
         let mut excavation: f64 = 0.;
         let mut collapse_override: Option<(f64, f64)> = None;
+        let mut impact_smooth: f64 = 0.;
         for &i in nearby.iter() {
             if !selected[i] {
                 continue;
@@ -1431,8 +1700,12 @@ impl Evaluator<'_> {
                     .evaluate_relief(i, f, &self.ridges[i], world, p, fidelity)
                     .unwrap_or(0.)
             };
-            if matches!(f.kind, Shape::CinderCone | Shape::Outcrop) {
+            if matches!(f.kind, Shape::CinderCone | Shape::Outcrop | Shape::Crater) {
                 parasitic_crest = parasitic_crest.max(h);
+                if f.kind == Shape::Crater {
+                    let cw = self.form_fields.evaluate_collapse_weight(i, p);
+                    impact_smooth = impact_smooth.max(cw * f.height * 0.38);
+                }
             } else {
                 crest = crest.max(h);
                 let cw = self.form_fields.evaluate_collapse_weight(i, p);
@@ -1445,55 +1718,144 @@ impl Evaluator<'_> {
         if let Some((cw, cal_h)) = collapse_override {
             crest = mix(crest, cal_h, cw);
         }
+        if impact_smooth > 0. {
+            crest = (crest - impact_smooth.min(crest * 0.55)).max(0.);
+        }
         crest + parasitic_crest + excavation
     }
-    fn inherited_local_residual(&self, p: Point) -> f64 {
+    fn inherited_local_residual(&self, p: Point, fidelity: f64, parent_ground_m: f64) -> f64 {
         let mut nearby = self.nearby.borrow_mut();
         self.envelopes
             .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
         let mut pos = 0.0_f64;
         let mut neg = 0.0_f64;
         for &i in nearby.iter() {
-            if self.changed_forms.get(i).copied().unwrap_or(false) {
+            if self.added_forms.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            let r = self.form_fields.evaluate_local_residual(i, p);
+            let r = if self.form_fields.has_patch(i) {
+                self.form_fields.evaluate_local_residual(i, p)
+            } else {
+                let f = &self.source.forms.forms[i];
+                if parent_ground_m > fidelity * 1.05 {
+                    f.sample_profile(p, &self.ridges[i], fidelity)
+                        - f.sample_profile(p, &self.ridges[i], parent_ground_m)
+                } else {
+                    0.0
+                }
+            };
             pos = pos.max(r);
             neg = neg.min(r);
         }
         pos + neg
     }
-    fn local_height(&self, p: Point, fidelity: f64) -> Result<f64, String> {
+
+    fn adapted_parent_baseline(
+        &self,
+        cp: &CapturedParent,
+        p: Point,
+        parent_h: f64,
+        fidelity: f64,
+    ) -> Result<f64, String> {
+        if !cp.refined_coasts {
+            return Ok(parent_h);
+        }
+        let d_child = self.coasts.distance(p)?;
+        let adapt_m = (cp.ground_resolved_m * 2.2)
+            .max(self.source.reading_m() * 2.5)
+            .max(24.);
+        if d_child < 0. {
+            let u_sea = smooth((-d_child / adapt_m).clamp(0., 1.));
+            if u_sea >= 1.0 && parent_h <= -2.0 {
+                return Ok(parent_h);
+            }
+            let child_sea = self
+                .surface_level(p, d_child, fidelity)?
+                .min(-0.1 * smooth((-d_child / 12.).clamp(0., 1.)));
+            if parent_h < 0. {
+                let w = u_sea * smooth((-parent_h / 2.0).clamp(0., 1.));
+                Ok(mix(child_sea, parent_h, w))
+            } else {
+                Ok(child_sea)
+            }
+        } else {
+            if let Some(isle_idx) = self.covering_island(p)? {
+                let width_m = self.small_islands[isle_idx].width_m;
+                let child_isle = self.surface_level(p, d_child, fidelity)?.max(0.);
+                if parent_h <= 2.0 {
+                    return Ok(child_isle);
+                }
+                let isle_adapt = adapt_m.min(width_m * 0.35).max(40.);
+                let w = smooth((d_child / isle_adapt).clamp(0., 1.))
+                    * smooth((parent_h / 2.0).clamp(0., 1.));
+                return Ok(mix(child_isle, parent_h, w));
+            }
+            let u_land = smooth((d_child / adapt_m).clamp(0., 1.));
+            if u_land >= 1.0 && parent_h >= 2.0 {
+                return Ok(parent_h);
+            }
+            let child_coastal = self.surface_level(p, d_child, fidelity)?.max(0.);
+            let shore_taper = smooth((d_child / (adapt_m * 0.45).max(12.)).clamp(0., 1.));
+            let adapted_parent = if parent_h > 0. {
+                parent_h * mix(shore_taper, 1.0, u_land)
+            } else {
+                0.
+            };
+            let pos_blend = if parent_h > 0. {
+                u_land * smooth((parent_h / 2.0).clamp(0., 1.))
+            } else {
+                0.
+            };
+            Ok(mix(child_coastal, adapted_parent, pos_blend))
+        }
+    }
+
+    fn child_base_height(
+        &self,
+        cp: &CapturedParent,
+        p: Point,
+        fidelity: f64,
+    ) -> Result<f64, String> {
         let terrain = &self.source;
-        let parent = self
-            .parent
+        let surface = cp
+            .surface
             .as_deref()
-            .ok_or("Missing local terrain parent")?;
-        let base = parent.height(p, fidelity)?;
-        let parent_resolved_m = parent.fidelity_floor(p);
-        let replaced_relief = parent.selected_relief(p, &self.replaced_forms, fidelity);
-        let parent_anchors = &parent.source.anchors;
+            .ok_or("Missing captured parent terrain surface")?;
+        let parent_h = surface
+            .sample_clamped(p)
+            .ok_or("Captured parent surface has no tiles")?;
         let room = match &self.boundary {
             Some(b) => b.inside_distance(p)?,
             None => edge_distance(terrain.frame, p),
         };
-        let edge = smooth(room / (0.1 * span(terrain.frame)));
+        let edge = smooth(room / (0.08 * span(terrain.frame)));
+        let macro_base = self.adapted_parent_baseline(cp, p, parent_h, fidelity)?;
+        let base = if cp.refined_coasts && parent_h * macro_base <= 0. {
+            // Where refined coastlines shifted across the 0 m datum inside the frame,
+            // keep the refined land/sea sign so dry land never goes negative.
+            macro_base
+        } else {
+            mix(parent_h, macro_base, edge)
+        };
         if edge == 0. {
             return Ok(base);
         }
+
         let (rock_relief, crust, strike) = self.province_field.sample(p);
-        let grain = if crust.item().marine {
+        let grain_fade = smooth(((80. - fidelity) / 50.).clamp(0., 1.));
+        let grain = if grain_fade <= 0. || crust.item().marine {
             0.
         } else {
             let (s, c) = strike.sin_cos();
             let q = [(c * p[0] + s * p[1]) * 0.48, -s * p[0] + c * p[1]];
             let scale = crust.item().grain;
-            terrain.roughness
+            grain_fade
+                * terrain.roughness
                 * scale
                 * (0.22 * sampled_band(terrain.seed, q, scale * 4., fidelity)
                     + 0.06 * sampled_band(terrain.seed ^ 47, q, scale, fidelity))
         };
-        let band_pass = if base > 0. && parent_resolved_m > fidelity * 1.05 {
+        let band_pass = if base > 0. && cp.ground_resolved_m > fidelity * 1.05 {
             smooth(base / 12.)
                 * self.relief.band_pass_residual(
                     terrain.coordinates(),
@@ -1502,17 +1864,18 @@ impl Evaluator<'_> {
                         rock_relief,
                         crust,
                         fidelity,
-                        band_max_m: Some(parent_resolved_m),
+                        band_max_m: Some(cp.ground_resolved_m),
                         roughness: terrain.roughness,
                     },
                 )
         } else {
             0.
         };
-        let delta = self.selected_relief(p, &self.changed_forms, fidelity) - replaced_relief
-            + self.inherited_local_residual(p)
+        let delta = self.selected_relief(p, &self.added_forms, fidelity)
+            + self.inherited_local_residual(p, fidelity, cp.ground_resolved_m)
             + band_pass
             + grain;
+
         let radius_fraction = |a: &HeightAnchor| {
             terrain
                 .coordinates()
@@ -1520,10 +1883,10 @@ impl Evaluator<'_> {
                 .hypot(p[1] - a.point[1])
                 / a.radius
         };
-        let protected = parent_anchors
+        let inherited_anchor_count = cp.anchor_count.min(terrain.anchors.len());
+        let protected = terrain.anchors[..inherited_anchor_count]
             .iter()
             .fold(1.0_f64, |w, a| w.min(smooth(radius_fraction(a))));
-        // Preserve the shore datum even when the detail exceeds the local water depth.
         let room_to_datum = base.abs();
         let adjusted = if base * delta < 0. {
             delta * room_to_datum / (room_to_datum + delta.abs())
@@ -1532,8 +1895,10 @@ impl Evaluator<'_> {
         };
         let mut height = base + edge * protected * smooth(room_to_datum) * adjusted;
         height = self.grade(p, height, edge * protected, fidelity)?;
-        for a in terrain.anchors.iter().skip(parent_anchors.len()) {
-            height = mix(height, a.height, edge * smooth(1. - radius_fraction(a)));
+        for a in terrain.anchors.iter().skip(inherited_anchor_count) {
+            if height.signum() == a.height.signum() || !cp.refined_coasts {
+                height = mix(height, a.height, edge * smooth(1. - radius_fraction(a)));
+            }
         }
         Ok(height)
     }
@@ -1608,7 +1973,8 @@ impl Evaluator<'_> {
                 // Asymmetric Long-Island / Vineyard terminal-moraine spine (+v) + gentle outwash plain (-v)
                 let shore_ramp = smooth((distance / (isle.ry_m * 0.18).max(45.)).clamp(0., 1.));
                 let v_spine = 0.24 + 0.14 * (2.6 * u).sin() + 0.12 * b1;
-                let moraine = (-((v - v_spine) / 0.36).powi(2)).exp() * (0.76 + 0.34 * (1. - b2.abs()));
+                let moraine =
+                    (-((v - v_spine) / 0.36).powi(2)).exp() * (0.76 + 0.34 * (1. - b2.abs()));
                 let outwash = smooth((distance / (isle.ry_m * 0.55).max(80.)).clamp(0., 1.))
                     * (0.34 + 0.22 * (v + 0.6).clamp(0., 1.2));
                 isle.peak_m * shore_ramp * (0.70 * moraine + 0.42 * outwash).clamp(0.04, 1.25)
@@ -1617,15 +1983,21 @@ impl Evaluator<'_> {
                 // Concave volcanic cone/shield with radial barrancos & optional breached horseshoe crater bay!
                 let shore_ramp = (distance / (isle.ry_m * 0.48).max(80.)).clamp(0., 1.25);
                 let rad = (u * 0.88).hypot(v).min(1.35);
-                let cone = (1. - (rad * 0.72).min(1.)).powf(1.48).max(shore_ramp * 0.45);
+                let cone = (1. - (rad * 0.72).min(1.))
+                    .powf(1.48)
+                    .max(shore_ramp * 0.45);
                 let barrancos = 1. - 0.18 * b2.abs() * smooth((1. - rad).clamp(0., 1.));
-                let mut h = isle.peak_m * cone * barrancos * smooth((distance / (isle.ry_m * 0.10).max(25.)).clamp(0., 1.));
+                let mut h = isle.peak_m
+                    * cone
+                    * barrancos
+                    * smooth((distance / (isle.ry_m * 0.10).max(25.)).clamp(0., 1.));
                 if let Some(az) = isle.breach_az {
                     let (sa, ca) = az.sin_cos();
                     let along = u * ca + v * sa;
                     let across = -u * sa + v * ca;
                     let chute = smooth(((along + 0.18) / 0.28).clamp(0., 1.))
-                        * (1. - smooth((across.abs() / (0.24 + 0.35 * along.max(0.))).clamp(0., 1.)));
+                        * (1.
+                            - smooth((across.abs() / (0.24 + 0.35 * along.max(0.))).clamp(0., 1.)));
                     h *= 1. - 0.74 * chute;
                 } else {
                     let pit = 1. - smooth((rad / 0.18).clamp(0., 1.));
@@ -1635,7 +2007,9 @@ impl Evaluator<'_> {
             }
             IslandCrownKind::SteppedMesa => {
                 // Flat-topped / gently tilted caprock cliff island with 2-3 stratigraphic benches
-                let cliff = (distance / (isle.ry_m * 0.20).max(40.)).clamp(0., 1.).powf(0.36);
+                let cliff = (distance / (isle.ry_m * 0.20).max(40.))
+                    .clamp(0., 1.)
+                    .powf(0.36);
                 let raw = (cliff * (0.86 + 0.08 * u + 0.10 * b1)).clamp(0., 1.15);
                 let steps = 2.6;
                 let ph = raw * steps;
@@ -1646,7 +2020,9 @@ impl Evaluator<'_> {
             }
             IslandCrownKind::CordilleranSpine => {
                 // Curving mini-orogen ridge spine with multi-peak modulation & gullied headland spurs
-                let shore_ramp = (distance / (isle.ry_m * 0.24).max(45.)).clamp(0., 1.).powf(0.58);
+                let shore_ramp = (distance / (isle.ry_m * 0.24).max(45.))
+                    .clamp(0., 1.)
+                    .powf(0.58);
                 let v_axis = 0.16 * (2.8 * u).sin() + 0.14 * b1;
                 let spine = (1. - ((v - v_axis).abs() / 0.78).clamp(0., 1.)).powf(0.85);
                 let peaks = 0.66 + 0.42 * (3.8 * u + (isle.key_seed & 15) as f64 * 0.4).cos().abs();
@@ -1657,18 +2033,59 @@ impl Evaluator<'_> {
     }
 
     fn island_shoal_bathymetry(&self, p: Point, offshore: f64, depth: f64, fidelity: f64) -> f64 {
-        if self.small_islands.is_empty() {
+        let terrain = &self.source;
+        let mut best_w = 0.0_f64;
+        let mut target_d = depth;
+        let depth_gate = 1.0 - smooth(((-depth - 260.0) / 380.0).clamp(0., 1.));
+        if depth_gate <= 1e-4 {
             return depth;
+        }
+        if !self.lagoon_shoals.is_empty() {
+            let mut hits = self.island_hits.borrow_mut();
+            self.lagoon_envelopes
+                .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut hits);
+            for &idx in hits.iter() {
+                let lag = &self.lagoon_shoals[idx];
+                let dx = terrain.coordinates().dx(p[0] - lag.center[0]);
+                let dy = p[1] - lag.center[1];
+                let (sb, cb) = lag.bearing_rad.sin_cos();
+                let lu = (dx * cb + dy * sb) / lag.rx_m;
+                let lv = (-dx * sb + dy * cb) / lag.ry_m;
+                let r_ell = lu.hypot(lv);
+                if r_ell >= 1.0 {
+                    continue;
+                }
+                let w = (1.0 - smooth(((r_ell - 0.72) / 0.28).clamp(0., 1.))) * depth_gate;
+                if w > best_w {
+                    let b = terrain.band(
+                        lag.key_seed ^ 0x55C3,
+                        p,
+                        (lag.ry_m * 0.28).max(160.),
+                        fidelity,
+                    );
+                    let mud = 2.8 * (1. - b.abs()) - 1.2;
+                    best_w = w;
+                    target_d = (lag.depth_m + mud).min(-1.8);
+                }
+            }
+        }
+        if self.small_islands.is_empty() {
+            return if best_w > 0.0 {
+                mix(depth, depth.max(target_d), best_w)
+            } else {
+                depth
+            };
         }
         let mut hits = self.island_hits.borrow_mut();
         self.shoal_envelopes
             .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut hits);
         if hits.is_empty() {
-            return depth;
+            return if best_w > 0.0 {
+                mix(depth, depth.max(target_d), best_w)
+            } else {
+                depth
+            };
         }
-        let terrain = &self.source;
-        let mut best_w = 0.0_f64;
-        let mut target_d = depth;
         for &idx in hits.iter() {
             let isle = &self.small_islands[idx];
             let dx = terrain.coordinates().dx(p[0] - isle.center[0]);
@@ -1680,15 +2097,23 @@ impl Evaluator<'_> {
             if r_ell >= 1.0 {
                 continue;
             }
-            // Carbonate keys & atolls hold a broad flat lagoon/mudbank platform with a steep outer reef drop-off!
-            let w = if isle.crown == IslandCrownKind::CarbonateKey {
-                1.0 - smooth(((r_ell - 0.68) / 0.32).clamp(0., 1.))
+            // Carbonate keys & atolls hold a nearshore flat lagoon/mudbank platform with a steep outer reef drop-off!
+            let w_raw = if isle.crown == IslandCrownKind::CarbonateKey {
+                (1.0 - smooth(((r_ell - 0.62) / 0.38).clamp(0., 1.)))
+                    * (1.0 - smooth((offshore / (isle.shoal_reach_m * 1.15)).clamp(0., 1.)))
             } else {
-                (1.0 - smooth(r_ell)) * (1.0 - smooth((offshore / isle.shoal_reach_m).clamp(0., 1.)))
+                (1.0 - smooth(r_ell))
+                    * (1.0 - smooth((offshore / isle.shoal_reach_m).clamp(0., 1.)))
             };
+            let w = w_raw * depth_gate;
             if w > best_w {
                 let mud_ripple = if isle.crown == IslandCrownKind::CarbonateKey {
-                    let b = terrain.band(isle.key_seed ^ 0x77A1, p, (isle.width_m * 0.35).max(180.), fidelity);
+                    let b = terrain.band(
+                        isle.key_seed ^ 0x77A1,
+                        p,
+                        (isle.width_m * 0.35).max(180.),
+                        fidelity,
+                    );
                     2.6 * (1. - b.abs()) - 1.2
                 } else {
                     0.0
@@ -1730,9 +2155,9 @@ impl Evaluator<'_> {
         let scale = terrain.wavelength;
         let detail = |n, w| terrain.band(terrain.seed + n, p, scale * w, fidelity);
         let plain = scale * 0.02;
-        let margin = self
-            .shore_forms
-            .margin_at(p, distance.abs().max(plain), distance.abs() + 4. * plain);
+        let margin =
+            self.shore_forms
+                .margin_at(p, distance.abs().max(plain), distance.abs() + 4. * plain);
         let structural = self
             .belts
             .as_ref()
@@ -1746,8 +2171,9 @@ impl Evaluator<'_> {
             if !terrain.constructed {
                 return Ok(depth);
             }
+            let crust_is_marine = self.province_field.sample(p).1.item().marine;
             let mut depth = match &self.seafloor {
-                Some(floor) => floor.grade(p, offshore, terrain, fidelity)?,
+                Some(floor) => floor.grade(p, offshore, crust_is_marine, terrain, fidelity)?,
                 None => depth,
             };
 
@@ -1755,28 +2181,46 @@ impl Evaluator<'_> {
             // overdeepened glacial U-fjords + mouth sills, drowned ria channels, Dalmatian sounds, tidal gates)
             if margin.reef > 0.02 {
                 let reef_w = (scale * 0.015).clamp(450., 12_000.);
-                let on_flat = 1. - smooth(((offshore - reef_w * 0.72) / (reef_w * 0.35)).clamp(0., 1.));
-                let patch_reef = 2.2 * (1. - terrain.band(terrain.seed ^ 0x8EEF, p, (reef_w * 0.32).max(90.), fidelity).abs());
-                let flat_d = (-3.2 - 5.5 * (offshore / reef_w).clamp(0., 1.) + patch_reef).min(-1.2);
+                let on_flat =
+                    1. - smooth(((offshore - reef_w * 0.72) / (reef_w * 0.35)).clamp(0., 1.));
+                let patch_reef = 2.2
+                    * (1.
+                        - terrain
+                            .band(terrain.seed ^ 0x8EEF, p, (reef_w * 0.32).max(90.), fidelity)
+                            .abs());
+                let flat_d =
+                    (-3.2 - 5.5 * (offshore / reef_w).clamp(0., 1.) + patch_reef).min(-1.2);
                 depth = mix(depth, depth.max(flat_d), margin.reef * on_flat);
             }
             if margin.barrier > 0.02 {
                 let lag_w = (scale * 0.022).clamp(750., 18_000.);
                 let in_lag = 1. - smooth((offshore / lag_w).clamp(0., 1.));
                 let bar_wave = (offshore / (lag_w * 0.22).max(80.) * std::f64::consts::TAU).cos();
-                let lag_d = (-3.8 - 11.0 * (offshore / lag_w).clamp(0., 1.) + 1.8 * bar_wave).min(-1.4);
+                let lag_d =
+                    (-3.8 - 11.0 * (offshore / lag_w).clamp(0., 1.) + 1.8 * bar_wave).min(-1.4);
                 depth = mix(depth, depth.max(lag_d), margin.barrier * in_lag * 0.85);
             }
             if margin.cliff > 0.02 {
                 let bench_w = (scale * 0.0024).clamp(90., 1_400.);
                 let on_bench = 1. - smooth((offshore / bench_w).clamp(0., 1.));
-                depth = mix(depth, depth.max(-2.2 - 3.5 * (offshore / bench_w).min(1.)), margin.cliff * on_bench * 0.78);
+                depth = mix(
+                    depth,
+                    depth.max(-2.2 - 3.5 * (offshore / bench_w).min(1.)),
+                    margin.cliff * on_bench * 0.78,
+                );
             }
             if margin.fjord > 0.02 {
                 let fjord_w = (scale * 0.024).clamp(1_100., 22_000.);
                 let in_trough = smooth((offshore / (fjord_w * 0.14).max(60.)).clamp(0., 1.))
                     * (1. - smooth(((offshore - fjord_w * 0.55) / (fjord_w * 0.65)).clamp(0., 1.)));
-                let sill_mod = 0.72 + 0.28 * terrain.band(terrain.seed ^ 0xF10D, p, (fjord_w * 0.85).max(400.), fidelity);
+                let sill_mod = 0.72
+                    + 0.28
+                        * terrain.band(
+                            terrain.seed ^ 0xF10D,
+                            p,
+                            (fjord_w * 0.85).max(400.),
+                            fidelity,
+                        );
                 let trough_d = -265.0 * sill_mod * in_trough;
                 depth = mix(depth, depth.min(trough_d), margin.fjord * in_trough);
             }
@@ -1788,11 +2232,13 @@ impl Evaluator<'_> {
             }
             if margin.dalmatian > 0.02 {
                 let (st, ct) = margin.tangent_rad.sin_cos();
-                let cross_shore = -p[0] * st + p[1] * ct;
                 let fold_wl = (scale * 0.014).clamp(900., 11_000.);
-                let fold = (cross_shore / fold_wl * std::f64::consts::TAU
-                    + 1.2 * terrain.band(terrain.seed ^ 0xDA1A, p, fold_wl * 2.2, fidelity))
-                .cos();
+                let fold = terrain.coordinates().sample(p, |q| {
+                    let cross_shore = -q[0] * st + q[1] * ct;
+                    (cross_shore / fold_wl * std::f64::consts::TAU
+                        + 1.2 * sampled_band(terrain.seed ^ 0xDA1A, q, fold_wl * 2.2, fidelity))
+                    .cos()
+                });
                 let env = 1. - smooth((offshore / (fold_wl * 3.2)).clamp(0., 1.));
                 depth += margin.dalmatian * env * 34.0 * fold;
                 depth = depth.min(-1.2);
@@ -1801,7 +2247,11 @@ impl Evaluator<'_> {
                 let gate_w = (scale * 0.012).clamp(500., 9_000.);
                 let in_scour = smooth((offshore / (gate_w * 0.16).max(40.)).clamp(0., 1.))
                     * (1. - smooth((offshore / gate_w).clamp(0., 1.)));
-                depth = mix(depth, depth.min(-115.0 * in_scour), margin.breach * in_scour);
+                depth = mix(
+                    depth,
+                    depth.min(-115.0 * in_scour),
+                    margin.breach * in_scour,
+                );
             }
 
             // Shared archipelago shoal banks & turquoise carbonate key/atoll lagoons
@@ -1853,8 +2303,14 @@ impl Evaluator<'_> {
                 {
                     return Ok(crown_h.max(0.4));
                 }
-                let base_isle = smooth(distance / reach) * inland;
-                return Ok(crown_h.max(base_isle * 0.62));
+                let repose_bound = (isle.width_m * 0.26).max(12.0);
+                let inherited = if has_major_form && isle.width_m > 4_500.0 {
+                    inland * 0.62
+                } else {
+                    (inland * 0.35).min(repose_bound)
+                };
+                let base_isle = smooth(distance / reach) * inherited;
+                return Ok(crown_h.max(base_isle));
             }
 
             // 2. Multi-generator 3D mainland coastal margins (sea cliffs, fjord U-walls, strandflat rock shelves,
@@ -1869,8 +2325,9 @@ impl Evaluator<'_> {
             let reef_ramp = 0.14 * smooth((u_shore / 0.20).clamp(0., 1.))
                 + 0.86 * smooth(((u_shore - 0.34) / 0.66).clamp(0., 1.));
 
-            let shaped_w = (margin.cliff + margin.fjord + margin.skerry + margin.barrier + margin.reef)
-                .clamp(0., 1.);
+            let shaped_w =
+                (margin.cliff + margin.fjord + margin.skerry + margin.barrier + margin.reef)
+                    .clamp(0., 1.);
             let custom_ramp = if shaped_w > 1e-4 {
                 (margin.cliff * cliff_ramp
                     + margin.fjord * fjord_ramp
@@ -1893,14 +2350,17 @@ impl Evaluator<'_> {
             }
             if margin.dalmatian > 0.05 {
                 let (st, ct) = margin.tangent_rad.sin_cos();
-                let cross_shore = -p[0] * st + p[1] * ct;
                 let fold_wl = (scale * 0.014).clamp(900., 11_000.);
-                let fold = (cross_shore / fold_wl * std::f64::consts::TAU
-                    + 1.2 * terrain.band(terrain.seed ^ 0xDA1A, p, fold_wl * 2.2, fidelity))
-                .cos();
+                let fold = terrain.coordinates().sample(p, |q| {
+                    let cross_shore = -q[0] * st + q[1] * ct;
+                    (cross_shore / fold_wl * std::f64::consts::TAU
+                        + 1.2 * sampled_band(terrain.seed ^ 0xDA1A, q, fold_wl * 2.2, fidelity))
+                    .cos()
+                });
                 let near_c = smooth((distance / 80.).clamp(0., 1.))
                     * (1. - smooth((distance / (fold_wl * 2.8)).clamp(0., 1.)));
-                h_out = (h_out + margin.dalmatian * near_c * (38.0 + 82.0 * terrain.roughness) * fold)
+                h_out = (h_out
+                    + margin.dalmatian * near_c * (38.0 + 82.0 * terrain.roughness) * fold)
                     .max(0.5 * ramp);
             }
             h_out
@@ -1924,7 +2384,7 @@ impl Evaluator<'_> {
         if base > 0. && height < base.min(4.) {
             if let Some(land) = &self.effective_land {
                 let mut q = p;
-                if self.source.parent.is_none() {
+                if !self.source.has_parent() {
                     if let Some(w) = self.source.coordinates().width() {
                         q[0] = self.source.frame.0 + (q[0] - self.source.frame.0).rem_euclid(w);
                     }
@@ -1958,13 +2418,16 @@ impl Evaluator<'_> {
     fn base_height(&self, mut p: Point, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
         let fidelity = fidelity.max(self.fidelity_floor(p));
-        if terrain.parent.is_none() {
+        if !terrain.has_parent() {
             if let Some(w) = terrain.coordinates().width() {
                 p[0] = terrain.frame.0 + (p[0] - terrain.frame.0).rem_euclid(w);
             }
         }
+        if let Some(cp) = &self.captured_parent {
+            return self.child_base_height(cp, p, fidelity);
+        }
         if terrain.local {
-            return self.local_height(p, fidelity);
+            return Err("Missing local terrain parent".into());
         }
         let distance = self.coasts.distance(p)?;
         let mut height = self.grade(p, self.surface_level(p, distance, fidelity)?, 1., fidelity)?;
@@ -1981,17 +2444,6 @@ impl Evaluator<'_> {
                     smooth(distance.abs() / (r * anchor.radius * 0.25))
                 };
                 height = mix(height, anchor.height, coast_weight * smooth(1. - r));
-            }
-        }
-        if let Some(parent) = &self.parent {
-            let room = match &self.boundary {
-                Some(b) => b.inside_distance(p)?,
-                None => edge_distance(terrain.frame, p),
-            };
-            let weight = smooth(room / (span(terrain.frame) * 0.1));
-            if weight < 1. {
-                let parent_h = parent.height(p, fidelity)?;
-                height = mix(parent_h, height, weight);
             }
         }
         Ok(height)
@@ -2113,6 +2565,7 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
+            ..Terrain::default()
         };
         let t1 = make(1);
         let t16 = make(16);
@@ -2208,6 +2661,7 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
+            ..Terrain::default()
         };
         // The share of the inland ground reached 3 km behind each shore, over its length.
         let risen = |ev: &Evaluator<'_>, x: f64, inland: f64| {
@@ -2311,6 +2765,7 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
+            ..Terrain::default()
         };
         let ev = terrain.evaluator(&k).unwrap();
         let inland_h = ev.height([140_000., 100_000.], 1_000.).unwrap();
@@ -2397,6 +2852,7 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
+            ..Terrain::default()
         };
         let world_ev = world.evaluator(&k).unwrap();
         let island_h = world_ev.height([2_502_000., 1_000_000.], 200.).unwrap();
@@ -2427,6 +2883,7 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: Some(Arc::new(world.clone())),
+            ..Terrain::default()
         };
         let city_ev = city.evaluator(&k).unwrap();
         // Border matches native parent continuously.
@@ -2452,6 +2909,588 @@ mod tests {
         assert!(
             std > 1.5,
             "direct World->City handoff must bridge spectral gap with mid-scale relief, got std={std:.2} m"
+        );
+    }
+
+    #[test]
+    fn regional_and_local_children_preserve_parent_valleys_and_anchors_with_no_runtime_parent() {
+        use crate::hydrology::Reshaping;
+        use crate::store::{
+            ledger::TerrainContext,
+            products::geology_climate::{load_terrain, write_terrain},
+            MemoryStore,
+        };
+        let k = NativeGeos::new(0.01).unwrap();
+        let world_frame = Bounds(0., 0., 400_000., 400_000.);
+        let land_poly = rectangle(Bounds(30_000., 30_000., 370_000., 370_000.));
+        let continents = Arc::new(Continents {
+            land: vec![Arc::new(Landmass {
+                id: Id::from_name("continent"),
+                origin: Default::default(),
+                geometry: land_poly.clone(),
+                pinned: false,
+                reaches: Vec::new(),
+            })],
+            ..Default::default()
+        });
+        let structure = Arc::new(Structure {
+            provinces: vec![Arc::new(Province {
+                id: Id::from_name("craton"),
+                parent: Id::from_name("continent"),
+                pinned: false,
+                geometry: land_poly,
+                center: [200_000., 200_000.],
+                crust: Crust::Metamorphic,
+                bearing: 0.3,
+                length: 300_000.,
+                corridors: Default::default(),
+            })],
+            belts: vec![],
+        });
+        let mut valley = Reshaping::empty(
+            Bounds(150_000., 150_000., 260_000., 260_000.),
+            44,
+            44,
+            None,
+            7,
+        );
+        for r in 0..44 {
+            let y = 150_000. + (r as f64 + 0.5) * (110_000. / 44.);
+            let dy = (y - 188_000.).abs();
+            if dy < 7_500. {
+                let carve = (-145. * (1. - (dy / 7_500.).powi(2))) as f32;
+                for c in 0..44 {
+                    valley.moved[r * 44 + c] = carve;
+                }
+            }
+        }
+        let anchor = HeightAnchor {
+            id: Id::from_name("citadel-knoll"),
+            point: [206_000., 212_000.],
+            height: 760.,
+            radius: 12_000.,
+        };
+        let world_effective = Terrain {
+            earthworks: vec![SurfaceChange::Reshaping(Arc::new(valley))],
+            sampling_metres: Some(8_000.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: world_frame,
+            wavelength: 350_000.,
+            seed: 55,
+            roughness: 0.65,
+            continents: continents.clone(),
+            structure: structure.clone(),
+            forms: Arc::new(Landforms::default()),
+            anchors: vec![anchor.clone()],
+            ..Terrain::default()
+        };
+
+        let store: Arc<dyn crate::store::ByteStore> = MemoryStore::new();
+        for (label, child_frame, local, sampling_m, wavelength) in [
+            (
+                "regional",
+                Bounds(170_000., 170_000., 240_000., 240_000.),
+                false,
+                850.,
+                55_000.,
+            ),
+            (
+                "local",
+                Bounds(194_000., 180_000., 218_000., 224_000.),
+                true,
+                40.,
+                8_000.,
+            ),
+        ] {
+            let captured = Terrain::capture_parent(
+                &k,
+                &world_effective,
+                child_frame,
+                !local,
+                &Default::default(),
+            )
+            .unwrap();
+            let child = Terrain {
+                sampling_metres: Some(sampling_m),
+                adaptive_multiplier: Some(4),
+                constructed: true,
+                local,
+                frame: child_frame,
+                wavelength,
+                seed: 91,
+                roughness: 0.65,
+                continents: continents.clone(),
+                structure: structure.clone(),
+                forms: Arc::new(Landforms::default()),
+                anchors: vec![anchor.clone()],
+                captured_parent: Some(captured),
+                parent: None,
+                ..Terrain::default()
+            };
+            let key = format!("test/{label}/elevation.avpk");
+            write_terrain(store.as_ref(), &key, &child).unwrap();
+            let loaded = load_terrain(
+                store.clone(),
+                key,
+                TerrainContext {
+                    continents: continents.clone(),
+                    structure: structure.clone(),
+                    forms: Arc::new(Landforms::default()),
+                    parent: None,
+                    slice_bounds: None,
+                },
+            )
+            .unwrap();
+            assert!(
+                loaded.parent.is_none() && loaded.has_parent(),
+                "{label} child must evaluate from captured sidecar with Terrain.parent == None"
+            );
+            let ev = loaded.evaluator(&k).unwrap();
+            let valley_h = ev.height([202_000., 188_000.], sampling_m * 0.5).unwrap();
+            let shoulder_h = ev.height([202_000., 200_000.], sampling_m * 0.5).unwrap();
+            assert!(
+                shoulder_h - valley_h > 105.,
+                "{label} child lost parent interior valley depth: valley={valley_h:.1} m, shoulder={shoulder_h:.1} m"
+            );
+            let anchor_h = ev.height(anchor.point, sampling_m * 0.5).unwrap();
+            assert!(
+                (anchor_h - anchor.height).abs() < 15.,
+                "{label} child shifted parent height anchor: got {anchor_h:.1} m vs {:.1} m",
+                anchor.height
+            );
+        }
+    }
+
+    #[test]
+    fn rerolling_child_elevation_varies_fine_hills_and_spurs_without_shifting_macro_swells_or_borders(
+    ) {
+        let k = NativeGeos::new(0.01).unwrap();
+        let world_frame = Bounds(0., 0., 500_000., 500_000.);
+        let land_poly = rectangle(Bounds(40_000., 40_000., 460_000., 460_000.));
+        let continents = Arc::new(Continents {
+            land: vec![Arc::new(Landmass {
+                id: Id::from_name("land"),
+                origin: Default::default(),
+                geometry: land_poly.clone(),
+                pinned: false,
+                reaches: Vec::new(),
+            })],
+            ..Default::default()
+        });
+        let structure = Arc::new(Structure {
+            provinces: vec![Arc::new(Province {
+                id: Id::from_name("prov"),
+                parent: Id::from_name("land"),
+                pinned: false,
+                geometry: land_poly,
+                center: [250_000., 250_000.],
+                crust: Crust::Metamorphic,
+                bearing: 0.25,
+                length: 360_000.,
+                corridors: Default::default(),
+            })],
+            belts: vec![],
+        });
+        let parent = Terrain {
+            sampling_metres: Some(10_000.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: world_frame,
+            wavelength: 400_000.,
+            seed: 17,
+            roughness: 0.85,
+            continents: continents.clone(),
+            structure: structure.clone(),
+            forms: Arc::new(Landforms::default()),
+            ..Terrain::default()
+        };
+        let parent_ev = parent.evaluator(&k).unwrap();
+        let child_frame = Bounds(210_000., 210_000., 290_000., 290_000.);
+        let captured =
+            Terrain::capture_parent(&k, &parent, child_frame, true, &Default::default()).unwrap();
+        let make_child = |seed: u64| Terrain {
+            sampling_metres: Some(600.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: child_frame,
+            wavelength: 60_000.,
+            seed,
+            roughness: 0.85,
+            continents: continents.clone(),
+            structure: structure.clone(),
+            forms: Arc::new(Landforms::default()),
+            captured_parent: Some(captured.clone()),
+            ..Terrain::default()
+        };
+        let c1 = make_child(101);
+        let c2 = make_child(909);
+        let e1 = c1.evaluator(&k).unwrap();
+        let e2 = c2.evaluator(&k).unwrap();
+
+        let border = [child_frame.0, 250_000.];
+        assert!(
+            (e1.height(border, 150.).unwrap() - e2.height(border, 150.).unwrap()).abs() < 0.05,
+            "rerolling child seed must leave outer border locked to captured parent"
+        );
+        let mut diffs = Vec::new();
+        let mut drift1 = 0.0_f64;
+        let mut count = 0_usize;
+        for j in 0..6 {
+            for i in 0..6 {
+                let p = [225_000. + i as f64 * 10_000., 225_000. + j as f64 * 10_000.];
+                let h1 = e1.height(p, 150.).unwrap();
+                let h2 = e2.height(p, 150.).unwrap();
+                let hp = parent_ev.height(p, 2_500.).unwrap();
+                diffs.push(h1 - h2);
+                drift1 += h1 - hp;
+                count += 1;
+            }
+        }
+        let mean_drift = (drift1 / count as f64).abs();
+        let mean_diff = diffs.iter().sum::<f64>() / diffs.len() as f64;
+        let std_diff = (diffs.iter().map(|d| (d - mean_diff).powi(2)).sum::<f64>()
+            / diffs.len() as f64)
+            .sqrt();
+        assert!(
+            mean_drift < 20.,
+            "child reroll drifted macro interior swell by {mean_drift:.2} m"
+        );
+        assert!(
+            std_diff > 2.5,
+            "rerolling child seed must vary fine band-pass hills, got std={std_diff:.2} m"
+        );
+    }
+
+    #[test]
+    fn off_screen_mountain_range_and_volcano_flanks_generate_finer_child_slopes_inside_adjacent_crop(
+    ) {
+        use crate::landforms::{
+            edifice_form::EdificeForm, mountain_form::MountainForm, Form, Framework, Shape,
+        };
+        use crate::spatial::Graph;
+        let k = NativeGeos::new(0.01).unwrap();
+        let world_frame = Bounds(0., 0., 240_000., 240_000.);
+        let land_poly = rectangle(Bounds(10_000., 10_000., 230_000., 230_000.));
+        let continents = Arc::new(Continents {
+            land: vec![Arc::new(Landmass {
+                id: Id::from_name("land"),
+                origin: Default::default(),
+                geometry: land_poly.clone(),
+                pinned: false,
+                reaches: Vec::new(),
+            })],
+            ..Default::default()
+        });
+        let structure = Arc::new(Structure {
+            provinces: vec![Arc::new(Province {
+                id: Id::from_name("prov"),
+                parent: Id::from_name("land"),
+                pinned: false,
+                geometry: land_poly,
+                center: [120_000., 120_000.],
+                crust: Crust::Metamorphic,
+                bearing: 0.0,
+                length: 200_000.,
+                corridors: Default::default(),
+            })],
+            belts: vec![],
+        });
+
+        let range_id = Id::from_name("off-screen-cordillera");
+        let ridge_graph =
+            Graph::drawn(range_id, &[[93_000., 70_000.], [93_000., 130_000.]], 1.).unwrap();
+        let stations: std::collections::BTreeMap<_, _> = ridge_graph
+            .edges
+            .iter()
+            .map(|e| (e.id, [1.0, 1.0]))
+            .collect();
+        let orogen_bounds = Bounds(68_000., 62_000., 118_000., 138_000.);
+        let off_screen_range = Form {
+            id: range_id,
+            center: [93_000., 100_000.],
+            kind: Shape::Range,
+            length: 60_000.,
+            width: 44_000.,
+            height: 2_800.,
+            bearing: std::f64::consts::FRAC_PI_2,
+            asymmetry: 0.15,
+            pinned: false,
+            ridges: ridge_graph,
+            framework: Some(Framework::Orogen {
+                outline: rectangle(orogen_bounds),
+                bounds: orogen_bounds,
+                form: MountainForm::CordilleranDissected,
+                coarsest_m: 6_000.,
+                tilt: 0.1,
+                branching: 3,
+                stations,
+            }),
+        };
+
+        let cone_bounds = Bounds(77_000., 144_000., 113_000., 180_000.);
+        let off_screen_volcano = Form {
+            id: Id::from_name("off-screen-stratovolcano"),
+            center: [95_000., 162_000.],
+            kind: Shape::Volcano,
+            length: 32_000.,
+            width: 32_000.,
+            height: 2_400.,
+            bearing: 0.0,
+            asymmetry: 0.08,
+            pinned: false,
+            ridges: Graph::default(),
+            framework: Some(Framework::Edifice {
+                outline: Some(rectangle(cone_bounds)),
+                bounds: Some(cone_bounds),
+                form: Some(EdificeForm::GulliedCone),
+                coarsest_m: 5_000.,
+                summit: 0.12,
+                apron_bearing: 0.0,
+                last_eruption_years: 2_500.,
+            }),
+        };
+
+        let shared_forms = Arc::new(Landforms {
+            forms: vec![Arc::new(off_screen_range), Arc::new(off_screen_volcano)],
+            ..Default::default()
+        });
+        let parent = Terrain {
+            sampling_metres: Some(6_500.),
+            adaptive_multiplier: Some(2),
+            constructed: true,
+            local: false,
+            frame: world_frame,
+            wavelength: 220_000.,
+            seed: 73,
+            roughness: 0.75,
+            continents: continents.clone(),
+            structure: structure.clone(),
+            forms: shared_forms.clone(),
+            ..Terrain::default()
+        };
+        let child_frame = Bounds(100_000., 80_000., 145_000., 180_000.);
+        let plain_parent = Terrain {
+            forms: Arc::new(Landforms::default()),
+            ..parent.clone()
+        };
+        let plain_captured =
+            Terrain::capture_parent(&k, &plain_parent, child_frame, true, &Default::default())
+                .unwrap();
+        let captured =
+            Terrain::capture_parent(&k, &parent, child_frame, true, &Default::default()).unwrap();
+        let plain_child = Terrain {
+            sampling_metres: Some(220.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: child_frame,
+            wavelength: 35_000.,
+            seed: 73,
+            roughness: 0.75,
+            continents: continents.clone(),
+            structure: structure.clone(),
+            forms: Arc::new(Landforms::default()),
+            captured_parent: Some(plain_captured),
+            ..Terrain::default()
+        };
+        let child = Terrain {
+            forms: shared_forms,
+            captured_parent: Some(captured.clone()),
+            ..plain_child.clone()
+        };
+        let plain_ev = plain_child.evaluator(&k).unwrap();
+        let child_ev = child.evaluator(&k).unwrap();
+        let parent_surf = captured.surface.as_ref().unwrap();
+
+        let range_lift = child_ev.height([101_500., 102_000.], 60.).unwrap()
+            - plain_ev.height([101_500., 102_000.], 60.).unwrap();
+        let volcano_lift = child_ev.height([102_000., 162_000.], 60.).unwrap()
+            - plain_ev.height([102_000., 162_000.], 60.).unwrap();
+        assert!(
+            range_lift > 100. && volcano_lift > 400.,
+            "off-screen range (+{range_lift:.1} m) and volcano (+{volcano_lift:.1} m) flanks must lift adjacent child ground"
+        );
+
+        let flank_curvature = |x: f64, y0: f64, sample_child: bool| -> f64 {
+            (0..36)
+                .map(|i| {
+                    let y = y0 + i as f64 * 300.;
+                    let get = |yy: f64| {
+                        if sample_child {
+                            child_ev.height([x, yy], 60.).unwrap()
+                        } else {
+                            parent_surf.sample_clamped([x, yy]).unwrap()
+                        }
+                    };
+                    (get(y + 300.) - 2. * get(y) + get(y - 300.)).abs()
+                })
+                .sum()
+        };
+        let child_range_curv = flank_curvature(102_500., 94_000., true);
+        let parent_range_curv = flank_curvature(102_500., 94_000., false);
+        let child_cone_curv = flank_curvature(102_500., 156_000., true);
+        let parent_cone_curv = flank_curvature(102_500., 156_000., false);
+        assert!(
+            child_range_curv > parent_range_curv * 1.35,
+            "off-screen range flank must gain finer child spur/valley dissection ({child_range_curv:.2} vs parent {parent_range_curv:.2})"
+        );
+        assert!(
+            child_cone_curv > parent_cone_curv * 1.35,
+            "off-screen volcano apron must gain finer child barranco dissection ({child_cone_curv:.2} vs parent {parent_cone_curv:.2})"
+        );
+    }
+
+    #[test]
+    fn refined_regional_bay_and_newly_emerged_headland_cross_zero_metre_shore_datum_cleanly() {
+        use atlas_map::spatial::Overlay;
+        let k = NativeGeos::new(0.01).unwrap();
+        let world_frame = Bounds(0., 0., 200_000., 200_000.);
+        let parent_land = rectangle(Bounds(10_000., 10_000., 100_000., 190_000.));
+        let parent_continents = Arc::new(Continents {
+            land: vec![Arc::new(Landmass {
+                id: Id::from_name("mainland"),
+                origin: Default::default(),
+                geometry: parent_land.clone(),
+                pinned: false,
+                reaches: Vec::new(),
+            })],
+            ..Default::default()
+        });
+        let make_structure = |land: atlas_map::Geometry, isle: Option<atlas_map::Geometry>| {
+            let mut provinces = vec![Arc::new(Province {
+                id: Id::from_name("main-prov"),
+                parent: Id::from_name("mainland"),
+                pinned: false,
+                geometry: land,
+                center: [55_000., 100_000.],
+                crust: Crust::Metamorphic,
+                bearing: 0.1,
+                length: 150_000.,
+                corridors: Default::default(),
+            })];
+            if let Some(ig) = isle {
+                provinces.push(Arc::new(Province {
+                    id: Id::from_name("isle-prov"),
+                    parent: Id::from_name("new-isle"),
+                    pinned: false,
+                    geometry: ig,
+                    center: [123_500., 100_000.],
+                    crust: Crust::Volcanic,
+                    bearing: 0.0,
+                    length: 3_000.,
+                    corridors: Default::default(),
+                }));
+            }
+            Arc::new(Structure {
+                provinces,
+                belts: vec![],
+            })
+        };
+        let parent = Terrain {
+            sampling_metres: Some(5_000.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: world_frame,
+            wavelength: 180_000.,
+            seed: 29,
+            roughness: 0.7,
+            continents: parent_continents,
+            structure: make_structure(parent_land.clone(), None),
+            forms: Arc::new(Landforms::default()),
+            ..Terrain::default()
+        };
+        let parent_ev = parent.evaluator(&k).unwrap();
+
+        // Child refines coastline: carves a bay [88..100 km, 74..94 km], extends a headland
+        // [100..112 km, 106..126 km], and adds an offshore 3 km island [122..125 km, 98.5..101.5 km].
+        let carved = k
+            .overlay(
+                &parent_land,
+                &rectangle(Bounds(88_000., 74_000., 100_500., 94_000.)),
+                Overlay::Difference,
+            )
+            .unwrap()
+            .unwrap();
+        let refined_main = k
+            .overlay(
+                &carved,
+                &rectangle(Bounds(99_500., 106_000., 112_000., 126_000.)),
+                Overlay::Union,
+            )
+            .unwrap()
+            .unwrap();
+        let offshore_isle = rectangle(Bounds(122_000., 98_500., 125_000., 101_500.));
+        let child_continents = Arc::new(Continents {
+            land: vec![
+                Arc::new(Landmass {
+                    id: Id::from_name("mainland"),
+                    origin: Default::default(),
+                    geometry: refined_main.clone(),
+                    pinned: false,
+                    reaches: Vec::new(),
+                }),
+                Arc::new(Landmass {
+                    id: Id::from_name("new-isle"),
+                    origin: Default::default(),
+                    geometry: offshore_isle.clone(),
+                    pinned: false,
+                    reaches: Vec::new(),
+                }),
+            ],
+            ..Default::default()
+        });
+        let child_frame = Bounds(60_000., 60_000., 140_000., 140_000.);
+        let captured =
+            Terrain::capture_parent(&k, &parent, child_frame, true, &Default::default()).unwrap();
+        let child = Terrain {
+            sampling_metres: Some(350.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: child_frame,
+            wavelength: 45_000.,
+            seed: 61,
+            roughness: 0.7,
+            continents: child_continents,
+            structure: make_structure(refined_main, Some(offshore_isle)),
+            forms: Arc::new(Landforms::default()),
+            captured_parent: Some(captured),
+            ..Terrain::default()
+        };
+        let child_ev = child.evaluator(&k).unwrap();
+
+        let bay_pt = [94_000., 84_000.];
+        let headland_pt = [106_000., 116_000.];
+        let isle_pt = [123_500., 100_000.];
+        let inland_pt = [70_000., 100_000.];
+        assert!(
+            parent_ev.height(bay_pt, 500.).unwrap() > 10.
+                && child_ev.height(bay_pt, 100.).unwrap() < -1.0,
+            "newly carved regional bay must cross cleanly below 0 m datum, got {:.2} m",
+            child_ev.height(bay_pt, 100.).unwrap()
+        );
+        assert!(
+            parent_ev.height(headland_pt, 500.).unwrap() < -5.
+                && child_ev.height(headland_pt, 100.).unwrap() > 2.0,
+            "newly emerged regional headland must rise cleanly above 0 m datum, got {:.2} m",
+            child_ev.height(headland_pt, 100.).unwrap()
+        );
+        assert!(
+            child_ev.height(isle_pt, 100.).unwrap() > 6.0,
+            "newly resolved regional offshore island must emerge above sea level, got {:.2} m",
+            child_ev.height(isle_pt, 100.).unwrap()
+        );
+        let inland_diff = (child_ev.height(inland_pt, 100.).unwrap()
+            - parent_ev.height(inland_pt, 1_000.).unwrap())
+        .abs();
+        assert!(
+            inland_diff < 35.,
+            "deep inland ground should remain anchored to parent macro baseline, diff={inland_diff:.1} m"
         );
     }
 }

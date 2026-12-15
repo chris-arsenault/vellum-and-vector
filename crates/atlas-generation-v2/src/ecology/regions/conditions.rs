@@ -721,6 +721,7 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
+            ..Terrain::default()
         };
 
         let plume_box = rectangle(Bounds(400., 300., 900., 700.));

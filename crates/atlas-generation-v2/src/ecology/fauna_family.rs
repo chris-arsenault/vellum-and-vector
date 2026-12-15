@@ -416,7 +416,7 @@ impl Fauna<'_> {
         let b = self.kernel().bounds(&r.geometry)?;
         let dx = (b.2 - b.0).abs().max(1.);
         let dy = (b.3 - b.1).abs().max(1.);
-        let floor_m = self.scale.finest_m.max(4.);
+        let floor_m = self.scale.detail_m.max(4.);
         let half_length_m = (0.5 * dx.max(dy)).max(floor_m);
         let half_width_m = if form == FaunaForm::MigrationCorridor {
             (0.08 * half_length_m).max(floor_m * 1.5)
@@ -429,14 +429,14 @@ impl Fauna<'_> {
             Geometry::LineString { coordinates } => coordinates.iter().map(|&p| xy(p)).collect(),
             _ => Vec::new(),
         };
-        let (reg_id, reg_km2) = self
-            .natural
-            .places(self.kernel())?
-            .at(at)?
-            .map_or((r.id, 100.), |p| {
-                let (_, km2, id) = self.natural.shape(p);
-                (id, km2)
-            });
+        let (reg_id, reg_km2) =
+            self.natural
+                .places(self.kernel())?
+                .at(at)?
+                .map_or((r.id, 100.), |p| {
+                    let (_, km2, id) = self.natural.shape(p);
+                    (id, km2)
+                });
         let salience = if form == FaunaForm::MigrationCorridor {
             Salience::Subordinate
         } else {
@@ -482,15 +482,15 @@ impl Fauna<'_> {
         }
         let b = self.kernel().bounds(&l.geometry)?;
         let territory_r =
-            (0.25 * ((b.2 - b.0).abs() + (b.3 - b.1).abs())).max(self.scale.finest_m * 3.);
-        let (reg_id, reg_km2) = self
-            .natural
-            .places(self.kernel())?
-            .at(l.at)?
-            .map_or((l.id, 100.), |p| {
-                let (_, km2, id) = self.natural.shape(p);
-                (id, km2)
-            });
+            (0.25 * ((b.2 - b.0).abs() + (b.3 - b.1).abs())).max(self.scale.detail_m * 3.);
+        let (reg_id, reg_km2) =
+            self.natural
+                .places(self.kernel())?
+                .at(l.at)?
+                .map_or((l.id, 100.), |p| {
+                    let (_, km2, id) = self.natural.shape(p);
+                    (id, km2)
+                });
         let pt_geom = Geometry::Point {
             coordinates: Position::XY(l.at),
         };
@@ -571,14 +571,14 @@ impl Family for Fauna<'_> {
             }
             let span_m = (reg.area_km2.max(0.01) * 1e6).sqrt();
             let spacing_m = (FAUNA_SPACING_SHARE * scale.span_m)
-                .max(scale.spacing_m * 5.0)
+                .max(scale.resolve_m * 5.0)
                 .max(MIN_FAUNA_SPACING_M);
             let dist_id = self
                 .d
                 .lineage
                 .own("fauna-tract", &format!("{}:fauna", reg.id));
             let distribution = Distribution::new(poly, total_km2, spacing_m)
-                .with_uncertainty((0.20 * span_m).max(scale.spacing_m * 1.2))
+                .with_uncertainty((0.20 * span_m).max(scale.resolve_m * 1.2))
                 .with_character(FAUNA_CONCENTRATION, FAUNA_CLUSTERING);
             out.push(DistributionSpec {
                 id: dist_id,
@@ -620,7 +620,7 @@ impl Family for Fauna<'_> {
         let spread = search
             .within_m
             .min(self.scale.span_m * 0.45)
-            .max(self.scale.finest_m * 3.);
+            .max(self.scale.detail_m * 3.);
         let terrain = &self.terrain;
         let scatter = Chance::for_seed(self.seed ^ 0x4641_554e, "fauna.sites")
             .about(&search.at[0].to_bits().to_le_bytes())
@@ -630,7 +630,10 @@ impl Family for Fauna<'_> {
             let sub = scatter.nth(idx as i32);
             let ang = sub.angle([0., 0.]);
             let rad = spread * sub.unit([1., 0.]).sqrt();
-            let pt = [search.at[0] + rad * ang.cos(), search.at[1] + rad * ang.sin()];
+            let pt = [
+                search.at[0] + rad * ang.cos(),
+                search.at[1] + rad * ang.sin(),
+            ];
             if !self.holds_frame(pt) {
                 continue;
             }
@@ -643,11 +646,7 @@ impl Family for Fauna<'_> {
                     continue;
                 }
             }
-            if !self
-                .exclusion_index
-                .covering(Position::XY(pt))?
-                .is_empty()
-            {
+            if !self.exclusion_index.covering(Position::XY(pt))?.is_empty() {
                 continue;
             }
             let h = terrain.height(pt, self.d.detail_map().at(pt)).unwrap_or(0.);
@@ -693,9 +692,9 @@ impl Family for Fauna<'_> {
         };
         let form = draw_weighed(&FAUNA_FORMS, self.seed, "fauna.form", id, &setting)
             .map_or(FaunaForm::HerdGround, |f| f.entry.key);
-        let (sp_id, lineage, prey) = self
-            .choose_species_for(dom.region_id, form)
-            .unwrap_or((dom.species, None, Vec::new()));
+        let (sp_id, lineage, prey) =
+            self.choose_species_for(dom.region_id, form)
+                .unwrap_or((dom.species, None, Vec::new()));
         let facts = form.item();
         let (half_length_m, half_width_m) = fauna_axes(magnitude, facts.elongation);
         let radii = Radii::of_extent(2. * half_width_m).with_localize(2. * half_length_m);
@@ -760,11 +759,7 @@ impl Family for Fauna<'_> {
         let k = self.kernel();
         let facts = dom.form.item();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self
-            .scale
-            .finest_m
-            .max(0.08 * dom.half_width_m)
-            .max(4.0);
+        let mesh_m = self.scale.detail_m.max(0.08 * dom.half_width_m).max(4.0);
         let mut edge = self.d.edge(seed, "fauna-range");
         edge.mesh_m = edge.mesh_m.max(mesh_m);
         edge.pull_m = edge.pull_m.max(0.14 * dom.half_width_m);

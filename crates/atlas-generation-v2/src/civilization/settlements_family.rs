@@ -428,7 +428,7 @@ impl Family for SettlementResolution<'_> {
                 ),
             );
             let distribution = Distribution::new(clipped, budget, spacing_m)
-                .with_uncertainty((0.20 * span_m).max(scale.spacing_m * 1.2));
+                .with_uncertainty((0.20 * span_m).max(scale.resolve_m * 1.2));
             out.push(DistributionSpec {
                 id,
                 kind: format!("rural-settlements-{octave}"),
@@ -446,7 +446,7 @@ impl Family for SettlementResolution<'_> {
 
     fn radii(&self, distribution: &Subject<Self::Domain>, magnitude: f64) -> Radii {
         let census = (magnitude.round() as u64).max(65);
-        let floor_m = self.scale.finest_m.max(18.);
+        let floor_m = self.scale.detail_m.max(18.);
         let (hl, hw) = settlement_axes(census, self.controls.compactness, 1.25, floor_m);
         let spacing_m = distribution
             .roles
@@ -514,7 +514,7 @@ impl Family for SettlementResolution<'_> {
         let spread = search
             .within_m
             .min(self.scale.span_m * 0.45)
-            .max(self.scale.finest_m * 3.);
+            .max(self.scale.detail_m * 3.);
         let scatter = Chance::for_seed(self.seed ^ 0x5E77_1E11, "settlement.sites")
             .about(&search.at[0].to_bits().to_le_bytes())
             .about(&search.at[1].to_bits().to_le_bytes());
@@ -577,15 +577,21 @@ impl Family for SettlementResolution<'_> {
         if self.nearest_deposit(site.point, 2_800.).is_some() {
             setting.mineral_share = (setting.mineral_share + 0.50).clamp(0., 1.);
         }
-        let form = draw_weighed(&SETTLEMENT_FORMS, self.seed, "settlement.form", id, &setting)
-            .map_or(SettlementForm::FarmingVillage, |item| item.entry.key);
+        let form = draw_weighed(
+            &SETTLEMENT_FORMS,
+            self.seed,
+            "settlement.form",
+            id,
+            &setting,
+        )
+        .map_or(SettlementForm::FarmingVillage, |item| item.entry.key);
         let facts = form.item();
         let order = if form == SettlementForm::SeasonalCamp {
             Order::Camp
         } else {
             order_for_pop(census)
         };
-        let floor_m = self.scale.finest_m.max(18.);
+        let floor_m = self.scale.detail_m.max(18.);
         let (half_length_m, half_width_m) =
             settlement_axes(census, self.controls.compactness, facts.elongation, floor_m);
         let mut radii = self.radii(distribution, magnitude);
@@ -636,11 +642,7 @@ impl Family for SettlementResolution<'_> {
             return Ok(Articulation::default());
         }
         let seed = id_seed(subject.place_id);
-        let mesh_m = self
-            .scale
-            .finest_m
-            .max(0.08 * dom.half_width_m)
-            .max(3.0);
+        let mesh_m = self.scale.detail_m.max(0.08 * dom.half_width_m).max(3.0);
         let mut edge = FormEdge::of_map(seed, "settlement-footprint", mesh_m);
         edge.pull_m = edge.pull_m.max(0.14 * dom.half_width_m);
         edge.scale_m = edge.scale_m.max(0.60 * dom.half_width_m);
@@ -916,11 +918,9 @@ pub(crate) fn resolve_settlement_subjects(
             });
             let river_share = nr.map_or(0.4, |r| (r.conditions.floodplain * 2.2).clamp(0.1, 1.));
             let relief_share = nr.map_or(0.2, |r| (r.conditions.slope * 2.6).clamp(0., 1.));
-            let nomadic_share = cultures_ix
-                .at(z.center)
-                .ok()
-                .flatten()
-                .map_or(0., |h| usize::from(h.people.ways.pattern == Pattern::Mobile) as f64);
+            let nomadic_share = cultures_ix.at(z.center).ok().flatten().map_or(0., |h| {
+                usize::from(h.people.ways.pattern == Pattern::Mobile) as f64
+            });
             let mineral_share = if deposit_index
                 .query(z.bounds)
                 .is_ok_and(|hits| !hits.is_empty())

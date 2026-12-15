@@ -26,8 +26,8 @@ use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Geometry, Id
 use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
-fn scale_of(frame: Bounds, spacing_m: f64, adaptive: u8) -> ScaleContext {
-    ScaleContext::from_sampling(frame, spacing_m, adaptive, false, true)
+fn scale_of(frame: Bounds, resolve_m: f64, adaptive: u8) -> ScaleContext {
+    ScaleContext::from_lengths(frame, resolve_m, adaptive, false, true)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -49,7 +49,7 @@ struct ToyFamily {
     spacing_m: f64,
     concentration: f64,
     favoured_x: Option<f64>,
-    finest_m: f64,
+    detail_m: f64,
 }
 
 impl Family for ToyFamily {
@@ -149,7 +149,7 @@ impl Family for ToyFamily {
         &self,
         subject: &mut Subject<ToyDomain>,
     ) -> Result<Articulation<ToyGround>, String> {
-        subject.domain.shaped_at_m = Some(self.finest_m);
+        subject.domain.shaped_at_m = Some(self.detail_m);
         let half = 0.5 * subject.radii.extent_m;
         let p = subject.locus_point();
         let poly = rectangle(Bounds(p[0] - half, p[1] - half, p[0] + half, p[1] + half));
@@ -254,7 +254,7 @@ fn progressive_localization_ground_once_and_multilevel_decomposition_hold_across
         spacing_m: 4_000.,
         concentration: 0.72,
         favoured_x: None,
-        finest_m: coarse_scale.finest_m,
+        detail_m: coarse_scale.detail_m,
     };
     let coarse = resolve(&coarse_fam, &k, coarse_scale, None, Vec::new()).unwrap();
     let coarse_est: Vec<_> = coarse
@@ -282,7 +282,7 @@ fn progressive_localization_ground_once_and_multilevel_decomposition_hold_across
         spacing_m: 4_000.,
         concentration: 0.72,
         favoured_x: None,
-        finest_m: med_scale.finest_m,
+        detail_m: med_scale.detail_m,
     };
     let med = resolve(&med_fam, &k, med_scale, Some(&coarse.set), Vec::new()).unwrap();
     for c_rec in &coarse_est {
@@ -324,7 +324,7 @@ fn progressive_localization_ground_once_and_multilevel_decomposition_hold_across
         spacing_m: 4_000.,
         concentration: 0.72,
         favoured_x: None,
-        finest_m: fine_scale.finest_m,
+        detail_m: fine_scale.detail_m,
     };
     let fine = resolve(&fine_fam, &k, fine_scale, Some(&med.set), Vec::new()).unwrap();
     for m_rec in med.records.iter().filter(|r| r.subject.articulated) {
@@ -387,7 +387,7 @@ fn paired_drop_stay_put_and_budget_accounting_hold() {
         spacing_m: 4_000.,
         concentration: 0.5,
         favoured_x: Some(35_000.),
-        finest_m: fine_scale.finest_m,
+        detail_m: fine_scale.detail_m,
     };
     let resolved = resolve(&fine_fam, &k, fine_scale, Some(&parent_set), Vec::new()).unwrap();
     let settled_a = resolved
@@ -422,7 +422,7 @@ fn paired_drop_stay_put_and_budget_accounting_hold() {
         spacing_m: 4_000.,
         concentration: 0.25,
         favoured_x: None,
-        finest_m: 25.,
+        detail_m: 25.,
     };
     let long_fam = ToyFamily {
         line: long_line,
@@ -430,7 +430,7 @@ fn paired_drop_stay_put_and_budget_accounting_hold() {
         spacing_m: 4_000.,
         concentration: 0.25,
         favoured_x: None,
-        finest_m: 25.,
+        detail_m: 25.,
     };
     let wide_frame = Bounds(0., -5_000., 100_000., 5_000.);
     let s_res = resolve(
@@ -540,7 +540,7 @@ fn multi_part_courses_shifted_carriers_and_authored_tolerances_behave_cleanly() 
         spacing_m: 5_000.,
         concentration: 0.5,
         favoured_x: None,
-        finest_m: 20.,
+        detail_m: 20.,
     };
     let out = resolve(
         &fam,
@@ -797,7 +797,7 @@ fn compositional_locus_realizer_and_profile_stretch_decomposer_produce_non_unifo
         relief_m: 18.,
         base_incision_m: 5.,
         rim_competence: 0.65,
-        finest_m: 6.,
+        detail_m: 6.,
         shape_corridor: true,
         assembly: travertine_asm,
     };
@@ -832,7 +832,7 @@ fn compositional_locus_realizer_and_profile_stretch_decomposer_produce_non_unifo
             end_frac: 0.75,
             total_drop_m: 24.,
             corridor_width_m: 32.,
-            finest_m: 8.,
+            detail_m: 8.,
         },
         &|pt, _| {
             let s1 = if pt[0] < 352. {
@@ -997,4 +997,146 @@ fn empty_articulation_leaves_subject_unbuilt_so_child_map_articulates_it() {
     let built = child.set.get(id).unwrap().unwrap();
     assert!(built.articulated && built.roles.body.is_some());
     assert_eq!(child.ground.len(), 1);
+}
+
+#[test]
+fn off_screen_effects_reach_across_border_and_off_screen_settled_occurrences_never_duplicate() {
+    use crate::resolution::RoleSet;
+    let k = NativeGeos::new(0.01).unwrap();
+    let line = Geometry::LineString {
+        coordinates: vec![Position::XY([0., 0.]), Position::XY([500_000., 0.])],
+    };
+    let fam = ToyFamily {
+        line: line.clone(),
+        budget: 45.,
+        spacing_m: 8_000.,
+        concentration: 0.5,
+        favoured_x: None,
+        detail_m: 30.,
+    };
+    let parent_frame = Bounds(0., -10_000., 500_000., 10_000.);
+    let parent_scale = scale_of(parent_frame, 200., 4);
+    let initial_parent = resolve(&fam, &k, parent_scale, None, Vec::new()).unwrap();
+
+    // Pick an occurrence established inside child_frame [100..145 km] on the parent, and relocate
+    // its settled parent site off-screen to x = 93 km (simulating a parent search settling outside
+    // the child crop).
+    let child_frame = Bounds(100_000., -5_000., 145_000., 5_000.);
+    let mut parent_subjects = initial_parent.set.all().unwrap();
+    let target_idx = parent_subjects
+        .iter()
+        .position(|s| {
+            !s.is_distribution() && s.locus_point()[0] >= 103_000. && s.locus_point()[0] <= 142_000.
+        })
+        .expect("parent establishes at least one occurrence inside [103..142 km]");
+    let settled_id = parent_subjects[target_idx].place_id;
+    parent_subjects[target_idx].geometry = Geometry::Point {
+        coordinates: Position::XY([93_000., 0.]),
+    };
+    parent_subjects[target_idx].roles.locus =
+        Some(crate::resolution::container::Locus::new([93_000., 0.], 25.));
+    parent_subjects[target_idx].roles.body = None;
+    parent_subjects[target_idx].roles.effects.clear();
+    // Off-screen landmark at x = 97.5 km whose Heat (9 km) and Spray (5.5 km) reach into child_frame.
+    let aura_id = Id::from_name("off-screen-volcanic-falls");
+    let mut aura_roles = RoleSet::default().with_locus([97_500., 0.], 15.);
+    aura_roles.effects = vec![
+        Effect::new(EffectMedium::Heat, [97_500., 0.], 9_000., 1.0),
+        Effect::new(EffectMedium::Spray, [97_500., 0.], 5_500., 0.85),
+    ];
+    let mut aura_subj = Subject::new(
+        aura_id,
+        "toy-system",
+        Geometry::Point {
+            coordinates: Position::XY([97_500., 0.]),
+        },
+        ToyDomain {
+            magnitude: 25.,
+            tier: 1,
+            shaped_at_m: None,
+        },
+    )
+    .with_roles(aura_roles)
+    .with_radii(Radii::of_extent(300.).with_localize(600.));
+    aura_subj.articulated = true;
+    parent_subjects.push(aura_subj);
+
+    // Populate 180 distant subjects at [300..490 km] so the SpatialSet spans multiple Morton chunks.
+    for i in 0..180 {
+        let x = 300_000. + f64::from(i) * 1_000.;
+        parent_subjects.push(
+            Subject::new(
+                Id::from_name(&format!("distant-{i}")),
+                "toy-system",
+                Geometry::Point {
+                    coordinates: Position::XY([x, 0.]),
+                },
+                ToyDomain {
+                    magnitude: 10.,
+                    tier: 2,
+                    shaped_at_m: None,
+                },
+            )
+            .with_roles(RoleSet::default().with_locus([x, 0.], 30.))
+            .with_radii(Radii::of_extent(120.).with_localize(300.)),
+        );
+    }
+
+    let store = MemoryStore::new();
+    let parent_set = SubjectSet::from_subjects(parent_subjects);
+    parent_set.write_to(store.as_ref(), "parent.avpk").unwrap();
+
+    store.reset_stats();
+    let lazy_parent = SubjectSet::<ToyDomain>::load_from(
+        store.clone(),
+        "parent.avpk",
+        Some(Bounds(99_000., -6_000., 146_000., 6_000.)),
+    )
+    .unwrap();
+    assert_eq!(
+        store.range_reads(),
+        1,
+        "opening parent SubjectSet lazily must read only the pack header (0 chunk reads)"
+    );
+    assert!(
+        lazy_parent.contains_id(settled_id),
+        "header id_index must know off-screen settled occurrence with 0 chunk reads"
+    );
+    assert_eq!(store.range_reads(), 1);
+
+    store.reset_stats();
+    let child_res = resolve(
+        &fam,
+        &k,
+        scale_of(child_frame, 40., 4),
+        Some(&lazy_parent),
+        Vec::new(),
+    )
+    .unwrap();
+    assert!(
+        store.range_reads() <= 2,
+        "child resolve must fault only intersecting chunks, read {} ranges",
+        store.range_reads()
+    );
+    assert!(
+        !child_res
+            .records
+            .iter()
+            .any(|r| r.subject.place_id == settled_id),
+        "occurrence that already settled off-screen on parent must never duplicate inside child crop"
+    );
+
+    let seen = Presences::gather([child_res.set.presences(FamilyKey::Cascades).unwrap()]);
+    assert!(
+        seen.strongest(&k, EffectMedium::Heat, [101_500., 0.])
+            .unwrap()
+            .is_some(),
+        "off-screen volcano Heat aura must reach across child border into Presences"
+    );
+    assert!(
+        seen.strongest(&k, EffectMedium::Spray, [101_500., 0.])
+            .unwrap()
+            .is_some(),
+        "off-screen waterfall Spray aura must reach across child border into Presences"
+    );
 }

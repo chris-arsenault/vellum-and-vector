@@ -83,6 +83,7 @@ fn terrain() -> Terrain {
         anchors: vec![],
         grades: vec![],
         parent: None,
+        ..Terrain::default()
     }
 }
 fn controls() -> SourceControls {

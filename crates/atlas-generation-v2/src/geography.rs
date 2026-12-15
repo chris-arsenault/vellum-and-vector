@@ -74,21 +74,32 @@ fn ensure_effective_height(
         .map(|r| r.id))
 }
 
-fn inherit_parent_product(parent: &Geology, candidate: &mut Candidate<Product>, owner: ProcessId) {
-    let owner = owner.owner();
-    if let Some(revision) = parent.products.get(owner) {
-        candidate
-            .checkpoint
-            .products
-            .insert(owner.into(), revision.clone());
-        candidate.checkpoint.stored.remove(owner);
-        candidate.checkpoint.persisted.remove(owner);
-    } else if let Some(stored) = parent.stored.get(owner) {
-        candidate
-            .checkpoint
-            .stored
-            .insert(owner.into(), stored.clone());
-    }
+fn inherit_parent_product(
+    parent: &Geology,
+    candidate: &mut Candidate<Product>,
+    owner: ProcessId,
+) -> Result<(), String> {
+    let key = owner.owner();
+    let revision = if let Some(rev) = parent.products.get(key) {
+        rev.clone()
+    } else if let Some(stored) = parent.stored.get(key) {
+        let backing = parent
+            .backing
+            .as_ref()
+            .ok_or_else(|| format!("Missing ByteStore backing for inherited product {key}"))?;
+        Arc::new(crate::store::ledger::load_product_pack(
+            backing.store.clone(),
+            stored,
+            backing.slice_bounds,
+            None,
+        )?)
+    } else {
+        return Ok(());
+    };
+    candidate.checkpoint.products.insert(key.into(), revision);
+    candidate.checkpoint.stored.remove(key);
+    candidate.checkpoint.persisted.remove(key);
+    Ok(())
 }
 
 fn outcome_notices(outcome: &Outcome) -> std::collections::BTreeMap<atlas_map::Id, String> {

@@ -165,7 +165,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 facets: &[],
             },
             inlets: MotifFigures {
-                rate: &[k(125., 0.03), k(1_500., 0.04), k(12_000., 0.02), k(32_000., 0.)],
+                rate: &[
+                    k(125., 0.03),
+                    k(1_500., 0.04),
+                    k(12_000., 0.02),
+                    k(32_000., 0.),
+                ],
                 aspect: &[k(1., 0.55)],
                 spread: &[k(1., 0.28)],
                 taper: &[k(1., 0.50)],
@@ -174,7 +179,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 grain: NONE,
             },
             capes: MotifFigures {
-                rate: &[k(125., 0.16), k(1_500., 0.22), k(12_000., 0.08), k(32_000., 0.02)],
+                rate: &[
+                    k(125., 0.16),
+                    k(1_500., 0.22),
+                    k(12_000., 0.08),
+                    k(32_000., 0.02),
+                ],
                 aspect: &[k(200., 1.15), k(3_000., 1.45), k(20_000., 0.75)],
                 spread: &[k(1., 0.44)],
                 taper: &[k(1., 0.90)],
@@ -183,7 +193,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 grain: NONE,
             },
             outliers: IslandFigures {
-                rate: &[k(200., 0.07), k(2_000., 0.045), k(16_000., 0.008), k(32_000., 0.)],
+                rate: &[
+                    k(200., 0.07),
+                    k(2_000., 0.045),
+                    k(16_000., 0.008),
+                    k(32_000., 0.),
+                ],
                 members: &[k(1., 2.8)],
                 offset: &[k(1., 1.05)],
                 spread: &[k(1., 1.55)],
@@ -220,7 +235,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 facets: &[],
             },
             inlets: MotifFigures {
-                rate: &[k(150., 0.22), k(2_000., 0.24), k(8_000., 0.06), k(14_000., 0.)],
+                rate: &[
+                    k(150., 0.22),
+                    k(2_000., 0.24),
+                    k(8_000., 0.06),
+                    k(14_000., 0.),
+                ],
                 aspect: &[k(1., 0.36)],
                 spread: &[k(1., 0.26)],
                 taper: &[k(1., 0.92)],
@@ -229,7 +249,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 grain: NONE,
             },
             capes: MotifFigures {
-                rate: &[k(200., 0.025), k(2_500., 0.03), k(20_000., 0.01), k(32_000., 0.)],
+                rate: &[
+                    k(200., 0.025),
+                    k(2_500., 0.03),
+                    k(20_000., 0.01),
+                    k(32_000., 0.),
+                ],
                 aspect: &[k(1., 0.40)],
                 spread: &[k(1., 0.25)],
                 taper: &[k(1., 0.75)],
@@ -249,7 +274,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
             spread: 0.25,
             coupling: 0.5,
             favour: CraterFavour {
-                diameter: &[k(2_500., 0.), k(6_500., 0.55), k(18_000., 1.3), k(80_000., 1.5)],
+                diameter: &[
+                    k(2_500., 0.),
+                    k(6_500., 0.55),
+                    k(18_000., 1.3),
+                    k(80_000., 1.5),
+                ],
                 preservation: &[
                     k(0., 0.02),
                     k(0.25, 0.20),
@@ -280,7 +310,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 facets: &[],
             },
             inlets: MotifFigures {
-                rate: &[k(200., 0.18), k(2_500., 0.22), k(12_000., 0.08), k(32_000., 0.01)],
+                rate: &[
+                    k(200., 0.18),
+                    k(2_500., 0.22),
+                    k(12_000., 0.08),
+                    k(32_000., 0.01),
+                ],
                 aspect: &[k(1., 0.42)],
                 spread: &[k(1., 0.30)],
                 taper: &[k(1., 0.88)],
@@ -289,7 +324,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 grain: NONE,
             },
             capes: MotifFigures {
-                rate: &[k(200., 0.03), k(2_500., 0.04), k(20_000., 0.015), k(36_000., 0.)],
+                rate: &[
+                    k(200., 0.03),
+                    k(2_500., 0.04),
+                    k(20_000., 0.015),
+                    k(36_000., 0.),
+                ],
                 aspect: &[k(1., 0.48)],
                 spread: &[k(1., 0.28)],
                 taper: &[k(1., 0.72)],
@@ -298,7 +338,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 grain: NONE,
             },
             outliers: IslandFigures {
-                rate: &[k(300., 0.04), k(4_000., 0.025), k(28_000., 0.006), k(48_000., 0.)],
+                rate: &[
+                    k(300., 0.04),
+                    k(4_000., 0.025),
+                    k(28_000., 0.006),
+                    k(48_000., 0.),
+                ],
                 members: &[k(1., 2.0)],
                 offset: &[k(1., 0.75)],
                 spread: &[k(1., 1.05)],
@@ -309,7 +354,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
             spread: 0.28,
             coupling: 0.52,
             favour: CraterFavour {
-                diameter: &[k(16_000., 0.), k(26_000., 0.75), k(48_000., 1.65), k(120_000., 1.9)],
+                diameter: &[
+                    k(16_000., 0.),
+                    k(26_000., 0.75),
+                    k(48_000., 1.65),
+                    k(120_000., 1.9),
+                ],
                 preservation: &[
                     k(0., 0.08),
                     k(0.28, 0.45),
@@ -338,7 +388,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 facets: &[],
             },
             inlets: MotifFigures {
-                rate: &[k(200., 0.08), k(2_500., 0.14), k(12_000., 0.10), k(32_000., 0.03)],
+                rate: &[
+                    k(200., 0.08),
+                    k(2_500., 0.14),
+                    k(12_000., 0.10),
+                    k(32_000., 0.03),
+                ],
                 aspect: &[k(300., 1.1), k(4_000., 1.45), k(24_000., 0.85)],
                 spread: &[k(1., 0.45)],
                 taper: &[k(1., 0.65)],
@@ -356,7 +411,12 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
                 grain: NONE,
             },
             outliers: IslandFigures {
-                rate: &[k(300., 0.07), k(4_000., 0.045), k(24_000., 0.015), k(48_000., 0.)],
+                rate: &[
+                    k(300., 0.07),
+                    k(4_000., 0.045),
+                    k(24_000., 0.015),
+                    k(48_000., 0.),
+                ],
                 members: &[k(1., 2.4)],
                 offset: &[k(1., 0.85)],
                 spread: &[k(1., 1.3)],
@@ -403,11 +463,10 @@ mod tests {
         };
         assert!(w(CraterForm::FreshEjecta, &fresh_small) > 0.);
         assert_eq!(w(CraterForm::TerracedComplex, &fresh_small), 0.);
+        assert!(w(CraterForm::TerracedComplex, &complex) > w(CraterForm::FreshEjecta, &complex));
         assert!(
-            w(CraterForm::TerracedComplex, &complex) > w(CraterForm::FreshEjecta, &complex)
-        );
-        assert!(
-            w(CraterForm::ErodedAstrobleme, &ancient) > 3. * w(CraterForm::TerracedComplex, &ancient)
+            w(CraterForm::ErodedAstrobleme, &ancient)
+                > 3. * w(CraterForm::TerracedComplex, &ancient)
         );
     }
 }

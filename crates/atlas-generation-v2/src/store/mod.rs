@@ -47,6 +47,14 @@ pub trait ByteStore: Send + Sync {
     fn get_range(&self, key: &str, offset: u64, len: usize) -> Result<Vec<u8>, String>;
     fn exists(&self, key: &str) -> Result<bool, String>;
     fn delete(&self, key: &str) -> Result<(), String>;
+    fn list_prefix(&self, prefix: &str) -> Result<Vec<String>, String>;
+    fn delete_prefix(&self, prefix: &str) -> Result<usize, String> {
+        let keys = self.list_prefix(prefix)?;
+        for key in &keys {
+            self.delete(key)?;
+        }
+        Ok(keys.len())
+    }
 }
 
 /// Reference to a persisted product pack stored in a [`ByteStore`].
@@ -86,6 +94,11 @@ pub fn manifest_key(map_id: Id, revision: Id) -> String {
 /// Canonical storage key for an adaptive terrain surface pack.
 pub fn surface_key(map_id: Id, revision: Id) -> String {
     format!("{map_id}/surfaces/{revision}.avpk")
+}
+
+/// Canonical storage key for a map's living published head pointer (`Document<MapRef>`).
+pub fn head_key(map_id: Id) -> String {
+    format!("{map_id}/head.avpk")
 }
 
 /// In-memory [`ByteStore`] with read/range instrumentation for tests and benchmarks.
@@ -157,5 +170,18 @@ impl ByteStore for MemoryStore {
         let mut map = self.objects.lock().map_err(|_| "MemoryStore poisoned")?;
         map.remove(key);
         Ok(())
+    }
+    fn list_prefix(&self, prefix: &str) -> Result<Vec<String>, String> {
+        let clean = prefix.trim_matches('/');
+        if clean.is_empty() {
+            return Err("Empty generation store prefix".into());
+        }
+        let dir = format!("{clean}/");
+        let map = self.objects.lock().map_err(|_| "MemoryStore poisoned")?;
+        Ok(map
+            .keys()
+            .filter(|k| k.as_str() == clean || k.starts_with(&dir))
+            .cloned()
+            .collect())
     }
 }

@@ -596,7 +596,7 @@ identity and outline; it does not load and copy every numerical layer.
 ### 9.3 Refinement contract — normative behavior
 
 1. **Select:** Choose a geographic subject and outline within its parent.
-2. **Resolve:** Read this map's pinned present fields, known places and completed history; do not read live parent or sibling products.
+2. **Resolve:** Slice declared inputs from the immediate (`depth = 1`) parent's current head into self-contained child packs and record per-owner `parent_inputs` watermarks.
 3. **Locate:** Keep the map's world coordinates and source relationships.
 4. **Choose:** Select regional detail, seed and applicable domains.
 5. **Refine:** Develop finer surface geography through dedicated regional algorithms without repeating the world's history or advancing time.
@@ -616,7 +616,7 @@ can run, rewrite the world from the child, or reveal another map by zooming out.
 
 - Ordinary geometry operations update local visible geometry immediately; expensive derived analyses may be marked dirty and processed later.
 - Regeneration operates over declared affected fields/dependencies and geographic extents, not by replacing all child content.
-- Later parent changes do not replace a child's captured inputs or local geography.
+- Advancing a parent map unlocks dependent child stages immediately; editing or regenerating an upstream parent stage leaves existing children playable from their own packs, marks affected child stages stale, and preserves child-authored pins, locks, and controls when refreshed.
 - Changing a regional map does not require rewriting parent or sibling maps.
 - Feature relations such as “political border follows river” should bind to river geometry/identity, not duplicate an unrelated approximate polyline.
 - Region creation boundaries can be arbitrary geographic polygons. A continuous river/forest/culture can cross them even though generation responsibility is partitioned.

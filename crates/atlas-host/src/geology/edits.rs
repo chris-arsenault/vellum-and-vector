@@ -57,6 +57,9 @@ pub(super) fn apply(
     if matches!(edit, Edit::Advance) {
         return d.update_processes(planner);
     }
+    if matches!(edit, Edit::RefreshParent) {
+        return refresh_parent(d, previous_settings, planner);
+    }
     if let Edit::Rerun {
         from,
         reroll,
@@ -70,7 +73,7 @@ pub(super) fn apply(
     let editing_intent = matches!(edit, Edit::Declare { .. } | Edit::Forget { .. });
     let s = &mut d.settings;
     match edit {
-        Edit::Advance | Edit::Rerun { .. } => unreachable!("handled above"),
+        Edit::Advance | Edit::RefreshParent | Edit::Rerun { .. } => unreachable!("handled above"),
         Edit::KeepHeight { feature, height } => {
             keep_height(d, feature, height)?;
             return redraw_instruction(d, previous_settings, planner);
@@ -324,7 +327,16 @@ pub(super) fn apply(
             f.pinned = true;
             s.instructions.forms.retain(|p| p.id != feature);
             s.instructions.forms.push(Arc::new(f.clone()));
-            if !s.instructions.declarations.is_empty() || !s.instructions.inherited.is_empty() {
+            let edits_inherited_form = d
+                .geology
+                .terrain()
+                .ok()
+                .and_then(|t| t.captured_parent.as_ref())
+                .is_some_and(|cp| cp.inherited_forms.contains(&f.id));
+            if !s.instructions.declarations.is_empty()
+                || !s.instructions.inherited.is_empty()
+                || edits_inherited_form
+            {
                 return redraw_instruction(d, previous_settings, planner);
             }
             let instructions = Stage {
@@ -395,6 +407,7 @@ fn reach_after(d: &Draft, edit: &Edit) -> usize {
     let owned = |owner: P| stage.reach_after_change(owner);
     match edit {
         Edit::Advance => through + 1,
+        Edit::RefreshParent => through,
         Edit::Rerun {
             through: target, ..
         } => {
@@ -535,6 +548,56 @@ fn rerun_from(
         }
     }
 
+    let mut candidate = d.geology.branch();
+    for &owner in &P::ALL[start.ordinal()..] {
+        candidate.withdraw(owner);
+    }
+    d.geology.accept(candidate).map_err(error)?;
+    d.update_processes(planner)
+}
+
+/// Non-destructively refresh only the child processes whose consumed parent inputs changed
+/// (or where optional parent coast/earthwork products were newly added), keeping all child
+/// pins, declarations, height anchors, and process controls intact.
+fn refresh_parent(d: &mut Draft, previous: &Settings, planner: Planner) -> io::Result<()> {
+    let Some(ancestor) = d.ancestor.as_ref() else {
+        return Err(error("This map has no parent to refresh from"));
+    };
+    let mut stale: std::collections::BTreeSet<P> = d.stale_parent_owners().into_iter().collect();
+    if d.settings.local.is_none() {
+        for opt in [P::MagicPressure, P::MagicAurora] {
+            if ancestor.has_product(opt) && !d.parent_inputs.contains_key(opt.owner()) {
+                stale.insert(opt);
+            }
+        }
+    }
+    for facts in P::after_geology() {
+        let opt = facts.entry.key;
+        if facts.earthworks
+            && ancestor.has_product(opt)
+            && !d.parent_inputs.contains_key(opt.owner())
+        {
+            stale.insert(opt);
+        }
+    }
+    let first_affected = P::ALL.iter().copied().find(|&owner| {
+        d.geology.has_product(owner)
+            && parent_reads_of(owner, d.settings.local)
+                .iter()
+                .any(|dep| stale.contains(dep))
+    });
+    let Some(start) = first_affected else {
+        return d.update_processes(planner);
+    };
+    if start.is_geology() {
+        d.geology.ensure_geology_loaded().map_err(error)?;
+        let mut candidate = d.geology.branch();
+        for &owner in &P::ALL[start.ordinal()..] {
+            candidate.withdraw(owner);
+        }
+        d.geology.accept(candidate).map_err(error)?;
+        return d.regenerate(Some(previous), planner);
+    }
     let mut candidate = d.geology.branch();
     for &owner in &P::ALL[start.ordinal()..] {
         candidate.withdraw(owner);

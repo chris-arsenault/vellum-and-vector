@@ -365,7 +365,7 @@ impl Family for CrossingWorks<'_, '_> {
             };
             let id = child(reach.id, &format!("river-crossing-dist:{octave}:{idx}"));
             let distribution = Distribution::new(clipped, budget, spacing_m)
-                .with_uncertainty((0.18 * len_m).max(scale.spacing_m * 1.1));
+                .with_uncertainty((0.18 * len_m).max(scale.resolve_m * 1.1));
             out.push(DistributionSpec {
                 id,
                 kind: format!("river-crossings-{octave}"),
@@ -383,7 +383,7 @@ impl Family for CrossingWorks<'_, '_> {
     }
 
     fn radii(&self, distribution: &Subject<Self::Domain>, magnitude: f64) -> Radii {
-        let floor_m = self.scale.finest_m.max(4.);
+        let floor_m = self.scale.detail_m.max(4.);
         let hw = (8.0 + 35.0 * distribution.domain.setting.channel_span).max(floor_m);
         let hl = hw * 2.5;
         let spacing_m = distribution
@@ -488,9 +488,14 @@ impl Family for CrossingWorks<'_, '_> {
             width_m = self.river_widths[idx].max(6.0);
             setting.channel_span = (width_m / 180.).clamp(0.05, 1.);
         }
-        let mut form =
-            draw_weighed(&CROSSING_WORK_FORMS, self.seed, "crossing.form", id, &setting)
-                .map_or(CrossingWorkForm::ShallowFord, |item| item.entry.key);
+        let mut form = draw_weighed(
+            &CROSSING_WORK_FORMS,
+            self.seed,
+            "crossing.form",
+            id,
+            &setting,
+        )
+        .map_or(CrossingWorkForm::ShallowFord, |item| item.entry.key);
         if matches!(
             form,
             CrossingWorkForm::ShelteredHarbor
@@ -508,7 +513,7 @@ impl Family for CrossingWorks<'_, '_> {
             };
         }
         let facts = form.item();
-        let floor_m = self.scale.finest_m.max(4.);
+        let floor_m = self.scale.detail_m.max(4.);
         let half_width_m = if form == CrossingWorkForm::WetlandCauseway {
             (7.0 + 9.0 * setting.route_load).max(floor_m)
         } else {
@@ -588,11 +593,7 @@ impl Family for CrossingWorks<'_, '_> {
         let k = self.kernel();
         let facts = dom.form.item();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self
-            .scale
-            .finest_m
-            .max(0.10 * dom.half_width_m)
-            .max(2.5);
+        let mesh_m = self.scale.detail_m.max(0.10 * dom.half_width_m).max(2.5);
         let edge = FormEdge::of_map(seed, "crossing-work-edge", mesh_m);
 
         if facts.point_locus {
@@ -847,7 +848,11 @@ fn extract_causeway_known(
                             title: Some("Causeway".into()),
                             purpose: "raised dry causeway across wetland or floodplain".into(),
                             height_m: None,
-                            rise_m: if way.mode == Passage::Highway { 2.8 } else { 2.0 },
+                            rise_m: if way.mode == Passage::Highway {
+                                2.8
+                            } else {
+                                2.0
+                            },
                             condition: 0.82,
                             half_length_m,
                             half_width_m,
@@ -1207,13 +1212,14 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
+            ..Terrain::default()
         };
         let civil = CivilInputs {
             rivers: &[],
             opportunities: &[],
         };
         let d = Domain::new(&k, &terrain, Detail::City, Lineage::of_world(7), &civil).unwrap();
-        let scale = ScaleContext::from_sampling(frame, 20., 4, true, true);
+        let scale = ScaleContext::from_lengths(frame, 20., 4, true, true);
         let water = WaterNetwork {
             landforms: vec![HydroFeature {
                 id: Id::from_name("marsh-flat"),
@@ -1252,7 +1258,9 @@ mod tests {
         .unwrap();
         let feats = crossing_work_features(&set);
         assert!(
-            feats.iter().any(|f| f.layer == "roads" && f.kind == "causeway"),
+            feats
+                .iter()
+                .any(|f| f.layer == "roads" && f.kind == "causeway"),
             "floodplain highway crossing must articulate a roads/causeway feature"
         );
         assert!(

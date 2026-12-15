@@ -95,11 +95,7 @@ impl Block {
     ) -> ([f64; 2], Vec<[f64; 3]>) {
         let key = i as f64;
         let spine = facts.spine.at(roll.unit([1., key]));
-        let count = facts
-            .arms
-            .at(roll.unit([2., key]))
-            .round()
-            .max(0.) as usize;
+        let count = facts.arms.at(roll.unit([2., key])).round().max(0.) as usize;
         let arms = (0..count)
             .map(|a| {
                 let r = roll.nth(100 + 10 * i as i32 + a as i32);
@@ -132,11 +128,7 @@ pub(super) fn plan_for(
     ground: impl Fn(Point) -> Option<f64>,
 ) -> Body {
     let absolute = |q: Point| [core[0] + q[0], core[1] + q[1]];
-    let count = facts
-        .blocks
-        .at(roll.unit([60., 0.]))
-        .round()
-        .max(1.) as usize;
+    let count = facts.blocks.at(roll.unit([60., 0.])).round().max(1.) as usize;
     let shares: Vec<f64> = (0..count)
         .map(|i| {
             if i == 0 {
@@ -476,11 +468,7 @@ mod tests {
                 .map(|p| p[0].hypot(p[1]))
                 .fold(0., f64::max);
             max_span += span;
-            let widest = body
-                .limbs
-                .iter()
-                .map(|l| l.wa.max(l.wb))
-                .fold(1., f64::max);
+            let widest = body.limbs.iter().map(|l| l.wa.max(l.wb)).fold(1., f64::max);
             narrow_limbs += body
                 .limbs
                 .iter()

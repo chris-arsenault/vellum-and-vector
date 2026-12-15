@@ -265,6 +265,16 @@ impl<T: SpatialItem> SpatialSet<T> {
         Ok(out)
     }
 
+    /// Check whether `id` exists in the resident pack header index (`O(log n)`, zero chunk reads).
+    pub fn contains_id(&self, id: Id) -> bool {
+        self.id_index.binary_search_by_key(&id, |&(k, _)| k).is_ok()
+    }
+
+    /// Return all sorted item `Id`s from the resident pack header index (zero chunk reads).
+    pub fn sorted_ids(&self) -> Vec<Id> {
+        self.id_index.iter().map(|&(id, _)| id).collect()
+    }
+
     /// Look up one item by `Id`, faulting in at most the single chunk that owns it.
     pub fn get(&self, id: Id) -> Result<Option<T>, String> {
         let Ok(pos) = self.id_index.binary_search_by_key(&id, |&(k, _)| k) else {

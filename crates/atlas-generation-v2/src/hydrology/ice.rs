@@ -225,7 +225,10 @@ impl IceGeography {
         {
             return Err("Ice controls must lie between zero and one".into());
         }
-        let parent_reshaping = parent.and_then(|p| p.reshaping.clone());
+        let window = crate::store::ledger::refinement_slice_bounds(domain.bounds);
+        let parent_reshaping = parent
+            .and_then(|p| p.reshaping.as_deref())
+            .map(|r| std::sync::Arc::new(r.cropped(window)));
         let mut ice = Self::default();
         if let Some(p) = parent {
             ice = p.capture(domain)?;
@@ -256,9 +259,7 @@ impl IceGeography {
                         .ceil()
                         .max(2.) as usize;
                     let empty = Reshaping::empty(domain.bounds, cols, rows, domain.wrap, seed);
-                    ice.reshaping = Some(std::sync::Arc::new(Reshaping::compose_over(
-                        pr, empty, false,
-                    )));
+                    ice.reshaping = Some(std::sync::Arc::new(Reshaping::compose_over(pr, empty)));
                 }
             }
             _ => ice.compose(domain, seed, controls, past, parent_reshaping.as_deref())?,
@@ -291,10 +292,14 @@ impl IceGeography {
     }
     fn capture(&self, domain: &Domain<'_>) -> Result<Self, String> {
         let p = self;
-        // A region stands on ground its world's ice already reshaped.
+        // A region stands on ground its world's ice already reshaped; crop to this window.
+        let window = crate::store::ledger::refinement_slice_bounds(domain.bounds);
         let mut ice = Self {
-            reshaping: p.reshaping.clone(),
-            glaciers: p.glaciers.slice_bounds(domain.bounds)?,
+            reshaping: p
+                .reshaping
+                .as_deref()
+                .map(|r| std::sync::Arc::new(r.cropped(window))),
+            glaciers: p.glaciers.scoped(domain.bounds),
             ..Self::default()
         };
         for f in &p.records {
@@ -397,7 +402,7 @@ impl IceGeography {
         self.scoured_ground(domain, &mesh, &now, &relict)?;
         let (field, forms) = reshape(domain, &mesh, &now, &relict, &c.shaping, seed)?;
         let field = match parent_reshaping {
-            Some(pr) => Reshaping::compose_over(pr, field, true),
+            Some(pr) => Reshaping::compose_over(pr, field),
             None => field,
         };
         self.reshaping = Some(std::sync::Arc::new(field));

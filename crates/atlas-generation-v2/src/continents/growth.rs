@@ -22,7 +22,7 @@ const PINNED: usize = FREE - 2;
 fn mesh_dimensions(width: f64, height: f64, scale: Scale) -> Result<(usize, usize), String> {
     let spacing = scale
         .measures(Bounds(0., 0., width, height), None)
-        .spacing
+        .resolve_m
         .min(width.min(height) / 20.);
     // Keep the existing minimum partition on worlds narrower than three cells.
     let cols = (width / spacing).ceil().max(3.) as usize;
@@ -47,7 +47,9 @@ fn world_growth_uses_the_selected_cell_spacing() {
                 level: 0,
                 adaptive: None,
             };
-            let expected = scale.measures(Bounds(0., 0., width, height), None).spacing;
+            let expected = scale
+                .measures(Bounds(0., 0., width, height), None)
+                .resolve_m;
             let (cols, rows) = mesh_dimensions(width, height, scale).unwrap();
             assert_eq!(
                 (cols, rows),

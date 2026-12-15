@@ -101,3 +101,63 @@ def test_family_sidecars_and_invalid_paths(tmp_path: Path) -> None:
     for bad in ("../map/revision.avpk", "map/any.avpk..", "map/rev.avpk.cascades/../x"):
         with pytest.raises(ValueError):
             store.put(bad, b"bad")
+
+
+def test_list_and_delete_prefix_disk_and_s3(tmp_path: Path) -> None:
+    store = Disk(tmp_path)
+    store.put("map-a/head.avpk", b"head")
+    store.put("map-a/manifests/r1.avpk", b"m1")
+    store.put("map-a/products/landform-definitions/p1.avpk", b"p1")
+    store.put("map-a/products/landform-definitions/p1.avpk.volcanics", b"s1")
+    (tmp_path / "map-a" / "manifests" / "r1.avpk.tmp-123").write_bytes(b"temp")
+    store.put("map-b/head.avpk", b"other")
+
+    assert store.list_prefix("map-a") == [
+        "map-a/head.avpk",
+        "map-a/manifests/r1.avpk",
+        "map-a/products/landform-definitions/p1.avpk",
+        "map-a/products/landform-definitions/p1.avpk.volcanics",
+    ]
+    with pytest.raises(ValueError):
+        store.list_prefix("../map-a")
+    store.delete_prefix("map-a")
+    assert store.list_prefix("map-a") == []
+    assert store.exists("map-b/head.avpk")
+
+    client = s3_client(
+        Session().create_client(
+            "s3",
+            region_name="us-east-1",
+            aws_access_key_id="fixture",
+            aws_secret_access_key="fixture",
+            endpoint_url="https://storage.invalid",
+        )
+    )
+    bucket = Bucket(client, "atlas", "generation")
+    stub = Stubber(client)
+    stub.add_response(
+        "list_objects_v2",
+        {
+            "IsTruncated": True,
+            "NextContinuationToken": "page-2",
+            "Contents": [{"Key": "generation/map-a/head.avpk"}],
+        },
+        {"Bucket": "atlas", "Prefix": "generation/map-a/"},
+    )
+    stub.add_response(
+        "list_objects_v2",
+        {
+            "IsTruncated": False,
+            "Contents": [
+                {"Key": "generation/map-a/products/wind/p1.avpk"},
+                {"Key": "generation/map-a/products/wind/p1.avpk.tmp-skip"},
+            ],
+        },
+        {"Bucket": "atlas", "Prefix": "generation/map-a/", "ContinuationToken": "page-2"},
+    )
+    with stub:
+        assert bucket.list_prefix("map-a") == [
+            "map-a/head.avpk",
+            "map-a/products/wind/p1.avpk",
+        ]
+        stub.assert_no_pending_responses()

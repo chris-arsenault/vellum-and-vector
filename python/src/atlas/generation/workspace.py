@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from threading import Lock
 from typing import Annotated, Literal
@@ -157,6 +158,8 @@ class Interaction:
             schedule = self.active[action.candidate]
         draft = Draft.model_validate(self.draft(request))
         try:
+            if isinstance(action, Vary) and action.change.get("kind") == "refreshParent":
+                schedule = replace(schedule, limit=draft.limit)
             if draft.limit != schedule.limit:
                 raise ValueError("Candidate and parent stage limits disagree")
             return self.finish(action, draft, schedule)

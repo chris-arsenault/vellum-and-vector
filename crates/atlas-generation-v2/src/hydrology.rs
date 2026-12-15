@@ -111,10 +111,10 @@ pub struct Domain<'a> {
     pub sample: Box<dyn Fn(Point) -> Result<Site, String> + 'a>,
 }
 impl<'a> Domain<'a> {
-    /// Physical scale context of this domain (`spacing_m`, `finest_m`, `frame_area_km2`, `band`),
+    /// Physical scale context of this domain (`resolve_m`, `detail_m`, `frame_area_km2`, `band`),
     /// used to parameterize discovery and physical shaping continuously without `Detail` buckets.
     pub fn scale_context(&self) -> crate::scale::ScaleContext {
-        crate::scale::ScaleContext::from_sampling(
+        crate::scale::ScaleContext::from_lengths(
             self.bounds,
             self.spacing,
             self.adaptive,
@@ -133,7 +133,7 @@ impl<'a> Domain<'a> {
         let fidelity = settings
             .scale
             .measures(terrain.frame, settings.local)
-            .spacing;
+            .resolve_m;
         Self::at_fidelity(
             k,
             terrain,
@@ -212,7 +212,7 @@ impl<'a> Domain<'a> {
         };
         let detail = if metric {
             Detail::Metric
-        } else if terrain.parent.is_some() {
+        } else if terrain.has_parent() {
             Detail::Region
         } else {
             Detail::World
@@ -309,15 +309,10 @@ fn inland_seas(
     k: &dyn SpatialKernel,
     terrain: &Terrain,
 ) -> Result<Vec<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>, String> {
-    let mut root = terrain;
-    while let Some(p) = &root.parent {
-        root = p;
-    }
-    root.continents
-        .waters_in(k, terrain.coordinates())?
+    terrain
+        .inland_sea_geometries(k)?
         .into_iter()
-        .filter(|w| !w.open)
-        .map(|w| k.prepare_area(&w.geometry))
+        .map(|g| k.prepare_area(&g))
         .collect()
 }
 fn same_dimension(original: &Geometry, g: Geometry) -> Option<Geometry> {

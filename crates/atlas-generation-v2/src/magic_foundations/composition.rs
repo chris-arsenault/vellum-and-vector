@@ -671,7 +671,7 @@ fn inherited(
                 .filter(|b| output.records.iter().any(|s| s.id == b.source))
                 .copied(),
         );
-    } else if t.parent.is_some() {
+    } else if t.has_parent() {
         return Err("Refining magic sources needs the captured parent source product".into());
     }
     Ok(output)
@@ -770,7 +770,7 @@ fn draw_origins(
         // Deep-sea origins are founded only on worlds. Smaller inherited regions can reveal
         // geological, arid-basin, and high-altitude origins whose local feature evidence did
         // not exist at the parent scale.
-        if t.parent.is_some() && {
+        if t.has_parent() && {
             !matches!(
                 site.kind,
                 SourceKind::FireVein
@@ -778,10 +778,7 @@ fn draw_origins(
                     | SourceKind::GreenwoodAquifer
                     | SourceKind::SaltBasin
                     | SourceKind::AuroraSupply
-            ) || t.parent.as_ref().is_some_and(|p| {
-                p.structure.provinces.iter().any(|s| s.id == site.id)
-                    || p.forms.forms.iter().any(|s| s.id == site.id)
-            })
+            ) || t.parent_had_feature(site.id)
         } {
             continue;
         }

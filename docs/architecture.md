@@ -143,5 +143,11 @@ and selects the next eligible group. The Python publisher commits the map head
 and job progress together after checking ownership, status and attempt. See
 [ADR 0033](adr/0033-server-execution.md).
 
-Refinement creates an independent child from the parent's published geography and retained
-checkpoint; later parent changes leave existing children intact.
+Refinement links each child map to its living `parent_map_id` resolved against `map.heads`
+and `<parent_map_id>/head.avpk` ([ADR 0034](adr/0034-living-parent-boundary-and-multiscale-refinement.md)).
+Advancing a parent map immediately unlocks dependent child stages; editing or regenerating
+an upstream parent stage leaves existing children viewable from their own self-contained
+packs, marks affected child stages stale via per-owner `parent_inputs` watermarks, and
+refreshes them non-destructively while preserving child-authored pins, locks, and controls.
+Superseded revisions outside the active head plus 3 prior undo revisions are garbage-collected
+in both PostGIS and `ByteStore`.

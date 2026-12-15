@@ -297,19 +297,19 @@ impl<'a, 'd> Karst<'a, 'd> {
         let soluble_rock = site.rock.item().solubility;
         let solubility = soluble_rock.max(((site.permeability - 0.65) / 0.30).clamp(0., 1.));
         let moisture = ((site.climate.rainfall_mm_year - 400.) / 1_100.).clamp(0., 1.);
-        let probe = (self.scale.spacing_m * 0.5).max(12.);
+        let probe = (self.scale.resolve_m * 0.5).max(12.);
         let h_xp = self
             .domain
-            .height_at([p[0] + probe, p[1]], self.scale.finest_m)?;
+            .height_at([p[0] + probe, p[1]], self.scale.detail_m)?;
         let h_xn = self
             .domain
-            .height_at([p[0] - probe, p[1]], self.scale.finest_m)?;
+            .height_at([p[0] - probe, p[1]], self.scale.detail_m)?;
         let h_yp = self
             .domain
-            .height_at([p[0], p[1] + probe], self.scale.finest_m)?;
+            .height_at([p[0], p[1] + probe], self.scale.detail_m)?;
         let h_yn = self
             .domain
-            .height_at([p[0], p[1] - probe], self.scale.finest_m)?;
+            .height_at([p[0], p[1] - probe], self.scale.detail_m)?;
         let slope = ((h_xp - h_xn).hypot(h_yp - h_yn) / (2. * probe) / 0.16).clamp(0., 1.);
         let ln_area = ground_km2.max(1e-6).ln();
         let great =
@@ -511,7 +511,7 @@ impl Family for Karst<'_, '_> {
 
         match d.form {
             KarstForm::PoljeField | KarstForm::PittedPavement => {
-                let mesh_m = self.scale.finest_m.min(0.28 * d.half_width_m).max(4.);
+                let mesh_m = self.scale.detail_m.min(0.28 * d.half_width_m).max(4.);
                 let edge = Edge::of_map(self.seed ^ 0x4a75_7f1d, "karst tract", mesh_m);
                 let reach =
                     |dir: Point| oval_reach(dir, d.bearing_rad, d.half_length_m, d.half_width_m);
@@ -839,7 +839,7 @@ mod tests {
         let coarse_dom = make_domain(coarse_bounds, 600.);
         let parent = resolve_karst(KarstContext {
             domain: &coarse_dom,
-            scale: ScaleContext::from_sampling(coarse_bounds, 600., 1, false, true),
+            scale: ScaleContext::from_lengths(coarse_bounds, 600., 1, false, true),
             seed: 71,
             zones: vec![KarstZoneSpec {
                 id: Id::from_name("limestone-table"),
@@ -881,7 +881,7 @@ mod tests {
         let local_dom = make_domain(local_bounds, 8.);
         let child = resolve_karst(KarstContext {
             domain: &local_dom,
-            scale: ScaleContext::from_sampling(local_bounds, 8., 1, true, true),
+            scale: ScaleContext::from_lengths(local_bounds, 8., 1, true, true),
             seed: 71,
             zones: vec![],
             known_tracts: vec![],

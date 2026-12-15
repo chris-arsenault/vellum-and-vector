@@ -196,11 +196,25 @@ pub fn load_landforms(
     })
 }
 
+pub const PARENT_SURFACE_SIDECAR: &str = "parent-surface";
+
+pub fn parent_surface_key(elevation_key: &str) -> String {
+    format!("{elevation_key}.{PARENT_SURFACE_SIDECAR}")
+}
+
 pub fn write_terrain(
     store: &dyn ByteStore,
     key: &str,
     terrain: &Terrain,
 ) -> Result<ContainerKind, String> {
+    if let Some(surface) = terrain
+        .captured_parent
+        .as_ref()
+        .and_then(|cp| cp.surface.as_deref())
+    {
+        crate::store::AdaptiveSurface::from_surface(surface)
+            .write_to(store, &parent_surface_key(key))?;
+    }
     let stripped = Terrain {
         continents: Arc::new(Continents::default()),
         structure: Arc::new(Structure {
@@ -220,12 +234,25 @@ pub fn load_terrain(
     key: String,
     ctx: TerrainContext,
 ) -> Result<Terrain, String> {
-    let doc = Document::<Terrain>::open(store, key)?;
+    let sidecar = parent_surface_key(&key);
+    let doc = Document::<Terrain>::open(store.clone(), key)?;
     let mut t = (*doc.get()?).clone();
     t.continents = ctx.continents;
     t.structure = ctx.structure;
     t.forms = ctx.forms;
-    t.parent = ctx.parent;
+    if let Some(cp) = t.captured_parent.as_mut() {
+        if store.exists(&sidecar)? {
+            let packed = crate::store::AdaptiveSurface::open(store, sidecar)?;
+            let surf = match ctx.slice_bounds {
+                Some(b) => packed.load_surface_bounds(b)?,
+                None => packed.to_surface()?,
+            };
+            cp.surface = Some(Arc::new(surf));
+        }
+        t.parent = None;
+    } else {
+        t.parent = ctx.parent;
+    }
     Ok(t)
 }
 
@@ -273,9 +300,25 @@ fn tiled_to_field<const N: usize>(
     slice: Option<Bounds>,
     boundary: Option<Box<(Field<N>, Vec<f32>)>>,
 ) -> Result<Field<N>, String> {
+    let wraps_across_seam =
+        |b: Bounds| tiled.wrap().is_some() && (b.0 < tiled.bounds().0 || b.2 > tiled.bounds().2);
     let (active, keep_boundary) = match slice {
-        Some(b) if intersects(tiled.bounds(), b) && boundary.is_none() => {
-            (tiled.slice_bounds(b)?, None)
+        Some(b) if intersects(tiled.bounds(), b) && !wraps_across_seam(b) => {
+            let (sub, x0, y0) = tiled.slice_window_with_offset(b)?;
+            let sub_boundary = boundary.map(|boxed| {
+                let (parent_field, full_weights) = *boxed;
+                let full_cols = tiled.cols();
+                let sub_cols = sub.cols();
+                let sub_rows = sub.rows();
+                let mut sub_weights = Vec::with_capacity(sub_cols * sub_rows);
+                for r in 0..sub_rows {
+                    let start = (y0 + r) * full_cols + x0;
+                    sub_weights.extend_from_slice(&full_weights[start..start + sub_cols]);
+                }
+                let sub_parent = parent_field.cropped_flat(sub.bounds());
+                Box::new((sub_parent, sub_weights))
+            });
+            (sub, sub_boundary)
         }
         _ => (tiled.clone(), boundary),
     };

@@ -66,6 +66,10 @@ impl ImpactDomain {
         if f.kind != Shape::Crater {
             return None;
         }
+        // Volcanic summit/pit craters belong to `FamilyKey::Volcanics`, not `Impacts`.
+        if matches!(f.framework, Some(Framework::Edifice { .. })) {
+            return None;
+        }
         let radius_m = f.width.max(10.);
         let elongation = (f.length / radius_m).clamp(0.85, 1.5);
         let (crater_form, fill, complex, preservation) = match &f.framework {
@@ -132,10 +136,10 @@ pub struct ImpactContext<'a> {
 }
 
 const IMPACT_TRACT: &str = "impact-tract";
-const IMPACT_BASE_SHARE: f64 = 0.0024;
+const IMPACT_BASE_SHARE: f64 = 0.0078;
 const IMPACT_CONCENTRATION: f64 = 0.62;
 const IMPACT_CLUSTERING: f64 = 0.12;
-const IMPACT_SPACING_SHARE: f64 = 0.24;
+const IMPACT_SPACING_SHARE: f64 = 0.16;
 const MIN_IMPACT_SPACING_M: f64 = 1_400.;
 const IMPACT_SEARCH_SHARE: f64 = 0.28;
 const COMPLEX_TRANSITION_RADIUS_M: f64 = 2_400.;
@@ -151,6 +155,7 @@ struct Impacts<'a> {
     structure: &'a Structure,
     coasts: Option<&'a CoastIndex>,
     boundary: Option<&'a Boundary>,
+    tectonic_belts: LineIndex,
     scale: ScaleContext,
     seed: u64,
     prominence: f64,
@@ -163,11 +168,35 @@ impl<'a> Impacts<'a> {
         let usual = FormControls::default();
         let density_scale = ctx.controls.density / usual.density.max(1e-3);
         let rarity_scale = (0.20 + 1.55 * ctx.controls.rarity) / (0.20 + 1.55 * usual.rarity);
+        let mut belt_segs = Vec::new();
+        for b in &ctx.structure.belts {
+            if !matches!(
+                b.kind,
+                crate::structure::BeltKind::VolcanicArc
+                    | crate::structure::BeltKind::ContinentalRift
+            ) {
+                continue;
+            }
+            for w in b.axis.windows(2) {
+                belt_segs.push((b.id, w[0], w[1]));
+            }
+        }
+        for p in &ctx.structure.provinces {
+            for e in &p.corridors.edges {
+                if matches!(
+                    e.attribute,
+                    Corridor::Suture | Corridor::Margin | Corridor::Rift
+                ) {
+                    belt_segs.push((e.id, p.corridors.nodes[&e.from], p.corridors.nodes[&e.to]));
+                }
+            }
+        }
         Self {
             kernel: ctx.kernel,
             structure: ctx.structure,
             coasts: ctx.coasts,
             boundary: ctx.boundary,
+            tectonic_belts: LineIndex::new(belt_segs),
             scale: ctx.scale,
             seed: ctx.seed,
             prominence: (ctx.controls.prominence / usual.prominence).max(0.).sqrt(),
@@ -180,11 +209,12 @@ impl<'a> Impacts<'a> {
     /// Ancient stable shield cratons accumulate and retain astroblemes far longer than active
     /// volcanic or young oceanic crust.
     fn crust_survival(&self, p: &Province) -> (f64, [f64; 2]) {
-        let deformed = p
-            .corridors
-            .edges
-            .iter()
-            .any(|e| matches!(e.attribute, Corridor::Margin | Corridor::Rift));
+        let deformed = p.corridors.edges.iter().any(|e| {
+            matches!(
+                e.attribute,
+                Corridor::Suture | Corridor::Margin | Corridor::Rift
+            )
+        });
         let (mut survival, mut pres): (f64, [f64; 2]) = match p.crust {
             Crust::Shield => (1.55, [0.35, 0.96]),
             Crust::Sedimentary => (0.58, [0.40, 0.88]),
@@ -212,8 +242,8 @@ impl<'a> Impacts<'a> {
         if let Some(coasts) = self.coasts {
             let d = coasts.distance(p)?;
             // Avoid straddling the immediate surf line unless the crater is large enough to drown as a bay,
-            // and keep dry-province craters on dry land.
-            if !allow_marine && d <= clear_m * 0.65 {
+            // and keep dry-province craters on dry land well clear of drowned embayments.
+            if !allow_marine && d <= clear_m * 1.05 {
                 return Ok(false);
             }
             if allow_marine && d.abs() <= clear_m * 0.35 {
@@ -290,7 +320,7 @@ impl Family for Impacts<'_> {
         }
         let mut out = Vec::new();
         for p in &self.structure.provinces {
-            if !intersects(geometry_bounds(&p.geometry), scale.frame) {
+            if p.crust.item().marine || !intersects(geometry_bounds(&p.geometry), scale.frame) {
                 continue;
             }
             let (survival, _) = self.crust_survival(p);
@@ -331,7 +361,7 @@ impl Family for Impacts<'_> {
             .established
             .or(search.distribution)
             .is_some_and(|s| s.domain.marine);
-        let clear_m = (self.scale.finest_m * 2.0).max(16.);
+        let clear_m = (self.scale.detail_m * 2.0).max(16.);
         let scatter = Chance::for_seed(self.seed, "impact.sites")
             .about(&at[0].to_bits().to_le_bytes())
             .about(&at[1].to_bits().to_le_bytes());
@@ -347,10 +377,14 @@ impl Family for Impacts<'_> {
                 [at[0] + r * a.cos(), at[1] + r * a.sin()]
             };
             if self.open_ground(pt, clear_m, allow_marine)? {
+                let belt_reach = (self.scale.span_m * 0.08).max(18_000.);
+                let belt_clear = self.tectonic_belts.nearest(pt).map_or(1.0, |(_, d)| {
+                    crate::spatial::smooth((d / belt_reach).clamp(0.0, 1.0))
+                });
                 sites.push(Site {
                     point: pt,
                     anchor: CarrierAnchor::Free,
-                    weight: 1.0,
+                    weight: 0.14 + 0.86 * belt_clear,
                     bearing_rad: draw.angle([2., 0.]),
                 });
             }
@@ -399,14 +433,14 @@ impl Family for Impacts<'_> {
         }
         .clamp(0.05, 0.88);
         let relief_scale = match crater_form {
-            CraterForm::FreshEjecta => 0.92,
-            CraterForm::TerracedComplex => 0.78,
-            CraterForm::PeakRingBasin => 0.72,
-            CraterForm::ErodedAstrobleme => 0.46,
+            CraterForm::FreshEjecta => 1.05,
+            CraterForm::TerracedComplex => 0.92,
+            CraterForm::PeakRingBasin => 0.86,
+            CraterForm::ErodedAstrobleme => 0.56,
         };
-        let height_m = generative::physical_relief(radius_m, 0.82, self.prominence)
-            * relief_scale
-            * (0.55 + 0.55 * preservation);
+        // Gravity rebound flattens large complex craters relative to simple bowls (`h ∝ R^0.38`).
+        let rebound_relief = 18.5 * radius_m.max(20.).powf(0.38) * self.prominence;
+        let height_m = rebound_relief * relief_scale * (0.55 + 0.55 * preservation);
         let mut radii = Radii::of_extent(diameter_m);
         if complex {
             radii = radii.with_constituents(CONSTITUENT_SHARE * diameter_m);
@@ -459,7 +493,7 @@ impl Family for Impacts<'_> {
         if !self.open_ground(center, clear_m, d.marine)? {
             return Ok(Articulation::default());
         }
-        let finest_m = self.scale.finest_m.max(d.radius_m / 48.).max(4.);
+        let finest_m = self.scale.detail_m.max(d.radius_m / 48.).max(4.);
         // Constituent central peak outcrops or residual ring hills emitted by `decompose`.
         if d.shape != Shape::Crater {
             let ring = oval(
@@ -481,33 +515,14 @@ impl Family for Impacts<'_> {
                 (finest_m, coarsest_m),
                 "impact.part",
             );
-            let bounds = self.kernel.bounds(&outline)?;
             subject.geometry = outline.clone();
-            let body = Some(Body::new(outline.clone(), d.radius_m));
-            let form = Form {
-                framework: Some(Framework::Orogen {
-                    outline,
-                    bounds,
-                    form: super::mountain_form::MountainForm::WornMassif,
-                    coarsest_m,
-                    tilt: 0.,
-                    branching: 2,
-                    stations: std::collections::BTreeMap::new(),
-                }),
-                id: subject.place_id,
-                kind: d.shape,
-                center,
-                bearing: d.bearing_rad,
-                length: d.radius_m * d.elongation,
-                width: d.radius_m,
-                asymmetry: 0.22,
-                height: d.height_m,
-                ridges: Graph::default(),
-                pinned: subject.authority.locks_position(),
-            };
+            let body = Some(Body::new(outline, d.radius_m));
+            // `synthesize_impact_patch` on the host `Framework::Impact` already sculpts the 3D
+            // central peak, peak-ring massifs, and astrobleme ring hills with annular moat
+            // clearance; avoid stacking a second broad `Orogen` dome across the crater floor.
             return Ok(Articulation {
                 body,
-                ground: vec![Arc::new(form)],
+                ground: Vec::new(),
             });
         }
 
@@ -678,7 +693,9 @@ impl Family for Impacts<'_> {
                 let base_az = roll.angle([0., 1.]);
                 for i in 0..count {
                     let ir = roll.nth(10 + i as i32);
-                    let az = base_az + (i as f64 / count as f64) * PI * 1.45 + ir.signed([0., 0.]) * 0.25;
+                    let az = base_az
+                        + (i as f64 / count as f64) * PI * 1.45
+                        + ir.signed([0., 0.]) * 0.25;
                     let radial_share = ir.between([1., 0.], [0.68, 0.88]);
                     let at = [
                         center[0] + d.radius_m * radial_share * az.cos(),
@@ -788,7 +805,7 @@ mod tests {
     use atlas_spatial::geometry::NativeGeos;
 
     fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
-        ScaleContext::from_sampling(frame, finest_m, 1, false, true)
+        ScaleContext::from_lengths(frame, finest_m, 1, false, true)
     }
 
     fn province_structure(frame: Bounds, crust: Crust) -> Structure {

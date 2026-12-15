@@ -255,15 +255,14 @@ impl<'a> Domain<'a> {
         span(self.frame)
     }
     pub fn scale(&self) -> crate::scale::ScaleContext {
-        let area_m2 =
-            ((self.frame.2 - self.frame.0).abs() * (self.frame.3 - self.frame.1).abs()).max(1.);
-        let spacing_m = (area_m2 / 75_000.).sqrt().max(1.0);
-        crate::scale::ScaleContext::from_sampling(
+        let local = matches!(self.detail, Detail::City | Detail::Street)
+            .then_some(crate::geology::LocalScale::City);
+        crate::scale::ScaleContext::of(
             self.frame,
-            spacing_m,
-            8,
-            matches!(self.detail, Detail::City | Detail::Street),
+            crate::scale::Scale::default(),
+            local,
             self.detail != Detail::World,
+            None,
         )
     }
 }

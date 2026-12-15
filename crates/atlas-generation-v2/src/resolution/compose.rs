@@ -1,7 +1,7 @@
 //! Compositional resolution primitives bridging catalogued material facts (`atlas_materials::Rock`),
 //! orthogonal [`atlas_catalogue::Weighed`] morphology catalogues, and physical corridor/terrain
 //! shapers — with every threshold derived continuously from physical carrier proportions and
-//! `ScaleContext::finest_m` rather than fixed-metre floors.
+//! `ScaleContext::detail_m` rather than fixed-metre floors.
 use super::{
     organizers::CourseStationSample,
     runner::{sample_line_fraction, slice_line_fraction},
@@ -133,9 +133,9 @@ pub enum SplitOp {
         throat_span_per_width: f64,
     },
     /// Resistant mid-channel caprock island(s) splitting the channel and transverse crest into
-    /// separate arms once carrier width spans `min_cells_across * finest_m`.
+    /// separate arms once carrier width spans `min_detail_spans * finest_m`.
     MidObstacle {
-        min_cells_across: f64,
+        min_detail_spans: f64,
         length_per_width: f64,
         width_share: f64,
         max_islands: u8,
@@ -218,7 +218,7 @@ pub struct CorridorLocusSpec<'a> {
     pub relief_m: f64,
     pub base_incision_m: f64,
     pub rim_competence: f64,
-    pub finest_m: f64,
+    pub detail_m: f64,
     pub shape_corridor: bool,
     pub assembly: LocusAssembly,
 }
@@ -244,7 +244,7 @@ pub struct RealizedLocus {
 /// Deterministic mid-brink island layout when `SplitOp::MidObstacle` resolves across `finest_m`.
 pub fn resolve_brink_islands(spec: &CorridorLocusSpec<'_>) -> Vec<BrinkIsland> {
     let SplitOp::MidObstacle {
-        min_cells_across,
+        min_detail_spans,
         length_per_width,
         width_share,
         max_islands,
@@ -252,8 +252,8 @@ pub fn resolve_brink_islands(spec: &CorridorLocusSpec<'_>) -> Vec<BrinkIsland> {
     else {
         return Vec::new();
     };
-    let w = spec.corridor_width_m.max(spec.finest_m);
-    let threshold_m = min_cells_across.max(2.5) * spec.finest_m;
+    let w = spec.corridor_width_m.max(spec.detail_m);
+    let threshold_m = min_detail_spans.max(2.5) * spec.detail_m;
     if !spec.shape_corridor || w < threshold_m {
         return Vec::new();
     }
@@ -274,8 +274,8 @@ pub fn resolve_brink_islands(spec: &CorridorLocusSpec<'_>) -> Vec<BrinkIsland> {
                 pt[0] + normal[0] * lat_jitter,
                 pt[1] + normal[1] * lat_jitter,
             ],
-            length_m: (w * length_per_width).max(1.5 * spec.finest_m),
-            width_m: (w * width_share).max(spec.finest_m),
+            length_m: (w * length_per_width).max(1.5 * spec.detail_m),
+            width_m: (w * width_share).max(spec.detail_m),
             bearing_rad,
         }]
     } else {
@@ -285,8 +285,8 @@ pub fn resolve_brink_islands(spec: &CorridorLocusSpec<'_>) -> Vec<BrinkIsland> {
                 let offset = side * 0.22 * w;
                 BrinkIsland {
                     center: [pt[0] + normal[0] * offset, pt[1] + normal[1] * offset],
-                    length_m: (w * length_per_width * 0.82).max(1.5 * spec.finest_m),
-                    width_m: (w * width_share * 0.62).max(spec.finest_m),
+                    length_m: (w * length_per_width * 0.82).max(1.5 * spec.detail_m),
+                    width_m: (w * width_share * 0.62).max(spec.detail_m),
                     bearing_rad,
                 }
             })
@@ -300,8 +300,8 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
     if !spec.shape_corridor {
         return Vec::new();
     }
-    let w = spec.corridor_width_m.max(spec.finest_m);
-    let drop = spec.relief_m.max(0.5 * spec.finest_m);
+    let w = spec.corridor_width_m.max(spec.detail_m);
+    let drop = spec.relief_m.max(0.5 * spec.detail_m);
     let total_m = spec.course_len_m.max(1.);
     let along_m = spec.frac.clamp(0., 1.) * total_m;
 
@@ -314,7 +314,7 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
         } => {
             mods.push(CorridorModulation::Pinch {
                 along_m,
-                span_m: (w * throat_span_per_width.max(0.8)).max(2.0 * spec.finest_m),
+                span_m: (w * throat_span_per_width.max(0.8)).max(2.0 * spec.detail_m),
                 width_share: throat_width_share.clamp(0.38, 0.96),
             });
         }
@@ -323,7 +323,7 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
             if islands.is_empty() {
                 mods.push(CorridorModulation::Pinch {
                     along_m,
-                    span_m: (w * 1.4).max(2.0 * spec.finest_m),
+                    span_m: (w * 1.4).max(2.0 * spec.detail_m),
                     width_share: 0.86,
                 });
             } else {
@@ -342,7 +342,7 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
             width_mult,
             ..
         } => {
-            let pond_len = (w * length_per_width.max(1.2)).max(3.0 * spec.finest_m);
+            let pond_len = (w * length_per_width.max(1.2)).max(3.0 * spec.detail_m);
             mods.push(CorridorModulation::Flare {
                 along_m: (along_m - 0.92 * pond_len).max(0.),
                 length_m: pond_len,
@@ -351,7 +351,7 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
             });
             mods.push(CorridorModulation::Pinch {
                 along_m,
-                span_m: (w * 0.9).max(2.0 * spec.finest_m),
+                span_m: (w * 0.9).max(2.0 * spec.detail_m),
                 width_share: 0.88,
             });
         }
@@ -365,13 +365,13 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
     } = spec.assembly.planform
     {
         let tiers = resolved_tier_count(spec, min_tiers, max_tiers);
-        let step_m = (w * spacing_per_width.max(0.6)).max(spec.finest_m * 1.2);
+        let step_m = (w * spacing_per_width.max(0.6)).max(spec.detail_m * 1.2);
         for k in 0..tiers {
             let s_k = along_m + (k as f64) * step_m;
             if s_k < total_m {
                 mods.push(CorridorModulation::Flare {
                     along_m: s_k + 0.25 * step_m,
-                    length_m: (0.75 * step_m).max(1.5 * spec.finest_m),
+                    length_m: (0.75 * step_m).max(1.5 * spec.detail_m),
                     flare_width_m: w * 1.24,
                     asymmetry: 0.0,
                 });
@@ -392,7 +392,7 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
         } => {
             let flare_start = along_m + offset_per_width * w;
             let flare_len =
-                (w * length_per_width + drop * length_per_drop).max(3.0 * spec.finest_m);
+                (w * length_per_width + drop * length_per_drop).max(3.0 * spec.detail_m);
             let aspect = (drop / w.max(1.)).min(1.6);
             let flare_w = w * (width_mult + drop_width_bonus * aspect).max(1.08);
             mods.push(CorridorModulation::Flare {
@@ -404,7 +404,7 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
             if outlet_pinch_share < 0.95 {
                 mods.push(CorridorModulation::Pinch {
                     along_m: (flare_start + 0.92 * flare_len).min(total_m),
-                    span_m: (w * 1.3).max(2.0 * spec.finest_m),
+                    span_m: (w * 1.3).max(2.0 * spec.detail_m),
                     width_share: outlet_pinch_share.clamp(0.45, 0.95),
                 });
             }
@@ -416,7 +416,7 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
             ..
         } => {
             let runout_len =
-                (w * length_per_width + drop * length_per_drop).max(2.5 * spec.finest_m);
+                (w * length_per_width + drop * length_per_drop).max(2.5 * spec.detail_m);
             mods.push(CorridorModulation::Pinch {
                 along_m: (along_m + 0.45 * runout_len).min(total_m),
                 span_m: runout_len,
@@ -428,7 +428,7 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
             width_mult,
             ..
         } => {
-            let pool_len = (w * length_per_width.max(1.5)).max(3.0 * spec.finest_m);
+            let pool_len = (w * length_per_width.max(1.5)).max(3.0 * spec.detail_m);
             let pool_start = along_m + 0.40 * w;
             mods.push(CorridorModulation::Flare {
                 along_m: pool_start,
@@ -438,7 +438,7 @@ pub fn corridor_locus_modulations(spec: &CorridorLocusSpec<'_>) -> Vec<CorridorM
             });
             mods.push(CorridorModulation::Pinch {
                 along_m: (pool_start + pool_len).min(total_m),
-                span_m: (w * 1.1).max(2.0 * spec.finest_m),
+                span_m: (w * 1.1).max(2.0 * spec.detail_m),
                 width_share: 0.72,
             });
         }
@@ -454,8 +454,8 @@ pub fn realize_corridor_locus(
     spec: &CorridorLocusSpec<'_>,
     host_corridor: Option<&Geometry>,
 ) -> Result<RealizedLocus, String> {
-    let w = spec.corridor_width_m.max(spec.finest_m);
-    let drop = spec.relief_m.max(0.25 * spec.finest_m);
+    let w = spec.corridor_width_m.max(spec.detail_m);
+    let drop = spec.relief_m.max(0.25 * spec.detail_m);
     let total_m = spec.course_len_m.max(1.);
     let frac = spec.frac.clamp(0., 1.);
     let (pt, flow_dir) =
@@ -481,7 +481,7 @@ pub fn realize_corridor_locus(
             } => {
                 let tiers = resolved_tier_count(spec, min_tiers, max_tiers);
                 let step_frac =
-                    ((w * spacing_per_width.max(0.6)).max(spec.finest_m * 1.1) / total_m).min(0.12);
+                    ((w * spacing_per_width.max(0.6)).max(spec.detail_m * 1.1) / total_m).min(0.12);
                 let mut lines: Vec<Vec<Position>> = Vec::new();
                 for k in 0..tiers {
                     let fk = (frac + (k as f64) * step_frac).min(0.995);
@@ -529,7 +529,7 @@ pub fn realize_corridor_locus(
             ..
         } = spec.assembly.split
         {
-            let pond_len = (w * length_per_width.max(1.2)).max(2.5 * spec.finest_m);
+            let pond_len = (w * length_per_width.max(1.2)).max(2.5 * spec.detail_m);
             let up_start = (frac - pond_len / total_m).clamp(0., frac);
             let basin_area =
                 slice_line_fraction(spec.course, up_start, frac).unwrap_or_else(|| {
@@ -552,7 +552,7 @@ pub fn realize_corridor_locus(
                 sill_axis: Some(sill_axis),
                 floor_depression_m: spec.base_incision_m + depression_share.max(0.) * drop,
                 sill_rise_m: sill_rise_share.max(0.) * drop,
-                margin_taper_m: (0.85 * w).max(spec.finest_m),
+                margin_taper_m: (0.85 * w).max(spec.detail_m),
             }));
         }
     }
@@ -588,7 +588,7 @@ pub fn realize_corridor_locus(
 
             if emits_recession_gorge
                 && spec.relief_m >= min_drop_over_width * w
-                && recession_m >= spec.finest_m * 2.4
+                && recession_m >= spec.detail_m * 2.4
             {
                 recession_gorge_axis = slice_line_fraction(spec.course, gorge_start, gorge_end);
             }
@@ -658,7 +658,7 @@ pub fn realize_corridor_locus(
                 };
                 earthworks.push(EarthworkPiece {
                     axis: bowl_bar,
-                    radius_m: (0.78 * w).max(spec.finest_m),
+                    radius_m: (0.78 * w).max(spec.detail_m),
                     displacement_m: -(spec.base_incision_m + (1.0 + extra_scour_share) * drop),
                 });
             }
@@ -669,7 +669,7 @@ pub fn realize_corridor_locus(
                 ..
             } if apron_rise_share > 0.01 => {
                 let runout_m =
-                    (w * length_per_width + drop * length_per_drop).max(2.5 * spec.finest_m);
+                    (w * length_per_width + drop * length_per_drop).max(2.5 * spec.detail_m);
                 for side in [-1.0_f64, 1.0_f64] {
                     let lat = side * 0.92 * w;
                     let start = [
@@ -684,7 +684,7 @@ pub fn realize_corridor_locus(
                         axis: Geometry::LineString {
                             coordinates: vec![Position::XY(start), Position::XY(end)],
                         },
-                        radius_m: (0.55 * w).max(spec.finest_m),
+                        radius_m: (0.55 * w).max(spec.detail_m),
                         displacement_m: apron_rise_share * drop,
                     });
                 }
@@ -695,7 +695,7 @@ pub fn realize_corridor_locus(
                 sill_rise_share,
                 ..
             } => {
-                let pool_len = (w * length_per_width.max(1.5)).max(3.0 * spec.finest_m);
+                let pool_len = (w * length_per_width.max(1.5)).max(3.0 * spec.detail_m);
                 let start_f = (frac + 0.45 * w / total_m).min(1.);
                 let end_f = (start_f + pool_len / total_m).clamp(start_f, 1.);
                 let basin_area =
@@ -728,7 +728,7 @@ pub fn realize_corridor_locus(
                     sill_axis: Some(sill_axis),
                     floor_depression_m: spec.base_incision_m + (0.85 + depression_share) * drop,
                     sill_rise_m: sill_rise_share.max(0.) * drop,
-                    margin_taper_m: (0.95 * w).max(spec.finest_m),
+                    margin_taper_m: (0.95 * w).max(spec.detail_m),
                 }));
             }
             _ => {}
@@ -778,7 +778,7 @@ pub struct StretchDecomposeSpec<'a> {
     pub end_frac: f64,
     pub total_drop_m: f64,
     pub corridor_width_m: f64,
-    pub finest_m: f64,
+    pub detail_m: f64,
 }
 
 /// Decompose a parent course stretch `[start_frac, end_frac]` into constituent sub-steps by
@@ -791,8 +791,8 @@ pub fn decompose_course_stretch(
     let sf = spec.start_frac.clamp(0., 1.);
     let ef = spec.end_frac.clamp(sf, 1.);
     let span_frac = (ef - sf).max(1e-4);
-    let span_m = (span_frac * spec.course_len_m.max(1.)).max(spec.finest_m);
-    let step_m = (0.5 * spec.finest_m)
+    let span_m = (span_frac * spec.course_len_m.max(1.)).max(spec.detail_m);
+    let step_m = (0.5 * spec.detail_m)
         .max(0.25 * spec.corridor_width_m)
         .max(1.0);
     let samples = ((span_m / step_m).ceil() as usize + 1).max(5);
@@ -828,17 +828,17 @@ pub fn decompose_course_stretch(
         .max(2.0 * spec.corridor_width_m)
         .min(0.35 * span_m);
     let min_sep_m = (3.5 * spec.corridor_width_m)
-        .max(2.5 * spec.finest_m)
+        .max(2.5 * spec.detail_m)
         .min(0.42 * span_m);
     let capacity_by_span = (span_m / min_sep_m.max(1.)).floor() as usize;
     let step_relief_unit = (0.35 * spec.corridor_width_m)
-        .max(0.5 * spec.finest_m)
+        .max(0.5 * spec.detail_m)
         .max(1.0);
     let capacity_by_drop = (spec.total_drop_m / step_relief_unit).round() as usize;
     let target_max = capacity_by_span.min(capacity_by_drop.max(2)).max(2);
 
     let roll = Chance::for_seed(spec.seed, "stretch.decompose").about(&spec.whole_id.to_bytes());
-    let warp = roll.noise((short_w * 2.5).max(4.0 * spec.finest_m), 2);
+    let warp = roll.noise((short_w * 2.5).max(4.0 * spec.detail_m), 2);
 
     let look = ((0.5 * short_w / step_m).ceil() as usize).max(1);
     let mut scored: Vec<(usize, f64)> = (1..(arc.len() - 1))
@@ -901,7 +901,7 @@ pub struct CorridorRegimeSpec<'a> {
     pub course: &'a Geometry,
     pub course_len_m: f64,
     pub base_width_m: f64,
-    pub finest_m: f64,
+    pub detail_m: f64,
     pub excluded_along_m: &'a [f64],
 }
 
@@ -911,11 +911,11 @@ pub fn scan_corridor_regimes(
     spec: &CorridorRegimeSpec<'_>,
     sample_station: &dyn Fn(Point, f64) -> Result<CourseStationSample, String>,
 ) -> Result<Vec<CorridorModulation>, String> {
-    let w = spec.base_width_m.max(0.5 * spec.finest_m);
-    if w < 1.5 * spec.finest_m || spec.course_len_m < 7.0 * w {
+    let w = spec.base_width_m.max(0.5 * spec.detail_m);
+    if w < 1.5 * spec.detail_m || spec.course_len_m < 7.0 * w {
         return Ok(Vec::new());
     }
-    let step_m = (w * 2.2).max(2.5 * spec.finest_m);
+    let step_m = (w * 2.2).max(2.5 * spec.detail_m);
     let count = ((spec.course_len_m / step_m).ceil() as usize + 1).max(5);
 
     let mut s_m = Vec::with_capacity(count);
@@ -941,7 +941,7 @@ pub fn scan_corridor_regimes(
     }
 
     let mean_comp = comp.iter().sum::<f64>() / comp.len() as f64;
-    let clearance_m = (w * 4.0).max(5.0 * spec.finest_m);
+    let clearance_m = (w * 4.0).max(5.0 * spec.detail_m);
     let roll = Chance::for_seed(spec.seed, "corridor.regimes").about(&spec.course_id.to_bytes());
     let is_excluded = |along: f64| {
         spec.excluded_along_m
@@ -982,7 +982,7 @@ pub fn scan_corridor_regimes(
         if comp[end_i + 1] < peak_c - 0.12 && s_m[end_i] + 1.2 * w < spec.course_len_m {
             mods.push(CorridorModulation::Flare {
                 along_m: s_m[end_i] + 0.65 * w,
-                length_m: (w * 2.8).max(3.0 * spec.finest_m),
+                length_m: (w * 2.8).max(3.0 * spec.detail_m),
                 flare_width_m: w * 1.28,
                 asymmetry: 0.15,
             });
@@ -991,7 +991,7 @@ pub fn scan_corridor_regimes(
         i += 1;
     }
 
-    let braid_width_threshold = 4.5 * spec.finest_m;
+    let braid_width_threshold = 4.5 * spec.detail_m;
     let mut last_bar_m = -1e9_f64;
     for j in 1..(s_m.len() - 1) {
         let along = s_m[j];
@@ -1012,9 +1012,9 @@ pub fn scan_corridor_regimes(
             && roll.happens(here, 0.34)
         {
             let bar_len =
-                (w * roll.between([here[0], here[1] + 17.], [0.85, 1.45])).max(2.0 * spec.finest_m);
+                (w * roll.between([here[0], here[1] + 17.], [0.85, 1.45])).max(2.0 * spec.detail_m);
             let bar_w =
-                (w * roll.between([here[0] + 31., here[1]], [0.24, 0.36])).max(spec.finest_m);
+                (w * roll.between([here[0] + 31., here[1]], [0.24, 0.36])).max(spec.detail_m);
             mods.push(CorridorModulation::Island {
                 center: here,
                 length_m: bar_len,

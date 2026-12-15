@@ -8,9 +8,7 @@
 //! footprint with [`atlas_chance::profile::shape`], and decomposes major ranges and spreading
 //! ridges into `PartOf` flanking spurs and axial rift segments as `ScaleContext` refines.
 use super::edifice_form::oval;
-use super::mountain_form::{
-    MountainBelt, MountainForm, MountainGround, MOUNTAIN_FORMS,
-};
+use super::mountain_form::{MountainBelt, MountainForm, MountainGround, MOUNTAIN_FORMS};
 use super::rims::{corridor_ring, shape_closed_ring};
 use super::*;
 use crate::{
@@ -349,7 +347,12 @@ impl OrogenDomain {
         }
     }
 
-    fn marine_belt(form: OrogenForm, bearing_rad: f64, half_width_m: f64, spine: Vec<Point>) -> Self {
+    fn marine_belt(
+        form: OrogenForm,
+        bearing_rad: f64,
+        half_width_m: f64,
+        spine: Vec<Point>,
+    ) -> Self {
         let facts = form.item();
         Self {
             form,
@@ -734,16 +737,16 @@ impl<'a> Orogens<'a> {
                     } else {
                         OrogenForm::SubductionTrench
                     };
-                    let half_w =
-                        (belt.width * (0.48 + ctx.controls.width * 0.95)).max(ctx.scale.finest_m * 3.);
+                    let half_w = (belt.width * (0.48 + ctx.controls.width * 0.95))
+                        .max(ctx.scale.detail_m * 3.);
                     // Require ocean clearance of at least 35% of belt half-width so trenches and
                     // mid-ocean ridges stay cleanly in ocean basins and never cut dry land.
-                    let ocean_clear = (half_w * 0.35).max(ctx.scale.finest_m * 2.);
+                    let ocean_clear = (half_w * 0.35).max(ctx.scale.detail_m * 2.);
                     let runs = clip_axis_to_ocean(
                         &belt.axis,
                         ctx.coasts,
                         ocean_clear,
-                        (half_w * 0.25).max(ctx.scale.finest_m * 2.),
+                        (half_w * 0.25).max(ctx.scale.detail_m * 2.),
                     )?;
                     for (i, run) in runs.into_iter().enumerate() {
                         let run_len: f64 = run
@@ -873,8 +876,14 @@ impl<'a> Orogens<'a> {
             bedding: setting.bedding,
             cold_c: self.sea_level_cold_c(p),
         };
-        draw_weighed(&MOUNTAIN_FORMS, self.seed, "orogen.mountain.form", id, &ground)
-            .map_or_else(|| default_profile_for(form), |f| f.entry.key)
+        draw_weighed(
+            &MOUNTAIN_FORMS,
+            self.seed,
+            "orogen.mountain.form",
+            id,
+            &ground,
+        )
+        .map_or_else(|| default_profile_for(form), |f| f.entry.key)
     }
 
     fn setting_at(
@@ -909,7 +918,7 @@ impl<'a> Orogens<'a> {
                 },
             });
         }
-        let reach_m = (self.scale.finest_m * 4.).max(2_500.);
+        let reach_m = (self.scale.detail_m * 4.).max(2_500.);
         let window = Bounds(
             p[0] - reach_m,
             p[1] - reach_m,
@@ -1154,13 +1163,7 @@ impl Family for Orogens<'_> {
     fn sites(&self, search: &Search<'_, OrogenDomain>) -> Result<Vec<Site>, String> {
         let (at, within_m) = (search.at, search.within_m);
         let host = search.established.or(search.distribution);
-        let marine_target = host.and_then(|s| {
-            s.domain
-                .form
-                .item()
-                .marine
-                .then_some(s.domain.form)
-        });
+        let marine_target = host.and_then(|s| s.domain.form.item().marine.then_some(s.domain.form));
         let window = Bounds(
             at[0] - within_m,
             at[1] - within_m,
@@ -1168,9 +1171,9 @@ impl Family for Orogens<'_> {
             at[1] + within_m,
         );
         let clear_m = if marine_target.is_some() {
-            (host.map_or(0., |s| s.domain.half_width_m) * 0.25).max(self.scale.finest_m * 2.0)
+            (host.map_or(0., |s| s.domain.half_width_m) * 0.25).max(self.scale.detail_m * 2.0)
         } else {
-            self.scale.finest_m * 2.0
+            self.scale.detail_m * 2.0
         };
         let step_m = clear_m.max(within_m / SEARCH_SAMPLES);
         let mut sites = Vec::new();
@@ -1289,18 +1292,20 @@ impl Family for Orogens<'_> {
         let height_m =
             generative::physical_relief(half_wid_m, facts.wall_steepness, self.prominence)
                 * facts.relief;
-        let corridor_spine = (!facts.radial_dome).then(|| {
-            self.axes
-                .iter()
-                .filter(|a| a.marine_kind.is_none() && a.length_m >= half_len_m * 0.9)
-                .filter_map(|a| {
-                    let (_, _, off_m) = project_onto_line(&a.line, site.point)?;
-                    (off_m <= half_wid_m * 1.8).then_some((off_m, a))
-                })
-                .min_by(|(da, _), (db, _)| da.total_cmp(db))
-                .map(|(_, a)| slice_polyline_around(&a.points, site.point, half_len_m))
-                .filter(|pts| pts.len() >= 2)
-        }).flatten();
+        let corridor_spine = (!facts.radial_dome)
+            .then(|| {
+                self.axes
+                    .iter()
+                    .filter(|a| a.marine_kind.is_none() && a.length_m >= half_len_m * 0.9)
+                    .filter_map(|a| {
+                        let (_, _, off_m) = project_onto_line(&a.line, site.point)?;
+                        (off_m <= half_wid_m * 1.8).then_some((off_m, a))
+                    })
+                    .min_by(|(da, _), (db, _)| da.total_cmp(db))
+                    .map(|(_, a)| slice_polyline_around(&a.points, site.point, half_len_m))
+                    .filter(|pts| pts.len() >= 2)
+            })
+            .flatten();
         Ok(self.build_occurrence(
             facts,
             id,
@@ -1352,7 +1357,7 @@ impl Family for Orogens<'_> {
                 &d.spine,
                 self.coasts,
                 clear_m * 0.75,
-                (d.half_width_m * 0.25).max(self.scale.finest_m * 2.),
+                (d.half_width_m * 0.25).max(self.scale.detail_m * 2.),
             )?;
             let Some(best) = runs.into_iter().max_by_key(|r| r.len()) else {
                 return Ok(Articulation::default());
@@ -1362,7 +1367,7 @@ impl Family for Orogens<'_> {
             d.spine.clone()
         };
 
-        let finest_m = self.scale.finest_m.max(d.half_width_m / 48.).max(6.);
+        let finest_m = self.scale.detail_m.max(d.half_width_m / 48.).max(6.);
         let step_m = (finest_m * 0.5).max(6.);
         let base_ring = if facts.radial_dome || active_spine.len() < 2 {
             oval(
@@ -1475,11 +1480,8 @@ impl Family for Orogens<'_> {
         if facts.marine {
             let mut parts = Vec::new();
             let ridge_facts = OrogenForm::SpreadingRidge.item();
-            let setting = self.setting_at(
-                whole.locus_point(),
-                100.,
-                Some(OrogenForm::SpreadingRidge),
-            )?;
+            let setting =
+                self.setting_at(whole.locus_point(), 100., Some(OrogenForm::SpreadingRidge))?;
             for (idx, w) in whole.domain.spine.windows(2).enumerate() {
                 let sr = roll.nth(idx as i32);
                 if sr.unit([0., 0.]) > 0.55 {
@@ -1490,7 +1492,10 @@ impl Family for Orogens<'_> {
                 let side = if idx % 2 == 0 { 1. } else { -1. };
                 let orth = along + side * PI * 0.5;
                 let offset_m = hw * sr.between([1., 0.], [0.35, 0.72]);
-                let at = [mid[0] + offset_m * orth.cos(), mid[1] + offset_m * orth.sin()];
+                let at = [
+                    mid[0] + offset_m * orth.cos(),
+                    mid[1] + offset_m * orth.sin(),
+                ];
                 let seg_hw = hw * sr.between([2., 0.], [0.22, 0.34]);
                 if !self.open_ground_for(at, seg_hw * 0.6, true)? {
                     continue;
@@ -1674,7 +1679,7 @@ mod tests {
     use atlas_spatial::geometry::NativeGeos;
 
     fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
-        ScaleContext::from_sampling(frame, finest_m, 1, false, true)
+        ScaleContext::from_lengths(frame, finest_m, 1, false, true)
     }
 
     fn suture_province(frame: Bounds) -> Structure {
@@ -1736,7 +1741,10 @@ mod tests {
             .into_iter()
             .filter(|s| !s.is_distribution())
             .collect();
-        assert!(!parent_ranges.is_empty(), "expected localized mountain ranges");
+        assert!(
+            !parent_ranges.is_empty(),
+            "expected localized mountain ranges"
+        );
         assert!(
             parent
                 .forms
@@ -1835,7 +1843,10 @@ mod tests {
             .iter()
             .filter(|f| f.kind == Shape::Trench)
             .collect();
-        assert!(!trenches.is_empty(), "expected marine trench segment in ocean");
+        assert!(
+            !trenches.is_empty(),
+            "expected marine trench segment in ocean"
+        );
         for t in trenches {
             for &pt in t.ridges.nodes.values() {
                 let d = coasts.distance(pt).unwrap();

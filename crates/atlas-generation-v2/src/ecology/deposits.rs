@@ -356,9 +356,9 @@ impl Deposits<'_> {
             .dominant()
             .map_or(0., |s| (s.organic * s.anaerobic).sqrt());
         let arid_basin = (salinity.max((0.32 - cond.air.moisture()).max(0.) * 2.4)).clamp(0., 1.);
-        let waterlogged_organic =
-            (organic * (1.2 - (cond.air.summer_c() - 18.).max(0.) / 14.).clamp(0.2, 1.))
-                .clamp(0., 1.);
+        let waterlogged_organic = (organic
+            * (1.2 - (cond.air.summer_c() - 18.).max(0.) / 14.).clamp(0.2, 1.))
+        .clamp(0., 1.);
         DepositSetting {
             hard_rock_fault,
             alluvial_drainage,
@@ -440,7 +440,7 @@ impl Deposits<'_> {
         let b = self.kernel().bounds(&s.geometry)?;
         let dx = (b.2 - b.0).abs().max(1.);
         let dy = (b.3 - b.1).abs().max(1.);
-        let floor_m = self.scale.finest_m.max(3.);
+        let floor_m = self.scale.detail_m.max(3.);
         let half_length_m = (0.5 * dx.max(dy)).max(floor_m * 1.5);
         let half_width_m = match &s.geometry {
             Geometry::Polygon { .. } | Geometry::MultiPolygon { .. } => {
@@ -551,7 +551,7 @@ impl Family for Deposits<'_> {
                 .lineage
                 .own("deposit-tract", &format!("{place_id}:deposits"));
             let distribution = Distribution::new(poly, total_km2, spacing_m)
-                .with_uncertainty((0.18 * span_m).max(scale.spacing_m * 1.2))
+                .with_uncertainty((0.18 * span_m).max(scale.resolve_m * 1.2))
                 .with_character(
                     DEPOSIT_CONCENTRATION,
                     (DEPOSIT_CLUSTERING * (0.5 + 0.7 * self.controls.clustering)).clamp(0.1, 0.9),
@@ -601,7 +601,7 @@ impl Family for Deposits<'_> {
         let spread = search
             .within_m
             .min(self.scale.span_m * 0.45)
-            .max(self.scale.finest_m * 3.);
+            .max(self.scale.detail_m * 3.);
         let scatter = Chance::for_seed(self.seed ^ 0x4445_504f, "deposit.sites")
             .about(&search.at[0].to_bits().to_le_bytes())
             .about(&search.at[1].to_bits().to_le_bytes());
@@ -610,7 +610,10 @@ impl Family for Deposits<'_> {
             let sub = scatter.nth(idx as i32);
             let ang = sub.angle([0., 0.]);
             let rad = spread * sub.unit([1., 0.]).sqrt();
-            let pt = [search.at[0] + rad * ang.cos(), search.at[1] + rad * ang.sin()];
+            let pt = [
+                search.at[0] + rad * ang.cos(),
+                search.at[1] + rad * ang.sin(),
+            ];
             if !self.holds_frame(pt) {
                 continue;
             }
@@ -685,8 +688,7 @@ impl Family for Deposits<'_> {
         } else {
             Some(Commodity::Iron)
         };
-        let grade =
-            (0.35 + 0.65 * draw.unit([4., 0.]) * (0.5 + 0.5 * dom.grade)).clamp(0.15, 1.);
+        let grade = (0.35 + 0.65 * draw.unit([4., 0.]) * (0.5 + 0.5 * dom.grade)).clamp(0.15, 1.);
         let burial_m = if form == DepositForm::MineralVein {
             (draw.unit([5., 0.]) - self.controls.exposure).max(0.) * 110.
         } else if form == DepositForm::PlacerBar {
@@ -727,7 +729,7 @@ impl Family for Deposits<'_> {
     fn settle(&self, subject: &mut Subject<Self::Domain>, site: &Site) -> Result<(), String> {
         subject.domain.bearing_rad = site.bearing_rad;
         if subject.domain.form == DepositForm::PlacerBar {
-            let reach = (subject.domain.half_length_m * 2.).max(self.scale.finest_m * 3.);
+            let reach = (subject.domain.half_length_m * 2.).max(self.scale.detail_m * 3.);
             if let Some((_, _, bearing)) = self.nearest_river(site.point, reach) {
                 subject.domain.bearing_rad = bearing;
             }
@@ -752,11 +754,7 @@ impl Family for Deposits<'_> {
         let k = self.kernel();
         let facts = dom.form.item();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self
-            .scale
-            .finest_m
-            .max(0.08 * dom.half_width_m)
-            .max(3.0);
+        let mesh_m = self.scale.detail_m.max(0.08 * dom.half_width_m).max(3.0);
         let mut edge = self.d.edge(seed, "deposit-edge");
         edge.mesh_m = edge.mesh_m.max(mesh_m);
         edge.pull_m = edge.pull_m.max(0.12 * dom.half_width_m);
@@ -961,7 +959,10 @@ fn strike_trace(center: Point, bearing_rad: f64, half_length_m: f64, draw: &Chan
     coords.push(Position::XY(cur));
     for i in 1..steps {
         angle += (draw.nth(i as i32).unit([1., 0.]) - 0.5) * 0.45;
-        cur = [cur[0] + step_len * angle.cos(), cur[1] + step_len * angle.sin()];
+        cur = [
+            cur[0] + step_len * angle.cos(),
+            cur[1] + step_len * angle.sin(),
+        ];
         coords.push(Position::XY(cur));
     }
     Geometry::LineString {

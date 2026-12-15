@@ -529,7 +529,7 @@ pub(super) fn islands(
         c,
         coast: &coast,
         draw,
-        shown_m: crate::scale::ScaleContext::of(frame, scale, None, false, None).finest_m,
+        shown_m: crate::scale::ScaleContext::of(frame, scale, None, false, None).detail_m,
         great_cold,
     };
     sites.shelf_chains(world, &mut groups)?;

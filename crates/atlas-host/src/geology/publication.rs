@@ -158,7 +158,7 @@ pub(super) fn output_grid(bounds: Bounds, settings: &Settings, child: bool) -> R
         return grid(bounds, 512);
     }
     let measures = settings.scale.measures(bounds, settings.local);
-    let [base_w, base_h] = measures.dimensions();
+    let [base_w, base_h] = measures.raster_dimensions();
     // Upscale uniform GeoTIFF rasters by the configured adaptive multiplier up to the
     // 3,400 px long-side cap so Draft 8x/16x and Standard 8x display their adaptive detail
     // while keeping float32 rasters bounded.
@@ -1578,7 +1578,7 @@ mod tests {
         assert_eq!(seam(&flat, false), Seam::Open);
         let mut unadapted = world.clone();
         unadapted.scale.adaptive = Some(1);
-        let sampled = unadapted.scale.measures(bounds, None).dimensions();
+        let sampled = unadapted.scale.measures(bounds, None).raster_dimensions();
         assert_eq!(
             output_grid(bounds, &unadapted, false),
             wrapping_grid(bounds, sampled[0])

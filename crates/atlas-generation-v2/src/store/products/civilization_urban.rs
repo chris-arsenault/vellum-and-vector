@@ -653,11 +653,8 @@ pub fn write_places(
         mass_burials: p.mass_burials.clone(),
     };
     SpatialSet::from_items_with_meta(p.sites.clone(), &meta)?.write_to(store, key)?;
-    p.crossings_works.write_beside(
-        store,
-        crate::resolution::FamilyKey::CrossingsAndWorks,
-        key,
-    )?;
+    p.crossings_works
+        .write_beside(store, crate::resolution::FamilyKey::CrossingsAndWorks, key)?;
     p.landmarks
         .write_beside(store, crate::resolution::FamilyKey::Landmarks, key)?;
     Ok(ContainerKind::SpatialSet)

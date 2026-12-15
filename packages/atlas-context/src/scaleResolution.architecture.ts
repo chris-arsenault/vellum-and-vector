@@ -26,7 +26,7 @@ function lineHits(path: string, code: string, pattern: RegExp): string[] {
 }
 
 const bannedResolutionTerms =
-  /\b(?:renown_m|standing_m|notes_renown|noted_m|NOTED_SHARE|gorge_drop_floor_m|min_width_m)\b|\.clamp\(\s*2\s*,\s*6\s*\)/g;
+  /\b(?:renown_m|standing_m|notes_renown|noted_m|NOTED_SHARE|gorge_drop_floor_m|min_width_m|REGIONAL_TARGET_CELLS|WORLD_CELL_AREA|min_cells_across|from_sampling|finest_spacing|cells_in)\b|\b(?:scale|ctx)\s*\.\s*(?:spacing_m|finest_m)\b|\.clamp\(\s*2\s*,\s*6\s*\)/g;
 
 const familyScaleBypasses =
   /\b(?:resolves_extent|resolves_localization|resolves_articulation|ScaleBand|is_world|is_regional|is_local)\b|\bDetail::(?:World|Region|Metric)\b|\.\s*metric\b/g;
@@ -155,8 +155,12 @@ describe("Progressive resolution library surface and Presences media", () => {
 
   it("detects banned terms, family scale bypasses, sibling leaks, exports, and media", () => {
     expect(
-      lineHits("x.rs", "let r = s.renown_m; let n = a.clamp(2, 6);", bannedResolutionTerms)
-    ).toHaveLength(2);
+      lineHits(
+        "x.rs",
+        "let r = s.renown_m; let n = a.clamp(2, 6); let g = scale.spacing_m + ctx.finest_m + min_cells_across;",
+        bannedResolutionTerms
+      )
+    ).toHaveLength(5);
     expect(
       lineHits(
         "w.rs",

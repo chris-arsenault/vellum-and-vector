@@ -174,7 +174,7 @@ pub(super) fn compose(
     };
     let bounds = k.bounds(&mass.geometry)?;
     let detail_m = if sampling.adaptive_multiplier(None) > 1 {
-        sampling.measures(bounds, None).finest_spacing()
+        sampling.measures(bounds, None).detail_m()
     } else {
         0.
     };
@@ -392,7 +392,7 @@ impl Crust<'_> {
         let octaves = sampling.adaptive_multiplier(None).ilog2().min(5) as usize;
         let floor_m = sampling
             .measures(bounds, None)
-            .finest_spacing()
+            .detail_m()
             .max(if sampling.level == 0 { 1_200. } else { 80. });
         let terranes = terranes::partition(
             k,

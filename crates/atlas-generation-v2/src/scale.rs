@@ -35,11 +35,12 @@ pub const REGION_SUBDIVISION: f64 = 25.0;
 /// Reference continental world area (`6,000 × 3,000 km` = `18,000,000 km²`).
 const WORLD_REFERENCE_AREA: f64 = 6e6 * 3e6;
 
-/// Base cell area (`m²`) for a Standard-quality reference world (`90,000` cells ≈ `14.14 km` spacing).
-const WORLD_CELL_AREA: f64 = 200e6;
+/// Observable localization length (`m`) on a Standard-quality reference continental world.
+const WORLD_OBSERVABLE_RESOLVE_M: f64 = 14_142.135623730951;
 
-/// Target base cell count for Standard-quality regional and city frames (`~300 × 250` cells).
-const REGIONAL_TARGET_CELLS: f64 = 75_000.;
+/// Continuous physical share of `sqrt(frame_area)` resolved on a Standard-quality regional or
+/// city map, independent of how many parent refinement hops led to the frame.
+const EXTENT_OBSERVABLE_SHARE: f64 = 1.0 / 273.8612787525831;
 
 /// Authoring band of a map, determined by its physical extent and local map kind
 /// rather than how many parent refinement hops led to it.
@@ -86,8 +87,10 @@ pub struct ScaleContext {
     pub frame_area_km2: f64,
     pub span_m: f64,
     pub diagonal_m: f64,
-    pub spacing_m: f64,
-    pub finest_m: f64,
+    /// Smallest individual feature anomaly scale (`m`) localized onto this map.
+    pub resolve_m: f64,
+    /// Finest articulated landform/body/effect detail length (`m`) shaped on this map.
+    pub detail_m: f64,
     pub adaptive: u8,
     pub regional: bool,
     pub least_region_km2: f64,
@@ -134,8 +137,8 @@ impl ScaleContext {
             frame_area_km2,
             span_m,
             diagonal_m,
-            spacing_m: measures.spacing,
-            finest_m: measures.finest_spacing(),
+            resolve_m: measures.resolve_m,
+            detail_m: measures.detail_m(),
             adaptive: measures.adaptive,
             regional,
             least_region_km2,
@@ -143,11 +146,12 @@ impl ScaleContext {
         }
     }
 
-    /// Build a [`ScaleContext`] directly from an active sampling grid (`frame`, `spacing_m`,
-    /// `adaptive`, whether the domain is a metric local map, and whether it refines a parent).
-    pub fn from_sampling(
+    /// Build a [`ScaleContext`] directly from explicit physical observable lengths (`frame`,
+    /// `resolve_m`, `adaptive`, whether the domain is a metric local map, and whether it refines
+    /// a parent).
+    pub fn from_lengths(
         frame: Bounds,
-        spacing_m: f64,
+        resolve_m: f64,
         adaptive: u8,
         local_metric: bool,
         regional: bool,
@@ -169,15 +173,15 @@ impl ScaleContext {
             }
         };
         let eff_adaptive = adaptive.max(1);
-        let eff_spacing = spacing_m.max(0.5);
+        let eff_resolve = resolve_m.max(0.5);
         Self {
             band,
             frame,
             frame_area_km2,
             span_m,
             diagonal_m,
-            spacing_m: eff_spacing,
-            finest_m: (eff_spacing / f64::from(eff_adaptive)).max(0.25),
+            resolve_m: eff_resolve,
+            detail_m: (eff_resolve / f64::from(eff_adaptive)).max(0.25),
             adaptive: eff_adaptive,
             regional,
             least_region_km2,
@@ -367,12 +371,12 @@ pub struct Scale {
 #[derive(Clone, Copy, Debug)]
 pub struct Measures {
     pub bounds: Bounds,
-    pub spacing: f64,
+    pub resolve_m: f64,
     pub adaptive: u8,
 }
 impl Measures {
-    pub fn finest_spacing(self) -> f64 {
-        self.spacing / f64::from(self.adaptive.max(1))
+    pub fn detail_m(self) -> f64 {
+        self.resolve_m / f64::from(self.adaptive.max(1))
     }
     pub fn length(self, fraction: f64) -> f64 {
         crate::spatial::span(self.bounds) * fraction
@@ -383,12 +387,9 @@ impl Measures {
     pub fn volume(self, area_fraction: f64, thickness: f64) -> f64 {
         self.area(area_fraction) * thickness
     }
-    pub fn cells_in(self, area: f64) -> f64 {
-        (area / self.spacing.powi(2)).ceil()
-    }
-    pub fn dimensions(self) -> [u32; 2] {
+    pub fn raster_dimensions(self) -> [u32; 2] {
         [self.bounds.2 - self.bounds.0, self.bounds.3 - self.bounds.1]
-            .map(|length| (length / self.spacing).ceil().max(1.) as u32)
+            .map(|length| (length / self.resolve_m).ceil().max(1.) as u32)
     }
 }
 impl Scale {
@@ -412,11 +413,11 @@ impl Scale {
         self.quality.default_adaptive()
     }
     pub fn measures(self, bounds: Bounds, local: Option<LocalScale>) -> Measures {
-        let nominal = self.spacing(local);
-        // Ground and street sampling follows the chosen tabletop hex exactly.
-        // Regional and city frames derive base spacing continuously from physical frame area
+        let nominal = self.nominal_resolve_m(local);
+        // Ground and street observable lengths follow the chosen tabletop hex.
+        // Regional and city frames derive observable length continuously from physical extent
         // so jumping directly to a 200 km province matches stepping World -> Country -> Province.
-        let spacing = if matches!(
+        let resolve_m = if matches!(
             local,
             Some(LocalScale::Ground { .. } | LocalScale::Street { .. })
         ) {
@@ -425,27 +426,27 @@ impl Scale {
             let w = (bounds.2 - bounds.0).abs().max(1.);
             let h = (bounds.3 - bounds.1).abs().max(1.);
             let long = w.max(h);
-            let stations = match self.quality {
+            let spans_along = match self.quality {
                 Quality::Draft => 96.,
                 Quality::Standard => 192.,
                 Quality::Fine => 384.,
             };
             if self.level == 0 && local.is_none() {
-                nominal.min(long / stations)
+                nominal.min(long / spans_along)
             } else {
                 let quality_factor = match self.quality {
                     Quality::Draft => 2.,
                     Quality::Standard => 1.,
                     Quality::Fine => 0.5,
                 };
-                let extent = ((w * h) / REGIONAL_TARGET_CELLS).sqrt() * quality_factor;
-                extent.min(long / stations)
+                let extent = (w * h).sqrt() * EXTENT_OBSERVABLE_SHARE * quality_factor;
+                extent.min(long / spans_along)
             }
         };
         let adaptive = self.adaptive_multiplier(local);
         Measures {
             bounds,
-            spacing,
+            resolve_m,
             adaptive,
         }
     }
@@ -490,16 +491,14 @@ impl Scale {
             Quality::Fine => 3,
         }
     }
-    pub fn cell_area(self, local: Option<LocalScale>) -> f64 {
-        self.spacing(local).powi(2)
-    }
-    pub fn spacing(self, local: Option<LocalScale>) -> f64 {
+    pub fn nominal_resolve_m(self, local: Option<LocalScale>) -> f64 {
         if let Some(LocalScale::Street { hex_size } | LocalScale::Ground { hex_size }) = local {
             let triangles = 6. * f64::from(self.hex_edges()).powi(2);
             return (hex_size.item().across_flats.powi(2) * 3_f64.sqrt() / 2. / triangles).sqrt();
         }
-        let standard = WORLD_CELL_AREA / REGION_SUBDIVISION.powf(f64::from(self.level));
-        standard.sqrt()
+        let standard =
+            WORLD_OBSERVABLE_RESOLVE_M / REGION_SUBDIVISION.sqrt().powi(self.level as i32);
+        standard
             * match self.quality {
                 Quality::Draft => 2.,
                 Quality::Standard => 1.,
@@ -513,7 +512,7 @@ impl Scale {
             Quality::Standard => minimum_segments * 1.5,
             Quality::Fine => minimum_segments * 2.,
         };
-        (reach / minimum).min(self.spacing(None) * 0.5)
+        (reach / minimum).min(self.nominal_resolve_m(None) * 0.5)
     }
 }
 

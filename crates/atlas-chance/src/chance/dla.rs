@@ -32,7 +32,11 @@ pub fn dla_tree(
     max_steps: usize,
 ) -> Result<DlaTree, &'static str> {
     let total_cells = n.checked_mul(n).ok_or("DLA grid overflow")?;
-    if n < 4 || stick_prob.len() != total_cells || spawn_weights.len() != total_cells || seeds.is_empty() {
+    if n < 4
+        || stick_prob.len() != total_cells
+        || spawn_weights.len() != total_cells
+        || seeds.is_empty()
+    {
         return Err("DLA grid requires n >= 4, matching n*n field slices, and at least one seed");
     }
 

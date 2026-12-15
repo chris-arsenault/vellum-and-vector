@@ -1216,11 +1216,21 @@ fn massif(b: &mut Builder, span: &Span) {
         let (mut swells, mut bights, mut tors) = (Vec::new(), Vec::new(), Vec::new());
         for s in b.shore_points(b.count(4.5 * l)) {
             let r = 0.42 * l * b.between(0.8, 1.2);
-            swells.push(ellipse(at(s.p, s.sea, 0.22 * r), 2.1 * r, 1.5 * r, seaward(&s)));
+            swells.push(ellipse(
+                at(s.p, s.sea, 0.22 * r),
+                2.1 * r,
+                1.5 * r,
+                seaward(&s),
+            ));
         }
         for s in b.shore_points(b.count(4.5 * l)) {
             let r = 0.38 * l * b.between(0.8, 1.2);
-            bights.push(ellipse(at(s.p, s.sea, -0.22 * r), 2.0 * r, 1.4 * r, seaward(&s)));
+            bights.push(ellipse(
+                at(s.p, s.sea, -0.22 * r),
+                2.0 * r,
+                1.4 * r,
+                seaward(&s),
+            ));
             if b.unit() < 0.28 && l >= 2. * span.finest {
                 let p = at(s.p, s.sea, l * b.between(0.55, 1.25));
                 let sz = 0.22 * l * b.between(0.75, 1.25);

@@ -358,18 +358,20 @@ impl Cover {
             });
         }
         cover.open_corridors(d, seed);
-        cover.stand_subjects = Box::new(super::stands::resolve_stands(super::stands::StandContext {
-            d,
-            scale: d.scale(),
-            seed,
-            controls: c,
-            natural,
-            soils,
-            habitats: &biomes.places,
-            places: &cover.places,
-            scars: &cover.scars,
-            parent: parent.map(|p| p.stand_subjects.as_ref()),
-        })?);
+        cover.stand_subjects = Box::new(super::stands::resolve_stands(
+            super::stands::StandContext {
+                d,
+                scale: d.scale(),
+                seed,
+                controls: c,
+                natural,
+                soils,
+                habitats: &biomes.places,
+                places: &cover.places,
+                scars: &cover.scars,
+                parent: parent.map(|p| p.stand_subjects.as_ref()),
+            },
+        )?);
         let pins = cover_pins(d, parent, c)?;
         cover.objects = cover.populate(d, biota, seed, pins)?;
         Ok(cover)

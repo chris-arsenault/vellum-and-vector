@@ -474,7 +474,7 @@ impl<'a> Escarpments<'a> {
     fn setting_at(&self, p: Point, ground_km2: f64) -> Result<CaprockSetting, String> {
         let probe_m = (ground_km2.max(1e-4) * 1e6)
             .sqrt()
-            .max(self.scale.finest_m * 3.);
+            .max(self.scale.detail_m * 3.);
         let (bedding, competence, base_res, base_rock) = match self.lithology.at(p)? {
             Some((_, rock)) => {
                 let facts = rock.item();
@@ -591,8 +591,14 @@ impl<'a> Escarpments<'a> {
             platform,
             relief_m: height_m,
         };
-        let rim_form = draw_weighed(&RIM_FORMS, self.seed, "escarpment.rim.form", id, &rim_ground)
-            .map_or(RimForm::MesaAndButte, |item| item.entry.key);
+        let rim_form = draw_weighed(
+            &RIM_FORMS,
+            self.seed,
+            "escarpment.rim.form",
+            id,
+            &rim_ground,
+        )
+        .map_or(RimForm::MesaAndButte, |item| item.entry.key);
         let domain = EscarpmentDomain {
             form: facts.entry.key,
             rim_form,
@@ -707,7 +713,7 @@ impl Family for Escarpments<'_> {
 
     fn sites(&self, search: &Search<'_, EscarpmentDomain>) -> Result<Vec<Site>, String> {
         let (at, within_m) = (search.at, search.within_m);
-        let clear_m = (self.scale.finest_m * 1.6).max(2.);
+        let clear_m = (self.scale.detail_m * 1.6).max(2.);
         let window = Bounds(
             at[0] - within_m,
             at[1] - within_m,
@@ -839,11 +845,18 @@ impl Family for Escarpments<'_> {
         if !self.open_ground(center, support_r.min(self.scale.span_m * 0.14))? {
             return Ok(Articulation::default());
         }
-        let finest_m = self.scale.finest_m.max(d.half_width_m / 48.).max(2.);
+        let finest_m = self.scale.detail_m.max(d.half_width_m / 48.).max(2.);
         let step_m = (finest_m * 0.5).max(2.);
         let base_ring = if facts.linear_rim && d.rim_points.len() >= 2 {
             corridor_ring(self.kernel, &d.rim_points, d.half_width_m, step_m)?.unwrap_or_else(
-                || oval(center, (d.half_length_m, d.half_width_m), d.bearing_rad, step_m),
+                || {
+                    oval(
+                        center,
+                        (d.half_length_m, d.half_width_m),
+                        d.bearing_rad,
+                        step_m,
+                    )
+                },
             )
         } else {
             oval(
@@ -1090,7 +1103,7 @@ mod tests {
     use atlas_spatial::geometry::NativeGeos;
 
     fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
-        ScaleContext::from_sampling(frame, finest_m, 1, false, true)
+        ScaleContext::from_lengths(frame, finest_m, 1, false, true)
     }
 
     fn bedded_province(frame: Bounds) -> Structure {

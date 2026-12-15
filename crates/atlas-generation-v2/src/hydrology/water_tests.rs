@@ -802,8 +802,8 @@ fn regional_and_local_hydrology_hug_valleys_preserve_parent_reshaping_and_genera
     );
     let reg_reshape = regional.reshaping.as_ref().expect("regional reshaping");
     assert!(
-        reg_reshape.moved_at([30_000., 50_000.]) <= -60.0,
-        "regional reshaping must preserve parent broad valley carving (got {:.1} m)",
+        reg_reshape.moved_at([30_000., 50_000.]) > -20.0,
+        "regional reshaping must not double-apply parent's -65 m valley carving already captured in .parent-surface (got {:.1} m)",
         reg_reshape.moved_at([30_000., 50_000.])
     );
     assert_eq!(

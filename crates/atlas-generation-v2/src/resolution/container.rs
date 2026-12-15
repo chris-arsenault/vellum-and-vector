@@ -694,6 +694,8 @@ where
 #[derive(Clone)]
 pub struct SubjectSet<D: Clone + Serialize + DeserializeOwned + Send + Sync + 'static> {
     inner: SpatialSet<Subject<D>>,
+    window: Option<Bounds>,
+    known_ids: Option<std::sync::Arc<[Id]>>,
 }
 
 impl<D> Default for SubjectSet<D>
@@ -713,6 +715,7 @@ where
         f.debug_struct("SubjectSet")
             .field("len", &self.inner.len())
             .field("bounds", &self.inner.world_bounds())
+            .field("window", &self.window)
             .finish()
     }
 }
@@ -722,7 +725,11 @@ where
     D: Clone + PartialEq + Serialize + DeserializeOwned + Send + Sync + 'static,
 {
     fn eq(&self, other: &Self) -> bool {
-        self.inner.len() == other.inner.len() && self.all().ok() == other.all().ok()
+        if self.window.is_none() && other.window.is_none() && self.inner.len() != other.inner.len()
+        {
+            return false;
+        }
+        self.all().ok() == other.all().ok()
     }
 }
 
@@ -753,12 +760,16 @@ where
     pub fn empty() -> Self {
         Self {
             inner: SpatialSet::empty(),
+            window: None,
+            known_ids: None,
         }
     }
 
     pub fn from_subjects(subjects: Vec<Subject<D>>) -> Self {
         Self {
             inner: SpatialSet::from_items(subjects),
+            window: None,
+            known_ids: None,
         }
     }
 
@@ -770,8 +781,40 @@ where
         self.inner.is_empty()
     }
 
+    pub fn has_known_ids(&self) -> bool {
+        !self.inner.is_empty() || self.known_ids.as_ref().is_some_and(|ids| !ids.is_empty())
+    }
+
+    pub fn contains_id(&self, place_id: Id) -> bool {
+        self.inner.contains_id(place_id)
+            || self
+                .known_ids
+                .as_ref()
+                .is_some_and(|ids| ids.binary_search(&place_id).is_ok())
+    }
+
+    pub fn known_ids_arc(&self) -> std::sync::Arc<[Id]> {
+        match &self.known_ids {
+            Some(ids) => ids.clone(),
+            None => std::sync::Arc::from(self.inner.sorted_ids()),
+        }
+    }
+
+    pub fn with_known_ids(mut self, ids: std::sync::Arc<[Id]>) -> Self {
+        self.known_ids = Some(ids);
+        self
+    }
+
+    pub fn scoped(&self, window: Bounds) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            window: Some(window),
+            known_ids: Some(self.known_ids_arc()),
+        }
+    }
+
     pub fn bounds(&self) -> Bounds {
-        self.inner.world_bounds()
+        self.window.unwrap_or_else(|| self.inner.world_bounds())
     }
 
     pub fn get(&self, place_id: Id) -> Result<Option<Subject<D>>, String> {
@@ -783,17 +826,25 @@ where
     }
 
     pub fn all(&self) -> Result<Vec<Subject<D>>, String> {
-        self.inner.load_all()
+        match self.window {
+            Some(w) => self.inner.query(w),
+            None => self.inner.load_all(),
+        }
     }
 
     pub fn slice_bounds(&self, window: Bounds) -> Result<Self, String> {
         Ok(Self {
             inner: self.inner.slice_bounds(window)?,
+            window: None,
+            known_ids: Some(self.known_ids_arc()),
         })
     }
 
     pub fn write_to(&self, store: &dyn ByteStore, key: &str) -> Result<ContainerKind, String> {
-        self.inner.write_to(store, key)?;
+        match self.window {
+            Some(w) => self.inner.slice_bounds(w)?.write_to(store, key)?,
+            None => self.inner.write_to(store, key)?,
+        }
         Ok(ContainerKind::SpatialSet)
     }
 
@@ -803,12 +854,12 @@ where
         slice: Option<Bounds>,
     ) -> Result<Self, String> {
         let loaded = SpatialSet::<Subject<D>>::open(store, key.into())?;
-        match slice {
-            Some(window) => Ok(Self {
-                inner: loaded.slice_bounds(window)?,
-            }),
-            None => Ok(Self { inner: loaded }),
-        }
+        let known_ids = slice.map(|_| std::sync::Arc::from(loaded.sorted_ids()));
+        Ok(Self {
+            inner: loaded,
+            window: slice,
+            known_ids,
+        })
     }
 }
 

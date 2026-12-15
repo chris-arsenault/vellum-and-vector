@@ -145,8 +145,7 @@ impl Weighed<IslandSetting> for IslandFormFacts {
             }
             IslandForm::PeninsulaKeyChain => {
                 let cape = ((at.cape_curvature - 0.18) / 0.82).clamp(0., 1.);
-                cape * (0.40 + 0.85 * at.great)
-                    * (0.45 + 0.85 * at.warmth + 0.35 * at.ruggedness)
+                cape * (0.40 + 0.85 * at.great) * (0.45 + 0.85 * at.warmth + 0.35 * at.ruggedness)
             }
             IslandForm::VolcanicIsle => {
                 (0.12 * at.offshore_share + 0.88 * at.volcanic_track) * (0.35 + 1.15 * at.great)
@@ -341,7 +340,9 @@ fn sound_foreland_polygon(
     roll: Chance,
 ) -> Geometry {
     let (sin_b, cos_b) = bearing.sin_cos();
-    let bend_amp = ry * roll.between([0., 0.], [0.14, 0.34]) * if roll.happens([0., 1.], 0.5) { 1. } else { -1. };
+    let bend_amp = ry
+        * roll.between([0., 0.], [0.14, 0.34])
+        * if roll.happens([0., 1.], 0.5) { 1. } else { -1. };
     let fork_dir = if roll.happens([1., 0.], 0.5) { 1. } else { -1. };
     let n_half = ((2.2 * rx / step.max(8.)).ceil() as usize).clamp(18, 96);
     let to_world = |u: f64, v: f64| -> Position {
@@ -468,7 +469,8 @@ fn peninsula_key_chain_geometry(
                 center[1] + (u * rx) * sin_b + (v_arc * ry) * cos_b,
             ];
             let taper = 1.12 - 0.52 * s;
-            let k_rx = ((rx / n_peaks as f64) * taper * kr.between([1., 0.], [0.62, 1.05])).max(step * 2.);
+            let k_rx =
+                ((rx / n_peaks as f64) * taper * kr.between([1., 0.], [0.62, 1.05])).max(step * 2.);
             let k_ry = (ry * 0.48 * taper * kr.between([1., 1.], [0.65, 1.10])).max(step * 1.6);
             parts.push(closed_oval(
                 c_pt,
@@ -553,7 +555,47 @@ struct Islands<'a> {
 
 impl<'a> Islands<'a> {
     fn new(continents: &Continents, ctx: &IslandContext<'a>) -> Result<Self, String> {
-        let coast = continents.index_in(ctx.kernel, Some(ctx.world))?;
+        let pad = ctx.scale.span_m * 0.15;
+        let search_box = Bounds(
+            ctx.scale.frame.0 - pad,
+            ctx.scale.frame.1 - pad,
+            ctx.scale.frame.2 + pad,
+            ctx.scale.frame.3 + pad,
+        );
+        let coast_pad = ctx.scale.span_m * 0.30;
+        let coast_box = Bounds(
+            ctx.scale.frame.0 - coast_pad,
+            ctx.scale.frame.1 - coast_pad,
+            ctx.scale.frame.2 + coast_pad,
+            ctx.scale.frame.3 + coast_pad,
+        );
+        let coast = if ctx.has_parent {
+            let mut local_land = Vec::with_capacity(continents.land.len());
+            for m in &continents.land {
+                let mb = ctx.kernel.bounds(&m.geometry)?;
+                if !intersects(mb, coast_box) {
+                    continue;
+                }
+                if let Some(clipped_g) = ctx
+                    .kernel
+                    .clip_by_rect(&m.geometry, coast_box)?
+                    .and_then(atlas_map::regions::polygon)
+                {
+                    local_land.push(Arc::new(Landmass {
+                        geometry: clipped_g,
+                        reaches: Vec::new(),
+                        ..(**m).clone()
+                    }));
+                }
+            }
+            Continents {
+                land: local_land,
+                islands: SubjectSet::default(),
+            }
+            .index_in(ctx.kernel, Some(ctx.world))?
+        } else {
+            continents.index_in(ctx.kernel, Some(ctx.world))?
+        };
         let shore_forms = ShoreForms::of(continents);
         let has_reaches = continents.land.iter().any(|m| !m.reaches.is_empty());
         let rugged_noise =
@@ -562,17 +604,19 @@ impl<'a> Islands<'a> {
             Chance::for_seed(ctx.world_seed, "island.volcanic.affinity").noise(260_000., 2);
         let mut existing_land = Vec::with_capacity(continents.land.len());
         let mut shores = Vec::new();
-        let pad = ctx.scale.span_m * 0.15;
-        let search_box = Bounds(
-            ctx.scale.frame.0 - pad,
-            ctx.scale.frame.1 - pad,
-            ctx.scale.frame.2 + pad,
-            ctx.scale.frame.3 + pad,
-        );
         for mass in &continents.land {
             let mb = ctx.kernel.bounds(&mass.geometry)?;
             if intersects(mb, search_box) {
-                existing_land.push((mass.id, mb, ctx.kernel.prepare_area(&mass.geometry)?));
+                let check_geom = if ctx.has_parent {
+                    ctx.kernel
+                        .clip_by_rect(&mass.geometry, coast_box)?
+                        .and_then(atlas_map::regions::polygon)
+                        .unwrap_or_else(|| mass.geometry.clone())
+                } else {
+                    mass.geometry.clone()
+                };
+                let cb = ctx.kernel.bounds(&check_geom)?;
+                existing_land.push((mass.id, cb, ctx.kernel.prepare_area(&check_geom)?));
             }
             if matches!(
                 mass.origin,
@@ -585,7 +629,49 @@ impl<'a> Islands<'a> {
             if mass_span <= 200. {
                 continue;
             }
-            let Some(raw_coast) = mass.coastline(ctx.kernel, ctx.world)? else {
+            let shelf_width_m = (mass_span * 0.05)
+                .min(ctx.scale.span_m * 0.14)
+                .max(ctx.scale.detail_m * 8.);
+            // Strip tiny nearshore `shaped.bodies` skerries before extracting the mainland shore
+            // so hundreds of skerry rings neither inflate `shore.length_m` nor bloat line sampling.
+            let polys = polygons(&mass.geometry)?;
+            let mut mainland_parts = Vec::new();
+            let mut largest_part: Option<(f64, Vec<Vec<Position>>)> = None;
+            for poly in polys {
+                if let Some(outer) = poly.first() {
+                    let mut x0 = f64::INFINITY;
+                    let mut y0 = f64::INFINITY;
+                    let mut x1 = f64::NEG_INFINITY;
+                    let mut y1 = f64::NEG_INFINITY;
+                    for p in outer {
+                        let pt = xy(*p);
+                        x0 = x0.min(pt[0]);
+                        y0 = y0.min(pt[1]);
+                        x1 = x1.max(pt[0]);
+                        y1 = y1.max(pt[1]);
+                    }
+                    let p_span = (x1 - x0).max(y1 - y0);
+                    if p_span >= shelf_width_m {
+                        mainland_parts.push(poly.clone());
+                    }
+                    if largest_part.as_ref().is_none_or(|(best, _)| p_span > *best) {
+                        largest_part = Some((p_span, poly.clone()));
+                    }
+                }
+            }
+            if mainland_parts.is_empty() {
+                if let Some((_, p)) = largest_part {
+                    mainland_parts.push(p);
+                }
+            }
+            let mainland_mass = Landmass {
+                geometry: Geometry::MultiPolygon {
+                    coordinates: mainland_parts,
+                },
+                reaches: Vec::new(),
+                ..(**mass).clone()
+            };
+            let Some(raw_coast) = mainland_mass.coastline(ctx.kernel, ctx.world)? else {
                 continue;
             };
             let clipped = if ctx.has_parent {
@@ -595,16 +681,13 @@ impl<'a> Islands<'a> {
             } else {
                 raw_coast
             };
-            let shelf_width_m = (mass_span * 0.05)
-                .min(ctx.scale.span_m * 0.14)
-                .max(ctx.scale.finest_m * 8.);
             // Measure and sample along the outer shelf trend rather than every fine fjord
             // inlet so fractal shore length neither inflates shelf area nor pulls samples inland.
             let shelf_line = ctx
                 .kernel
                 .resample_trace(
                     &clipped,
-                    (shelf_width_m * 0.22).max(ctx.scale.spacing_m),
+                    (shelf_width_m * 0.22).max(ctx.scale.resolve_m),
                     None,
                 )
                 .unwrap_or(clipped);
@@ -681,18 +764,20 @@ impl<'a> Islands<'a> {
                 continue;
             }
             let df = (shore.shelf_width_m * 0.55 / shore.length_m.max(1.)).clamp(0.01, 0.14);
-            let Some((p0, t0)) = sample_line_fraction(&shore.line, (frac - df).clamp(0., 1.)) else {
+            let Some((p0, t0)) = sample_line_fraction(&shore.line, (frac - df).clamp(0., 1.))
+            else {
                 continue;
             };
             let Some((pm, _)) = sample_line_fraction(&shore.line, frac) else {
                 continue;
             };
-            let Some((p1, t1)) = sample_line_fraction(&shore.line, (frac + df).clamp(0., 1.)) else {
+            let Some((p1, t1)) = sample_line_fraction(&shore.line, (frac + df).clamp(0., 1.))
+            else {
                 continue;
             };
             let dot = (t0[0] * t1[0] + t0[1] * t1[1]).clamp(-1., 1.);
             let turn = (0.5 * (1. - dot)).sqrt(); // sin(delta_theta / 2) in [0, 1]
-            // Verify convex peninsula (midpoint bulges seaward toward `p` relative to chord midpoint)
+                                                  // Verify convex peninsula (midpoint bulges seaward toward `p` relative to chord midpoint)
             let chord_mid = [0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])];
             let bulge = [pm[0] - chord_mid[0], pm[1] - chord_mid[1]];
             let bl = bulge[0].hypot(bulge[1]);
@@ -730,6 +815,19 @@ impl<'a> Islands<'a> {
             }
         }
         Ok(true)
+    }
+
+    /// Estimate the unit vector pointing seaward (toward deeper open water, away from the
+    /// nearest mainland shore) at `p`.
+    fn seaward_normal(&self, p: Point, step_m: f64) -> Option<Point> {
+        let h = step_m.max(40.);
+        let dx = self.coast.distance([p[0] + h, p[1]]).ok()?
+            - self.coast.distance([p[0] - h, p[1]]).ok()?;
+        let dy = self.coast.distance([p[0], p[1] + h]).ok()?
+            - self.coast.distance([p[0], p[1] - h]).ok()?;
+        // `coast.distance` decreases (becomes more negative) seaward, so `[-dx, -dy]` points out to sea.
+        let len = dx.hypot(dy);
+        (len > 1e-4).then(|| [-dx / len, -dy / len])
     }
 
     fn known(&self, mass: &Landmass) -> Result<Option<Subject<IslandDomain>>, String> {
@@ -836,7 +934,7 @@ impl Family for Islands<'_> {
         let mut out = Vec::new();
         for shore in &self.shores {
             let spacing_m = (SHELF_SPACING_SHARE * shore.length_m)
-                .max(self.scale.spacing_m * 1.4)
+                .max(self.scale.resolve_m * 1.4)
                 .min(self.scale.span_m * 0.22);
             let shelf_area_km2 = shore.length_m * shore.shelf_width_m / 1e6;
             let activity = (0.30 + 0.70 * self.roughness) * (0.45 + 0.85 * self.fragmentation);
@@ -865,7 +963,7 @@ impl Family for Islands<'_> {
     fn sites(&self, search: &Search<'_, IslandDomain>) -> Result<Vec<Site>, String> {
         let (at, within_m) = (search.at, search.within_m);
         // Stay seaward of the mainland nearshore surf and skerry belt owned by COAST_FORMS.
-        let clear_m = (self.scale.finest_m * 2.6).max(24.);
+        let clear_m = (self.scale.detail_m * 2.6).max(24.);
         let window = Bounds(
             at[0] - within_m,
             at[1] - within_m,
@@ -883,8 +981,8 @@ impl Family for Islands<'_> {
             if off_m > within_m * 1.5 {
                 continue;
             }
-            for step in -2..=2 {
-                let frac = (nearest + (step as f64 * 0.22 * within_m) / shore.length_m.max(1.))
+            for step in -1..=1 {
+                let frac = (nearest + (step as f64 * 0.28 * within_m) / shore.length_m.max(1.))
                     .clamp(0., 1.);
                 let Some((shore_pt, tangent)) = sample_line_fraction(&shore.line, frac) else {
                     continue;
@@ -893,8 +991,8 @@ impl Family for Islands<'_> {
                 let normal = [-tangent[1], tangent[0]];
                 let rugged = self.coastal_ruggedness(shore_pt);
                 for side in [-1.0_f64, 1.0_f64] {
-                    // Inner sound-enclosing band (`0.22`) plus outer shelf bands (`0.48..1.05`).
-                    for mult in [0.22, 0.48, 0.78, 1.06] {
+                    // Inner sound-enclosing band (`0.24`) plus outer shelf bands (`0.58`, `0.96`).
+                    for mult in [0.24, 0.58, 0.96] {
                         let offset = shore.shelf_width_m * mult;
                         let pt = [
                             shore_pt[0] + side * normal[0] * offset,
@@ -990,49 +1088,88 @@ impl Family for Islands<'_> {
         // Long-Island / Florida-Keys standoff without overlapping mainland shores!
         let clear_m = match d.form {
             IslandForm::SoundForelandIsle | IslandForm::PeninsulaKeyChain => {
-                (d.ry_m * 1.18).max(self.scale.finest_m * 1.8)
+                (d.ry_m * 1.18).max(self.scale.detail_m * 1.8)
             }
-            _ => (max_r * 1.35).max(self.scale.finest_m * 2.0),
+            _ => (max_r * 1.35).max(self.scale.detail_m * 2.0),
         };
         if !self.clear_water(center, clear_m)? {
             return Ok(Articulation::default());
         }
-        let step = (self.scale.finest_m / 2.).max(8.).min(d.ry_m / 4.).max(4.);
-        let roll =
-            Chance::for_seed(self.world_seed, "island.articulate").about(&subject.place_id.to_bytes());
+        let step = (self.scale.detail_m / 2.).max(8.).min(d.ry_m / 4.).max(4.);
+        let roll = Chance::for_seed(self.world_seed, "island.articulate")
+            .about(&subject.place_id.to_bytes());
         let rugged = self.coastal_ruggedness(center);
         let warmth = self.warmth_at(center);
+        // Align SoundForelandIsle shore-parallel with `+v` facing the enclosed mainland sound,
+        // and angle PeninsulaKeyChain gently seaward so trailing keys never stab back into the cape!
+        let mut eff_bearing = d.bearing_rad;
+        if matches!(
+            d.form,
+            IslandForm::SoundForelandIsle | IslandForm::PeninsulaKeyChain
+        ) {
+            if let Some(sea) = self.seaward_normal(center, d.ry_m * 0.5) {
+                // If `+v = [-sin(b), cos(b)]` faces `-sea` (toward mainland sound), then
+                // `sin(b) = sea[0], cos(b) = -sea[1]` -> `b = atan2(sea[0], -sea[1])`.
+                let mut shore_par = sea[0].atan2(-sea[1]);
+                if d.bearing_rad.cos() * shore_par.cos() + d.bearing_rad.sin() * shore_par.sin()
+                    < 0.
+                {
+                    // Flip by pi only for key chains; SoundForelandIsle keeps `+v` toward mainland sound
+                    if d.form == IslandForm::PeninsulaKeyChain {
+                        shore_par += PI;
+                    }
+                }
+                eff_bearing = if d.form == IslandForm::SoundForelandIsle {
+                    shore_par + roll.signed([9., 0.]) * 0.09
+                } else {
+                    let sea_ang = sea[1].atan2(sea[0]);
+                    // Blend shore-parallel with seaward drift so the key chain sweeps out to sea
+                    let vx = 0.74 * shore_par.cos() + 0.38 * sea_ang.cos();
+                    let vy = 0.74 * shore_par.sin() + 0.38 * sea_ang.sin();
+                    vy.atan2(vx)
+                };
+                subject.domain.bearing_rad = eff_bearing;
+            }
+        }
+        let d = &subject.domain;
         let base_geom = match d.form {
             IslandForm::SoundForelandIsle => {
                 let forked = rugged < 0.58 && roll.happens([0., 0.], 0.72);
-                sound_foreland_polygon(center, (d.rx_m, d.ry_m), d.bearing_rad, step, forked, roll.nth(1))
+                sound_foreland_polygon(
+                    center,
+                    (d.rx_m, d.ry_m),
+                    eff_bearing,
+                    step,
+                    forked,
+                    roll.nth(1),
+                )
             }
             IslandForm::PeninsulaKeyChain => match peninsula_key_chain_geometry(
                 self.kernel,
                 center,
                 (d.rx_m, d.ry_m),
-                d.bearing_rad,
+                eff_bearing,
                 step,
                 (warmth, rugged),
                 roll.nth(2),
             )? {
                 Some(g) => g,
-                None => closed_oval(center, (d.rx_m, d.ry_m), d.bearing_rad, step),
+                None => closed_oval(center, (d.rx_m, d.ry_m), eff_bearing, step),
             },
-            IslandForm::CoralAtollIsle if d.ry_m > self.scale.finest_m * 4.2 => {
+            IslandForm::CoralAtollIsle if d.ry_m > self.scale.detail_m * 4.2 => {
                 match atoll_ring_geometry(
                     self.kernel,
                     center,
                     (d.rx_m, d.ry_m),
-                    d.bearing_rad,
+                    eff_bearing,
                     step,
                     roll.nth(3),
                 )? {
                     Some(g) => g,
-                    None => closed_oval(center, (d.rx_m, d.ry_m), d.bearing_rad, step),
+                    None => closed_oval(center, (d.rx_m, d.ry_m), eff_bearing, step),
                 }
             }
-            _ => closed_oval(center, (d.rx_m, d.ry_m), d.bearing_rad, step),
+            _ => closed_oval(center, (d.rx_m, d.ry_m), eff_bearing, step),
         };
         let facts = d.form.item();
         let origin = if facts.oceanic_margin {
@@ -1060,7 +1197,7 @@ impl Family for Islands<'_> {
             world_seed: self.world_seed,
             roughness: d.roughness,
             scale: self.scale,
-            coarsest_m: max_r,
+            coarsest_m: d.ry_m,
             causes: self.causes,
         };
         let shaped_mass = Continents::shape_island(
@@ -1121,8 +1258,8 @@ impl Family for Islands<'_> {
                 .collect();
             (arc, false)
         };
-        let head_m = (0.42 * ry).max(self.scale.finest_m * 1.2);
-        let least_m = (0.14 * ry).max(self.scale.finest_m * 0.9);
+        let head_m = (0.42 * ry).max(self.scale.detail_m * 1.2);
+        let least_m = (0.14 * ry).max(self.scale.detail_m * 0.9);
         let laid = lay(&course, closed, &plan.chain, head_m, least_m, roll);
         let islet_facts = IslandForm::OuterIslet.item();
         let (sin_b, cos_b) = strike.sin_cos();
@@ -1138,7 +1275,7 @@ impl Family for Islands<'_> {
             }
             let s_rx = (body.long / 2.).max(6.);
             let s_ry = (body.wide / 2.).max(6.);
-            let clear = (s_rx.max(s_ry) * 1.45).max(self.scale.finest_m * 1.8);
+            let clear = (s_rx.max(s_ry) * 1.45).max(self.scale.detail_m * 1.8);
             if !self.clear_water(body.centre, clear)? {
                 continue;
             }
@@ -1256,7 +1393,7 @@ mod tests {
     use atlas_spatial::geometry::NativeGeos;
 
     fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
-        ScaleContext::from_sampling(frame, finest_m, 1, false, true)
+        ScaleContext::from_lengths(frame, finest_m, 1, false, true)
     }
 
     #[test]

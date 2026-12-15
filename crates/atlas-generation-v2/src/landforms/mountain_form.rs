@@ -204,7 +204,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                  cusped arête spurs, with glaciated bastion knolls beyond the mouths.",
             ),
             roughness: RoughnessFigures {
-                amplitude: &[k(200., 0.13), k(2_000., 0.16), k(20_000., 0.08), k(64_000., 0.04)],
+                amplitude: &[
+                    k(200., 0.13),
+                    k(2_000., 0.16),
+                    k(20_000., 0.08),
+                    k(64_000., 0.04),
+                ],
                 cusp: &[k(1., 0.85)],
                 skew: NONE,
                 patchiness: &[k(1., 0.42)],
@@ -213,7 +218,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 facets: &[],
             },
             inlets: MotifFigures {
-                rate: &[k(200., 0.14), k(2_000., 0.21), k(16_000., 0.08), k(64_000., 0.02)],
+                rate: &[
+                    k(200., 0.14),
+                    k(2_000., 0.21),
+                    k(16_000., 0.08),
+                    k(64_000., 0.02),
+                ],
                 aspect: &[k(300., 1.10), k(4_000., 1.48), k(20_000., 0.95)],
                 spread: &[k(1., 0.36)],
                 taper: &[k(1., 0.88)],
@@ -222,7 +232,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 grain: &[k(1., 0.18)],
             },
             capes: MotifFigures {
-                rate: &[k(200., 0.11), k(2_000., 0.15), k(20_000., 0.05), k(64_000., 0.02)],
+                rate: &[
+                    k(200., 0.11),
+                    k(2_000., 0.15),
+                    k(20_000., 0.05),
+                    k(64_000., 0.02),
+                ],
                 aspect: &[k(300., 1.25), k(5_000., 1.62), k(24_000., 0.90)],
                 spread: &[k(1., 0.30)],
                 taper: &[k(1., 0.14)],
@@ -269,7 +284,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                  spurs and piedmont foothill outliers.",
             ),
             roughness: RoughnessFigures {
-                amplitude: &[k(200., 0.08), k(2_000., 0.11), k(20_000., 0.07), k(64_000., 0.04)],
+                amplitude: &[
+                    k(200., 0.08),
+                    k(2_000., 0.11),
+                    k(20_000., 0.07),
+                    k(64_000., 0.04),
+                ],
                 cusp: &[k(1., 0.42)],
                 skew: NONE,
                 patchiness: &[k(1., 0.55)],
@@ -278,7 +298,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 facets: &[],
             },
             inlets: MotifFigures {
-                rate: &[k(200., 0.10), k(2_000., 0.19), k(16_000., 0.08), k(64_000., 0.02)],
+                rate: &[
+                    k(200., 0.10),
+                    k(2_000., 0.19),
+                    k(16_000., 0.08),
+                    k(64_000., 0.02),
+                ],
                 aspect: &[k(300., 1.55), k(3_500., 2.35), k(24_000., 1.05)],
                 spread: &[k(1., 0.45)],
                 taper: &[k(1., 0.18)],
@@ -287,7 +312,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 grain: &[k(1., 0.18)],
             },
             capes: MotifFigures {
-                rate: &[k(200., 0.06), k(2_000., 0.07), k(20_000., 0.04), k(64_000., 0.01)],
+                rate: &[
+                    k(200., 0.06),
+                    k(2_000., 0.07),
+                    k(20_000., 0.04),
+                    k(64_000., 0.01),
+                ],
                 aspect: &[k(300., 1.05), k(5_000., 1.35), k(24_000., 0.85)],
                 spread: &[k(1., 0.38)],
                 taper: &[k(1., 0.35)],
@@ -390,7 +420,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                  long parallel hogback ridges standing apart before the thrust front.",
             ),
             roughness: RoughnessFigures {
-                amplitude: &[k(200., 0.05), k(2_000., 0.08), k(20_000., 0.07), k(64_000., 0.04)],
+                amplitude: &[
+                    k(200., 0.05),
+                    k(2_000., 0.08),
+                    k(20_000., 0.07),
+                    k(64_000., 0.04),
+                ],
                 cusp: &[k(1., 0.20)],
                 skew: NONE,
                 patchiness: &[k(1., 0.42)],
@@ -399,7 +434,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 facets: &[],
             },
             inlets: MotifFigures {
-                rate: &[k(300., 0.05), k(3_000., 0.08), k(16_000., 0.05), k(64_000., 0.02)],
+                rate: &[
+                    k(300., 0.05),
+                    k(3_000., 0.08),
+                    k(16_000., 0.05),
+                    k(64_000., 0.02),
+                ],
                 aspect: &[k(500., 0.95), k(6_000., 1.35), k(30_000., 0.85)],
                 spread: &[k(1., 0.32)],
                 taper: &[k(1., 0.48)],
@@ -408,7 +448,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 grain: &[k(1., 0.72)],
             },
             capes: MotifFigures {
-                rate: &[k(300., 0.11), k(3_500., 0.18), k(20_000., 0.10), k(64_000., 0.03)],
+                rate: &[
+                    k(300., 0.11),
+                    k(3_500., 0.18),
+                    k(20_000., 0.10),
+                    k(64_000., 0.03),
+                ],
                 aspect: &[k(500., 1.35), k(6_000., 2.10), k(30_000., 1.10)],
                 spread: &[k(1., 0.34)],
                 taper: &[k(1., 0.36)],
@@ -417,7 +462,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 grain: &[k(1., 0.80)],
             },
             outliers: IslandFigures {
-                rate: &[k(500., 0.045), k(5_000., 0.05), k(24_000., 0.012), k(64_000., 0.)],
+                rate: &[
+                    k(500., 0.045),
+                    k(5_000., 0.05),
+                    k(24_000., 0.012),
+                    k(64_000., 0.),
+                ],
                 members: &[k(1., 2.3)],
                 offset: &[k(1., 0.90)],
                 spread: &[k(1., 1.15)],
@@ -519,7 +569,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 facets: RIDGE_TRANSFORM_FACETS,
             },
             inlets: MotifFigures {
-                rate: &[k(500., 0.06), k(4_000., 0.10), k(20_000., 0.07), k(64_000., 0.025)],
+                rate: &[
+                    k(500., 0.06),
+                    k(4_000., 0.10),
+                    k(20_000., 0.07),
+                    k(64_000., 0.025),
+                ],
                 aspect: &[k(1., 1.05)],
                 spread: &[k(1., 0.35)],
                 taper: &[k(1., 0.7)],
@@ -528,7 +583,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 grain: &[k(1., 0.2)],
             },
             capes: MotifFigures {
-                rate: &[k(500., 0.06), k(4_000., 0.09), k(20_000., 0.06), k(64_000., 0.025)],
+                rate: &[
+                    k(500., 0.06),
+                    k(4_000., 0.09),
+                    k(20_000., 0.06),
+                    k(64_000., 0.025),
+                ],
                 aspect: &[k(1., 0.95)],
                 spread: &[k(1., 0.35)],
                 taper: &[k(1., 0.8)],
@@ -579,7 +639,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 facets: &[],
             },
             inlets: MotifFigures {
-                rate: &[k(300., 0.10), k(3_000., 0.14), k(16_000., 0.08), k(48_000., 0.01)],
+                rate: &[
+                    k(300., 0.10),
+                    k(3_000., 0.14),
+                    k(16_000., 0.08),
+                    k(48_000., 0.01),
+                ],
                 aspect: &[k(1., 0.45)],
                 spread: &[k(1., 0.3)],
                 taper: &[k(1., 0.9)],
@@ -588,7 +653,12 @@ pub static MOUNTAIN_FORMS: Catalogue<MountainFormFacts> = Catalogue {
                 grain: NONE,
             },
             capes: MotifFigures {
-                rate: &[k(500., 0.04), k(4_000., 0.05), k(24_000., 0.02), k(48_000., 0.)],
+                rate: &[
+                    k(500., 0.04),
+                    k(4_000., 0.05),
+                    k(24_000., 0.02),
+                    k(48_000., 0.),
+                ],
                 aspect: &[k(1., 0.45)],
                 spread: &[k(1., 0.3)],
                 taper: &[k(1., 0.7)],
@@ -675,8 +745,7 @@ mod tests {
         };
         assert!(w(MountainForm::AlpineGlaciated, &alpine) > w(MountainForm::WornMassif, &alpine));
         assert!(
-            w(MountainForm::FoldThrustBelt, &fold)
-                > w(MountainForm::CordilleranDissected, &fold)
+            w(MountainForm::FoldThrustBelt, &fold) > w(MountainForm::CordilleranDissected, &fold)
         );
         assert!(
             w(MountainForm::FaultBlockFront, &horst)

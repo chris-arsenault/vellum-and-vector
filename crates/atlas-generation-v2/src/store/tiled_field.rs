@@ -324,6 +324,12 @@ impl<const N: usize> TiledField<N> {
 
     /// Extract the smallest sub-grid covering `window`, faulting in only intersecting tiles.
     pub fn slice_window(&self, window: Bounds) -> Result<Self, String> {
+        self.slice_window_with_offset(window).map(|(sub, _, _)| sub)
+    }
+
+    /// Extract the smallest sub-grid covering `window` together with its `(col_offset, row_offset)`
+    /// in this field, faulting in only intersecting tiles.
+    pub fn slice_window_with_offset(&self, window: Bounds) -> Result<(Self, usize, usize), String> {
         let [sx, sy] = self.steps();
         let x0 = (((window.0 - self.bounds.0) / sx).floor() as isize)
             .clamp(0, (self.cols - 2) as isize) as usize;
@@ -360,7 +366,7 @@ impl<const N: usize> TiledField<N> {
             self.bounds.0 + x1 as f64 * sx,
             self.bounds.1 + y1 as f64 * sy,
         );
-        Self::from_spec(
+        let sub = Self::from_spec(
             FieldSpec {
                 bounds: sub_bounds,
                 cols: sub_cols,
@@ -370,7 +376,8 @@ impl<const N: usize> TiledField<N> {
             },
             &sub_values,
             self.meta.clone(),
-        )
+        )?;
+        Ok((sub, x0, y0))
     }
 }
 

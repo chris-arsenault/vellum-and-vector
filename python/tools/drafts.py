@@ -124,7 +124,157 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
             with patch.object(Files, "read", side_effect=AssertionError("Reopen read an asset")):
                 reopened = call({"action": "start", "map": accepted})
             assert reopened["published"] == accepted
+            assert app.geology({"action": "discard", "candidates": [reopened["candidate"]]}) is None
             print("Reopened", accepted, flush=True)
+            check_living_parent_and_refresh(app, root, MapRef.model_validate(accepted))
+
+
+def check_living_parent_and_refresh(app: Application, root: Path, parent_initial: MapRef) -> None:
+    from atlas.gis.description import describe
+
+    def call(request: Record) -> Record:
+        return RECORD.validate_python(app.geology(request))
+
+    parent_desc = describe(app.maps, parent_initial)
+    space_id = parent_desc["primarySpaceId"]
+    child_preview = call(
+        {
+            "action": "start",
+            "quality": "draft",
+            "adaptive": 1,
+            "seed": 7,
+            "selection": {
+                "parent": parent_initial.model_dump(mode="json"),
+                "spaceId": space_id,
+                "featureIds": [],
+                "regionPath": [],
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [
+                        [
+                            [200.0, 120.0],
+                            [800.0, 120.0],
+                            [800.0, 380.0],
+                            [200.0, 380.0],
+                            [200.0, 120.0],
+                        ]
+                    ],
+                },
+            },
+        }
+    )
+    # Pin one landform if present so we can verify RefreshParent preserves child pins.
+    landform_ids = [
+        str(f["id"])
+        for f in rows(child_preview, "features")
+        if f["owner"] == "landform-definitions"
+    ]
+    if landform_ids:
+        pinned = call(
+            {
+                "action": "vary",
+                "candidate": child_preview["candidate"],
+                "change": {"kind": "pin", "feature": landform_ids[0]},
+            }
+        )
+        assert (
+            app.geology({"action": "discard", "candidates": [child_preview["candidate"]]}) is None
+        )
+        child_preview = pinned
+    child_ref = MapRef.model_validate(
+        call({"action": "accept", "candidate": child_preview["candidate"], "name": "Child Reach"})
+    )
+
+    # Advance parent to Magic foundations and reroll magic-sources 4 times (5 total parent revisions).
+    p_open = call({"action": "start", "map": parent_initial.model_dump(mode="json")})
+    p_adv = call(
+        {"action": "vary", "candidate": p_open["candidate"], "change": {"kind": "advance"}}
+    )
+    assert app.geology({"action": "discard", "candidates": [p_open["candidate"]]}) is None
+    parent_curr = MapRef.model_validate(
+        call({"action": "accept", "candidate": p_adv["candidate"], "name": "LAN test"})
+    )
+    for _ in range(4):
+        po = call({"action": "start", "map": parent_curr.model_dump(mode="json")})
+        pv = call(
+            {
+                "action": "vary",
+                "candidate": po["candidate"],
+                "change": {"kind": "reroll", "owner": "magic-sources"},
+            }
+        )
+        assert app.geology({"action": "discard", "candidates": [po["candidate"]]}) is None
+        parent_curr = MapRef.model_validate(
+            call({"action": "accept", "candidate": pv["candidate"], "name": "LAN test"})
+        )
+
+    # Bounded pack GC keeps at most 1 + MAX_PRIOR_REVISIONS (4) parent manifests on disk.
+    parent_manifests = list(
+        (root / ".geology" / str(parent_curr.map_id) / "manifests").glob("*.avpk")
+    )
+    assert len(parent_manifests) <= 4, parent_manifests
+
+    # Opening child (without passing explicit parent!) resolves living parent head and unlocks stage 1.
+    c_open = call({"action": "start", "map": child_ref.model_dump(mode="json")})
+    assert c_open["parentStale"] is False
+    c_adv = call(
+        {"action": "vary", "candidate": c_open["candidate"], "change": {"kind": "advance"}}
+    )
+    assert app.geology({"action": "discard", "candidates": [c_open["candidate"]]}) is None
+    assert STAGES.validate_python(c_adv["stages"])[1].run
+    c_ctrl = call(
+        {
+            "action": "vary",
+            "candidate": c_adv["candidate"],
+            "change": {
+                "kind": "processControls",
+                "owner": "magic-sources",
+                "controls": {"pressure": 0.85},
+            },
+        }
+    )
+    assert app.geology({"action": "discard", "candidates": [c_adv["candidate"]]}) is None
+    child_ref = MapRef.model_validate(
+        call({"action": "accept", "candidate": c_ctrl["candidate"], "name": "Child Reach"})
+    )
+
+    # Now reroll magic-sources on parent so child's magic-sources watermark becomes stale.
+    po = call({"action": "start", "map": parent_curr.model_dump(mode="json")})
+    pv = call(
+        {
+            "action": "vary",
+            "candidate": po["candidate"],
+            "change": {"kind": "reroll", "owner": "magic-sources"},
+        }
+    )
+    assert app.geology({"action": "discard", "candidates": [po["candidate"]]}) is None
+    parent_curr = MapRef.model_validate(
+        call({"action": "accept", "candidate": pv["candidate"], "name": "LAN test"})
+    )
+
+    c_stale = call({"action": "start", "map": child_ref.model_dump(mode="json")})
+    assert c_stale["parentStale"] is True
+    assert c_stale["staleOwners"] == ["magic-sources"]
+
+    # RefreshParent recomputes only stale stages and preserves child controls & pins.
+    c_refreshed = call(
+        {
+            "action": "vary",
+            "candidate": c_stale["candidate"],
+            "change": {"kind": "refreshParent"},
+        }
+    )
+    assert app.geology({"action": "discard", "candidates": [c_stale["candidate"]]}) is None
+    assert c_refreshed["parentStale"] is False
+    assert c_refreshed["staleOwners"] == []
+    child_panel = next(p for p in rows(c_refreshed, "processes") if p["owner"] == "magic-sources")
+    assert RECORD.validate_python(child_panel["controls"])["pressure"] == 0.85
+    if landform_ids:
+        assert any(
+            str(f["id"]) == landform_ids[0] and f["pinned"] is True
+            for f in rows(c_refreshed, "features")
+        )
+    assert app.geology({"action": "discard", "candidates": [c_refreshed["candidate"]]}) is None
 
 
 if __name__ == "__main__":

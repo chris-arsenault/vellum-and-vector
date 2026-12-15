@@ -100,7 +100,8 @@ class Session:
 
     def execute(self, request: Record, guard: JobGuard | None = None) -> JsonValue:
         with staged_assets(self.maps.storage) as assets:
-            publication = Publication(Publisher(self.maps), assets, guard)
+            staged_maps = Maps(self.maps.db, self.maps.access, assets)
+            publication = Publication(Publisher(staged_maps), assets, guard)
             try:
                 payload = self.drafts.execute(request, publication, self.packs)
             except ValueError as exc:

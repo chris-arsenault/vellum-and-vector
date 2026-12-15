@@ -367,7 +367,7 @@ impl Structure {
             crate::scale::ScaleBand::Province => (1usize, ctx.least_region_km2 * 10.),
             _ => (0usize, f64::INFINITY),
         };
-        let detail_m = if ctx.adaptive > 1 { ctx.finest_m } else { 0. };
+        let detail_m = if ctx.adaptive > 1 { ctx.detail_m } else { 0. };
 
         for province in self.provinces.iter().filter(|p| !p.crust.item().marine) {
             if province.pinned {
@@ -430,7 +430,7 @@ impl Structure {
                         .min(p.length)
                         .min(host_span * 0.95)
                         * controls.spacing.sqrt();
-                    if length <= ctx.spacing_m * 2. {
+                    if length <= ctx.resolve_m * 2. {
                         continue;
                     }
                     let local_draw = Chance::for_seed(seed, "regional contact")
@@ -637,7 +637,7 @@ fn cover_uncovered_land(
             kernel
                 .distance(&part, &continental[ni].geometry)
                 .unwrap_or(0.)
-                > ctx.spacing_m * 0.5
+                > ctx.resolve_m * 0.5
         });
         let area_km2 = area / 1e6;
         if detached && (area_km2 >= ctx.least_region_km2 * 0.25 || nearest.is_none()) {
@@ -666,7 +666,7 @@ fn cover_uncovered_land(
                 center,
                 crust,
                 bearing: draw.angle([3., 0.]),
-                length: area.sqrt().max(ctx.spacing_m),
+                length: area.sqrt().max(ctx.resolve_m),
                 corridors: Graph::default(),
             });
         } else if let Some(ni) = nearest {

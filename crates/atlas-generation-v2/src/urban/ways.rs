@@ -114,12 +114,14 @@ impl WaySurvey<'_, '_> {
                     continue;
                 }
                 let raw: Vec<Point> = path.iter().copied().map(xy).collect();
-                let curved = curve_approach_trace(
+                let crossing_pts: Vec<Point> = w.crossings.iter().map(|cr| cr.point).collect();
+                let curved = curve_approach_trace_pinned(
                     input,
                     sel_mask.as_ref(),
                     water_union,
                     reserves_union,
                     &raw,
+                    &crossing_pts,
                     approach_noise,
                 )?;
                 let id = child(w.id, &format!("approach {} {i}", s.id));
@@ -1104,6 +1106,97 @@ fn station(
         });
     }
     Ok(())
+}
+
+fn curve_approach_trace_pinned(
+    input: &UrbanInputs<'_>,
+    sel_mask: &dyn atlas_map::spatial::AreaMask,
+    water_union: Option<&Geometry>,
+    reserves_union: Option<&Geometry>,
+    raw: &[Point],
+    pinned_crossings: &[Point],
+    noise: Noise,
+) -> Result<Vec<Point>, String> {
+    if pinned_crossings.is_empty() || raw.len() < 2 {
+        return curve_approach_trace(input, sel_mask, water_union, reserves_union, raw, noise);
+    }
+    let mut cum = Vec::with_capacity(raw.len());
+    cum.push(0.0_f64);
+    for w in raw.windows(2) {
+        cum.push(cum.last().copied().unwrap_or(0.) + distance(w[0], w[1]));
+    }
+    let total = cum.last().copied().unwrap_or(0.);
+    if total < 120. {
+        return Ok(raw.to_vec());
+    }
+    let mut pins: Vec<(f64, Point)> = Vec::new();
+    for &cp in pinned_crossings {
+        let mut best: Option<(f64, f64)> = None;
+        for (i, w) in raw.windows(2).enumerate() {
+            let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0. {
+                (((cp[0] - w[0][0]) * dx + (cp[1] - w[0][1]) * dy) / len2).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let q = [w[0][0] + t * dx, w[0][1] + t * dy];
+            let d = distance(cp, q);
+            let s = cum[i] + t * len2.sqrt();
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, s));
+            }
+        }
+        if let Some((d, s)) = best {
+            if d <= 120. && s > 20. && s < total - 20. {
+                pins.push((s, cp));
+            }
+        }
+    }
+    if pins.is_empty() {
+        return curve_approach_trace(input, sel_mask, water_union, reserves_union, raw, noise);
+    }
+    // hpc-exempt: tiny list of regional bridges (0..6) along a single city approach trace.
+    pins.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut out: Vec<Point> = Vec::new();
+    let mut cur_s = 0.0;
+    let mut cur_start = raw[0];
+    for (pin_s, pin_pt) in pins {
+        if pin_s - cur_s < 20. {
+            continue;
+        }
+        let mut span = vec![cur_start];
+        for (i, &p) in raw.iter().enumerate() {
+            if cum[i] > cur_s + 1. && cum[i] < pin_s - 1. {
+                span.push(p);
+            }
+        }
+        span.push(pin_pt);
+        let seg = curve_approach_trace(input, sel_mask, water_union, reserves_union, &span, noise)?;
+        if out.is_empty() {
+            out.extend(seg);
+        } else {
+            out.extend(seg.into_iter().skip(1));
+        }
+        cur_s = pin_s;
+        cur_start = pin_pt;
+    }
+    let mut tail = vec![cur_start];
+    for (i, &p) in raw.iter().enumerate() {
+        if cum[i] > cur_s + 1. && i + 1 < raw.len() {
+            tail.push(p);
+        }
+    }
+    tail.push(*raw.last().unwrap());
+    let tail_seg =
+        curve_approach_trace(input, sel_mask, water_union, reserves_union, &tail, noise)?;
+    if out.is_empty() {
+        out.extend(tail_seg);
+    } else {
+        out.extend(tail_seg.into_iter().skip(1));
+    }
+    Ok(out)
 }
 
 /// Resample and gently curve an inherited regional highway trace across countryside and

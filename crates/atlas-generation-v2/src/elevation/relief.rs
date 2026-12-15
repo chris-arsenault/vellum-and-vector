@@ -262,7 +262,10 @@ impl Relief {
             }
             let sample = world.sample(p, |q| {
                 let wx = self.fine_beds.sample(q, spacing * 0.45) / HILL_SPREAD;
-                let wy = self.hills.sample([q[0] + 7_300., q[1] - 4_900.], spacing * 0.45) / HILL_SPREAD;
+                let wy = self
+                    .hills
+                    .sample([q[0] + 7_300., q[1] - 4_900.], spacing * 0.45)
+                    / HILL_SPREAD;
                 let qw = [q[0] + 0.24 * spacing * wx, q[1] + 0.24 * spacing * wy];
                 let c = cell.sample(qw);
                 let inside = smooth(((c.second - c.nearest) / (0.36 * spacing)).clamp(0., 1.));
@@ -337,7 +340,8 @@ impl Relief {
             let raw = match ctx.crust {
                 Crust::Metamorphic => {
                     let r_delta = world.sample(p, |q| {
-                        self.fine_ridges.sample_band(q, ctx.fidelity, fine_hi)
+                        self.fine_ridges
+                            .sample_band_centered(q, ctx.fidelity, fine_hi)
                     });
                     let g_delta = self.gabor_term(p, ctx.fidelity) - self.gabor_term(p, fine_hi);
                     (hilly * 0.65 * (r_delta * 3.4) * (0.55 + 0.45 * ridged)
@@ -346,10 +350,12 @@ impl Relief {
                 }
                 Crust::Volcanic => {
                     let t_delta = world.sample(p, |q| {
-                        self.fine_turbulence.sample_band(q, ctx.fidelity, fine_hi)
+                        self.fine_turbulence
+                            .sample_band_centered(q, ctx.fidelity, fine_hi)
                     });
                     let r_delta = world.sample(p, |q| {
-                        self.fine_ridges.sample_band(q, ctx.fidelity, fine_hi)
+                        self.fine_ridges
+                            .sample_band_centered(q, ctx.fidelity, fine_hi)
                     });
                     let k_delta = self.cellular_knoll(world, p, ctx.fidelity, Some(fine_hi));
                     (hilly * 0.58 * (t_delta * 2.9 + r_delta * 1.6) + hilly * 0.22 * k_delta)
@@ -357,15 +363,17 @@ impl Relief {
                 }
                 Crust::Shield => {
                     let k_delta = self.cellular_knoll(world, p, ctx.fidelity, Some(fine_hi));
-                    let b_delta = world
-                        .sample(p, |q| self.fine_beds.sample_band(q, ctx.fidelity, fine_hi))
-                        / HILL_SPREAD;
+                    let b_delta = world.sample(p, |q| {
+                        self.fine_beds
+                            .sample_band_centered(q, ctx.fidelity, fine_hi)
+                    }) / HILL_SPREAD;
                     (hilly * 0.38 * k_delta + hilly * 0.34 * b_delta) * (0.65 + 0.35 * burst)
                 }
                 Crust::Sedimentary => {
-                    let b_delta = world
-                        .sample(p, |q| self.fine_beds.sample_band(q, ctx.fidelity, fine_hi))
-                        / HILL_SPREAD;
+                    let b_delta = world.sample(p, |q| {
+                        self.fine_beds
+                            .sample_band_centered(q, ctx.fidelity, fine_hi)
+                    }) / HILL_SPREAD;
                     hilly * 0.36 * b_delta * (0.75 + 0.25 * burst)
                 }
                 _ => 0.,

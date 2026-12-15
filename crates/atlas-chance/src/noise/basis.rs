@@ -273,4 +273,84 @@ impl Fractal {
         }
         sum / self.weight_sum
     }
+
+    /// Zero-mean band-pass contribution across `[fine_span, coarse_span]`, subtracting each
+    /// octave's spatial expectation (`0.1626` for `Turbulence`, `0.7163` for `Ridges`) so
+    /// adding child-unlocked octaves onto a parent baseline never introduces a positive DC bias.
+    pub fn sample_band_centered(&self, point: [f64; 2], fine_span: f64, coarse_span: f64) -> f64 {
+        if coarse_span <= fine_span {
+            return 0.;
+        }
+        let [x, y] = point;
+        let mut sum = 0.;
+        let mut signal_weight = 1.;
+        for o in &self.octaves {
+            let p_fine = if fine_span == 0. {
+                1.
+            } else {
+                (o.field.length / (2. * fine_span) - 1.).clamp(0., 1.)
+            };
+            if p_fine == 0. {
+                break;
+            }
+            let p_coarse = (o.field.length / (2. * coarse_span) - 1.).clamp(0., 1.);
+            let w_diff =
+                p_fine * p_fine * (3. - 2. * p_fine) - p_coarse * p_coarse * (3. - 2. * p_coarse);
+            let is_signal = matches!(self.shape, FractalShape::SignalRidges { .. });
+            if w_diff == 0. && !is_signal {
+                continue;
+            }
+            let (s, c) = o.rotation;
+            let v = o
+                .field
+                .sample([c * x - s * y + o.offset[0], s * x + c * y + o.offset[1]])
+                .value;
+            let centered = match self.shape {
+                FractalShape::Fbm => v,
+                FractalShape::Turbulence => v.abs() - 0.1626,
+                FractalShape::Ridges => (1. - v.abs()).max(0.).powi(2) - 0.7163,
+                FractalShape::SignalRidges { offset, gain } => {
+                    let sig = (offset - (v * std::f64::consts::SQRT_2).abs())
+                        .max(0.)
+                        .powi(2)
+                        * signal_weight;
+                    let mean = (offset - 0.23).max(0.).powi(2) * signal_weight;
+                    signal_weight = (sig * gain).clamp(0., 1.);
+                    sig - mean
+                }
+            };
+            sum += centered * o.weight * w_diff;
+        }
+        sum / self.weight_sum
+    }
+}
+
+#[cfg(test)]
+mod centered_band_tests {
+    use super::*;
+
+    #[test]
+    fn sample_band_centered_has_near_zero_spatial_mean_across_all_shapes() {
+        let base = Chance::of(77, 0x4c19);
+        for (label, shape) in [
+            ("fbm", FractalShape::Fbm),
+            ("turbulence", FractalShape::Turbulence),
+            ("ridges", FractalShape::Ridges),
+        ] {
+            let f = Fractal::new(base, 16_000., 10, 2., 0.75, shape).unwrap();
+            let mut sum = 0.0;
+            let n = 40;
+            for j in 0..n {
+                for i in 0..n {
+                    let p = [i as f64 * 1_750., j as f64 * 1_750.];
+                    sum += f.sample_band_centered(p, 120., 2_400.);
+                }
+            }
+            let mean = sum / (n * n) as f64;
+            assert!(
+                mean.abs() < 0.015,
+                "{label} sample_band_centered drifted from zero mean: {mean:.4}"
+            );
+        }
+    }
 }
