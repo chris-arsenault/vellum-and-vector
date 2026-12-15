@@ -13,11 +13,7 @@ use atlas_generation_v2::{
 use atlas_gis::{map_files::MapFiles, postgres_maps::PostgresMaps};
 use atlas_map::{Bounds, Id, MapRef, RegionSelection};
 use serde::{Deserialize, Serialize};
-use std::{
-    io,
-    sync::{Arc, Mutex},
-};
-use tokio::runtime::Handle;
+use std::{io, sync::Arc};
 
 /// Request payload accepted by `POST /api/jobs` and stored in `map.jobs.request`.
 #[derive(Deserialize, Serialize)]
@@ -282,92 +278,4 @@ fn terminal_step_result(db: &PostgresMaps, job_id: Id) -> io::Result<StageStepRe
         published_revision: job.as_ref().and_then(|j| j.published_revision),
         timings_ms: StageTimings::default(),
     })
-}
-
-/// Orchestration boundary for starting and stopping Step Functions executions from `atlas_api`.
-pub trait JobOrchestrator: Send + Sync {
-    fn start_execution(&self, job_id: Id) -> io::Result<String>;
-    fn stop_execution(&self, execution_arn: &str) -> io::Result<()>;
-}
-
-/// AWS Step Functions Standard orchestrator used in production Lambda.
-pub struct SfnOrchestrator {
-    client: aws_sdk_sfn::Client,
-    state_machine_arn: String,
-    runtime: Handle,
-}
-
-impl SfnOrchestrator {
-    pub fn new(client: aws_sdk_sfn::Client, state_machine_arn: String, runtime: Handle) -> Self {
-        Self {
-            client,
-            state_machine_arn,
-            runtime,
-        }
-    }
-}
-
-impl JobOrchestrator for SfnOrchestrator {
-    fn start_execution(&self, job_id: Id) -> io::Result<String> {
-        let input = serde_json::json!({ "jobId": job_id }).to_string();
-        let name = format!("job-{job_id}");
-        self.runtime.block_on(async {
-            let out = self
-                .client
-                .start_execution()
-                .state_machine_arn(&self.state_machine_arn)
-                .name(name)
-                .input(input)
-                .send()
-                .await
-                .map_err(|e| io::Error::other(format!("Step Functions start_execution: {e}")))?;
-            Ok(out.execution_arn().to_owned())
-        })
-    }
-
-    fn stop_execution(&self, execution_arn: &str) -> io::Result<()> {
-        self.runtime.block_on(async {
-            self.client
-                .stop_execution()
-                .execution_arn(execution_arn)
-                .cause("Canceled by user")
-                .send()
-                .await
-                .map_err(|e| io::Error::other(format!("Step Functions stop_execution: {e}")))?;
-            Ok(())
-        })
-    }
-}
-
-/// In-memory orchestrator recording started and stopped executions for tests.
-#[derive(Default)]
-pub struct RecordingOrchestrator {
-    pub started: Mutex<Vec<Id>>,
-    pub stopped: Mutex<Vec<String>>,
-}
-
-impl RecordingOrchestrator {
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
-    }
-}
-
-impl JobOrchestrator for RecordingOrchestrator {
-    fn start_execution(&self, job_id: Id) -> io::Result<String> {
-        self.started
-            .lock()
-            .map_err(|_| io::Error::other("orchestrator lock poisoned"))?
-            .push(job_id);
-        Ok(format!(
-            "arn:aws:states:us-east-1:000000000000:execution:test:job-{job_id}"
-        ))
-    }
-
-    fn stop_execution(&self, execution_arn: &str) -> io::Result<()> {
-        self.stopped
-            .lock()
-            .map_err(|_| io::Error::other("orchestrator lock poisoned"))?
-            .push(execution_arn.to_owned());
-        Ok(())
-    }
 }

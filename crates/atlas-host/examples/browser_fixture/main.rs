@@ -1,6 +1,7 @@
 //! Static browser test fixture maps, published directly through `MapStore` and `atlas-publication`.
 //! No generation process runs.
 mod export;
+mod map_http;
 mod real_scale;
 mod records;
 mod server;

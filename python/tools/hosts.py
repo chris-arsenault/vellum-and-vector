@@ -20,13 +20,14 @@ from atlas.gis.service import Reply
 from atlas.gis.storage import Files
 from atlas.hosts import lan, mcp
 from atlas.hosts.application import Application, Request
+from atlas.hosts.contexts import Contexts
 from atlas.hosts.generation import Generation
 from atlas.hosts.hosted import Gateway
 from atlas.hosts.identity import Identity
 from atlas.hosts.results import rows
 from tools.postgis import ROOT, database
 
-BINARY = ROOT / "target/debug/atlas_generation"
+BINARY = Path(os.environ.get("ATLAS_GENERATION_BIN", ROOT / "target/debug/atlas_generation"))
 
 
 @dataclass
@@ -140,7 +141,9 @@ def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
     job = tool("start_generation", {"name": "Isle"})
     assert tool("job_status", {"jobId": job["jobId"]})["status"] == "queued"
     assert tool("cancel_job", {"jobId": job["jobId"]})["status"] == "canceled"
-    created = tool("create_map", {"name": "Harbor", "profile": "city"})
+    created = tool(
+        "create_map", {"name": "Harbor", "profile": "region", "width": 1000, "height": 500}
+    )
     ref = RECORD.validate_python(created["map"])
     assert created["url"] == f"https://atlas.invalid/?map={ref['mapId']}"
     assert tool("describe_map", {"map": ref})["name"] == "Harbor"
@@ -148,6 +151,55 @@ def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
     assert tool("query_features", {"map": ref})["features"] == []
     assert tool("edit_history", {"map": ref})["steps"] == []
     assert tool("list_maps", {})["maps"]
+    action: Record = {
+        "command": "create",
+        "layerId": "vector:landmasses",
+        "kind": "landmass",
+        "name": "Isle",
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[300, 150], [700, 150], [700, 350], [300, 350], [300, 150]]],
+        },
+        "attributes": {},
+        "creatorLayer": None,
+    }
+    edit = tool("apply_edit", {"map": ref, "command": action})
+    assert edit["created"] and edit["map"] == ref
+    assert (
+        rows(tool("query_features", {"map": ref, "layer": "landmasses"}), "features")[0]["name"]
+        == "Isle"
+    )
+    assert tool("undo", {"map": ref, "target": "features"})["map"] == ref
+    assert tool("redo", {"map": ref, "target": "features"})["map"] == ref
+    stroke: Record = {
+        "type": "stroke",
+        "value": {
+            "points": [[500, 250]],
+            "radius": 60,
+            "strength": 1,
+            "mode": "raise",
+            "target": 0,
+            "stepHeight": 400,
+        },
+    }
+    assert tool("edit_terrain", {"map": ref, "edit": stroke})["canUndo"]
+    assert tool("undo", {"map": ref, "target": "terrain"})["canRedo"]
+    assert tool("redo", {"map": ref, "target": "terrain"})["canUndo"]
+    other = jwt.encode(
+        {"iss": "pool", "client_id": "web", "sub": "other"}, "test" * 10, algorithm="HS256"
+    )
+    event: Record = {
+        "httpMethod": "POST",
+        "path": "/api/maps/read",
+        "isBase64Encoded": True,
+        "body": base64.b64encode(cbor2.dumps({"method": "open", "args": [ref]})).decode(),
+        "headers": {**headers, "content-type": "application/cbor"},
+    }
+    assert gateway.event(event)["statusCode"] == 200
+    event["headers"] = {"authorization": f"Bearer {other}", "content-type": "application/cbor"}
+    assert gateway.event(event)["statusCode"] == 403
+    event["headers"] = {"content-type": "application/cbor"}
+    assert gateway.event(event)["statusCode"] == 401
     assert tool("geology", {"action": {"action": "defaults"}})["coasts"]
 
 
@@ -191,7 +243,9 @@ def local_checks(db: Database, root: Path) -> None:
     (root / "index.html").write_text("editor")
     with patch.dict("os.environ", settings), closing(Generation(BINARY, lan=True)) as gen:
         harness(gen, root)
-        app = Application(Maps(db, Lan(), Files(root / "maps")), gen)
+        app = Application(
+            Maps(db, Lan(), Files(root / "maps")), gen, contexts=Contexts(root / "resources")
+        )
         inventory = post(app, "/api/contexts", {"method": "list"})
         assert inventory.status == 200, inventory
         assert RECORD.validate_python(cbor2.loads(inventory.body))["maps"]
@@ -202,6 +256,20 @@ def local_checks(db: Database, root: Path) -> None:
             == 200
         )
         assert app.handle(Request("GET", "/api/jobs")).status == 404
+        pack = root / "resources" / ".geology" / str(UUID(int=2))
+        pack.mkdir(parents=True)
+        (root / "maps" / "loose.tif").write_bytes(b"temp")
+        deleted = post(
+            app,
+            "/api/contexts",
+            {
+                "method": "delete",
+                "request": {"kind": "map", "id": str(UUID(int=1)), "descendants": True},
+            },
+        )
+        assert deleted.status == 200, deleted
+        assert not pack.exists() and not (root / "maps" / "loose.tif").exists()
+        assert RECORD.validate_python(cbor2.loads(deleted.body))["cleanup"] == []
 
 
 if __name__ == "__main__":

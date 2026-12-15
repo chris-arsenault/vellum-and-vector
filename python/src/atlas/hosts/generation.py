@@ -11,7 +11,7 @@ from pydantic import JsonValue, TypeAdapter
 from atlas.contracts import Contract
 from atlas.gis.database import Record
 
-type Operation = Literal["ready", "catalogue", "job", "defaults", "geology", "contexts"]
+type Operation = Literal["ready", "catalogue", "job", "defaults", "geology"]
 
 
 class Answer(Contract):

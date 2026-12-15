@@ -1,4 +1,4 @@
-# Hosted Rust GIS & authoring API Lambda (`atlas_api`) behind the shared Ahara ALB.
+# Hosted Python GIS & authoring API Lambda (`atlas_api`) behind the shared Ahara ALB.
 # Uses Cognito JWT validation on ALB listener priority 431 (health check at 430,
 # MCP at 429, protected resource metadata at 428). CloudFront (module.edge)
 # fronts the hostname.
@@ -85,13 +85,15 @@ resource "aws_iam_role_policy" "api_assets" {
 }
 
 module "api_lambda" {
-  source      = "git::https://github.com/chris-arsenault/ahara-tf-patterns.git//modules/lambda?ref=34287b1925e1b5681281c1fb3ee9199211202ec9"
-  name        = "${local.prefix}-api"
-  binary      = "${path.module}/../../target/lambda/atlas_api/bootstrap"
-  role_arn    = aws_iam_role.api.arn
-  vpc         = module.ctx.vpc
-  timeout     = 30
-  memory_size = 1024
+  source       = "git::https://github.com/chris-arsenault/ahara-tf-patterns.git//modules/lambda?ref=34287b1925e1b5681281c1fb3ee9199211202ec9"
+  name         = "${local.prefix}-api"
+  package_file = "${path.module}/../../target/lambda/atlas_api.zip"
+  runtime      = "python3.12"
+  handler      = "atlas.hosts.hosted.handler"
+  role_arn     = aws_iam_role.api.arn
+  vpc          = module.ctx.vpc
+  timeout      = 30
+  memory_size  = 1024
 
   environment = {
     DB_HOST                      = module.ctx.rds.address
@@ -108,7 +110,6 @@ module "api_lambda" {
     KEY_ISSUER                   = nonsensitive(data.aws_ssm_parameter.key_issuer.value)
     ALLOWED_CLIENT_IDS           = module.cognito_app.client_id
     GENERATION_STATE_MACHINE_ARN = aws_sfn_state_machine.generation.arn
-    RUST_LOG                     = "info"
   }
 
   depends_on = [aws_iam_role_policy.api_assets, aws_iam_role_policy_attachment.api_vpc]

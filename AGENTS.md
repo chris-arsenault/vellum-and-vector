@@ -7,31 +7,31 @@ mechanisms live in the documents below.
 
 ## Read first
 
-| Topic                                                       | Link                                                                                                                                                 |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace overview and quickstart                           | [README.md](README.md)                                                                                                                               |
-| Every document, current and historical                      | [docs/README.md](docs/README.md)                                                                                                                     |
-| Required product behavior                                   | [docs/product-spec.md](docs/product-spec.md)                                                                                                         |
-| Architecture: components, storage, hosts                    | [docs/architecture.md](docs/architecture.md)                                                                                                         |
-| Architecture decisions                                      | [docs/adr/README.md](docs/adr/README.md)                                                                                                             |
-| Current generator: architecture                             | [ADR 0020](docs/adr/0020-current-generation-outcome-owning-processes.md)                                                                             |
-| Current generator: stage, candidates, refinement            | [docs/generation.md](docs/generation.md)                                                                                                             |
-| Generator design authority: processes, strategies, products | [docs/design/generation-v2/](docs/design/generation-v2/)                                                                                             |
-| Features across map scales: families and the scale step     | [ADR 0031](docs/adr/0031-library-owned-scale-resolution.md), [docs/generation.md](docs/generation.md#features-across-map-scales)                     |
-| Chance, noise and sampling                                  | [docs/process-noise.md](docs/process-noise.md)                                                                                                       |
-| Packed numerical collections                                | [crates/atlas-hpc/src/lib.rs](crates/atlas-hpc/src/lib.rs)                                                                                           |
-| Coordinates and spatial identity                            | [ADR 0001](docs/adr/0001-spatial-authority.md)                                                                                                       |
+| Topic                                                       | Link                                                                                                                                                                                                        |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace overview and quickstart                           | [README.md](README.md)                                                                                                                                                                                      |
+| Every document, current and historical                      | [docs/README.md](docs/README.md)                                                                                                                                                                            |
+| Required product behavior                                   | [docs/product-spec.md](docs/product-spec.md)                                                                                                                                                                |
+| Architecture: components, storage, hosts                    | [docs/architecture.md](docs/architecture.md)                                                                                                                                                                |
+| Architecture decisions                                      | [docs/adr/README.md](docs/adr/README.md)                                                                                                                                                                    |
+| Current generator: architecture                             | [ADR 0020](docs/adr/0020-current-generation-outcome-owning-processes.md)                                                                                                                                    |
+| Current generator: stage, candidates, refinement            | [docs/generation.md](docs/generation.md)                                                                                                                                                                    |
+| Generator design authority: processes, strategies, products | [docs/design/generation-v2/](docs/design/generation-v2/)                                                                                                                                                    |
+| Features across map scales: families and the scale step     | [ADR 0031](docs/adr/0031-library-owned-scale-resolution.md), [docs/generation.md](docs/generation.md#features-across-map-scales)                                                                            |
+| Chance, noise and sampling                                  | [docs/process-noise.md](docs/process-noise.md)                                                                                                                                                              |
+| Packed numerical collections                                | [crates/atlas-hpc/src/lib.rs](crates/atlas-hpc/src/lib.rs)                                                                                                                                                  |
+| Coordinates and spatial identity                            | [ADR 0001](docs/adr/0001-spatial-authority.md)                                                                                                                                                              |
 | Finished maps, storage and execution hosts                  | [ADR 0015](docs/adr/0015-finished-maps-and-execution-hosts.md), [ADR 0017](docs/adr/0017-gis-native-storage-and-rust-native-data.md), [ADR 0026](docs/adr/0026-curated-persistent-generation-containers.md) |
-| Real-scale maps, authored maps and the MCP command set      | [ADR 0016](docs/adr/0016-real-scale-maps.md), [ADR 0019](docs/adr/0019-authored-maps.md)                                                             |
-| Setup, toolchains and checks                                | [docs/development.md](docs/development.md)                                                                                                           |
-| Generated-map checks on the kept world                      | [docs/local-atlas.md](docs/local-atlas.md)                                                                                                           |
-| Browser scenarios and fixtures                              | [frontend/tests/README.md](frontend/tests/README.md)                                                                                                 |
-| Deployment and the LAN backend                              | [docs/deployment.md](docs/deployment.md), [docs/lan-backend.md](docs/lan-backend.md)                                                                 |
-| Using the atlas                                             | [docs/using-the-atlas.md](docs/using-the-atlas.md)                                                                                                   |
-| Magic lore                                                  | [docs/lore/magic.md](docs/lore/magic.md)                                                                                                             |
-| Architecture diagrams                                       | [docs/architecture/subsystems.arconis](docs/architecture/subsystems.arconis)                                                                         |
-| Backlog                                                     | [docs/backlog.md](docs/backlog.md)                                                                                                                   |
-| Changelog                                                   | [CHANGELOG.md](CHANGELOG.md)                                                                                                                         |
+| Real-scale maps, authored maps and the MCP command set      | [ADR 0016](docs/adr/0016-real-scale-maps.md), [ADR 0019](docs/adr/0019-authored-maps.md)                                                                                                                    |
+| Setup, toolchains and checks                                | [docs/development.md](docs/development.md)                                                                                                                                                                  |
+| Generated-map checks on the kept world                      | [docs/local-atlas.md](docs/local-atlas.md)                                                                                                                                                                  |
+| Browser scenarios and fixtures                              | [frontend/tests/README.md](frontend/tests/README.md)                                                                                                                                                        |
+| Deployment and the LAN backend                              | [docs/deployment.md](docs/deployment.md), [docs/lan-backend.md](docs/lan-backend.md)                                                                                                                        |
+| Using the atlas                                             | [docs/using-the-atlas.md](docs/using-the-atlas.md)                                                                                                                                                          |
+| Magic lore                                                  | [docs/lore/magic.md](docs/lore/magic.md)                                                                                                                                                                    |
+| Architecture diagrams                                       | [docs/architecture/subsystems.arconis](docs/architecture/subsystems.arconis)                                                                                                                                |
+| Backlog                                                     | [docs/backlog.md](docs/backlog.md)                                                                                                                                                                          |
+| Changelog                                                   | [CHANGELOG.md](CHANGELOG.md)                                                                                                                                                                                |
 
 ## Critical rules
 
@@ -62,7 +62,8 @@ mechanisms live in the documents below.
 
 ### Boundaries
 
-- Rust owns generation, naming, publication, storage and application behavior.
+- Python owns HTTP, MCP, job submission, authoring and published GIS services.
+  Rust runs the current generation stages and supplies typed native kernels.
   TypeScript holds the UI, view code and the HTTP facades.
 - Viewing, inspection and export read published GIS storage only and work with
   generation resources absent.
@@ -73,7 +74,7 @@ mechanisms live in the documents below.
   See [ADR 0033](docs/adr/0033-server-execution.md) for the migration boundary.
 - Read and write the current map and configuration formats only. A format change
   replaces the old format.
-- Rust contracts generate the TypeScript types. Run `make contracts` after changing one.
+- Python and Rust contracts generate the TypeScript types. Run `make contracts` after changing one.
 
 ### Tests
 
@@ -111,23 +112,25 @@ mechanisms live in the documents below.
 
 ## Code map
 
-| Path                                     | Purpose                                                                  |
-| ---------------------------------------- | ------------------------------------------------------------------------ |
-| `frontend/src`                           | React and OpenLayers editor, server workspace client |
-| `frontend/tests`                         | Browser scenarios on supplied maps                                       |
-| `packages/map`, `packages/atlas-context` | Map and generation contracts for the frontend                            |
-| `packages/transport`                     | Local and remote GIS and generation facades                              |
-| `crates/atlas-generation-v2`             | Current generator: stage, products, spatial queries, adaptive terrain    |
-| `crates/atlas-chance`                    | Chance, noise, fractals, branching and walks                             |
-| `crates/atlas-hpc`                       | Packed collections and numerical work buffers                            |
-| `crates/atlas-publication`               | Feature records, kind catalogue, raster writer, lineage                  |
-| `crates/atlas-map`                       | Published-map values and spatial contracts                               |
-| `crates/atlas-gis`                       | SQLite and PostGIS storage, GIS queries, map files                       |
-| `crates/atlas-host`                      | Jobs, LAN and AWS composition, MCP server, catalogue registry     |
-| `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                         |
-| `crates/atlas-materials`                 | Craft, commodity, rock, crust, deposit and soil catalogues               |
-| `crates/atlas-catalogue`                 | The catalogue contract every authored catalogue is declared in           |
-| `infrastructure/terraform`               | Frontend and serverless hosting                                                         |
+| Path                                     | Purpose                                                               |
+| ---------------------------------------- | --------------------------------------------------------------------- |
+| `frontend/src`                           | React and OpenLayers editor, server workspace client                  |
+| `frontend/tests`                         | Browser scenarios on supplied maps                                    |
+| `packages/map`, `packages/atlas-context` | Map and generation contracts for the frontend                         |
+| `packages/transport`                     | Local and remote GIS and generation facades                           |
+| `crates/atlas-generation-v2`             | Current generator: stage, products, spatial queries, adaptive terrain |
+| `crates/atlas-chance`                    | Chance, noise, fractals, branching and walks                          |
+| `crates/atlas-hpc`                       | Packed collections and numerical work buffers                         |
+| `crates/atlas-publication`               | Feature records, kind catalogue, raster writer, lineage               |
+| `crates/atlas-map`                       | Published-map values and spatial contracts                            |
+| `crates/atlas-gis`                       | SQLite and PostGIS storage, GIS queries, map files                    |
+| `crates/atlas-host`                      | Generation bridge, AWS worker and catalogue registry                  |
+| `python/src/atlas`                       | HTTP, MCP, jobs, editing, publication and GIS                         |
+| `python/native`                          | Typed Rust bindings for numerical and spatial kernels                 |
+| `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                      |
+| `crates/atlas-materials`                 | Craft, commodity, rock, crust, deposit and soil catalogues            |
+| `crates/atlas-catalogue`                 | The catalogue contract every authored catalogue is declared in        |
+| `infrastructure/terraform`               | Frontend and serverless hosting                                       |
 
 ## Commands
 
@@ -141,7 +144,7 @@ mechanisms live in the documents below.
 | `pnpm --dir frontend test <file>`                           | One frontend unit test file                                       |
 | `make test-architecture`                                    | Boundary, chance and numeric-structure checks                     |
 | `make test-browser`                                         | Browser scenarios                                                 |
-| `make contracts`                                            | Regenerate TypeScript contracts from Rust                         |
+| `make contracts`                                            | Regenerate TypeScript contracts from Python and Rust              |
 | `make test-perf`                                            | Collection and geology benchmarks                                 |
 | `make local-up`, `make local-world`, `make local-region`    | Native host, kept world and a refined selection                   |
 | `make local-rerun`                                          | Re-run a stage in place (auto-refreshes updated parent)           |

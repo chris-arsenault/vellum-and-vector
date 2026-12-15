@@ -2,7 +2,11 @@
 
 ## Hosted atlas
 
-The shared CI workflow builds the site and server artifacts. Terraform configures
+The shared CI workflow builds the site and server artifacts. The Python API
+package at `target/lambda/atlas_api.zip` contains the typed extension, the
+temporary Rust generation adapter, the RDS trust bundle and the locked runtime
+dependencies. The LAN image receives the same files from `atlas/dist/python`.
+The Step Functions worker has its own deployment artifact. Terraform configures
 the CloudFront site, Cognito sign-in and API behind the shared ALB. The client
 reads runtime settings from `/config.js`. Map operations go to the API and
 generation jobs run on Lambda through Step Functions. Published data uses PostGIS

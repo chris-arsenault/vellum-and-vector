@@ -2,25 +2,22 @@
 
 from typing import Literal
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import TypeAdapter
 
 from atlas.contracts import Contract, decode_cbor
 from atlas.gis.database import Hosted, Maps, Record
 
 
 class MapsIndex(Contract):
-    method: Literal["maps", "list"]
+    method: Literal["maps"]
 
 
 INDEX = TypeAdapter(MapsIndex)
 
 
-def index(maps: Maps, payload: bytes) -> list[Record] | Record:
-    call = decode_cbor(payload, INDEX)
-    entries = map_index(maps)
-    if call.method == "list":
-        return {"maps": list[JsonValue](entries), "orphans": [], "problems": [], "cleanup": []}
-    return entries
+def index(maps: Maps, payload: bytes) -> list[Record]:
+    decode_cbor(payload, INDEX)
+    return map_index(maps)
 
 
 def map_index(maps: Maps) -> list[Record]:

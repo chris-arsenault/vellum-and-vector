@@ -13,6 +13,7 @@ from pydantic import JsonValue, TypeAdapter
 from atlas.contracts import MapRef, decode_cbor
 from atlas.gis.database import RECORD, Hosted, Lan, Maps, Record
 from atlas.gis.service import Reply, error, get_asset, request
+from atlas.hosts.contexts import Contexts
 from atlas.hosts.generation import Generation
 from atlas.hosts.jobs import Jobs, Orchestrator
 
@@ -40,7 +41,6 @@ class Request:
         return self.path in (
             "/api/maps/read",
             "/api/maps/navigation",
-            "/api/contexts",
         ) or self.method in ("GET", "HEAD")
 
 
@@ -57,6 +57,7 @@ class Application:
     maps: Maps
     generation: Generation
     workflow: Orchestrator | None = None
+    contexts: Contexts | None = None
 
     @property
     def jobs(self) -> Jobs:
@@ -90,7 +91,9 @@ class Application:
             if command.get("method") != "maps":
                 if isinstance(self.maps.access, Hosted):
                     raise NotImplementedError("Context management is not enabled on the hosted API")
-                return encoded(self.generation.call("contexts", command))
+                if not self.contexts:
+                    raise ValueError("Context management is not configured on this server")
+                return encoded(self.contexts.manage(self.maps, command))
         if path == "/api/maps/editing":
             # Inspect only the tag. GIS commands can contain optional CBOR undefined values.
             tag = TypeAdapter(dict[str, object]).validate_python(cbor2.loads(body), strict=True)
@@ -104,6 +107,7 @@ class Application:
                     pass
         return request(self.maps, path, body)
 
+    # Arconis: docs/architecture/subsystems.arconis#item=j_be_http — Atlas HTTP requests.
     def handle(self, call: Request) -> Reply:
         try:
             if call.path in BINARY and call.method == "POST":

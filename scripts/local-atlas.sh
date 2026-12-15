@@ -137,6 +137,11 @@ supervise() {
   while kill -0 "$child" 2>/dev/null; do
     rss=$(kib "/proc/$child/status" VmRSS)
     hwm=$(kib "/proc/$child/status" VmHWM)
+    local generator
+    for generator in $(cat "/proc/$child/task/$child/children" 2>/dev/null); do
+      rss=$((rss + $(kib "/proc/$generator/status" VmRSS)))
+      hwm=$((hwm + $(kib "/proc/$generator/status" VmHWM)))
+    done
     ((hwm > peak)) && peak=$hwm
     if ((rss / 1048576 > step)); then
       step=$((rss / 1048576))
@@ -151,19 +156,19 @@ supervise() {
 
 server_up() {
   if [[ "${1:-}" == --built ]]; then
-    if [[ ! -x "$bin_dir/atlas_server" || ! -x "$bin_dir/local_atlas" ]]; then
+    if [[ ! -x "$bin_dir/atlas_generation" || ! -x "$root/python/.venv/bin/python" || ! -x "$bin_dir/local_atlas" ]]; then
       echo "Run make local-up to build the native server and harness first." >&2
       return 1
     fi
   else
     command -v cmake >/dev/null || { echo "Put CMake on PATH to build the native server" >&2; exit 1; }
-    (cd "$root" && cargo +"$rust_toolchain" build --profile "$build_profile" -p atlas-host --bin atlas_server --bin local_atlas)
+    (cd "$root" && cargo +"$rust_toolchain" build --profile "$build_profile" -p atlas-host --bin atlas_generation --bin local_atlas && make native-wheel)
   fi
   require_v2_harness
   local pid
   if [[ -s "$runtime/server.pid" ]] && read -r pid < "$runtime/server.pid" &&
       [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == atlas_server ]]; then
-    if [[ "/proc/$pid/exe" -ef "$bin_dir/atlas_server" ]] &&
+    if [[ "/proc/$pid/exe" -ef "$root/python/.venv/bin/python" ]] &&
         [[ "${1:-}" == --built ]]; then
       echo "Local atlas at http://$host:$port/"
       return
@@ -183,9 +188,10 @@ server_up() {
     ATLAS_MAP_ASSETS="$home/map-assets" \
     ATLAS_GENERATION_RESOURCES="$home/generation-resources" \
     ATLAS_FRONTEND="$root/frontend/dist" \
+    ATLAS_GENERATION_BIN="$bin_dir/atlas_generation" \
     RUST_BACKTRACE=1 \
     setsid bash -c "$(declare -f kib ending supervise)"$'\nruntime=$ATLAS_SERVER_RUNTIME; supervise "$@"' \
-    atlas-supervisor "$bin_dir/atlas_server" </dev/null >>"$runtime/server.log" 2>&1 &
+    atlas-supervisor "$root/python/.venv/bin/python" -m atlas.hosts.lan </dev/null >>"$runtime/server.log" 2>&1 &
   for _ in $(seq 10); do
     [[ -s "$runtime/server.pid" ]] && break
     sleep 0.2
@@ -208,6 +214,13 @@ profile() {
     echo "No running atlas on port $port" >&2
     return 1
   fi
+  local generator
+  for generator in $(cat "/proc/$selected_pid/task/$selected_pid/children"); do
+    if [[ "$(cat "/proc/$generator/comm" 2>/dev/null)" == atlas_generatio* ]]; then
+      selected_pid=$generator
+      break
+    fi
+  done
   out="$home/profiles/$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir -p "$out"
   docker build -q -t vellum-profile:local "$root/scripts/profile" >/dev/null
@@ -217,7 +230,7 @@ profile() {
     -e ATLAS_PROFILE_NAMESPACE="$(readlink /proc/self/ns/pid)" \
     -v "$root:$root:ro" -v "$out:/out" vellum-profile:local sh -c '
       pid=$(for p in /proc/[0-9]*; do
-        [ "$(cat "$p/comm" 2>/dev/null)" = atlas_server ] || continue
+        [ "$(cat "$p/comm" 2>/dev/null)" = atlas_generatio ] || continue
         [ "$(readlink "$p/ns/pid" 2>/dev/null)" = "$ATLAS_PROFILE_NAMESPACE" ] || continue
         if sed -n "/^NSpid:/s/.*[[:space:]]//p" "$p/status" | grep -qx "$ATLAS_PROFILE_PID"; then
           echo "${p#/proc/}"

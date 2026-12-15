@@ -3,10 +3,8 @@
 use atlas_gis::{map_files::MapFiles, postgres_maps::PostgresMaps};
 use atlas_host::{
     catalogues::CatalogueCall,
-    context_inventory,
-    geology::{Action, Controls},
+    geology::{Action, Controls, Workspace},
     hosted_jobs::GenerationJobSpec,
-    native_jobs::{Jobs, Settings},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -23,12 +21,13 @@ enum Request {
     Job(Box<GenerationJobSpec>),
     Defaults(Action),
     Geology(Action),
-    Contexts(context_inventory::Call),
 }
 
 struct Local {
     db: PostgresMaps,
-    jobs: Option<Jobs>,
+    workspace: Workspace,
+    assets: MapFiles,
+    root: Option<std::path::PathBuf>,
 }
 
 impl Local {
@@ -37,16 +36,17 @@ impl Local {
         let db = PostgresMaps::connect(&database_url)?;
         db.initialize()?;
         let assets = MapFiles::new(env::var("ATLAS_MAP_ASSETS").map_err(io::Error::other)?);
-        let jobs = env::var_os("ATLAS_GENERATION_RESOURCES")
-            .map(|resources| {
-                Jobs::new(Settings {
-                    database_url,
-                    resources: resources.into(),
-                    assets,
-                })
-            })
-            .transpose()?;
-        Ok(Self { db, jobs })
+        let root = env::var_os("ATLAS_GENERATION_RESOURCES")
+            .map(|p| std::path::PathBuf::from(p).join(".geology"));
+        if let Some(dir) = &root {
+            std::fs::create_dir_all(dir)?;
+        }
+        Ok(Self {
+            db,
+            assets,
+            root,
+            workspace: Workspace::default(),
+        })
     }
 }
 
@@ -58,16 +58,15 @@ fn answer(line: &str, host: Option<&mut Local>) -> io::Result<Value> {
         Request::Job(spec) => Ok(json!({"kind":spec.kind(),"request":spec})),
         Request::Defaults(Action::Defaults { local }) => Ok(json!(Controls::for_scale(local))),
         Request::Defaults(_) => Err(io::Error::other("Expected defaults")),
-        action => {
-            let Local { db, jobs } = host.ok_or_else(|| io::Error::other("Expected LAN host"))?;
-            let jobs = jobs
+        Request::Geology(call) => {
+            let local = host.ok_or_else(|| io::Error::other("Expected LAN host"))?;
+            let root = local
+                .root
                 .as_ref()
                 .ok_or_else(|| io::Error::other("Generation is not configured on this server"))?;
-            match action {
-                Request::Geology(call) => jobs.geology(call, db),
-                Request::Contexts(call) => jobs.contexts(call),
-                _ => unreachable!(),
-            }
+            local
+                .workspace
+                .execute(call, &mut local.db, &local.assets, root)
         }
     }
 }

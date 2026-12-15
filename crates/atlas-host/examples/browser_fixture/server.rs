@@ -1,14 +1,14 @@
 //! Isolated loopback server for supplied maps. Playwright runs one scenario at a time.
+use super::map_http::{self, decode_request as decode};
 use atlas_gis::{
     map_files::MapFiles,
     map_protocol::{EditingCall, LibraryCall, NavigationCall, ReadCall},
     map_store::{codec, MapStore},
 };
-use atlas_host::map_http::decode_request as decode;
 use atlas_host::{
     authored_maps, authored_terrain,
     context_inventory::{selected_maps, Call, Inventory, Target},
-    map_http, town_names,
+    town_names,
 };
 use atlas_map::MapRef;
 use serde_json::{json, Value};

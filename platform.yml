@@ -12,8 +12,4 @@ images:
   - database
 rust_artifacts:
   lambdas:
-    - atlas_api
     - atlas_worker
-  binaries:
-    - bin: atlas_server
-      image: atlas

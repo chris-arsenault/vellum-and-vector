@@ -75,12 +75,17 @@ terraform-fmt-check:
 build:
 	pnpm build
 
-# Run on Linux with CMake and a C++ compiler for bundled GEOS; Docker packages outputs.
-build-lan:
-	cargo +$(NATIVE_RUST_TOOLCHAIN) build -p atlas-host --release --bin atlas_server
-	mkdir -p atlas/dist
-	cp target/release/atlas_server atlas/dist/atlas_server
+.PHONY: build-hosts test-python-hosts
+build-hosts: native-wheel
+	RUSTFLAGS="-Ctarget-cpu=x86-64" cargo lambda build --release --bin atlas_generation
+	bash python/tools/package.sh target/lambda/atlas_generation/bootstrap
+
+build-lan: build-hosts
 	pnpm --dir frontend run build
+
+test-python-hosts: native-wheel
+	cargo +$(NATIVE_RUST_TOOLCHAIN) build -p atlas-host --bin atlas_generation --bin local_atlas
+	cd python && uv run --no-sync python -m tools.hosts
 
 test-postgis:
 	$(MAKE) test-python-gis

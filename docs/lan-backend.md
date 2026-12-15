@@ -12,7 +12,7 @@ logins; the reader cannot write maps. The service
 creates tables through the writer. PostgreSQL requires password authentication for
 network connections, with separate credentials for the administrator and each application role.
 The database port is bound only to host loopback at `127.0.0.1:54328`, which the
-host-networked Rust service uses. The shared TrueNAS PostgreSQL app is independent.
+host-networked API uses. The shared TrueNAS PostgreSQL app is independent.
 
 `platform.yml` enables the shared CI/CD TrueNAS deployment and publishes the `atlas`
 and `database` images. Project Terraform generates the four database passwords and stores
@@ -25,11 +25,11 @@ deploying this Compose stack; the removal does not delete previously created dat
 `.env.example` supplies placeholders for local configuration checks and optional address
 and port overrides; deployed credentials come from the platform.
 
-CI builds the declared `atlas_server` binary into `atlas/dist/`. The frontend build
+CI packages the Python server, native wheel and `atlas_generation` in `atlas/dist/python/`. The frontend build
 also stages its output in `atlas/frontend/dist/`. `atlas/Dockerfile` packages those outputs.
 The editor uses same-origin HTTP. Backend failures stay visible.
 
-For a local packaging check on Linux with the native toolchain installed:
+For a local packaging check on Linux with uv, cargo-lambda, Zig, zip and the native toolchain installed
 
 ```sh
 make build-lan
@@ -71,18 +71,18 @@ contacts the TrueNAS database.
 
 ## Agent authoring over MCP
 
-`atlas_mcp` is a Model Context Protocol server over stdio (newline-delimited JSON-RPC). It
+`atlas.hosts.mcp` is a Model Context Protocol server over stdio (newline-delimited JSON-RPC). It
 adapts the backend's `/api/maps/*` CBOR calls into agent tools, so an agent authors maps with
 the same operations as the editor ([ADR 0019](adr/0019-authored-maps.md)); it holds no map
 logic and no state of its own. The backend URL is the first argument, else `ATLAS_URL`, else
-`http://127.0.0.1:4123`. The URL is plain `http://`.
+`http://127.0.0.1:4123`. The URL can also use HTTPS.
 
 ```sh
-cargo build --release -p atlas-host --bin atlas_mcp
-claude mcp add atlas -- target/release/atlas_mcp http://host:port
+make native-wheel
+claude mcp add atlas -- "$PWD/python/.venv/bin/python" -m atlas.hosts.mcp http://host:port
 ```
 
-Tools: `list_maps`, `create_map`, `describe_map`, `list_kinds`, `query_features`,
+The tools include `geology`, `list_maps`, `create_map`, `describe_map`, `list_kinds`, `query_features`,
 `apply_edit`, `edit_terrain`, `undo`, `redo` and `edit_history`. Maps are named by the
 `{mapId, revision}` reference that `create_map` and `list_maps` return. Failed backend calls
 come back as tool errors with the backend's message. Lists are capped at 200 items with a

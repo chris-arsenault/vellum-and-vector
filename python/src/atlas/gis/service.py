@@ -61,6 +61,7 @@ def error(status: int, message: str) -> Reply:
     return Reply(status, "application/json", json.dumps({"message": message}).encode())
 
 
+# Arconis: docs/architecture/subsystems.arconis#item=j_aws_store — Published GIS records.
 def dispatch(maps: Maps, path: str, body: bytes) -> bytes:
     match path:
         case "/api/maps/read":

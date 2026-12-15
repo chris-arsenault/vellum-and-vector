@@ -31,15 +31,15 @@ make test-browser
 
 The production build is `frontend/dist/` and contains only the server-backed editor and assets.
 
-| Check                                                       | Covers                                                                          |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `make ci`                                                   | Lint, format, typecheck, unit tests, architecture suite, Rust and Terraform     |
-| `pnpm --dir frontend test <file>`                           | One Vitest file: functions, data structures, contracts and publication rules    |
-| `cargo +stable test -p atlas-chance -p atlas-generation-v2` | Chance, noise and current-generator processes on explicit inputs                |
-| `make test-rust`                                            | Native explicit-input contracts and compile-fail architecture examples          |
-| `make test-architecture`                                    | Dependency boundaries, chance sources and numeric structures                    |
-| `make test-perf`                                            | Collection and geology benchmarks                                               |
-| `make test-browser`                                         | Browser scenarios on supplied maps                                              |
+| Check                                                       | Covers                                                                       |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `make ci`                                                   | Lint, format, typecheck, unit tests, architecture suite, Rust and Terraform  |
+| `pnpm --dir frontend test <file>`                           | One Vitest file: functions, data structures, contracts and publication rules |
+| `cargo +stable test -p atlas-chance -p atlas-generation-v2` | Chance, noise and current-generator processes on explicit inputs             |
+| `make test-rust`                                            | Native explicit-input contracts and compile-fail architecture examples       |
+| `make test-architecture`                                    | Dependency boundaries, chance sources and numeric structures                 |
+| `make test-perf`                                            | Collection and geology benchmarks                                            |
+| `make test-browser`                                         | Browser scenarios on supplied maps                                           |
 
 The unit suite generates no world. The unit test setup, ESLint restricted imports and
 `frontend/src/testPolicy.test.ts` keep generator workloads out of routine tests.
@@ -72,14 +72,14 @@ Use uv 0.13.9 and CPython 3.12. Run `make check-python` from the repository
 root. It synchronizes the locked environment in `python/.venv`. The shared CI
 workflow waits for this check before building release artifacts.
 
-* Strict Pyright checks the package, tools and tests, including stub coverage,
+- Strict Pyright checks the package, tools and tests, including stub coverage,
   swapped IDs, unknown types and incomplete matches. Basedpyright also checks
   inferred and explicit `Any`, including values returned by dynamic decoders.
-* Ruff requires annotations and rejects casts. The boundary check rejects
+- Ruff requires annotations and rejects casts. The boundary check rejects
   inline checker overrides, bypassed validation and forbidden imports.
-* Pydantic validates incoming JSON and decoded CBOR separately. The tests
+- Pydantic validates incoming JSON and decoded CBOR separately. The tests
   include malformed messages and programs that must fail static checking.
-* `make contracts` updates TypeScript. Python owns the argument tuples for
+- `make contracts` updates TypeScript. Python owns the argument tuples for
   all map reader methods. The generated type checks the shared Rust `MapRef` in
   both directions. The Python check fails on stale output.
 
@@ -114,7 +114,16 @@ uv run --no-sync python tools/grid.py
 loads published tables and fixtures without generation storage. It uses the
 existing TypeScript facades over HTTP. The Python service handles raw CBOR
 directly so the test exercises the same bytes a LAN or Lambda adapter receives.
-The test host injects a fixture subject. The deployed routes still use Rust.
+The test host injects a fixture subject. `make test-python-hosts` exercises the
+LAN client, hosted gateway, MCP tools, private workspace and job control with
+a disposable PostGIS instance. It does not contact a hosted atlas.
+
+`make build-hosts` uses cargo-lambda, Zig and zip on Linux. Run
+`bash python/tools/check-package.sh` to exercise the assembled package in
+both Python runtime images. The generation process uses an internal pipe to
+retain candidate state on LAN. The API Lambda uses it for catalogue lookups,
+generation defaults and validation of job requests. The worker still executes
+and publishes whole groups in Rust.
 
 The PostGIS checks exercise versioned saves, incremental publication, stale
 and interrupted writers, job ownership, raster access and edit history.

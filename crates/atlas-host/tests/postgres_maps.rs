@@ -90,7 +90,6 @@ fn postgis_publication_queries_saves_and_reader_boundary() -> Result<(), Box<dyn
         .any(|map| map.head && map.complete));
     let mut restricted = postgres::Client::connect(&reader_url, postgres::NoTls)?;
     assert!(restricted.execute("DELETE FROM map.heads", &[]).is_err());
-    http_facade(&url, &reader_url)?;
     let child = store.find_head(id("child"))?.unwrap();
     store.delete_map(id("island"))?;
     store.open(&child)?.require_complete()?;
@@ -99,7 +98,8 @@ fn postgis_publication_queries_saves_and_reader_boundary() -> Result<(), Box<dyn
         .inventory()?
         .iter()
         .all(|m| m.reference.map_id != id("island")));
-    context_deletion(&url, &child)?;
+    store.delete_map(child.map_id)?;
+    assert!(store.open(&child).is_err());
     Ok(())
 }
 /// A published map is rows: its layer and feature type are queryable without a document.
@@ -113,112 +113,6 @@ fn rows(admin: &mut postgres::Client, r: &MapRef) -> Result<(), Box<dyn std::err
     assert_eq!(layer.get::<_, String>(0), "Places");
     assert_eq!(layer.get::<_, String>(1), "Places");
     Ok(())
-}
-fn context_deletion(url: &str, child: &MapRef) -> Result<(), Box<dyn std::error::Error>> {
-    use atlas_host::{
-        context_inventory::{Call, Target},
-        native_jobs::{Jobs, Settings},
-    };
-    let root = std::env::temp_dir().join(format!("atlas-contexts-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root)?;
-    let resources = root.join("resources");
-    let jobs = Jobs::new(Settings {
-        database_url: url.into(),
-        resources,
-        assets: atlas_gis::map_files::MapFiles::new(root.join("assets")),
-    })?;
-    jobs.contexts(Call::Delete(Target::Map {
-        id: child.map_id,
-        descendants: false,
-    }))?;
-    assert!(PostgresMaps::connect(url)?.open(child).is_err());
-    assert!(jobs.contexts(Call::List)?["cleanup"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-    drop(jobs);
-    std::fs::remove_dir_all(root)?;
-    Ok(())
-}
-fn http_facade(writer: &str, reader: &str) -> Result<(), Box<dyn std::error::Error>> {
-    use atlas_gis::map_files::MapFiles;
-    use atlas_host::map_http::{self, Services};
-    use std::sync::{Arc, Mutex};
-    let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(io::Error::other)?);
-    let address = server.server_addr().to_ip().unwrap();
-    let services = Arc::new(Services {
-        reader: Mutex::new(PostgresMaps::connect(reader)?),
-        writer: Mutex::new(PostgresMaps::connect(writer)?),
-        files: MapFiles::new(std::env::temp_dir()),
-        jobs: None,
-        frontend: None,
-    });
-    let running = server.clone();
-    let thread = std::thread::spawn(move || map_http::serve(running, services));
-    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-        let catalog = request(address, "/api/contexts", json!({"method": "maps"}))?;
-        assert!(catalog
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|map| map["head"] == true));
-        let map = request(
-            address,
-            "/api/maps/read",
-            json!({"method":"open","args":[{"mapId":id("island"),"revision":id("spatial")}]}),
-        )?;
-        assert_eq!(map["state"], "complete");
-        let selected = request(
-            address,
-            "/api/maps/read",
-            json!({"method":"features","args":[map["reference"],{"spaceId":id("surface"),"geometry":{"type":"Point","coordinates":[5,5]}}]}),
-        )?;
-        assert_eq!(selected["items"].as_array().unwrap().len(), 1);
-        let saved = request(
-            address,
-            "/api/maps/library",
-            json!({"method":"open","args":[id("island")]}),
-        )?;
-        assert_eq!(saved["reference"]["revision"], json!(id("after-save")));
-        let state = json!({"version":0,"regions":[],"views":[]});
-        let view = request(
-            address,
-            "/api/maps/navigation",
-            json!({"method":"commit","args":[map["reference"],state,{"kind":"putView","data":{"id":"view","name":"Home","regionId":null,"settings":{}}}]}),
-        )?;
-        assert_eq!(view["views"][0]["name"], "Home");
-        let saved = request(
-            address,
-            "/api/maps/library",
-            json!({"method":"open","args":[id("island")]}),
-        )?;
-        assert_eq!(saved["navigation"]["views"], json!([]));
-        Ok(())
-    })();
-    server.unblock();
-    thread.join().unwrap()?;
-    result
-}
-fn request(
-    address: std::net::SocketAddr,
-    path: &str,
-    call: Value,
-) -> Result<Value, Box<dyn std::error::Error>> {
-    use std::io::{Read, Write};
-    let mut body = Vec::new();
-    ciborium::into_writer(&call, &mut body)?;
-    let mut socket = std::net::TcpStream::connect(address)?;
-    write!(socket, "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())?;
-    socket.write_all(&body)?;
-    let mut response = Vec::new();
-    socket.read_to_end(&mut response)?;
-    assert!(
-        response.starts_with(b"HTTP/1.1 200"),
-        "{}",
-        String::from_utf8_lossy(&response)
-    );
-    let offset = response.windows(4).position(|v| v == b"\r\n\r\n").unwrap() + 4;
-    Ok(ciborium::from_reader(&response[offset..])?)
 }
 fn replacement(store: &mut PostgresMaps, original: &MapRef) -> io::Result<()> {
     let left = map("left");

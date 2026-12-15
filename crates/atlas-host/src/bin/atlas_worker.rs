@@ -6,7 +6,6 @@
 
 use atlas_gis::map_files::MapFiles;
 use atlas_host::{
-    hosted_api::DbConfig,
     hosted_jobs::{execute_job_step, mark_job_failed, StageStepEvent, StageStepResult},
     store_s3::{S3AssetStore, S3ByteStore},
 };
@@ -14,7 +13,7 @@ use lambda_runtime::{run, service_fn, Error, LambdaEvent};
 use std::{env, sync::Arc};
 
 struct WorkerEnv {
-    db: DbConfig,
+    db: String,
     files: MapFiles,
     gen_store: Arc<S3ByteStore>,
 }
@@ -58,7 +57,7 @@ async fn build_env() -> Result<WorkerEnv, Error> {
     let gen_store = Arc::new(S3ByteStore::new(s3, bucket, generation_prefix, runtime));
 
     Ok(WorkerEnv {
-        db: DbConfig::RdsTls { url },
+        db: url,
         files: MapFiles::from_store(Arc::new(asset_store)),
         gen_store,
     })
@@ -85,7 +84,10 @@ async fn handle_event(
 }
 
 fn run_blocking(env: &WorkerEnv, payload: StageStepEvent) -> std::io::Result<StageStepResult> {
-    let mut db = env.db.connect()?;
+    let mut db = atlas_gis::postgres_maps::PostgresMaps::connect_tls(
+        &env.db,
+        atlas_host::store_s3::rds_tls_connector()?,
+    )?;
     if payload.mark_failed {
         let reason = payload
             .error

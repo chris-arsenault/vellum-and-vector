@@ -35,10 +35,18 @@ jobs:
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - run: cd python && uv run --no-sync python -m tools.postgis
+      - run: make test-python-hosts
   ci:
     needs: python
     uses: chris-arsenault/ahara/.github/workflows/ci.yml@main
     with:
+      rust_extra_ci_commands: |
+        python3 -m pip install uv==0.13.9 cargo-lambda ziglang==0.15.2
+        make build-hosts
+        bash python/tools/check-package.sh
+      rust_extra_ci_artifacts: |
+        target/lambda/atlas_api.zip
+        atlas/dist/python
       rust_result_inputs: |
         .github/workflows/ci.yml
         Cargo.lock
@@ -47,11 +55,12 @@ jobs:
         clippy.toml
         crates
         db
+        python
         rustfmt.toml
       deploy_artifacts: |
-        target/lambda/atlas_api/bootstrap
+        target/lambda/atlas_api.zip
         target/lambda/atlas_worker/bootstrap
-        atlas/dist/atlas_server
+        atlas/dist/python
         frontend/dist
         atlas/frontend/dist
     secrets: inherit

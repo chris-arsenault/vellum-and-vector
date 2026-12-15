@@ -10,10 +10,9 @@ STATE_REGION="${STATE_REGION:-us-east-1}"
 
 cd "${ROOT_DIR}"
 
-# Build native Lambda artifacts (API + generation worker)
-CARGO_TARGET_DIR=target-lambda cargo lambda build --release --bin atlas_api --bin atlas_worker
-mkdir -p target
-ln -sfn "$(pwd)/target-lambda/lambda" target/lambda
+# Build Lambda artifacts (Python API and generation worker)
+make build-hosts
+cargo lambda build --release --bin atlas_worker
 
 # Build SPA frontend
 pnpm --dir frontend run build

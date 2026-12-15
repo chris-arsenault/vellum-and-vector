@@ -4,10 +4,11 @@ import mimetypes
 import os
 import socket
 import ssl
-from contextlib import closing
+from contextlib import closing, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from pathlib import Path
+from threading import Lock
 from urllib.parse import unquote, urlsplit
 
 import psycopg
@@ -16,6 +17,7 @@ from atlas.gis.database import Database, Lan, Maps
 from atlas.gis.service import Reply, error
 from atlas.gis.storage import Files
 from atlas.hosts.application import Application, Request
+from atlas.hosts.contexts import Contexts
 from atlas.hosts.generation import Generation
 
 PRIVATE = tuple(map(ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
@@ -55,7 +57,11 @@ def server(gen: Generation) -> ThreadingHTTPServer:
     frontend = os.environ.get("ATLAS_FRONTEND")
     root = Path(frontend) if frontend else None
     reader, writer = os.environ["ATLAS_MAP_READER_URL"], os.environ["ATLAS_MAP_DATABASE_URL"]
+    resources = os.environ.get("ATLAS_GENERATION_RESOURCES")
+    contexts = Contexts(Path(resources)) if resources else None
     assets = Files(Path(os.environ["ATLAS_MAP_ASSETS"]))
+
+    writes = Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def route(self) -> Reply:
@@ -74,8 +80,11 @@ def server(gen: Generation) -> ThreadingHTTPServer:
                 {k.lower(): v for k, v in self.headers.items()},
                 self.rfile.read(length),
             )
-            with Database.connect(reader if call.read_only else writer, autocommit=True) as db:
-                return Application(Maps(db, Lan(), assets), gen).handle(call)
+            with (
+                nullcontext() if call.read_only else writes,
+                Database.connect(reader if call.read_only else writer, autocommit=True) as db,
+            ):
+                return Application(Maps(db, Lan(), assets), gen, contexts=contexts).handle(call)
 
         def do_GET(self) -> None:
             try:
@@ -108,7 +117,12 @@ def server(gen: Generation) -> ThreadingHTTPServer:
     return http
 
 
+# Arconis: docs/architecture/subsystems.arconis#item=native_generator — Python LAN host.
 def main() -> None:
+    # The local supervisor checks the process name before sending a signal.
+    comm = Path("/proc/self/comm")
+    if comm.exists():
+        comm.write_text("atlas_server")
     address(os.environ.get("ATLAS_BIND", "127.0.0.1:4123"))
     executable = Path(os.environ.get("ATLAS_GENERATION_BIN", "/usr/local/bin/atlas_generation"))
     with closing(Generation(executable, lan=True)) as gen, server(gen) as http:

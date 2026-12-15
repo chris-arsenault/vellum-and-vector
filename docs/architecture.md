@@ -37,16 +37,19 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-hpc`           | Packed collections and reusable numerical work buffers                             |
 | `crates/atlas-materials`     | Craft, commodity, rock, crust, deposit and soil catalogues                         |
 | `crates/atlas-names`         | Naming                                                                             |
-| `crates/atlas-host`          | Application composition for both hosts and the MCP server                          |
+| `crates/atlas-host`          | Generation bridge and stage worker                                                 |
+| `python/src/atlas/hosts`     | LAN, hosted API, job submission and MCP transports                                 |
+| `python/src/atlas/gis`       | Published reads, authoring, PostGIS transactions and asset storage                 |
+| `python/native`              | PyO3 bindings for geometry, editing, rasters, chance and packed computations       |
 | `packages/map`               | Map and generation contracts for the frontend, generated from Rust                 |
 | `packages/atlas-context`     | Host context contracts and the architecture suite                                  |
-| `packages/transport`         | Local and remote GIS and context facades                                           |
-| `frontend/src`               | The editor and backend client                                            |
+| `packages/transport`         | HTTP GIS and context facades                                                       |
+| `frontend/src`               | The editor and backend client                                                      |
 
 The viewer and a generator are separate clients of storage. A generator's publication
 step reads its numerical outputs and writes GIS layers and rasters through
 `atlas-publication`; the viewer reads those layers through the data-storage facade.
-Computational TypeScript values are generated from Rust with `make contracts`.
+Computational TypeScript values are generated from Rust and Python with `make contracts`.
 
 ## Catalogues
 

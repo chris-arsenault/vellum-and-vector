@@ -11,17 +11,11 @@ integration-tests = ["dep:testcontainers"]
 crate-type = ["rlib"]
 
 [[bin]]
-name = "atlas_server"
-
-[[bin]]
-name = "atlas_mcp"
+name = "atlas_generation"
 
 [[bin]]
 name = "local_atlas"
 path = "src/bin/local_atlas/main.rs"
-
-[[bin]]
-name = "atlas_api"
 
 [[bin]]
 name = "atlas_worker"
@@ -40,24 +34,14 @@ serde_json.workspace = true
 ts-rs.workspace = true
 ciborium = "0.2"
 uuid = { version = "1", features = ["v4"] }
-percent-encoding = "2"
 
 postgres = { version = "0.19", features = ["with-serde_json-1"] }
-tiny_http = { version = "0.12", features = ["ssl-rustls"] }
-# The MCP adapter talks HTTP to the LAN backend and HTTPS (rustls) to Cognito JWKS.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-futures = { version = "0.3", default-features = false, features = ["executor", "std"] }
 testcontainers = { version = "0.28", features = ["blocking"], optional = true }
 # The local atlas harness draws its map and town pictures.
 tiny-skia = "0.11"
 # AWS Lambda runtimes and hosted PostgreSQL TLS / S3 adapters (Phase 1+).
 aws-config = "1"
 aws-sdk-s3 = "1"
-aws-sdk-sfn = "1"
-base64 = "0.22"
-jsonwebtoken = "9"
-lambda_http = "0.14"
 lambda_runtime = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
@@ -71,3 +55,7 @@ workspace = true
 
 [dev-dependencies]
 tiff = { version = "0.11", default-features = false, features = ["deflate"] }
+percent-encoding = "2"
+tiny_http = "0.12"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = { version = "0.3", default-features = false, features = ["executor", "std"] }
