@@ -25,13 +25,7 @@ class Group:
     owners: tuple[Owner, ...]
 
     def parent_reads(self) -> set[Owner]:
-        if self.name in ("Urban composition", "Street composition"):
-            return {Owner.SETTLEMENTS}
-        return {
-            owner
-            for owner in self.owners
-            if BY_OWNER[owner].strategies.world or BY_OWNER[owner].strategies.region
-        }
+        return {key for owner in self.owners if (key := BY_OWNER[owner].parent_read) is not None}
 
 
 @dataclass(frozen=True)

@@ -302,17 +302,11 @@ impl Stage<'_> {
             return stages.len();
         };
         let mut allowed = 0;
-        for (stage_name, owners) in &stages {
-            let ready = match *stage_name {
-                "Urban composition" | "Street composition" => {
-                    parent.has_product(ProcessId::Settlements)
-                }
-                _ => owners.iter().all(|&id| {
-                    let parent_runs = id.item().strategy(None, false, false).is_some()
-                        || id.item().strategy(None, true, false).is_some();
-                    !parent_runs || parent.has_product(id)
-                }),
-            };
+        for (_, owners) in &stages {
+            let ready = owners
+                .iter()
+                .filter_map(|id| id.item().parent_read)
+                .all(|key| parent.has_product(key));
             if !ready {
                 break;
             }

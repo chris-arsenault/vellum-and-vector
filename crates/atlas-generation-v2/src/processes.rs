@@ -177,6 +177,9 @@ pub struct ProcessFacts {
     pub stage: &'static str,
     /// Eligible source owners, in a stable order for revision lineage.
     pub reads: &'static [ProcessId],
+    /// Parent eligibility projected from Python, private to the draft guard.
+    #[serde(skip)]
+    pub(crate) parent_read: Option<ProcessId>,
     pub strategies: Strategies,
     /// Its products reshape the ground: later processes stand on its earthworks.
     pub earthworks: bool,
@@ -245,6 +248,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
             entry: Entry::new(P::LandmassTopology, "Landmass topology"),
             stage: GEOLOGY_STAGE,
             reads: &[],
+            parent_read: Some(P::LandmassTopology),
             strategies: Strategies {
                 world: Some("world-composition"),
                 region: Some("regional-coast"),
@@ -260,6 +264,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
             entry: Entry::new(P::GeologicalProvinces, "Geological provinces"),
             stage: GEOLOGY_STAGE,
             reads: &[P::LandmassTopology],
+            parent_read: Some(P::GeologicalProvinces),
             strategies: Strategies {
                 world: Some("continental-provinces"),
                 region: Some("regional-structure"),
@@ -275,6 +280,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
             entry: Entry::new(P::LandformDefinitions, "Landforms"),
             stage: GEOLOGY_STAGE,
             reads: &[P::LandmassTopology, P::GeologicalProvinces],
+            parent_read: Some(P::LandformDefinitions),
             strategies: Strategies {
                 world: Some("macro-landforms"),
                 region: Some("regional-landforms"),
@@ -294,6 +300,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::GeologicalProvinces,
                 P::LandformDefinitions,
             ],
+            parent_read: Some(P::Elevation),
             strategies: Strategies {
                 world: Some("macro-relief"),
                 region: Some("regional-relief"),
@@ -314,6 +321,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::LandformDefinitions,
                 P::Elevation,
             ],
+            parent_read: Some(P::MagicSources),
             strategies: Strategies {
                 world: Some("world-source-composition"),
                 region: Some("regional-source-realization"),
@@ -329,6 +337,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
             entry: Entry::new(P::WorldPast, "The world's past"),
             stage: "Climate",
             reads: &[],
+            parent_read: Some(P::WorldPast),
             strategies: Strategies {
                 world: Some("drawn-past"),
                 region: Some("drawn-past"),
@@ -344,6 +353,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
             entry: Entry::new(P::Wind, "Wind"),
             stage: "Climate",
             reads: &[P::LandmassTopology, P::Elevation, P::MagicSources],
+            parent_read: Some(P::Wind),
             strategies: Strategies {
                 world: Some("prevailing-circulation"),
                 region: Some("terrain-exposure"),
@@ -359,6 +369,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
             entry: Entry::new(P::OceanCirculation, "Ocean circulation"),
             stage: "Climate",
             reads: &[P::LandmassTopology, P::Elevation, P::Wind, P::MagicSources],
+            parent_read: Some(P::OceanCirculation),
             strategies: Strategies {
                 world: Some("basin-currents"),
                 region: Some("coastal-current-detail"),
@@ -380,6 +391,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::OceanCirculation,
                 P::MagicSources,
             ],
+            parent_read: Some(P::Temperature),
             strategies: Strategies {
                 world: Some("macro-thermal"),
                 region: Some("regional-thermal"),
@@ -402,6 +414,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::OceanCirculation,
                 P::MagicSources,
             ],
+            parent_read: Some(P::Moisture),
             strategies: Strategies {
                 world: Some("climate-moisture"),
                 region: Some("regional-moisture"),
@@ -426,6 +439,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::GeologicalProvinces,
                 P::MagicSources,
             ],
+            parent_read: Some(P::Ice),
             strategies: Strategies {
                 world: Some("ice-geography"),
                 region: Some("glacial-detail"),
@@ -452,6 +466,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::OceanCirculation,
                 P::MagicSources,
             ],
+            parent_read: Some(P::RiversLakes),
             strategies: Strategies {
                 world: Some("macro-drainage"),
                 region: Some("regional-drainage"),
@@ -475,6 +490,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::OceanCirculation,
                 P::RiversLakes,
             ],
+            parent_read: Some(P::LanguageFamilies),
             strategies: Strategies {
                 world: Some("first-speech"),
                 region: Some("first-speech"),
@@ -501,6 +517,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::RiversLakes,
                 P::Ice,
             ],
+            parent_read: Some(P::MagicFire),
             strategies: Strategies {
                 world: Some("fire-veins"),
                 region: Some("fire-veins"),
@@ -527,6 +544,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Ice,
                 P::MagicFire,
             ],
+            parent_read: Some(P::MagicAurora),
             strategies: Strategies {
                 world: Some("aurora-charge"),
                 region: Some("aurora-charge"),
@@ -554,6 +572,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicFire,
                 P::MagicAurora,
             ],
+            parent_read: Some(P::MagicPressure),
             strategies: Strategies {
                 world: Some("pressure-rays"),
                 region: Some("pressure-rays"),
@@ -582,6 +601,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicAurora,
                 P::MagicPressure,
             ],
+            parent_read: Some(P::MagicSalt),
             strategies: Strategies {
                 world: Some("salt-brine"),
                 region: Some("salt-brine"),
@@ -605,6 +625,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::RiversLakes,
                 P::Ice,
             ],
+            parent_read: Some(P::NaturalRegions),
             strategies: Strategies {
                 world: Some("physiography"),
                 region: Some("physiography"),
@@ -633,6 +654,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicPressure,
                 P::MagicSalt,
             ],
+            parent_read: Some(P::Soils),
             strategies: Strategies {
                 world: Some("substrate-provinces"),
                 region: Some("substrate-provinces"),
@@ -663,6 +685,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicPressure,
                 P::MagicSalt,
             ],
+            parent_read: Some(P::MagicGreenwood),
             strategies: Strategies {
                 world: Some("greenwood-roots"),
                 region: Some("greenwood-roots"),
@@ -690,6 +713,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicSalt,
                 P::MagicGreenwood,
             ],
+            parent_read: Some(P::MagicVeil),
             strategies: Strategies {
                 world: Some("veil-tears"),
                 region: Some("veil-tears"),
@@ -720,6 +744,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicGreenwood,
                 P::MagicVeil,
             ],
+            parent_read: Some(P::Biomes),
             strategies: Strategies {
                 world: Some("bioregions"),
                 region: Some("habitat-mosaic"),
@@ -751,6 +776,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicGreenwood,
                 P::MagicVeil,
             ],
+            parent_read: Some(P::Biogeography),
             strategies: Strategies {
                 world: Some("world-species-pools"),
                 region: Some("regional-species-pools"),
@@ -783,6 +809,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Moisture,
                 P::Ice,
             ],
+            parent_read: Some(P::SurfaceCover),
             strategies: Strategies {
                 world: Some("cover-patches"),
                 region: Some("cover-patches"),
@@ -814,6 +841,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicGreenwood,
                 P::MagicVeil,
             ],
+            parent_read: Some(P::Fauna),
             strategies: Strategies {
                 world: Some("wildlife-ranges"),
                 region: Some("wildlife-ranges"),
@@ -850,6 +878,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Ice,
                 P::OceanCirculation,
             ],
+            parent_read: Some(P::Resources),
             strategies: Strategies {
                 world: Some("regional-opportunities"),
                 region: Some("regional-opportunities"),
@@ -885,6 +914,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicGreenwood,
                 P::MagicVeil,
             ],
+            parent_read: Some(P::WorldChronicle),
             strategies: Strategies {
                 world: Some("era-chronicle"),
                 region: Some("era-chronicle"),
@@ -921,6 +951,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicGreenwood,
                 P::MagicVeil,
             ],
+            parent_read: Some(P::Cultures),
             strategies: Strategies {
                 world: Some("cultural-regions"),
                 region: Some("cultural-regions"),
@@ -958,6 +989,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicGreenwood,
                 P::MagicVeil,
             ],
+            parent_read: Some(P::Settlements),
             strategies: Strategies {
                 world: Some("settlement-hierarchy"),
                 region: Some("regional-footprints"),
@@ -994,6 +1026,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicGreenwood,
                 P::MagicVeil,
             ],
+            parent_read: Some(P::ProductiveLand),
             strategies: Strategies {
                 world: Some("working-land"),
                 region: Some("working-land"),
@@ -1034,6 +1067,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Soils,
                 P::SurfaceCover,
             ],
+            parent_read: Some(P::Economy),
             strategies: Strategies {
                 world: Some("regional-specialization"),
                 region: Some("regional-specialization"),
@@ -1073,6 +1107,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Soils,
                 P::SurfaceCover,
             ],
+            parent_read: Some(P::Realms),
             strategies: Strategies {
                 world: Some("political-territories"),
                 region: Some("political-territories"),
@@ -1114,6 +1149,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Soils,
                 P::SurfaceCover,
             ],
+            parent_read: Some(P::RegionalWays),
             strategies: Strategies {
                 world: Some("intersettlement-network"),
                 region: Some("intersettlement-network"),
@@ -1147,6 +1183,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicGreenwood,
                 P::MagicVeil,
             ],
+            parent_read: Some(P::RegionalPlaces),
             strategies: Strategies {
                 world: Some("regional-site-composition"),
                 region: Some("regional-site-composition"),
@@ -1174,6 +1211,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicAurora,
                 P::MagicSalt,
             ],
+            parent_read: Some(P::MagicBarrows),
             strategies: Strategies {
                 world: Some("salt-of-the-dead"),
                 region: Some("salt-of-the-dead"),
@@ -1209,6 +1247,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::MagicGreenwood,
                 P::MagicVeil,
             ],
+            parent_read: Some(P::MagicHallowed),
             strategies: Strategies {
                 world: Some("hallowed-practice"),
                 region: Some("hallowed-practice"),
@@ -1229,6 +1268,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Settlements,
                 P::RegionalPlaces,
             ],
+            parent_read: Some(P::Notables),
             strategies: Strategies {
                 world: Some("world-notables"),
                 region: Some("regional-notables"),
@@ -1268,6 +1308,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Temperature,
                 P::Moisture,
             ],
+            parent_read: Some(P::Settlements),
             strategies: Strategies {
                 world: None,
                 region: None,
@@ -1307,6 +1348,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Temperature,
                 P::Moisture,
             ],
+            parent_read: Some(P::Settlements),
             strategies: Strategies {
                 world: None,
                 region: None,
@@ -1348,6 +1390,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Temperature,
                 P::Moisture,
             ],
+            parent_read: Some(P::Settlements),
             strategies: Strategies {
                 world: None,
                 region: None,
@@ -1390,6 +1433,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Temperature,
                 P::Moisture,
             ],
+            parent_read: Some(P::Settlements),
             strategies: Strategies {
                 world: None,
                 region: None,
@@ -1433,6 +1477,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Temperature,
                 P::Moisture,
             ],
+            parent_read: Some(P::Settlements),
             strategies: Strategies {
                 world: None,
                 region: None,
@@ -1478,6 +1523,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 P::Temperature,
                 P::Moisture,
             ],
+            parent_read: Some(P::Settlements),
             strategies: Strategies {
                 world: None,
                 region: None,

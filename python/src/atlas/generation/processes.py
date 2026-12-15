@@ -84,6 +84,15 @@ class Process:
     earthworks: bool = False
     on_worked_ground: bool = False
 
+    @property
+    def parent_read(self) -> Owner | None:
+        """Minimum published parent product needed to run this owner on a child."""
+        if self.stage in ("Urban composition", "Street composition"):
+            return Owner.SETTLEMENTS
+        if self.strategies.world or self.strategies.region:
+            return self.owner
+        return None
+
 
 # Arconis: docs/architecture/subsystems.arconis#item=generation
 PROCESSES: Final = (

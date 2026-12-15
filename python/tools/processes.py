@@ -22,11 +22,14 @@ def declaration(process: Process) -> str:
     strategies = process.strategies
     stage = "GEOLOGY_STAGE" if process.stage == "Geology" else json.dumps(process.stage)
     reads = ",".join(rust_id(owner) for owner in process.reads)
+    parent = process.parent_read
+    requirement = f"Some({rust_id(parent)})" if parent is not None else "None"
     return f"""
         ProcessFacts {{
             entry: Entry::new({rust_id(process.owner)}, {json.dumps(process.name)}),
             stage: {stage},
             reads: &[{reads}],
+            parent_read: {requirement},
             strategies: Strategies {{
                 world: {option(strategies.world)},
                 region: {option(strategies.region)},
