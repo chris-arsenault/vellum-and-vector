@@ -91,12 +91,26 @@ def main():
         help="Render explicit coordinate window(s) instead of the automatic multi-family suite",
     )
 
+    image = sub.add_parser("image", help="Analyze an image or compare registered renders")
+    image.add_argument("path", type=Path)
+    image.add_argument("--compare", type=Path)
+    image.add_argument("--crop", nargs=4, type=int, metavar=("X", "Y", "WIDTH", "HEIGHT"))
+    image.add_argument("--channel", choices=("luma", "r", "g", "b", "a"), default="luma")
+    image.add_argument("--threshold", type=float, default=0.5)
+    image.add_argument("--out", type=Path, default=DEFAULT_OUT)
+
     args = parser.parse_args()
     t0 = time.time()
-    if args.cmd != "topo":
+    if args.cmd not in ("topo", "image"):
         native.ensure_lib()
 
-    if args.cmd == "mountains":
+    if args.cmd == "image":
+        from .images import inspect_image
+        try:
+            paths = inspect_image(args.path, args.out, args.compare, args.crop, args.channel, args.threshold)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    elif args.cmd == "mountains":
         if args.scales_only:
             paths = [mountains.render_multiscale_sheet(args.out, seed=args.seed)]
         else:

@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import struct
-import zlib
+from contextlib import ExitStack
+
+import rasterio
+from rasterio.windows import Window
 
 import matplotlib
 
@@ -60,118 +62,23 @@ def rel_path(path: Path) -> str:
         return str(path)
 
 
-def load_tiff_bands(tif_path: Path) -> np.ndarray:
-    """Return array of shape `(bands, rows, cols)` as float32 from a published GeoTIFF."""
-    try:
-        import tifffile
-        arr = tifffile.imread(str(tif_path))
-        if arr.ndim == 2:
-            return arr[None, :, :].astype(np.float32)
-        if arr.shape[0] <= 32 and arr.shape[1] > 32 and arr.shape[2] > 32:
-            return arr.astype(np.float32)
-        return np.moveaxis(arr, -1, 0).astype(np.float32)
-    except Exception:
-        pass
-    try:
-        import rasterio
-        with rasterio.open(tif_path) as ds:
-            return ds.read().astype(np.float32)
-    except Exception:
-        pass
-    # Pure-Python fallback for uncompressed / Deflate float32 strip or tiled GeoTIFFs
-    data = tif_path.read_bytes()
-    endian = "<" if data[:2] == b"II" else ">"
-    magic, ifd_off = struct.unpack_from(f"{endian}HI", data, 2)
-    if magic != 42:
-        raise ValueError(f"Unsupported TIFF magic {magic} in {tif_path}")
-    num_entries = struct.unpack_from(f"{endian}H", data, ifd_off)[0]
-    tags: dict[int, tuple[int, int, bytes]] = {}
-    type_sizes = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 11: 4, 12: 8}
-    type_fmts = {1: "B", 3: "H", 4: "I", 11: "f", 12: "d"}
-    for i in range(num_entries):
-        tag, typ, cnt, val_raw = struct.unpack_from(f"{endian}HHII", data, ifd_off + 2 + i * 12)
-        nbytes = cnt * type_sizes.get(typ, 1)
-        if nbytes <= 4:
-            raw = data[ifd_off + 2 + i * 12 + 8 : ifd_off + 2 + i * 12 + 8 + nbytes]
-        else:
-            raw = data[val_raw : val_raw + nbytes]
-        tags[tag] = (typ, cnt, raw)
-
-    def vals(tag_id: int, default=None):
-        if tag_id not in tags:
-            return default
-        typ, cnt, raw = tags[tag_id]
-        return struct.unpack(f"{endian}{cnt}{type_fmts[typ]}", raw)
-
-    width = vals(256)[0]
-    height = vals(257)[0]
-    samples = vals(277, (1,))[0]
-    comp = vals(259, (1,))[0]
-    planar = vals(284, (1,))[0]
-    predictor = vals(317, (1,))[0]
-
-    def decode_chunk(buf: bytes, n_cols: int, n_samps: int) -> np.ndarray:
-        raw = zlib.decompress(buf) if comp in (8, 32946) else buf
-        if predictor == 2:
-            b = np.frombuffer(raw, dtype=np.uint8).copy().reshape(-1, n_cols * 4 * n_samps)
-            stride = n_samps * 4
-            for col in range(stride, b.shape[1]):
-                b[:, col] = (b[:, col].astype(np.uint16) + b[:, col - stride].astype(np.uint16)) & 0xFF
-            raw = b.tobytes()
-        elif predictor == 3:
-            b = np.frombuffer(raw, dtype=np.uint8).copy().reshape(-1, n_cols * n_samps * 4)
-            for col in range(n_samps, b.shape[1]):
-                b[:, col] = (b[:, col].astype(np.uint16) + b[:, col - n_samps].astype(np.uint16)) & 0xFF
-            out = np.empty_like(b)
-            px = n_cols * n_samps
-            for byte_i in range(4):
-                src = (3 - byte_i) if endian == "<" else byte_i
-                out[:, byte_i::4] = b[:, src * px : (src + 1) * px]
-            raw = out.tobytes()
-        return np.frombuffer(raw, dtype=f"{endian}f4")
-
-    if 322 in tags:
-        tw, th = vals(322)[0], vals(323)[0]
-        offs, cnts = vals(324), vals(325)
-        tx, ty = (width + tw - 1) // tw, (height + th - 1) // th
-        if planar == 1:
-            out = np.zeros((height, width, samples), dtype=np.float32)
-            for idx, (o, bc) in enumerate(zip(offs, cnts)):
-                arr = decode_chunk(data[o : o + bc], tw, samples).reshape(th, tw, samples)
-                ry, rx = (idx // tx) * th, (idx % tx) * tw
-                hh, ww = min(th, height - ry), min(tw, width - rx)
-                out[ry : ry + hh, rx : rx + ww, :] = arr[:hh, :ww, :]
-            return np.moveaxis(out, -1, 0)
-        out = np.zeros((samples, height, width), dtype=np.float32)
-        t_per_band = tx * ty
-        for idx, (o, bc) in enumerate(zip(offs, cnts)):
-            b_idx, rem = divmod(idx, t_per_band)
-            arr = decode_chunk(data[o : o + bc], tw, 1).reshape(th, tw)
-            ry, rx = (rem // tx) * th, (rem % tx) * tw
-            hh, ww = min(th, height - ry), min(tw, width - rx)
-            out[b_idx, ry : ry + hh, rx : rx + ww] = arr[:hh, :ww]
-        return out
-
-    rps = vals(278, (height,))[0]
-    offs, cnts = vals(273), vals(279)
-    strips_per_band = (height + rps - 1) // rps
-    if planar == 1:
-        out = np.zeros((height, width, samples), dtype=np.float32)
-        for idx, (o, bc) in enumerate(zip(offs, cnts)):
-            ry = idx * rps
-            hh = min(rps, height - ry)
-            out[ry : ry + hh, :, :] = decode_chunk(data[o : o + bc], width, samples).reshape(hh, width, samples)
-        return np.moveaxis(out, -1, 0)
-    out = np.zeros((samples, height, width), dtype=np.float32)
-    for idx, (o, bc) in enumerate(zip(offs, cnts)):
-        b_idx, rem = divmod(idx, strips_per_band)
-        ry = rem * rps
-        hh = min(rps, height - ry)
-        out[b_idx, ry : ry + hh, :] = decode_chunk(data[o : o + bc], width, 1).reshape(hh, width)
-    return out
+def elevation(dataset, window: Window, display_width: int | None = None):
+    """Read one band. Only display overviews may average pixels."""
+    scale = min(1., display_width / window.width) if display_width else 1.
+    shape = tuple(max(1, round(length * scale)) for length in (window.height, window.width))
+    values = dataset.read(1, window=window, masked=True, out_shape=shape,
+                          out_dtype="float32", resampling=rasterio.enums.Resampling.average)
+    return values.filled(np.nan)
 
 
-def load_map_bundle(name: str, maps_dir: Path = DEFAULT_MAPS_DIR) -> dict:
+def overview(bundle: dict, width: int):
+    ds = bundle["terrain"]
+    arr = elevation(ds, Window(0, 0, ds.width, ds.height), width)
+    return dict(bundle, elev=arr, dx_m=bundle["dx_m"] * ds.width / arr.shape[1],
+                dy_m=bundle["dy_m"] * ds.height / arr.shape[0])
+
+
+def load_map_bundle(name: str, stack: ExitStack, maps_dir: Path = DEFAULT_MAPS_DIR) -> dict:
     folder = maps_dir / name
     if not (folder / "map.json").exists():
         raise FileNotFoundError(f"Map bundle '{name}' not found at {rel_path(folder / 'map.json')}")
@@ -182,22 +89,24 @@ def load_map_bundle(name: str, maps_dir: Path = DEFAULT_MAPS_DIR) -> dict:
         raise FileNotFoundError(
             f"Missing {rel_path(tif_path)} — export it with `scripts/local-atlas.sh raster {name} terrain`"
         )
-    bands = load_tiff_bands(tif_path)
-    elev = bands[0]  # row 0 = north (max_y), row -1 = south (min_y)
-    water = bands[2] if bands.shape[0] > 2 else np.zeros_like(elev)
+    ds = stack.enter_context(rasterio.open(tif_path))
+    t = ds.transform
+    if (t.a <= 0 or t.e >= 0 or t.b or t.d or min(ds.shape) < 2
+            or not np.allclose(ds.bounds, bounds, rtol=1e-9, atol=1e-6)):
+        raise ValueError(f"{tif_path} must be north-up and match the map bounds in metres")
     feats = []
     gj_path = folder / "features.geojson"
     if gj_path.exists():
         feats = json.loads(gj_path.read_text()).get("features", [])
-    dx_m = (bounds[2] - bounds[0]) / max(elev.shape[1], 1)
+
     span_m = max(bounds[2] - bounds[0], bounds[3] - bounds[1])
     return {
         "name": name,
         "bounds": bounds,
-        "elev": elev,
-        "water": water,
+        "terrain": ds,
         "features": feats,
-        "dx_m": dx_m,
+        "dx_m": t.a,
+        "dy_m": -t.e,
         "span_m": span_m,
     }
 
@@ -205,6 +114,7 @@ def load_map_bundle(name: str, maps_dir: Path = DEFAULT_MAPS_DIR) -> dict:
 def shade_elevation(
     elev: np.ndarray,
     dx_m: float,
+    dy_m: float,
     hmax: float | None = None,
     bathy_min: float = -4500.0,
     vert_exag: float = 5.5,
@@ -212,16 +122,24 @@ def shade_elevation(
     """Unclipped full-dynamic-range shaded bathymetry + alpine hypsometry."""
     land = elev >= 0.0
     if hmax is None:
-        hmax = float(max(np.percentile(elev[land], 99.6), 900.0)) if np.any(land) else 1500.0
+        hmax = float(max(np.nanpercentile(elev[land], 99.6), 900.0)) if np.any(land) else 1500.0
+    elev = np.ma.masked_invalid(elev)
     ls_land = LS.shade(
-        elev, cmap=LAND_CMAP, vert_exag=vert_exag, dx=dx_m, dy=dx_m,
+        elev, cmap=LAND_CMAP, vert_exag=vert_exag, dx=dx_m, dy=dy_m,
         blend_mode="soft", vmin=0.0, vmax=hmax,
     )
     ls_ocean = LS.shade(
-        elev, cmap=OCEAN_CMAP, vert_exag=vert_exag * 0.7, dx=dx_m, dy=dx_m,
+        elev, cmap=OCEAN_CMAP, vert_exag=vert_exag * 0.7, dx=dx_m, dy=dy_m,
         blend_mode="soft", vmin=bathy_min, vmax=0.0,
     )
     return np.where(land[..., None], ls_land, ls_ocean), hmax
+
+
+def _centers(win, shape):
+    rows, cols = shape
+    x = win[0] + (np.arange(cols) + .5) * (win[2]-win[0])/cols
+    y = win[3] - (np.arange(rows) + .5) * (win[3]-win[1])/rows
+    return x / 1000., y / 1000.
 
 
 def draw_topo_contours(
@@ -235,13 +153,12 @@ def draw_topo_contours(
 ) -> tuple[float, float]:
     """Overlay minor + bold labeled index topographic contours (`0 m` shoreline + bathymetry)."""
     rows, cols = elev.shape
-    xs = np.linspace(win[0] / 1000.0, win[2] / 1000.0, cols)
-    ys = np.linspace(win[3] / 1000.0, win[1] / 1000.0, rows)
+    xs, ys = _centers(win, elev.shape)
     xg, yg = np.meshgrid(xs, ys)
 
     land_vals = elev[elev >= 0.0]
-    z_hi = float(elev.max())
-    z_lo_land = float(np.percentile(land_vals, 2.0)) if land_vals.size else 0.0
+    z_hi = float(np.nanmax(elev))
+    z_lo_land = float(np.nanpercentile(land_vals, 2.0)) if land_vals.size else 0.0
     dz = max(z_hi - max(0.0, z_lo_land), 120.0)
 
     if minor_m is None or major_m is None:
@@ -256,13 +173,13 @@ def draw_topo_contours(
         else:
             minor_m, major_m = 200.0, 800.0
 
-    if elev.min() < 0.0 < elev.max():
+    if np.nanmin(elev) < 0.0 < np.nanmax(elev):
         ax.contour(xg, yg, elev, levels=[0.0], colors=["#0d2538"], linewidths=1.05, alpha=0.90, zorder=4)
 
-    if show_bathy and elev.min() < -15.0:
+    if show_bathy and np.nanmin(elev) < -15.0:
         b_levels = [
             lv for lv in (-4000.0, -3000.0, -2000.0, -1000.0, -400.0, -150.0, -50.0, -15.0)
-            if elev.min() < lv < min(elev.max(), -2.0)
+            if np.nanmin(elev) < lv < min(np.nanmax(elev), -2.0)
         ]
         if b_levels:
             ax.contour(
@@ -270,7 +187,7 @@ def draw_topo_contours(
                 linewidths=0.48, linestyles="--", alpha=0.52, zorder=3,
             )
 
-    start_min = max(minor_m, np.ceil(max(0.0, float(elev.min())) / minor_m) * minor_m)
+    start_min = max(minor_m, np.ceil(max(0.0, float(np.nanmin(elev))) / minor_m) * minor_m)
     all_min = np.arange(start_min, z_hi, minor_m)
     minor_levels = [float(lv) for lv in all_min if abs(round(lv / major_m) * major_m - lv) > 1e-3]
     if minor_levels:
@@ -279,7 +196,7 @@ def draw_topo_contours(
             colors=["#231b12"], linewidths=0.48, alpha=0.52, zorder=4,
         )
 
-    start_maj = max(major_m, np.ceil(max(0.0, float(elev.min())) / major_m) * major_m)
+    start_maj = max(major_m, np.ceil(max(0.0, float(np.nanmin(elev))) / major_m) * major_m)
     major_levels = [float(lv) for lv in np.arange(start_maj, z_hi, major_m)]
     if major_levels:
         cs = ax.contour(
@@ -294,10 +211,10 @@ def draw_topo_contours(
 
 def annotate_peak(ax, elev: np.ndarray, win: tuple[float, float, float, float]):
     """Mark the highest elevation pixel in `win` with its exact metre height (clamped away from edges/titles)."""
-    iy, ix = np.unravel_index(int(np.argmax(elev)), elev.shape)
+    iy, ix = np.unravel_index(int(np.nanargmax(elev)), elev.shape)
     rows, cols = elev.shape
-    px = (win[0] + (ix / max(cols - 1, 1)) * (win[2] - win[0])) / 1000.0
-    py = (win[3] - (iy / max(rows - 1, 1)) * (win[3] - win[1])) / 1000.0
+    px = (win[0] + ((ix+.5) / cols) * (win[2] - win[0])) / 1000.0
+    py = (win[3] - ((iy+.5) / rows) * (win[3] - win[1])) / 1000.0
     zmax = float(elev[iy, ix])
     ox = -38 if ix > 0.76 * cols else 5
     oy = -13 if iy < 0.20 * rows else 4
@@ -397,8 +314,8 @@ def primary_bbox(geom: dict) -> tuple[float, float, float, float] | None:
 
 def crop_window(bundle: dict, win: tuple[float, float, float, float]) -> tuple[np.ndarray, tuple[float, float, float, float]]:
     b = bundle["bounds"]
-    elev = bundle["elev"]
-    rows, cols = elev.shape
+    ds = bundle["terrain"]
+    rows, cols = ds.shape
     x0, y0, x1, y1 = win
     w_req = min(x1 - x0, b[2] - b[0])
     h_req = min(y1 - y0, b[3] - b[1])
@@ -414,11 +331,8 @@ def crop_window(bundle: dict, win: tuple[float, float, float, float]) -> tuple[n
     c1 = int(np.clip(np.ceil((x1 - b[0]) / (b[2] - b[0]) * cols), c0 + 2, cols))
     r0 = int(np.clip(np.floor((b[3] - y1) / (b[3] - b[1]) * rows), 0, rows - 2))
     r1 = int(np.clip(np.ceil((b[3] - y0) / (b[3] - b[1]) * rows), r0 + 2, rows))
-    ex0 = b[0] + (c0 / cols) * (b[2] - b[0])
-    ex1 = b[0] + (c1 / cols) * (b[2] - b[0])
-    ey1 = b[3] - (r0 / rows) * (b[3] - b[1])
-    ey0 = b[3] - (r1 / rows) * (b[3] - b[1])
-    return elev[r0:r1, c0:c1], (ex0, ey0, ex1, ey1)
+    window = Window(c0, r0, c1-c0, r1-r0)
+    return elevation(ds, window), ds.window_bounds(window)
 
 
 def find_named(bnd: dict, name_substr: str) -> dict:
@@ -444,8 +358,8 @@ def custom_window(
     ty = (ty_km if ty_km is not None else cy_km) * 1000.0
     sub_e, exact = crop_window(bnd, (cx - hs, cy - hs, cx + hs, cy + hs))
     valid = sub_e[sub_e > -50.0]
-    lo = float(np.percentile(valid, 5.0)) if valid.size else float(sub_e.min())
-    relief = float(np.percentile(sub_e, 99.5) - lo)
+    lo = float(np.nanpercentile(valid, 5.0)) if valid.size else float(np.nanmin(sub_e))
+    relief = float(np.nanpercentile(sub_e, 99.5) - lo)
     return (bnd, f, exact, (tx, ty), relief)
 
 
@@ -466,14 +380,14 @@ def _best_caldera_center(elev: np.ndarray, win: tuple[float, float, float, float
     ring_kernel /= max(ring_kernel.sum(), 1.0)
     ring_mean = ndi.convolve(small, ring_kernel, mode="nearest")
     floor_smooth = ndi.gaussian_filter(small, sigma=max(1.0, 0.25 * r_px))
-    elev_floor = max(250.0, float(np.percentile(small[small > 0.0], 45.0)) if np.any(small > 0.0) else 250.0)
+    elev_floor = max(250.0, float(np.nanpercentile(small[small > 0.0], 45.0)) if np.any(small > 0.0) else 250.0)
     score = (ring_mean - floor_smooth) * (floor_smooth >= elev_floor)
     # Mask 12% outer border so window edges aren't picked
     my, mx = max(2, small.shape[0] // 8), max(2, small.shape[1] // 8)
     mask = np.zeros_like(score, dtype=bool)
     mask[my : small.shape[0] - my, mx : small.shape[1] - mx] = True
     score = np.where(mask, score, -1e9)
-    iy, ix = np.unravel_index(int(np.argmax(score)), score.shape)
+    iy, ix = np.unravel_index(int(np.nanargmax(score)), score.shape)
     orig_r = min(rows - 1, iy * step)
     orig_c = min(cols - 1, ix * step)
     px = win[0] + (orig_c / max(cols - 1, 1)) * (win[2] - win[0])
@@ -523,7 +437,7 @@ def pick_feature_windows(
                 search_e, swin = crop_window(bnd, p_bb)
                 if search_e.size < 16:
                     continue
-                iy, ix = np.unravel_index(int(np.argmax(search_e)), search_e.shape)
+                iy, ix = np.unravel_index(int(np.nanargmax(search_e)), search_e.shape)
                 cx = swin[0] + (ix / max(search_e.shape[1] - 1, 1)) * (swin[2] - swin[0])
                 cy = swin[3] - (iy / max(search_e.shape[0] - 1, 1)) * (swin[3] - swin[1])
                 hs = float(np.clip(48.0 * dx, min_hs, min(max_hs, 64.0 * dx)))
@@ -555,7 +469,7 @@ def pick_feature_windows(
                             continue
                         loc_e, _ = crop_window(bnd, (px - probe, py - probe, px + probe, py + probe))
                         if loc_e.size and np.mean(loc_e > 0.0) >= 0.65:
-                            sc = float(np.percentile(loc_e, 96.0) - np.percentile(loc_e, 8.0))
+                            sc = float(np.nanpercentile(loc_e, 96.0) - np.nanpercentile(loc_e, 8.0))
                             if sc > best_scarp:
                                 best_scarp = sc
                                 cx, cy, tx, ty = px, py, px, py
@@ -567,14 +481,14 @@ def pick_feature_windows(
             if min(sub_e.shape) < min_px - 10 or float(np.mean(sub_e > 0.0)) < min_land_frac:
                 continue
             valid = sub_e[sub_e > -50.0]
-            relief = float(np.percentile(sub_e, 99.4) - (np.percentile(valid, 6.0) if valid.size else sub_e.min()))
+            relief = float(np.nanpercentile(sub_e, 99.4) - (np.nanpercentile(valid, 6.0) if valid.size else np.nanmin(sub_e)))
 
             # For plateaus/mesas, reward windows that combine a flat upper tableland with a steep scarp drop
             table_bonus = 1.0
             if k in ("plateau", "mesa", "escarpment", "cuesta"):
-                gy, gx = np.gradient(sub_e.astype(np.float64), dx)
+                gy, gx = np.gradient(sub_e.astype(np.float64), bnd["dy_m"], dx)
                 slope_deg = np.degrees(np.arctan(np.hypot(gx, gy)))
-                z_med = float(np.percentile(sub_e, 55.0))
+                z_med = float(np.nanpercentile(sub_e, 55.0))
                 upper_flat = float(np.mean((sub_e >= z_med) & (slope_deg < 3.5)))
                 table_bonus = 0.35 + 2.2 * upper_flat
 
@@ -614,13 +528,18 @@ def pick_coastal_island_windows(bundles: list[dict], count: int = 3):
     for bnd in bundles:
         mb = bnd["bounds"]
         dx = bnd["dx_m"]
-        elev = bnd["elev"]
-        rows, cols = elev.shape
+        ds = bnd["terrain"]
+        rows, cols = ds.shape
         win_px = min(132, max(76, min(rows, cols) // 3))
         stride = max(24, win_px // 2)
         for r0 in range(4, max(5, rows - win_px - 3), stride):
             for c0 in range(4, max(5, cols - win_px - 3), stride):
-                sub = elev[r0 : r0 + win_px, c0 : c0 + win_px]
+                window = Window(c0, r0, min(win_px, cols-c0), min(win_px, rows-r0))
+                if min(window.width, window.height) < 2:
+                    continue
+                sub = elevation(ds, window)
+                if not np.isfinite(sub).all():
+                    continue
                 land = sub >= 0.0
                 lf = float(np.mean(land))
                 if not (0.18 <= lf <= 0.80):
@@ -634,11 +553,8 @@ def pick_coastal_island_windows(bundles: list[dict], count: int = 3):
                 # Count distinct emergent island/headland components inside window
                 from scipy import ndimage as ndi
                 _, n_comp = ndi.label(land)
-                relief = float(np.percentile(sub, 98.5) - np.percentile(sub, 5.0))
-                x0 = mb[0] + (c0 / max(cols, 1)) * (mb[2] - mb[0])
-                x1 = mb[0] + ((c0 + win_px) / max(cols, 1)) * (mb[2] - mb[0])
-                y1 = mb[3] - (r0 / max(rows, 1)) * (mb[3] - mb[1])
-                y0 = mb[3] - ((r0 + win_px) / max(rows, 1)) * (mb[3] - mb[1])
+                relief = float(np.nanpercentile(sub, 98.5) - np.nanpercentile(sub, 5.0))
+                x0, y0, x1, y1 = ds.window_bounds(window)
                 cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
                 res_w = 1.35 if dx < 450.0 else (1.15 if dx < 2_000.0 else 1.0)
                 isle_w = 1.0 + 0.16 * min(n_comp, 8)
@@ -668,8 +584,8 @@ def pick_coastal_island_windows(bundles: list[dict], count: int = 3):
 def render_overview(bundles: list[dict], out_path: Path) -> Path:
     """Render parent/world topography on top and up to 3 zoomed child maps with contours on bottom."""
     ordered = sorted(bundles, key=lambda b: b["span_m"], reverse=True)
-    top = ordered[0]
-    children = ordered[1:4]
+    top = overview(ordered[0], 1800)
+    children = [overview(child, 720) for child in ordered[1:4]]
     n_bot = max(len(children), 1)
 
     fig = plt.figure(figsize=(16.5, 13.5 if children else 8.5), facecolor=BG)
@@ -682,7 +598,7 @@ def render_overview(bundles: list[dict], out_path: Path) -> Path:
         ax_w = fig.add_subplot(gs[0, 0])
 
     wb = top["bounds"]
-    w_rgb, _ = shade_elevation(top["elev"], top["dx_m"], vert_exag=8.0)
+    w_rgb, _ = shade_elevation(top["elev"], top["dx_m"], top["dy_m"], vert_exag=8.0)
     ax_w.imshow(w_rgb, extent=[wb[0] / 1000.0, wb[2] / 1000.0, wb[1] / 1000.0, wb[3] / 1000.0], origin="upper")
     w_min, w_maj = draw_topo_contours(
         ax_w, top["elev"], tuple(wb),
@@ -701,7 +617,7 @@ def render_overview(bundles: list[dict], out_path: Path) -> Path:
     w_km = (wb[2] - wb[0]) / 1000.0
     h_km = (wb[3] - wb[1]) / 1000.0
     ax_w.set_title(
-        f"Published Topography ({top['name']} · {w_km:,.0f} × {h_km:,.0f} km · contours {w_min:.0f}/{w_maj:.0f} m · max {top['elev'].max():.0f} m, min {top['elev'].min():.0f} m)",
+        f"Published Topography ({top['name']} · {w_km:,.0f} × {h_km:,.0f} km · contours {w_min:.0f}/{w_maj:.0f} m · max {np.nanmax(top['elev']):.0f} m, min {np.nanmin(top['elev']):.0f} m)",
         color="#f0f2f5", fontsize=12.2, loc="left", pad=6,
     )
     ax_w.tick_params(colors="#88929b", labelsize=8)
@@ -710,7 +626,7 @@ def render_overview(bundles: list[dict], out_path: Path) -> Path:
 
     if children:
         land_peaks = [
-            float(np.percentile(c["elev"][c["elev"] >= 0], 99.6))
+            float(np.nanpercentile(c["elev"][c["elev"] >= 0], 99.6))
             for c in children if np.any(c["elev"] >= 0)
         ]
         shared_hmax = max(land_peaks + [1200.0])
@@ -718,7 +634,7 @@ def render_overview(bundles: list[dict], out_path: Path) -> Path:
             ax = fig.add_subplot(gs[1, idx])
             bb = bnd["bounds"]
             vex = 3.5 if bnd["dx_m"] < 100.0 else (5.0 if bnd["dx_m"] < 400.0 else 6.5)
-            rgb, _ = shade_elevation(bnd["elev"], bnd["dx_m"], hmax=shared_hmax, vert_exag=vex)
+            rgb, _ = shade_elevation(bnd["elev"], bnd["dx_m"], bnd["dy_m"], hmax=shared_hmax, vert_exag=vex)
             ax.imshow(rgb, extent=[bb[0] / 1000.0, bb[2] / 1000.0, bb[1] / 1000.0, bb[3] / 1000.0], origin="upper")
             c_min, c_maj = draw_topo_contours(ax, bnd["elev"], tuple(bb), label_major=True, show_bathy=True)
             annotate_peak(ax, bnd["elev"], tuple(bb))
@@ -731,7 +647,7 @@ def render_overview(bundles: list[dict], out_path: Path) -> Path:
                     ))
             sx_km, sy_km = (bb[2] - bb[0]) / 1000.0, (bb[3] - bb[1]) / 1000.0
             ax.set_title(
-                f"{idx + 1}. {bnd['name']} ({sx_km:.0f} × {sy_km:.0f} km)\ndx={bnd['dx_m']:.0f} m · contours {c_min:.0f}/{c_maj:.0f} m · peak {bnd['elev'].max():.0f} m",
+                f"{idx + 1}. {bnd['name']} ({sx_km:.0f} × {sy_km:.0f} km)\ndx={bnd['dx_m']:.0f} m · contours {c_min:.0f}/{c_maj:.0f} m · peak {np.nanmax(bnd['elev']):.0f} m",
                 color="#eaeef2", fontsize=10.0, loc="left",
             )
             ax.tick_params(colors="#88929b", labelsize=7.5)
@@ -771,7 +687,7 @@ def render_family_sheet(
         kind_lbl = f"{kind} · {style_tag}" if style_tag else kind
         span_x_km = (win[2] - win[0]) / 1000.0
         span_y_km = (win[3] - win[1]) / 1000.0
-        local_hmax = float(max(np.percentile(sub_e, 99.6), 450.0))
+        local_hmax = float(max(np.nanpercentile(sub_e, 99.6), 450.0))
 
         fx = float(np.clip(fcenter[0], win[0] + 0.08 * (win[2] - win[0]), win[2] - 0.08 * (win[2] - win[0])))
         fy = float(np.clip(fcenter[1], win[1] + 0.08 * (win[3] - win[1]), win[3] - 0.08 * (win[3] - win[1])))
@@ -781,7 +697,7 @@ def render_family_sheet(
         # Row 1: Plan topography + minor & labeled index contours + peak callout
         ax_plan = fig.add_subplot(3, n_cols, col_i + 1)
         vex = 4.0 if bnd["dx_m"] < 100.0 else (5.5 if bnd["dx_m"] < 400.0 else 7.0)
-        rgb, _ = shade_elevation(sub_e, bnd["dx_m"], hmax=local_hmax, vert_exag=vex)
+        rgb, _ = shade_elevation(sub_e, bnd["dx_m"], bnd["dy_m"], hmax=local_hmax, vert_exag=vex)
         ax_plan.imshow(rgb, extent=[win[0] / 1000.0, win[2] / 1000.0, win[1] / 1000.0, win[3] / 1000.0], origin="upper")
         c_min, c_maj = draw_topo_contours(ax_plan, sub_e, win, label_major=True, show_bathy=True)
         annotate_peak(ax_plan, sub_e, win)
@@ -815,13 +731,13 @@ def render_family_sheet(
         ax_3d.view_init(elev=30, azim=-136)
         ax_3d.set_box_aspect((1.0, max(nr / max(nc, 1), 0.65), 0.24), zoom=1.34)
         ax_3d.set_axis_off()
-        ax_3d.set_title(f"3D Perspective · peak {sub_e.max():.0f} m", color="#cfd8dc", fontsize=9.8, loc="left", y=0.90)
+        ax_3d.set_title(f"3D Perspective · peak {np.nanmax(sub_e):.0f} m", color="#cfd8dc", fontsize=9.8, loc="left", y=0.90)
 
         # Row 3: Metric cross-sections
         ax_sec = fig.add_subplot(3, n_cols, 2 * n_cols + col_i + 1)
         ax_sec.set_facecolor("#161a20")
-        x_km = np.linspace((win[0] - fx) / 1000.0, (win[2] - fx) / 1000.0, sub_e.shape[1])
-        y_km = np.linspace((win[1] - fy) / 1000.0, (win[3] - fy) / 1000.0, sub_e.shape[0])
+        x, y = _centers(win, sub_e.shape)
+        x_km, y_km = x - fx/1000., y[::-1] - fy/1000.
         r_lo, r_hi = max(0, rmid - sub_e.shape[0] // 8), min(sub_e.shape[0], rmid + sub_e.shape[0] // 8 + 1)
         ax_sec.fill_between(x_km, sub_e[r_lo:r_hi, :].min(axis=0), sub_e[r_lo:r_hi, :].max(axis=0),
                             color="#f0a050", alpha=0.16, label="Swath min..max")
@@ -831,7 +747,7 @@ def render_family_sheet(
         ax_sec.axvline(0.0, color="#546e7a", lw=0.7, ls=":")
         lim_km = max(abs(x_km[0]), abs(x_km[-1]), abs(y_km[0]), abs(y_km[-1]))
         ax_sec.set_xlim(-lim_km, lim_km)
-        ax_sec.set_ylim(min(-40.0, float(sub_e.min()) - 30.0), float(sub_e.max()) * 1.10 + 50.0)
+        ax_sec.set_ylim(min(-40.0, float(np.nanmin(sub_e)) - 30.0), float(np.nanmax(sub_e)) * 1.10 + 50.0)
         ax_sec.set_xlabel("Offset from transect center (km)", color="#90a4ae", fontsize=8.5)
         if col_i == 0:
             ax_sec.set_ylabel("Elevation (m)", color="#90a4ae", fontsize=9)
@@ -886,7 +802,12 @@ def render_topo_suite(
     names = map_names or discover_default_maps(maps_dir)
     if not names:
         raise FileNotFoundError(f"No exported map bundles with terrain.tif found under {rel_path(maps_dir)}")
-    bundles = [load_map_bundle(n, maps_dir=maps_dir) for n in names]
+    with ExitStack() as stack:
+        bundles = [load_map_bundle(n, stack, maps_dir) for n in names]
+        return _render(bundles, out_dir, windows)
+
+
+def _render(bundles, out_dir, windows):
     by_name = {b["name"]: b for b in bundles}
     written: list[Path] = []
 
