@@ -42,7 +42,7 @@ frame r_platform "Platform: map data boundary" region z 13 jump in-layer platfor
   card facade "Data-storage facade" / "MapReader and MapLibrary" contract icon lucide:Braces z 15 source "packages/map/src/services.ts" anchor "MapLibrary" source "packages/map/src/services.ts" anchor "MapReader" at 640,250 size 320,80 edited "CLI (agent)" at 1794725354416
   frame stores "Storage: PostGIS and assets" lane z 16 at 520,400 size 560,230 edited "CLI (agent)" at 1794725354416 {
     node numerical "Generation containers" / "range-readable packs" database store z 17 source "crates/atlas-generation-v2/src/store/" at 550,460 size 230,140 edited "CLI (agent)" at 1794725354416
-    node gis "GIS layers and rasters" / "map schema and map files" database store z 18 source "crates/atlas-gis/src/map_files.rs" anchor "MapFiles" source "crates/atlas-map/src/" at 820,460 size 230,140 edited "CLI (agent)" at 1794725354416
+    node gis "GIS layers and rasters" / "map schema and map files" database store z 18 source "python/src/atlas/gis/storage.py" anchor "Files" source "crates/atlas-map/src/" at 820,460 size 230,140 edited "CLI (agent)" at 1794725354416
   }
   card generation "Generation" / "outcome-owning processes" phys icon lucide:Cpu z 19 source "python/src/atlas/generation/processes.py" source "crates/atlas-generation-v2/src/" at 520,730 size 250,80 edited "CLI (agent)" at 1794725354416
   card extraction "Publication" / "layers, catalogue and rasters" phys icon lucide:Layers z 20 source "crates/atlas-publication/src/" at 830,730 size 250,80 edited "CLI (agent)" at 1794725354416
@@ -80,7 +80,7 @@ frame r_job "Generation across both hosts" region z 43 jump in-layer job badge l
     node j_be_store "map schema" / "PostGIS map store, row lock" database store z 66 source "python/src/atlas/gis/publication.py" anchor "begin" at 3120,620 size 300,100 edited "CLI (agent)" at 1794725392478
   }
 }
-frame r_schema "Map schema" region z 331 jump in-layer schema source "crates/atlas-gis/src/map_store/schema.sql" source "crates/atlas-gis/src/postgres_maps/schema.sql" badge lucide:Database at 0,1150 size 1600,720 edited "CLI (agent)" at 1794725631725 {
+frame r_schema "Map schema" region z 331 jump in-layer schema source "python/src/atlas/hosts/schema.py" anchor "initialize" source "db/migrations/001_map_schema.sql" badge lucide:Database at 0,1150 size 1600,720 edited "CLI (agent)" at 1794725631725 {
   frame s_maps "Maps and revisions" lane z 332 at 40,1230 size 460,440 edited "CLI (agent)" at 1794725631725 {
     node s_revisions "revisions" / "map_id · revision · descriptor · complete" table z 333 at 64,1280 size 412,90 edited "CLI (agent)" at 1794725631725
     node s_heads "heads" / "map_id · current revision" table z 334 at 64,1410 size 412,90 edited "CLI (agent)" at 1794725631725
@@ -88,7 +88,7 @@ frame r_schema "Map schema" region z 331 jump in-layer schema source "crates/atl
   }
   frame s_records "Geographic records" lane z 336 at 560,1230 size 460,440 edited "CLI (agent)" at 1794725631725 {
     node s_features "features" / "id · layer_id · name · geometry · data" table z 337 at 584,1280 size 412,90 edited "CLI (agent)" at 1794725631725
-    node s_catalog "feature catalog (SQLite)" / "type · attributes · relations · search" table z 338 at 584,1410 size 412,90 edited "CLI (agent)" at 1794725631725
+    node s_catalog "feature catalog" / "type · attributes · relations · search" table z 338 at 584,1410 size 412,90 edited "CLI (agent)" at 1794725631725
     node s_samples "samples" / "id · geometry · data" table z 339 at 584,1540 size 412,90 edited "CLI (agent)" at 1794725631725
   }
   frame s_hist "History, entities, assets" lane z 340 at 1080,1230 size 460,440 edited "CLI (agent)" at 1794725631725 {
@@ -97,7 +97,7 @@ frame r_schema "Map schema" region z 331 jump in-layer schema source "crates/atl
     node s_entities "entities" / "id · data" table z 343 at 1104,1470 size 412,80 edited "CLI (agent)" at 1794725631725
     node s_assets "assets" / "media_type · location · byte_length" table z 344 at 1104,1565 size 412,80 edited "CLI (agent)" at 1794725631725
   }
-  text s_caption "SQLite and PostGIS hold the same map tables (map_ prefix, or the map schema). Every map table is keyed by map ID and revision; published revisions never change." caption z 350 at 40,1710 size 1500,80 edited "CLI (agent)" at 1794725631725
+  text s_caption "The LAN and hosted backends use the same PostGIS map schema. Map ID and revision identify the published geography." caption z 350 at 40,1710 size 1500,80 edited "CLI (agent)" at 1794725631725
 }
 facade.top -> view.bottom "GIS results" as facade_to_view flow z 31 in r_platform edited "CLI (agent)" at 1794725354416
 gis.top -> facade.(0.75,1) "reads GIS" as gis_to_facade flow z 32 in r_platform edited "CLI (agent)" at 1794725354416

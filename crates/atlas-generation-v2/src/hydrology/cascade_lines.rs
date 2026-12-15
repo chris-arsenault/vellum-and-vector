@@ -241,9 +241,9 @@ mod tests {
     use super::*;
     use crate::hydrology::cascade_form::CascadeForm;
     use atlas_catalogue::Closed;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
     use atlas_map::Bounds;
+    use atlas_spatial::geometry::NativeGeos;
 
     const SEEDS: u64 = 8;
 

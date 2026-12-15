@@ -1,10 +1,10 @@
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::{change_navigation, draw_region, region_choices, RegionInput};
 use atlas_map::spatial::{Overlay, Predicate, SpatialKernel};
 use atlas_map::{
     Bounds, Geometry, Id, MapNavigationState, MapRef, MapRegion, MapView, NavigationChange,
     Position, RegionCandidate, RegionDrawing, RegionGeometry, RegionQuery,
 };
+use atlas_spatial::geometry::NativeGeos;
 use serde_json::json;
 
 fn id(name: &str) -> Id {

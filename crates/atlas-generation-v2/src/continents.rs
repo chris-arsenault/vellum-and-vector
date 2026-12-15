@@ -610,7 +610,7 @@ mod coast_roughness {
 
     #[test]
     fn world_coasts_take_their_forms_by_latitude_and_leave_straits_open() {
-        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
         let km = 1_000.;
         // A chart from the equator to 80 degrees north: a cold mass in the north, a
         // warm one in the south, and a strait between two blocks of the cold one.
@@ -714,7 +714,7 @@ mod coast_roughness {
 mod chart_band {
     use super::*;
     use crate::scale::{Geography, Quality};
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     /// A chart is a band of a globe: its high latitudes take land in some proportion to
     /// their area, and its latitude limit cuts land without making a shore of the cut.

@@ -90,6 +90,13 @@ class Rect(Contract):
     col1: int
 
 
+class TerrainOutcome(Contract):
+    rect: Rect | None
+    version: int
+    can_undo: bool
+    can_redo: bool
+
+
 def coast(maps: Maps, r: MapRef, space: Identity) -> str:
     row = first(
         maps.records(
@@ -117,7 +124,7 @@ def status(maps: Maps, r: MapRef, rect: Rect | None) -> Record:
         )
     )
     result["rect"] = rect.model_dump(mode="json") if rect else None
-    return result
+    return TerrainOutcome.model_validate(result).model_dump(mode="json")
 
 
 def paint(maps: Maps, r: MapRef, action: Edit | Literal["undoTerrain", "redoTerrain"]) -> Record:

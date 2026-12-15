@@ -10,9 +10,9 @@ use atlas_generation_v2::{
     spatial::Graph,
     structure::{Corridor, Crust, Province, Structure},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Geometry, Id, Position};
 use atlas_publication::identity::Lineage;
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 /// Two islands 130 km apart across a strait: a wet one in the west, a drier one in the

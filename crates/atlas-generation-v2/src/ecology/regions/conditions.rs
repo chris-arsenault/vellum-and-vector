@@ -670,8 +670,8 @@ mod tests {
         spatial::Graph,
         structure::{Province, Structure},
     };
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
+    use atlas_spatial::geometry::NativeGeos;
     use std::rc::Rc;
     use std::sync::Arc;
 

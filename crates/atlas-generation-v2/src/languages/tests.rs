@@ -4,8 +4,8 @@ use crate::{
     hydrology::{HydroClimate, Outlet, OutletKind, Reach},
 };
 use atlas_catalogue::Closed;
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
+use atlas_spatial::geometry::NativeGeos;
 
 const FRAME: Bounds = Bounds(0., 0., 600_000., 400_000.);
 

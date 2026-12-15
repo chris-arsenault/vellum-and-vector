@@ -18,7 +18,7 @@ impl Inventory {
         let mut revisions = BTreeMap::new();
         let mut cursor = None;
         loop {
-            let page: atlas_gis::map_store::Page<HistoryEntry> = server.call(
+            let page: atlas_host::geology::Page<HistoryEntry> = server.call(
                 "maps/read",
                 &json!({"method":"history","args":[reference,cursor]}),
             )?;

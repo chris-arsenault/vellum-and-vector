@@ -7,7 +7,7 @@ from uuid import UUID
 from atlas_native import raster_samples
 from pydantic import BeforeValidator, Field, JsonValue
 
-from atlas.contracts import Contract, MapRef, arguments
+from atlas.contracts import Contract, Filter, MapRef, arguments
 from atlas.gis.assets import lookup
 from atlas.gis.database import Maps, Record
 from atlas.gis.queries import (
@@ -26,9 +26,9 @@ from atlas.gis.queries import (
 class InspectionRequest(Contract):
     space_id: Identity
     position: Position
-    tolerance: float | None = Field(default=None, ge=0)
-    feature_ids: list[Identity] | None = None
-    layer_ids: list[str] | None = None
+    tolerance: Filter[Annotated[float, Field(ge=0)]] = None
+    feature_ids: Filter[list[Identity]] = None
+    layer_ids: Filter[list[str]] = None
 
 
 class Inspect(Contract):

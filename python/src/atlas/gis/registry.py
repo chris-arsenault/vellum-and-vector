@@ -5,7 +5,7 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BeforeValidator, Field, field_validator
 
-from atlas.contracts import Contract, MapRef, arguments
+from atlas.contracts import Contract, Filter, MapRef, arguments
 from atlas.gis.database import Hosted, Maps, Record, first
 from atlas.gis.description import FEATURE_TYPE
 from atlas.gis.queries import FEATURE, Bounds
@@ -44,7 +44,7 @@ class Sort(Contract):
 
 class RegistryRequest(Contract):
     scope: Literal["map", "world"]
-    bounds: Bounds | None = None
+    bounds: Filter[Bounds] = None
     query: Filters
     sort: Sort
     page: int = Field(ge=0, le=9_007_199_254_740_991)

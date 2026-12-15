@@ -4,8 +4,8 @@ use crate::{
     crafts::testing::{domain, site},
     hydrology::HydroClimate,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Position};
+use atlas_spatial::geometry::NativeGeos;
 
 const TOWN: Point = [200_000., 200_000.];
 fn town() -> Settlement {

@@ -68,7 +68,7 @@ test-perf:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) bench --locked -p atlas-hpc --bench collections
 	cargo +$(NATIVE_RUST_TOOLCHAIN) bench --locked -p atlas-generation-v2 --bench geology
 
-test-browser:
+test-browser: native-wheel
 	pnpm --dir frontend run test:browser
 
 terraform-fmt-check:
@@ -93,9 +93,7 @@ test-python-stages: native-wheel
 	cd python && uv run --no-sync python -m tools.stages
 	cd python && uv run --no-sync python -m tools.drafts
 
-test-postgis:
-	$(MAKE) test-python-gis
-	cargo +$(NATIVE_RUST_TOOLCHAIN) test -p atlas-host --features integration-tests --test postgres_maps --test hosted_jobs
+test-postgis: test-python-gis
 
 dev:
 	pnpm dev
@@ -133,8 +131,3 @@ local-profile:
 .PHONY: test-python-gis
 test-python-gis: native-wheel
 	cd python && uv run --no-sync python -m tools.postgis
-
-.PHONY: test-python-browser
-test-python-browser: native-wheel
-	pnpm --dir frontend exec vite build --outDir .artifacts/test-postgis --mode browser
-	cd python && uv run --no-sync python -m tools.browser

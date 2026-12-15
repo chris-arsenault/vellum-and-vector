@@ -22,9 +22,9 @@ use crate::{
     hydrology::{Outlet, OutletKind, Reach, WaterNetwork},
     languages::{self, Voice},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
 use atlas_materials::Commodity;
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 fn rect_region(

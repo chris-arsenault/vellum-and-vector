@@ -907,8 +907,8 @@ pub(super) fn features_from_locus_set(
 mod tests {
     use super::*;
     use crate::crafts::testing;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::{regions::rectangle, Bounds};
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn barrow_heath_decomposes_barrows_with_mound_earthworks_and_radiates_craft_aura() {

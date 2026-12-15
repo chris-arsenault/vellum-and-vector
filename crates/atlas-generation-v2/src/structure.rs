@@ -693,8 +693,8 @@ mod regional_tests {
     use super::*;
     use crate::continents::{LandOrigin, Landmass};
     use crate::scale::{Quality, Scale, ScaleContext};
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn regional_structure_splits_with_contrasting_crust_covers_headlands_and_clips_marine() {

@@ -5,9 +5,9 @@ use atlas_generation_v2::{
     landforms::{FormControls, Shape},
     processes::ProcessId::{Elevation, GeologicalProvinces, LandformDefinitions, LandmassTopology},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, Bounds, Id, MapRef};
 use atlas_publication::profile::HexSize;
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 fn interior_exposure(f: &atlas_generation_v2::landforms::Form) -> bool {

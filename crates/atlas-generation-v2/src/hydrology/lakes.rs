@@ -1082,9 +1082,9 @@ mod tests {
         hydrology::{Detail, HydroClimate, Site as HydroSite},
         resolution::Presences,
     };
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
     use atlas_publication::identity::Lineage;
+    use atlas_spatial::geometry::NativeGeos;
     use std::rc::Rc;
 
     #[test]

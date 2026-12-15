@@ -1150,9 +1150,9 @@ mod tests {
         structure::Structure,
     };
     use atlas_catalogue::check_closed;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
     use atlas_publication::identity::Lineage;
+    use atlas_spatial::geometry::NativeGeos;
     use std::sync::Arc;
 
     #[test]

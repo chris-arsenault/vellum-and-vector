@@ -3,8 +3,8 @@ use crate::{
     crafts::testing::{domain, record, site},
     hydrology::{HydroClimate, HydroFeature, Outlet, OutletKind, Reach},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds};
+use atlas_spatial::geometry::NativeGeos;
 
 /// Wet west of the middle, dry east of it.
 fn climate(p: Point) -> HydroClimate {

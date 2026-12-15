@@ -1,68 +1,46 @@
 """Exercise the built editor against supplied maps published to disposable PostGIS."""
 
-import json
 import os
+import shutil
+import signal
 import sys
+from contextlib import suppress
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
-from subprocess import run
 from tempfile import TemporaryDirectory
-from threading import Thread
 from typing import override
 from urllib.parse import urlsplit
 
-from pydantic import TypeAdapter
-
-from atlas.contracts import Contract, MapRef
-from atlas.gis.batches import Asset, Batch
-from atlas.gis.database import Lan, Maps, Record
-from atlas.gis.layout import Descriptor, Layer
-from atlas.gis.library import SaveRequest, save
-from atlas.gis.navigation import State
-from atlas.gis.publication import Publisher
-from atlas.gis.service import Reply, get_asset, request
+from atlas.gis.database import Lan, Maps
+from atlas.gis.service import Reply
 from atlas.gis.storage import Files
+from atlas.hosts.application import Application, Request
+from atlas.hosts.contexts import Contexts
+from atlas.hosts.generation import Generation
+from tests.supplied import export, install
 from tools.postgis import ROOT, database
 
 
-class Fixture(Contract):
-    descriptor: Descriptor
-    batches: list[Batch]
-    additional: list[tuple[list[Layer], Asset]]
+def serve(maps: Maps, refs: bytes, root: Path, port: int) -> None:
+    workspace = root / "workspace"
+    app = Application(maps, Generation(lan=False), contexts=Contexts(workspace))
 
+    def reset() -> None:
+        maps.db.rollback()
+        maps.db.execute("SELECT 1")
+        if workspace.exists():
+            shutil.rmtree(workspace)
+        shutil.copytree(root / "map-assets", workspace / "assets")
 
-SUPPLIED = TypeAdapter(tuple[Record, list[MapRef], list[Fixture]])
-
-
-def install(maps: Maps, root: Path) -> bytes:
-    refs, saved, fixtures = SUPPLIED.validate_json((root / "maps.json").read_bytes(), strict=True)
-    for item in fixtures:
-        publisher = Publisher(maps)
-        ref = item.descriptor.reference
-        publisher.begin(item.descriptor, None, False)
-        for batch in item.batches:
-            publisher.append(ref, batch)
-        for layers, asset in item.additional:
-            publisher.add_layers(ref, layers, asset)
-        publisher.finish(ref)
-    for ref in saved:
-        save(
-            maps, SaveRequest(reference=ref, expected_version=None, navigation=State(), settings={})
-        )
-    return json.dumps(refs).encode()
-
-
-def serve(maps: Maps, refs: bytes, dist: Path) -> None:
     class Handler(SimpleHTTPRequestHandler):
         def do_POST(self) -> None:
             path = urlsplit(self.path).path
             body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             if path == "/fixture/reset":
-                maps.db.rollback()
-                maps.db.execute("SELECT 1")
+                reset()
                 self.reply(Reply(200, "application/json", refs))
                 return
-            self.reply(request(maps, path, body))
+            self.api(path, body)
 
         @override
         def do_GET(self) -> None:
@@ -70,7 +48,7 @@ def serve(maps: Maps, refs: bytes, dist: Path) -> None:
             if path == "/fixture/maps":
                 self.reply(Reply(200, "application/json", refs))
             elif path.startswith("/api/"):
-                self.reply(get_asset(maps, path, self.headers.get("Range")))
+                self.api(path)
             else:
                 super().do_GET()
 
@@ -78,9 +56,13 @@ def serve(maps: Maps, refs: bytes, dist: Path) -> None:
         def do_HEAD(self) -> None:
             path = urlsplit(self.path).path
             if path.startswith("/api/"):
-                self.reply(get_asset(maps, path, self.headers.get("Range"), head=True))
+                self.api(path)
             else:
                 super().do_HEAD()
+
+        def api(self, path: str, body: bytes = b"") -> None:
+            headers = {key.lower(): value for key, value in self.headers.items()}
+            self.reply(app.handle(Request(self.command, path, headers, body)))
 
         def reply(self, response: Reply) -> None:
             self.send_response(response.status)
@@ -88,57 +70,27 @@ def serve(maps: Maps, refs: bytes, dist: Path) -> None:
             for key, value in response.headers.items():
                 self.send_header(key, value)
             self.end_headers()
-            self.wfile.write(response.body)
+            with suppress(BrokenPipeError, ConnectionResetError):
+                self.wfile.write(response.body)
 
-    os.chdir(dist)
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            run(
-                [
-                    "pnpm",
-                    "--dir",
-                    "frontend",
-                    "exec",
-                    "playwright",
-                    "test",
-                    "--config",
-                    "playwright.postgis.config.ts",
-                    *sys.argv[1:],
-                ],
-                cwd=ROOT,
-                check=True,
-                env={**os.environ, "ATLAS_TEST_PORT": str(server.server_port)},
-            )
-        finally:
-            server.shutdown()
-            thread.join()
+    with HTTPServer(("127.0.0.1", port), Handler) as server:
+        server.serve_forever()
+
+
+def stop(*_: object) -> None:
+    raise SystemExit(0)
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop)
+    os.chdir(ROOT / "frontend" / ".artifacts" / f"test-{int(sys.argv[1])}")
     with TemporaryDirectory() as temp:
         directory = Path(temp)
-        run(
-            [
-                "cargo",
-                "+stable",
-                "run",
-                "-p",
-                "atlas-host",
-                "--example",
-                "browser_fixture",
-                "--",
-                "export",
-                temp,
-            ],
-            cwd=ROOT,
-            check=True,
-        )
+        export(ROOT, directory)
         with database(with_fixture=False) as db:
-            maps = Maps(db, Lan(), Files(directory / "map-assets"))
+            shutil.copytree(directory / "map-assets", directory / "workspace/assets")
+            maps = Maps(db, Lan(), Files(directory / "workspace/assets"))
             with db.transaction():
-                refs = install(maps, directory)
+                refs, _ = install(maps, directory)
             db.autocommit = False
-            db.execute("SELECT 1")
-            serve(maps, refs, ROOT / "frontend/.artifacts/test-postgis")
+            serve(maps, refs, directory, int(sys.argv[1]))

@@ -90,7 +90,11 @@ test("reads source bytes, ranges, illustrations and export through public map st
 test("inspection reads the tile below the selected polygon and its history", async () => {
   const reader = httpMapReader(base);
   const { primarySpaceId: spaceId } = await reader.open(reference);
-  const result = await reader.inspect(reference, { spaceId, position: [4, 4] });
+  const result = await reader.inspect(reference, {
+    spaceId,
+    position: [4, 4],
+    featureIds: undefined,
+  });
   expect(result.features.map((f) => f.name)).toEqual(["Pond"]);
   expect(result.values[0].value).toBe(150);
   expect(result.samples[0].id).toBe("cell");
@@ -101,6 +105,7 @@ test("registry search returns ordered scoped rows, facets and filterable columns
   const reader = httpMapReader(base);
   const page = await reader.registry(reference, {
     scope: "world",
+    bounds: undefined,
     page: 90,
     limit: 10,
     sort: { key: "height", descending: true },

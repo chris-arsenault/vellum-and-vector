@@ -20,7 +20,7 @@ serde_json.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
-atlas-gis.workspace = true
+atlas-spatial.workspace = true
 
 allocation-counter.workspace = true
 

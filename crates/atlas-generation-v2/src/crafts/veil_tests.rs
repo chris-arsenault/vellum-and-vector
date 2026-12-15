@@ -3,8 +3,8 @@ use crate::{
     crafts::testing::{domain, site},
     hydrology::HydroClimate,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, Bounds};
+use atlas_spatial::geometry::NativeGeos;
 
 /// Four places where Fire's ground meets Aurora's across a narrow front.
 const FRONTS: [Point; 4] = [

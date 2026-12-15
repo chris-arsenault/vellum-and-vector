@@ -7,6 +7,7 @@ from tools.boundaries import violations
 def test_guardrails() -> None:
     for source in [
         "import atlas.generation",
+        "from atlas.hosts import application",
         "from ..generation import terrain",
         "from docs.design import noise_lab",
         "Model.model_construct()",

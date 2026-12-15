@@ -1,6 +1,6 @@
 use super::*;
 use crate::past::WorldPast;
-use atlas_gis::geometry::NativeGeos;
+use atlas_spatial::geometry::NativeGeos;
 
 const SPACING: f64 = 10_000.;
 

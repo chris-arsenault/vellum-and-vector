@@ -1671,7 +1671,7 @@ mod tests {
         spatial::{Graph, Node},
         structure::{Province, TectonicBelt},
     };
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
         ScaleContext::from_sampling(frame, finest_m, 1, false, true)

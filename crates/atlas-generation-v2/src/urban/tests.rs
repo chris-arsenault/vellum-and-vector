@@ -2,8 +2,8 @@ use super::*;
 use crate::civilization::{Passage, PlaceKind, Way};
 use crate::geography::Owned;
 use atlas_catalogue::Closed;
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, Bounds};
+use atlas_spatial::geometry::NativeGeos;
 
 /// A city's civic order draws the works it raises, a city without water raises no
 /// harbour, and a work it inherits as a regional place is never raised again.

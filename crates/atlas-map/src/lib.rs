@@ -211,9 +211,6 @@ pub fn declarations() -> String {
         SampleWindow::decl(&cfg),
         InspectionSection::decl(&cfg),
         HistoryEntry::decl(&cfg),
-        MapError::decl(&cfg),
-        MapErrorCode::decl(&cfg),
-        MapValidation::decl(&cfg),
     ]
     .join("\n\n")
     .replace("type ", "export type ")

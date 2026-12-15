@@ -881,8 +881,8 @@ pub(super) fn features_from_meeting_set(
 mod tests {
     use super::*;
     use crate::crafts::testing;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::{regions::rectangle, Bounds};
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn thermal_quench_front_decomposes_steam_fractures_and_cuts_trench_earthworks() {

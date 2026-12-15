@@ -852,8 +852,8 @@ impl Islands<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
+    use atlas_spatial::geometry::NativeGeos;
 
     fn open(_: &Geometry) -> Result<bool, String> {
         Ok(true)

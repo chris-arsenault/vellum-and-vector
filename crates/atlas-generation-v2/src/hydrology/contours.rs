@@ -682,7 +682,7 @@ fn emergence_levels(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     /// The unit squares at the given cells of a grid, as counter-clockwise faces.
     fn outline(cells: &[(i32, i32)]) -> Outline {

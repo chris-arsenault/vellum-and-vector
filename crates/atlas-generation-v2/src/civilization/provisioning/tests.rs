@@ -20,8 +20,8 @@ use crate::{
     hydrology::WaterNetwork,
     languages::{self, Voice},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 fn make_species(id: &str, kingdom: Kingdom, role: Role, form: Form, size_m: f64) -> Species {

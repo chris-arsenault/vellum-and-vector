@@ -2,8 +2,8 @@ use atlas_generation_v2::{
     geology::{Geology, Settings, Stage},
     intent::{GeographicIntent, GeographicOutcome as Outcome, Placement},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{Bounds, Id, MapRef};
+use atlas_spatial::geometry::NativeGeos;
 
 fn request(name: &str, outcome: Outcome, placement: Placement, reach: f64) -> GeographicIntent {
     GeographicIntent {

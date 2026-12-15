@@ -16,7 +16,7 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: `pnpm exec vite build --outDir ${outDir} --mode browser && cd .. && cargo +stable run -p atlas-host --example browser_fixture -- ${port} frontend/${outDir}`,
+    command: `pnpm exec vite build --outDir ${outDir} --mode browser && cd ../python && exec uv run --no-sync python -m tools.browser ${port}`,
     url: `http://127.0.0.1:${port}`,
     timeout: 120000,
     reuseExistingServer: false,

@@ -482,8 +482,8 @@ fn seeds(mesh: &GraphMesh, inside: &[bool], count: usize, draw: Chance) -> Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn terranes_differ_in_size_and_lie_along_the_grain() {

@@ -1,21 +1,14 @@
 use crate::{Bounds, Id, MapDescriptor, MapRef, PublicationState};
-use serde::{Deserialize, Serialize};
 use std::fmt;
-use ts_rs::TS;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MapErrorCode {
     InvalidMap,
     RevisionConflict,
     IncompleteMap,
-    NotFound,
-    Cancelled,
-    Unavailable,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapError {
     pub code: MapErrorCode,
     pub message: String,
@@ -35,13 +28,6 @@ impl fmt::Display for MapError {
     }
 }
 impl std::error::Error for MapError {}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "status", content = "value", rename_all = "camelCase")]
-pub enum MapValidation {
-    Valid(Box<MapDescriptor>),
-    Invalid(MapError),
-}
 
 impl Bounds {
     pub fn validate_window(&self) -> Result<(), MapError> {

@@ -5,8 +5,8 @@ use atlas_generation_v2::{
     spatial::{at, Graph},
     structure::{Corridor, Crust, Province, Structure, StructureControls},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Id, Position};
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 fn mainland(bounds: Bounds) -> Continents {

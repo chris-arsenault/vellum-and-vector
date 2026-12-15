@@ -928,9 +928,9 @@ pub(super) fn published_glacier_features(
 mod tests {
     use super::*;
     use crate::hydrology::{Detail, HydroClimate, Site as HydroSite};
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::{regions::rectangle, Bounds};
     use atlas_publication::identity::Lineage;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn cold_massifs_localize_glaciers_and_decompose_cirques_and_moraines() {

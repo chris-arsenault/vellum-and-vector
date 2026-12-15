@@ -9,7 +9,7 @@ export read published GIS storage and work with private generation resources abs
 | Editor         | React, OpenLayers, geographic selection, refinement and inspection                             |
 | Domain         | Rust spatial identity, constraints and operations; generated TypeScript contracts              |
 | Generation     | Python plans and publishes each batch. Rust computes the products through PyO3. |
-| Storage        | PostGIS and assets on both hosts, separate generation packs, SQLite for native tools      |
+| Storage        | PostGIS and assets on both hosts, separate generation packs      |
 
 Every area has a geographic parent, footprint and coordinate frame. Features keep their
 identity as finer representations are authored. Layer views compose the same geography.
@@ -29,7 +29,8 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | Component                    | Owns                                                                               |
 | ---------------------------- | ---------------------------------------------------------------------------------- |
 | `crates/atlas-map`           | The finished-map contract: published-map values and spatial contracts              |
-| `crates/atlas-gis`           | GEOS/SQLite and PostgreSQL/PostGIS storage and queries, independent of generation  |
+| `crates/atlas-spatial`       | GEOS, spatial indexes and geometry for editing                                    |
+| `crates/atlas-raster`        | Decoding and sampling of published rasters                                        |
 | `crates/atlas-catalogue`     | The catalogue contract every authored catalogue is declared in                     |
 | `crates/atlas-publication`   | Feature records, the kind and layer catalogues, the raster writer and lineage      |
 | `crates/atlas-generation-v2` | The current generator: world, regional and local geology, adaptive terrain samples |
@@ -42,7 +43,7 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `python/src/atlas/hosts`     | LAN, hosted API, job submission and MCP transports                                 |
 | `python/src/atlas/gis`       | Published reads, authoring, PostGIS transactions and asset storage                 |
 | `python/native`              | PyO3 bindings for geometry, editing, rasters, chance and packed computations       |
-| `packages/map`               | Map and generation contracts for the frontend, generated from Rust                 |
+| `packages/map`               | Map and generation contracts generated from Python and Rust                 |
 | `packages/atlas-context`     | Host context contracts and the architecture suite                                  |
 | `packages/transport`         | HTTP GIS and context facades                                                       |
 | `frontend/src`               | The editor and backend client                                                      |

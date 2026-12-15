@@ -89,3 +89,7 @@ def decode_json[T](payload: bytes, contract: TypeAdapter[T]) -> T:
 
 def optional(value: object) -> object:
     return None if value is cbor2.undefined else value
+
+
+# JavaScript facades can send an explicitly unset filter as CBOR undefined.
+type Filter[T] = Annotated[T | None, BeforeValidator(optional)]

@@ -85,8 +85,8 @@ impl<'a> Lithology<'a> {
 mod tests {
     use super::*;
     use atlas_catalogue::Share;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
+    use atlas_spatial::geometry::NativeGeos;
 
     fn province(crust: Crust, x: [f64; 2], bearing: f64) -> Arc<Province> {
         let geometry = rectangle(Bounds(x[0], 0., x[1], 400_000.));

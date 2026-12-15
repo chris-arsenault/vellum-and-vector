@@ -52,8 +52,9 @@ server and its database, with a kept world and regional selections. Run `make lo
 
 ## Browser scenarios
 
-The [browser scenarios](../frontend/tests/README.md) start a native loopback fixture
-server for the built web client. They use supplied maps over HTTP.
+The [browser scenarios](../frontend/tests/README.md) run the built web client against
+the Python application on loopback. Docker supplies a temporary PostGIS database.
+Run `make test-browser` to build the native extension and run the scenarios.
 CI runs the unit, architecture and Rust checks; run browser scenarios locally.
 
 The standard Playwright configuration excludes scenarios tagged `@deferred-authoring`.
@@ -80,8 +81,8 @@ workflow waits for this check before building release artifacts.
 - Pydantic validates incoming JSON and decoded CBOR separately. The tests
   include malformed messages and programs that must fail static checking.
 - `make contracts` updates TypeScript. Python owns the argument tuples for
-  all map reader methods. The generated type checks the shared Rust `MapRef` in
-  both directions. The Python check fails on stale output.
+  all map reader methods and the new-map and terrain editing types. The generated
+  reader types check the shared Rust `MapRef` in both directions. The Python check fails on stale output.
 
 ### Native operations
 
@@ -142,7 +143,5 @@ the Rust projection used by native kernels. The Python check rejects drift.
 
 The PostGIS checks exercise versioned saves, incremental publication, stale
 and interrupted writers, job ownership, raster access and edit history.
-Run `make test-python-browser` for the real-scale authoring scenarios in
-Chromium. The Rust fixture builder exports the same supplied maps and assets
-used by the other browser tests. The Python host publishes them to disposable
-PostGIS and rolls back changes between scenarios. It serves only loopback.
+The GIS checks and browser scenarios share supplied maps for placement, feature
+spacing, floor connections and undo. Neither suite generates a world.

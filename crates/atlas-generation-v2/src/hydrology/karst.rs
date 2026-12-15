@@ -796,10 +796,10 @@ pub(super) fn published_karst_features(
 mod tests {
     use super::*;
     use crate::hydrology::{Detail, HydroClimate, Site as HydroSite};
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
     use atlas_materials::Rock;
     use atlas_publication::identity::Lineage;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn soluble_wet_ground_localizes_karst_and_decomposes_sinkholes_and_cave_mouths() {

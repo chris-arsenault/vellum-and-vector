@@ -55,26 +55,6 @@ fn main() -> std::io::Result<()> {
             .join("\n")
         ),
     )?;
-    fs::write(
-        map.with_file_name("generatedAuthoring.ts"),
-        format!(
-            "{header}{}\n",
-            [
-                <atlas_host::authored_maps::AuthoredProfile as ts_rs::TS>::decl(&authoring_cfg),
-                <atlas_host::authored_maps::NewMapRequest as ts_rs::TS>::decl(&authoring_cfg),
-                <atlas_host::authored_terrain::TerrainEdit as ts_rs::TS>::decl(&authoring_cfg),
-                <atlas_host::authored_terrain::TerrainOutcome as ts_rs::TS>::decl(&authoring_cfg),
-                <atlas_publication::authored::Stroke as ts_rs::TS>::decl(&authoring_cfg),
-                <atlas_publication::authored::BrushMode as ts_rs::TS>::decl(&authoring_cfg),
-                <atlas_publication::authored::HeightLine as ts_rs::TS>::decl(&authoring_cfg),
-                <atlas_publication::authored::HeightArea as ts_rs::TS>::decl(&authoring_cfg),
-                <atlas_publication::authored::HeightPeak as ts_rs::TS>::decl(&authoring_cfg),
-                <atlas_publication::authored::Rect as ts_rs::TS>::decl(&authoring_cfg),
-            ]
-            .map(|declaration| format!("export {declaration}"))
-            .join("\n")
-        ),
-    )?;
     // The catalogue registry's listing: every authored catalogue as a reader explores it.
     let listing = [
         <atlas_host::catalogues::CatalogueGroup as ts_rs::TS>::decl(&authoring_cfg),

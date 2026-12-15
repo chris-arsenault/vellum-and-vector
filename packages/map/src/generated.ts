@@ -481,11 +481,3 @@ export type HistoryEntry = {
   featureIds: Array<string>;
   attributes: { [key in string]: JsonValue };
 };
-
-export type MapError = { code: MapErrorCode; message: string };
-
-export type MapErrorCode =
-  "invalidMap" | "revisionConflict" | "incompleteMap" | "notFound" | "cancelled" | "unavailable";
-
-export type MapValidation =
-  { status: "valid"; value: MapDescriptor } | { status: "invalid"; value: MapError };

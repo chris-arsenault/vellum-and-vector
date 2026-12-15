@@ -4,8 +4,8 @@ use atlas_generation_v2::{
     processes::ProcessId::{Elevation, LandformDefinitions},
     spatial::at,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{Bounds, Id};
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 #[test]

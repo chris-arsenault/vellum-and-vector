@@ -1200,10 +1200,10 @@ mod tests {
         structure::{Province, Structure},
     };
     use atlas_catalogue::check_closed;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::{regions::rectangle, Bounds};
     use atlas_materials::{Crust, Rock};
     use atlas_publication::identity::Lineage;
+    use atlas_spatial::geometry::NativeGeos;
     use std::sync::Arc;
 
     #[test]

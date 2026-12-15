@@ -30,8 +30,8 @@ def violations(path: Path, source: str) -> Iterator[str]:
             parts = module.split(".")
             if "src" in path.parts and "noise_lab" in parts:
                 yield f"{path}:{node.lineno}: experimental lab dependency"
-            if "gis" in path.parts and "generation" in parts:
-                yield f"{path}:{node.lineno}: GIS depends on generation"
+            if "gis" in path.parts and {"generation", "hosts"}.intersection(parts):
+                yield f"{path}:{node.lineno}: GIS depends on generation or hosts"
             if generation and {"random", "secrets", "urandom"}.intersection(parts):
                 yield f"{path}:{node.lineno}: use atlas-chance for generation draws"
 

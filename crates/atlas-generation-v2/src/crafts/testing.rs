@@ -2,9 +2,9 @@
 //! sea along its southern edge.
 use super::*;
 use crate::hydrology::{Detail, Domain, HydroClimate, HydroFeature, Site};
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, Bounds};
 use atlas_publication::identity::Lineage;
+use atlas_spatial::geometry::NativeGeos;
 
 /// The sea along the southern edge, this many metres deep into the map.
 pub const SHORE: f64 = 20_000.;

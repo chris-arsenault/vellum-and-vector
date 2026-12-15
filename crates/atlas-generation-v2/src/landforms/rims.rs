@@ -670,8 +670,8 @@ mod tests {
     use super::*;
     use crate::landforms::{FormControls, Rim, Shape};
     use crate::structure::{Crust, Province};
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::Id;
+    use atlas_spatial::geometry::NativeGeos;
 
     const SIDE: f64 = 100_000.;
 

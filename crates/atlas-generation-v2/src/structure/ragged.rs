@@ -190,7 +190,7 @@ pub(super) fn paths(trace: &Geometry) -> Vec<Vec<Point>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn a_band_varies_in_width_along_its_course_where_a_buffer_does_not() {

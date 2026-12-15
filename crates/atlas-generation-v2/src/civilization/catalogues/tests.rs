@@ -14,8 +14,8 @@ use crate::{
     forming::{self, Extent, Ground, Seed, Style, Swell},
 };
 use atlas_catalogue::Closed;
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Id};
+use atlas_spatial::geometry::NativeGeos;
 
 #[test]
 fn folk_tolerances_gate_unpeopled_and_match_ground() {

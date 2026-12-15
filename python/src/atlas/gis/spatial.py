@@ -6,15 +6,15 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, Field, JsonValue
 
-from atlas.contracts import Contract, MapRef, arguments
+from atlas.contracts import Contract, Filter, MapRef, arguments
 from atlas.gis.database import Maps, Record, first
 from atlas.gis.queries import Geometry, Identity, MultiPolygon, Polygon, Position, space
 
 
 class SelectionRequest(Contract):
     space_id: Identity
-    geometry: Polygon | MultiPolygon | None = None
-    feature_ids: list[Identity] | None = None
+    geometry: Filter[Polygon | MultiPolygon] = None
+    feature_ids: Filter[list[Identity]] = None
 
 
 class SelectRegion(Contract):

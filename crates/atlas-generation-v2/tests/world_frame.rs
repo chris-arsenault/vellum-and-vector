@@ -1,6 +1,6 @@
 use atlas_generation_v2::scale::{Geography, Projection, Quality, Scale, WorldFrame};
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{spatial::SpatialKernel, Bounds};
+use atlas_spatial::geometry::NativeGeos;
 
 #[test]
 fn poles_retain_longitude_and_only_longitude_wraps() {

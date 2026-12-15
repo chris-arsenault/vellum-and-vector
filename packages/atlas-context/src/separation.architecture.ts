@@ -119,17 +119,6 @@ function buildingIdentityReads(text: string): string[] {
   return [...reads];
 }
 
-function expectRustMapBoundary() {
-  for (const directory of ["map_store", "postgres_maps", "map_protocol"]) {
-    const store = join(root, "crates/atlas-gis/src", directory);
-    for (const file of readdirSync(store, { recursive: true })) {
-      if (typeof file !== "string" || !file.endsWith(".rs")) continue;
-      expect(readFileSync(join(store, file), "utf8"), file).not.toMatch(
-        /atlas_generation|crate::(?:generation|numerical|private_inputs)/
-      );
-    }
-  }
-}
 const mapConsumers = [
   "frontend/src/FinishedMapEditor.tsx",
   "frontend/src/publishedRaster.ts",
@@ -201,21 +190,9 @@ describe("published map dependency boundary", () => {
   });
   it("map readers and GPU presentation have no runtime route into generation or resource storage", () => {
     for (const file of mapConsumers) expect(consumerDependencies(join(root, file))).toEqual([]);
-    expectRustMapBoundary();
-  });
-  it("map tables and foreign keys stay in the independent map schema", () => {
-    const mapSchema = readFileSync(join(root, "crates/atlas-gis/src/map_store/schema.sql"), "utf8");
-    const tables = [...mapSchema.matchAll(/CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS (\w+)/g)].map(
-      (match) => match[1]
-    );
-    const references = [...mapSchema.matchAll(/REFERENCES (\w+)/g)].map((match) => match[1]);
-    expect(tables.length).toBeGreaterThan(0);
-    expect(
-      [...tables, ...references].every((name) => name === "maps" || name.startsWith("map_"))
-    ).toBe(true);
   });
   it("PostGIS map tables reference only map records", () => {
-    const sql = readFileSync(join(root, "crates/atlas-gis/src/postgres_maps/schema.sql"), "utf8");
+    const sql = readFileSync(join(root, "db/migrations/001_map_schema.sql"), "utf8");
     const tables = [...sql.matchAll(/CREATE TABLE IF NOT EXISTS ([\w.]+)/g)].map(
       (match) => match[1]
     );
@@ -242,13 +219,13 @@ describe("published map dependency boundary", () => {
     const manifest = readFileSync(join(root, "crates/atlas-map/Cargo.toml"), "utf8");
     expect(manifest).not.toMatch(/atlas-(generation|host)/);
   });
-  it("GIS storage is independent of generation and renderer composition", () => {
-    const manifest = readFileSync(join(root, "crates/atlas-gis/Cargo.toml"), "utf8");
-    expect(manifest).not.toMatch(/atlas-(generation|host|names)/);
-    expectRustMapBoundary();
-    const protocol = readFileSync(join(root, "crates/atlas-gis/src/map_protocol/read.rs"), "utf8");
-    expect(protocol).not.toMatch(/Drawing|Generation|Numerical|PrivateInputs/);
-  });
+  it.each(["atlas-spatial", "atlas-raster"])(
+    "%s stays independent of generation and host composition",
+    (name) => {
+      const manifest = readFileSync(join(root, "crates", name, "Cargo.toml"), "utf8");
+      expect(manifest).not.toMatch(/atlas-(generation|host|names)/);
+    }
+  );
   it("covers reexports, type imports, lazy loads and nested escapes", () => {
     const found = imports(
       'export * from "@atlas/generation"; type T = import("@atlas/domain").Grid; const load = () => import("@atlas/storage-browser");'

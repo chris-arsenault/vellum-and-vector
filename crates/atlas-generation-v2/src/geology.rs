@@ -1015,7 +1015,7 @@ mod wonder_shores {
     /// it wore away reaches that coast, so a point on the coast reads its steam.
     #[test]
     fn steam_works_on_the_coast_its_meeting_wore_back() {
-        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
         let km = 1_000.;
         // Land west of x = 100 km; the meeting lies 20 km inland, the worn band runs
         // from it out to the coast.

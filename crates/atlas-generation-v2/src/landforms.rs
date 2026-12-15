@@ -78,7 +78,7 @@ mod sections_test {
     #[test]
     fn regional_landforms_branch_inherited_spines_while_families_own_secondary_ranges() {
         use crate::scale::{Quality, Scale, ScaleContext};
-        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
         let frame = Bounds(0., 0., 200_000., 200_000.);
         let id = Id::from_name("fold-belt");
         let graph = Graph::drawn(

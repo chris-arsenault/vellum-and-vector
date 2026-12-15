@@ -13,9 +13,11 @@ test("finds a named place in the registry", async ({ page }) => {
 });
 ```
 
-Playwright builds the client and runs the Rust `browser_fixture` example on loopback.
-It publishes the supplied GIS records without generation and resets the writable
-SQLite store for each scenario. One worker uses the ordinary HTTP facades.
+Run `make test-browser` with Docker available. Playwright builds the client and
+starts the Python application on loopback. The Rust `browser_fixture` example
+exports supplied maps and assets. Python publishes them to disposable PostGIS.
+Each scenario rolls back the previous transaction and restores the workspace
+files from the fixture. One worker uses the ordinary HTTP facades.
 `openFixtureMap` returns the published map reference. Extend the supplied records
 when a UI assertion needs additional geography; do not generate a world for setup.
 

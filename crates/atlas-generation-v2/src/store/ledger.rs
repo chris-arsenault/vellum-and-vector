@@ -98,11 +98,6 @@ pub fn remove_manifest(store: &dyn ByteStore, r: &MapRef) -> Result<(), String> 
     store.delete(&manifest_key(r.map_id, r.revision))
 }
 
-/// Delete all generation packs, surfaces, and manifests belonging to `map_id`.
-pub fn delete_map(store: &dyn ByteStore, map_id: Id) -> Result<(), String> {
-    store.delete_prefix(&format!("{map_id}/"))
-}
-
 /// Build an unloaded lazy [`Geology`] handle from a [`RevisionManifest`].
 ///
 /// Zero product packs are read until [`Geology::ensure_loaded`] or [`Geology::ensure_reads_for`]
@@ -184,48 +179,6 @@ pub fn load_surface(
         Some(b) => packed.load_surface_bounds(b),
         None => packed.to_surface(),
     }
-}
-
-/// Copy a saved revision (manifest, referenced product packs, optional surface, and prior refs)
-/// from `source` to `target` without decoding any pack payloads.
-pub fn copy_revision(
-    source: Arc<dyn ByteStore>,
-    target: &dyn ByteStore,
-    r: &MapRef,
-) -> Result<(), String> {
-    if !available(source.as_ref(), r)? || available(target, r)? {
-        return Ok(());
-    }
-    let m_key = manifest_key(r.map_id, r.revision);
-    let manifest = read_manifest(source.clone(), r)?;
-    for stored in manifest.products.values() {
-        if !target.exists(&stored.pack.key)? && source.exists(&stored.pack.key)? {
-            let bytes = source.get(&stored.pack.key)?;
-            target.put(&stored.pack.key, &bytes)?;
-        }
-        // Every family's set travels with the product it is stored beside.
-        for family in crate::resolution::FamilyKey::ALL {
-            let sidecar = family.side_key(&stored.pack.key);
-            if !target.exists(&sidecar)? && source.exists(&sidecar)? {
-                let bytes = source.get(&sidecar)?;
-                target.put(&sidecar, &bytes)?;
-            }
-        }
-    }
-    if let Some(s_key) = &manifest.surface {
-        if !target.exists(s_key)? && source.exists(s_key)? {
-            let bytes = source.get(s_key)?;
-            target.put(s_key, &bytes)?;
-        }
-    }
-    for prior in &manifest.prior {
-        copy_revision(source.clone(), target, &prior.reference)?;
-    }
-    if let Some(parent) = &manifest.parent {
-        copy_revision(source.clone(), target, parent)?;
-    }
-    let m_bytes = source.get(&m_key)?;
-    target.put(&m_key, &m_bytes)
 }
 
 pub(crate) fn product_container_kind(product: &Product) -> super::ContainerKind {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::geography::{Owned, Upstream};
-use atlas_gis::geometry::NativeGeos;
+use atlas_spatial::geometry::NativeGeos;
 
 fn run_water(
     d: &Domain<'_>,

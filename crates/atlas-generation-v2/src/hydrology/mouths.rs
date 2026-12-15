@@ -842,9 +842,9 @@ pub(super) fn published_mouth_features(
 mod tests {
     use super::*;
     use crate::hydrology::{Detail, HydroClimate, Outlet, Site as HydroSite};
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
     use atlas_publication::identity::Lineage;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn terminal_reaches_articulate_deltas_and_estuaries_and_decompose_lobes() {

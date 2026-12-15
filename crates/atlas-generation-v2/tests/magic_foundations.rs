@@ -7,12 +7,12 @@ use atlas_generation_v2::{
     spatial::Graph,
     structure::{Corridor, Crust, Province, Structure},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{
     regions::rectangle,
     spatial::{Predicate, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 fn terrain() -> Terrain {

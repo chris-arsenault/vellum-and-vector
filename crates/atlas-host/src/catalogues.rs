@@ -14,8 +14,8 @@ use atlas_generation_v2::{
                 RITES,
             },
         },
-        FORMS, LAND_USES, CROSSING_WORK_FORMS, CrossingWorkSetting, LANDMARK_FORMS,
-        LandmarkSetting, SETTLEMENT_FORMS, SettlementSetting,
+        CrossingWorkSetting, LandmarkSetting, SettlementSetting, CROSSING_WORK_FORMS, FORMS,
+        LANDMARK_FORMS, LAND_USES, SETTLEMENT_FORMS,
     },
     climate::CLIMATE_BANDS,
     continents::{
@@ -372,23 +372,6 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, TradeSite<'static>>(&TRADES),
         weighed::<_, InstitutionSite<'static>>(&PREMISES),
     ]
-}
-
-/// What a reader asks of the catalogues, through either host.
-#[derive(Deserialize)]
-#[serde(tag = "method", content = "request", rename_all = "camelCase")]
-pub enum CatalogueCall {
-    List,
-    Odds(OddsRequest),
-}
-impl CatalogueCall {
-    pub fn answer(self) -> Result<serde_json::Value, String> {
-        let value = match self {
-            Self::List => serde_json::to_value(catalogues()),
-            Self::Odds(request) => serde_json::to_value(odds(request)?),
-        };
-        value.map_err(|e| e.to_string())
-    }
 }
 
 /// Each item's weight and share for the inputs a reader set.

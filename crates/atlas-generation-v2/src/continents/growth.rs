@@ -912,7 +912,7 @@ fn has_clearance(
 #[cfg(test)]
 mod resolution {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn growth_allocates_the_requested_land_fraction_at_both_site_densities() {

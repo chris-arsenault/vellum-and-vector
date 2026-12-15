@@ -382,7 +382,7 @@ mod tests {
     /// joins across the seam of a world that wraps.
     #[test]
     fn a_reshaping_reads_between_stations_and_across_the_seam() {
-        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
         let mut f = Reshaping::empty(Bounds(0., 0., 100., 50.), 10, 5, Some(100.), 1);
         f.moved[2 * 10] = -40.; // first column, middle row
                                 // Protected ground keeps its height even beside a moved station.

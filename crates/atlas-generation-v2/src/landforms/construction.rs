@@ -963,7 +963,7 @@ mod tests {
 
     #[test]
     fn a_companion_basin_takes_its_own_footprint_as_its_platform() {
-        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
         let side = 1_000_000.;
         let province = Province {
             pinned: false,

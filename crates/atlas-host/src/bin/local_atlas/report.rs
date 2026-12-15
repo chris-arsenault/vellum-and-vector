@@ -6,8 +6,8 @@ use crate::{
     picture::{Canvas, Extent, Frame, Point},
     write_json,
 };
+use atlas_host::geology::Page;
 use atlas_map::{Geometry, MapFeature, MapRef};
-use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, io, path::Path};
 
@@ -26,11 +26,6 @@ pub fn roof(function: &str) -> &'static str {
     }
 }
 
-#[derive(Deserialize)]
-struct Page {
-    items: Vec<MapFeature>,
-    next: Option<String>,
-}
 /// Visits every feature of one space, optionally only those of the given layers.
 pub fn features(
     server: &Server,
@@ -39,9 +34,9 @@ pub fn features(
     layers: Option<&[&str]>,
     mut visit: impl FnMut(MapFeature),
 ) -> io::Result<()> {
-    let mut cursor: Option<String> = None;
+    let mut cursor = None;
     loop {
-        let page: Page = server.call(
+        let page: Page<MapFeature> = server.call(
             "maps/read",
             &json!({"method": "features", "args": [
                 reference,
@@ -1147,7 +1142,7 @@ fn surface_image(
     layer: &atlas_map::MapLayer,
     local: bool,
 ) -> io::Result<tiny_skia::Pixmap> {
-    use atlas_gis::raster_values::Raster;
+    use atlas_raster::Raster;
     let atlas_map::LayerSource::Raster(source) = &layer.source else {
         return Err(io::Error::other("Land cover needs a raster"));
     };

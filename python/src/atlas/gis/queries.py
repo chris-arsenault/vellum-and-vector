@@ -3,9 +3,9 @@
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from pydantic import BeforeValidator, Field, field_validator
+from pydantic import BeforeValidator, Field
 
-from atlas.contracts import Contract, MapRef, arguments, identifier, optional
+from atlas.contracts import Contract, Filter, MapRef, arguments, identifier, optional
 from atlas.gis.database import NIL, PAGE, RECORD, Maps, Record, first, page
 
 type Identity = Annotated[UUID, BeforeValidator(identifier)]
@@ -50,28 +50,14 @@ type Geometry = Annotated[
 
 class FeatureQuery(Contract):
     space_id: Identity
-    bounds: Bounds | None = None
-    geometry: Geometry | None = None
-    layer_ids: list[str] | None = None
-    type_ids: list[str] | None = None
-    feature_ids: list[Identity] | None = None
-    cursor: Identity | None = None
+    bounds: Filter[Bounds] = None
+    geometry: Filter[Geometry] = None
+    layer_ids: Filter[list[str]] = None
+    type_ids: Filter[list[str]] = None
+    feature_ids: Filter[list[Identity]] = None
+    cursor: Filter[Identity] = None
     footprints: bool = False
-    text: str | None = None
-
-    @field_validator(
-        "bounds",
-        "geometry",
-        "layer_ids",
-        "type_ids",
-        "feature_ids",
-        "cursor",
-        "text",
-        mode="before",
-    )
-    @classmethod
-    def unset_filter(cls, value: object) -> object:
-        return optional(value)
+    text: Filter[str] = None
 
 
 class Features(Contract):

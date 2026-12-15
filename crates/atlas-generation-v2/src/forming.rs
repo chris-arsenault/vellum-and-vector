@@ -300,8 +300,8 @@ mod tests {
     fn adaptive_forming_closes_cleanly_at_dense_transitions_and_adds_fine_warp_detail() {
         use crate::detail::{DetailMap, DetailTrigger};
         use crate::scale::WorldFrame;
-        use atlas_gis::geometry::NativeGeos;
         use atlas_map::{regions::rectangle, Bounds, Id};
+        use atlas_spatial::geometry::NativeGeos;
 
         let k = NativeGeos::new(0.01).unwrap();
         let frame = Bounds(0., 0., 10_000., 10_000.);

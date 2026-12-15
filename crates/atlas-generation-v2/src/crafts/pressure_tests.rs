@@ -4,8 +4,8 @@ use crate::{
     hydrology::{HydroClimate, Site},
     magic_foundations::Source,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Position};
+use atlas_spatial::geometry::NativeGeos;
 
 /// The coast runs east and west 150 km into the map; sea south of it.
 const COAST: f64 = 150_000.;

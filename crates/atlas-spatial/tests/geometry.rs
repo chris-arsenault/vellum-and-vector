@@ -1,6 +1,6 @@
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::spatial::{Overlay, Predicate, SpatialKernel};
 use atlas_map::{Bounds, Geometry, Position};
+use atlas_spatial::geometry::NativeGeos;
 
 fn polygon(x: f64, y: f64, width: f64) -> Geometry {
     Geometry::Polygon {

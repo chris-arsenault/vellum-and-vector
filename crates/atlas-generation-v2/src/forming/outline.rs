@@ -488,7 +488,7 @@ mod tests {
     /// inside it once, valid, and no more nor less.
     #[test]
     fn a_ring_crossing_itself_is_rebuilt_as_the_ground_it_holds() {
-        let k = atlas_gis::geometry::NativeGeos::new(0.02).unwrap();
+        let k = atlas_spatial::geometry::NativeGeos::new(0.02).unwrap();
         let bowtie = vec![[0., 0.], [10., 10.], [10., 0.], [0., 10.]];
         let g = valid(&k, vec![bowtie]).unwrap().unwrap();
         assert!(

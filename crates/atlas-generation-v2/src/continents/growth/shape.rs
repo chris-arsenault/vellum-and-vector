@@ -3,7 +3,7 @@
 use super::super::body::{Body, Limb};
 use super::*;
 use crate::chance::Warp;
-use atlas_gis::geometry::NativeGeos;
+use atlas_spatial::geometry::NativeGeos;
 
 const KM: f64 = 1_000.;
 const FRAME: Bounds = Bounds(0., 0., 1_600. * KM, 800. * KM);

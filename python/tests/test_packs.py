@@ -72,14 +72,18 @@ def test_private_s3_range() -> None:
         "put_object", {}, {**params, "Body": b"saved", "ContentType": "application/octet-stream"}
     )
     stub.add_response("head_object", {"ContentLength": 5}, params)
-    stub.add_response("get_object", {"Body": StreamingBody(BytesIO(b"saved"), 5)}, params)
+    stub.add_response(
+        "get_object",
+        {"Body": StreamingBody(BytesIO(b"saved"), 5)},
+        {**params, "Range": "bytes=0-4"},
+    )
     stub.add_response("delete_object", {}, params)
     with stub:
         assert storage.read("map/product.avpk", 14, 5) == b"chunk"
         assert not storage.exists(key)
         storage.put(key, b"saved")
         assert storage.exists(key)
-        assert storage.get(key) == b"saved"
+        assert storage.read(key, 0, 5) == b"saved"
         storage.delete(key)
         stub.assert_no_pending_responses()
 
@@ -91,7 +95,7 @@ def test_family_sidecars_and_invalid_paths(tmp_path: Path) -> None:
     store.put(key, b"first")
     assert store.read(key, 1, 3) == b"irs"
     store.put(key, b"replacement")
-    assert store.get(key) == b"replacement"
+    assert store.read(key, 0, 16) == b"replacement"
     store.delete(key)
     assert not store.exists(key)
     for bad in ("../map/revision.avpk", "map/any.avpk..", "map/rev.avpk.cascades/../x"):

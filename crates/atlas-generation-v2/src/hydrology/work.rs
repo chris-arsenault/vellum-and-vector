@@ -280,8 +280,8 @@ pub(super) fn spread(m: &Mesh, values: &[f64], stations: f64) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_publication::identity::Lineage;
+    use atlas_spatial::geometry::NativeGeos;
 
     /// Material carried down a slope is laid where the flow slackens or ends, or leaves
     /// at the outlet: none is made or lost on the way.

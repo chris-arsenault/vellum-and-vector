@@ -1,8 +1,5 @@
 use super::{error, Draft};
 use super::{AssetWriter, GenerationMaps};
-use crate::authored_maps::{
-    catalogue_of, descriptor, publish_terrain, vocabulary, AuthoredProfile, NewMapRequest,
-};
 use atlas_catalogue::Closed;
 use atlas_generation_v2::{
     geology::{Geology, LocalScale, Settings},
@@ -14,6 +11,14 @@ use atlas_map::{
     spatial::SpatialKernel, Bounds, Geometry, Id, LayerCatalog, LayerSource, MapDescriptor,
     MapFeature, MapFeatureCatalog, MapLayer, MapRef, Position, PublicationBatch, PublishedAsset,
     VectorSource,
+};
+use atlas_map::{
+    CreatorLayer, MapFrame, MapSpace, PublicationState, RealScale, RealScaleKind, RegionGeometry,
+    RegionScale,
+};
+use atlas_publication::{
+    authoring_catalog::{catalogue_of, vocabulary},
+    Profile,
 };
 use atlas_publication::{
     catalogue::{FeatureKindFacts, FeatureTypes, Layer},
@@ -327,9 +332,9 @@ fn records(
         .map(|d| (d.id, &d.name))
         .collect();
     let vocab = vocabulary(match map.profile.as_str() {
-        "region" => AuthoredProfile::Region,
-        "local" => AuthoredProfile::City,
-        _ => AuthoredProfile::World,
+        "region" => Profile::Region,
+        "local" => Profile::Local,
+        _ => Profile::World,
     });
     let types = FeatureTypes {
         layers: &vocab,
@@ -696,53 +701,141 @@ fn record_forms(
     }
     Ok(())
 }
-fn map_descriptor(
-    draft: &Draft,
-    reference: &MapRef,
-    name: &str,
-) -> (MapDescriptor, AuthoredProfile) {
-    let profile = if draft.settings.local.is_some() {
-        AuthoredProfile::City
+fn map_descriptor(draft: &Draft, reference: &MapRef, name: &str) -> (MapDescriptor, Profile) {
+    let (profile, profile_name) = if draft.settings.local.is_some() {
+        (Profile::Local, "local")
     } else if draft.parent.is_some() || draft.settings.instructions.adopted_region {
-        AuthoredProfile::Region
+        (Profile::Region, "region")
     } else {
-        AuthoredProfile::World
+        (Profile::World, "world")
     };
-    let request = NewMapRequest {
-        name: name.into(),
-        profile,
-        width: None,
-        height: None,
-    };
-    let mut map = descriptor(&request, reference, draft.frame, draft.precision());
-    match draft.settings.local {
+    let bounds = draft.frame;
+    let Bounds(w, s, e, n) = bounds;
+    let precision = draft.precision();
+    let real_scale = match draft.settings.local {
         Some(LocalScale::Street { hex_size } | LocalScale::Ground { hex_size }) => {
-            let grid = map
-                .real_scale
-                .as_mut()
-                .expect("descriptor supplies an editing grid");
-            grid.kind = atlas_map::RealScaleKind::Ground;
             let size = hex_size.item();
-            grid.hex_size = size.entry.name.into();
-            grid.across_flats = size.across_flats;
-            grid.feet = size.feet;
-            grid.triangles_per_edge = draft.settings.scale.hex_edges();
+            Some(RealScale {
+                kind: RealScaleKind::Ground,
+                hex_size: size.entry.name.into(),
+                across_flats: size.across_flats,
+                feet: size.feet,
+                origin: [(w + e) / 2., (s + n) / 2.],
+                triangles_per_edge: draft.settings.scale.hex_edges(),
+                creator_layers: vec![CreatorLayer::base()],
+                edits: 0,
+                site: None,
+                authoring: Default::default(),
+            })
         }
-        _ => map.real_scale = None,
-    }
-    map.region_scale.level = draft.settings.scale.level;
-    if seam(&draft.settings, draft.parent.is_some()) == Seam::Wraps {
-        map.spaces[0].periodic_width = Some(draft.frame.2 - draft.frame.0);
-    }
-    map.region_scale.enabled = map.real_scale.is_none();
-    map.parent = draft.parent.clone();
-    map.world_id = draft.world;
-    map.primary_space_id = draft.space;
-    map.spaces[0].id = draft.space;
-    if let Some(footprint) = &draft.footprint {
-        map.footprint = footprint.clone();
-    }
+        _ => None,
+    };
+    let wraps = seam(&draft.settings, draft.parent.is_some()) == Seam::Wraps;
+    let subdivision = atlas_generation_v2::scale::REGION_SUBDIVISION;
+    let map = MapDescriptor {
+        reference: reference.clone(),
+        world_id: draft.world,
+        name: name.trim().into(),
+        primary_space_id: draft.space,
+        profile: profile_name.into(),
+        region_scale: RegionScale {
+            level: draft.settings.scale.level,
+            next_area: (e - w) * (n - s) / subdivision,
+            subdivision,
+            minimum_width: precision,
+            enabled: real_scale.is_none(),
+        },
+        footprint: draft.footprint.clone().unwrap_or_else(|| {
+            RegionGeometry::Polygon(vec![vec![
+                Position::xy(w, s),
+                Position::xy(e, s),
+                Position::xy(e, n),
+                Position::xy(w, n),
+                Position::xy(w, s),
+            ]])
+        }),
+        bounds,
+        spaces: vec![MapSpace {
+            id: draft.space,
+            bounds,
+            parent_space_id: None,
+            metres_per_unit: 1.,
+            precision,
+            periodic_width: wraps.then_some(e - w),
+            frame: MapFrame {
+                origin: [0.; 3],
+                rotation: 0.,
+                floor: None,
+            },
+        }],
+        parent: draft.parent.clone(),
+        state: PublicationState::Incomplete,
+        layers: Vec::new(),
+        real_scale,
+    };
     (map, profile)
+}
+
+fn publish_terrain<S: atlas_map::Publisher + ?Sized>(
+    store: &mut S,
+    files: &dyn AssetWriter,
+    map: &MapDescriptor,
+    encoded: atlas_publication::heightmap::Encoded,
+) -> io::Result<()> {
+    publish_raster(
+        store,
+        files,
+        map,
+        encoded,
+        "terrain",
+        "Elevation",
+        "Terrain",
+    )
+}
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A raster layer is written to the map's files and store from its encoding, id, display name and catalogue group; none derives from another"
+)]
+fn publish_raster<S: atlas_map::Publisher + ?Sized>(
+    store: &mut S,
+    files: &dyn AssetWriter,
+    map: &MapDescriptor,
+    mut encoded: atlas_publication::heightmap::Encoded,
+    layer_id: &str,
+    name: &str,
+    group: &str,
+) -> io::Result<()> {
+    let reference = &map.reference;
+    let id = format!("{}:{layer_id}", reference.map_id);
+    encoded.source.asset_id = id.clone();
+    let location = format!("{}.tiff", uuid::Uuid::new_v4());
+    files.write(&location, &encoded.bytes)?;
+    let asset = PublishedAsset {
+        id,
+        media_type: "image/tiff".into(),
+        location,
+        byte_length: encoded.bytes.len() as u64,
+        illustration: false,
+    };
+    let layer = MapLayer {
+        id: layer_id.into(),
+        name: name.into(),
+        space_id: map.primary_space_id,
+        bounds: map.bounds,
+        attribution: Vec::new(),
+        catalog: LayerCatalog {
+            path: vec![group.into()],
+            common: true,
+            feature_types: Vec::new(),
+            default_style: None,
+            presets: Vec::new(),
+            properties: BTreeMap::new(),
+            examples: Vec::new(),
+            geometries: Vec::new(),
+        },
+        source: LayerSource::Raster(encoded.source),
+    };
+    store.add_layers(reference, std::slice::from_ref(&layer), asset)
 }
 pub fn publish(
     store: &mut dyn GenerationMaps,
@@ -760,10 +853,7 @@ pub fn publish(
     result
 }
 
-/// Write a new pending revision, its vector/raster layers, and its S3/FS assets without
-/// committing `map.heads`. Caller commits via `store.finish(reference)` or a guarded
-/// `PostgresMaps::finish_for_job(reference, &guard)` (and discards on refusal).
-pub fn write_pending(
+fn write_pending(
     store: &mut dyn GenerationMaps,
     files: &dyn AssetWriter,
     draft: &Draft,
@@ -987,7 +1077,7 @@ fn publish_climate(
                 band.sample_products(t, o, w, m, p)
             },
         )?;
-        crate::authored_maps::publish_raster(store, files, map, encoded, &id, &name, "Climate")?;
+        publish_raster(store, files, map, encoded, &id, &name, "Climate")?;
     }
     Ok(())
 }
@@ -1129,7 +1219,7 @@ fn publish_magic(
         atlas_publication::heightmap::encode_field(mgrid, published_seam(map), dom_def, |i| {
             (total[i] >= 0.04 && dominant[i] > 0).then(|| f64::from(dominant[i]))
         })?;
-    crate::authored_maps::publish_raster(
+    publish_raster(
         store,
         files,
         map,
@@ -1156,7 +1246,7 @@ fn publish_magic(
         atlas_publication::heightmap::encode_field(mgrid, published_seam(map), int_def, |i| {
             (total[i] >= 0.02).then_some(total[i])
         })?;
-    crate::authored_maps::publish_raster(
+    publish_raster(
         store,
         files,
         map,
@@ -1189,7 +1279,7 @@ fn publish_magic(
             atlas_publication::heightmap::encode_field(mgrid, published_seam(map), def, |i| {
                 (field[i] >= 0.02).then_some(field[i])
             })?;
-        crate::authored_maps::publish_raster(
+        publish_raster(
             store,
             files,
             map,

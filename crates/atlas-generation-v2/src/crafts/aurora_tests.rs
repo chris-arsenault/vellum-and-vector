@@ -3,8 +3,8 @@ use crate::{
     crafts::testing::{domain, record, site},
     hydrology::HydroClimate,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds};
+use atlas_spatial::geometry::NativeGeos;
 
 /// Colder northward, from 10 °C at the shore to -10 °C at the northern edge, with the
 /// same sky supply everywhere.

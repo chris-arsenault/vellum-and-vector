@@ -686,7 +686,7 @@ mod earthworks_tests {
 
     #[test]
     fn indexed_areal_earthworks_match_interior_hole_and_exterior_falloff() {
-        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
         // Square ring with an interior hole so both exterior and hole boundaries are tested.
         let axis = Geometry::Polygon {
             coordinates: vec![

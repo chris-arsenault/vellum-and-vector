@@ -2175,7 +2175,7 @@ impl WaterNetwork {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     fn runoff_of_width(width_m: f64) -> f64 {
         (width_m.max(0.25) / 3.2).powf(1. / 0.46)

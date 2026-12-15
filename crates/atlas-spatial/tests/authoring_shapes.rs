@@ -1,9 +1,9 @@
 //! The pure shape rules of authoring on explicit inputs, through the GEOS kernel.
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{
     authoring::{carry_widths, follow, widths_at},
     Geometry, Id, MapFeature, Position,
 };
+use atlas_spatial::geometry::NativeGeos;
 use serde_json::json;
 
 fn line(points: &[[f64; 2]]) -> Geometry {

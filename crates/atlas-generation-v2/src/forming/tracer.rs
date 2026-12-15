@@ -544,7 +544,7 @@ mod tests {
     use super::*;
     use crate::detail::DetailTrigger;
     use crate::scale::WorldFrame;
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn adaptive_field_tracer_resolves_fine_contour_bends_inside_detail_band_without_cracks() {

@@ -602,7 +602,7 @@ mod tests {
     };
     use super::*;
     use crate::spatial::Graph;
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     fn close_ring(points: Vec<Point>) -> Geometry {
         let mut ring: Vec<atlas_map::Position> =

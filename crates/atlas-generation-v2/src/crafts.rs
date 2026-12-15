@@ -1204,8 +1204,8 @@ mod local_site_tests {
 mod inherit_tests {
     use super::*;
     use crate::store::SpatialItem;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::{regions::rectangle, Bounds};
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn spatial_bounds_pad_by_influence_and_inherit_retains_full_product() {

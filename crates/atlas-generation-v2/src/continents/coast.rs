@@ -1025,7 +1025,7 @@ fn line(
 mod tests {
     use super::*;
     use crate::scale::{Quality, Scale};
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     /// Causes read from simple rules of position, as a parent would give them.
     struct Plain {

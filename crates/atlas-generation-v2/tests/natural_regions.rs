@@ -9,9 +9,9 @@ use atlas_generation_v2::{
     spatial::Graph,
     structure::{Crust, Province, Structure},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Geometry, Id, Position};
 use atlas_publication::identity::Lineage;
+use atlas_spatial::geometry::NativeGeos;
 use serde_json::json;
 use std::sync::Arc;
 

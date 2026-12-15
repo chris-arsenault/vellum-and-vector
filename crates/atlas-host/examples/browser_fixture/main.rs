@@ -1,19 +1,10 @@
-//! Static browser test fixture maps, published directly through `MapStore` and `atlas-publication`.
-//! No generation process runs.
+//! Emit supplied map batches and assets for the Python PostGIS browser tests.
 mod export;
-mod map_http;
 mod real_scale;
 mod records;
-mod server;
 mod town;
 
 use atlas_catalogue::Closed;
-use atlas_gis::{
-    geometry::NativeGeos,
-    map_files::MapFiles,
-    map_store::{MapStore, SaveRequest},
-    sql::Database,
-};
 use atlas_map::{
     authoring::choices::{cover_classes, ground_classes, AuthoringChoices},
     hexes::{fill, mark_shape, marks, widened_footprint, HexGrid, MarkSource},
@@ -32,8 +23,9 @@ use atlas_publication::{
     raster::RasterGrid,
     HexSize, Profile,
 };
+use atlas_spatial::geometry::NativeGeos;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, fs, io, path::Path, rc::Rc};
+use std::{collections::BTreeMap, fs, io, path::Path};
 
 pub fn fixed(text: &str) -> Id {
     text.parse().expect("Fixture map identities are UUID text")
@@ -70,36 +62,11 @@ pub struct RasterSpec {
 }
 
 fn main() -> io::Result<()> {
-    if std::env::args().nth(1).as_deref() == Some("export") {
-        let root = std::env::args().nth(2).expect("fixture directory");
-        return export::write(Path::new(&root));
-    }
-    let root = std::env::temp_dir().join(format!("atlas-ui-fixture-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(root.join("map-assets"))?;
-    let result = server::serve(&root);
-    fs::remove_dir_all(&root)?;
-    result
+    let root = std::env::args().nth(1).expect("fixture directory");
+    export::write(Path::new(&root))
 }
 
-fn build(root: &Path) -> io::Result<(MapStore, MapFiles, Value)> {
-    let mut maps = MapStore::open_database(Rc::new(Database::open(root.join("maps.sqlite"))?))?;
-    let files = MapFiles::new(root.join("map-assets"));
-    let (references, saved) = supply(&mut maps, &files)?;
-    for saved in &saved {
-        maps.save(
-            SaveRequest {
-                reference: saved.clone(),
-                expected_version: None,
-                navigation: maps.access().read_navigation(saved)?,
-                settings: Default::default(),
-            },
-            "2026-11-14T00:00:00Z".into(),
-        )?;
-    }
-    Ok((maps, files, references))
-}
-
-fn supply(maps: &mut dyn Publisher, files: &MapFiles) -> io::Result<(Value, Vec<MapRef>)> {
+fn supply(maps: &mut dyn Publisher, files: &Path) -> io::Result<(Value, Vec<MapRef>)> {
     let spatial = NativeGeos::new(1e-6).map_err(io::Error::other)?;
 
     let world_space = fixed(WORLD_ID);
@@ -463,7 +430,7 @@ fn classify_features(
 
 fn publish_spec(
     store: &mut dyn Publisher,
-    files: &MapFiles,
+    files: &Path,
     _spatial: &NativeGeos,
     mut spec: MapSpec,
 ) -> io::Result<()> {
@@ -643,7 +610,7 @@ fn raster_layer(
 }
 
 fn write_geojson(
-    files: &MapFiles,
+    files: &Path,
     reference: &MapRef,
     layer_id: &str,
     features: &[&MapFeature],
@@ -669,8 +636,7 @@ fn write_geojson(
     });
     let bytes = serde_json::to_vec(&collection)?;
     let location = format!("{}.json", uuid::Uuid::new_v4());
-    files.ensure_directory()?;
-    fs::write(files.path(&location)?, &bytes)?;
+    fs::write(files.join(&location), &bytes)?;
     Ok(PublishedAsset {
         id: format!("{}:{layer_id}", reference.map_id),
         media_type: "application/geo+json".into(),
@@ -681,14 +647,13 @@ fn write_geojson(
 }
 
 fn write_illustration(
-    files: &MapFiles,
+    files: &Path,
     reference: &MapRef,
     collection: &Value,
 ) -> io::Result<PublishedAsset> {
     let bytes = serde_json::to_vec(collection)?;
     let location = format!("{}.json", uuid::Uuid::new_v4());
-    files.ensure_directory()?;
-    fs::write(files.path(&location)?, &bytes)?;
+    fs::write(files.join(&location), &bytes)?;
     Ok(PublishedAsset {
         id: format!("{}:illustration:water", reference.map_id),
         media_type: "application/geo+json".into(),
@@ -699,14 +664,13 @@ fn write_illustration(
 }
 
 fn write_tiff(
-    files: &MapFiles,
+    files: &Path,
     reference: &MapRef,
     layer_id: &str,
     bytes: &[u8],
 ) -> io::Result<PublishedAsset> {
     let location = format!("{}.tif", uuid::Uuid::new_v4());
-    files.ensure_directory()?;
-    fs::write(files.path(&location)?, bytes)?;
+    fs::write(files.join(&location), bytes)?;
     Ok(PublishedAsset {
         id: format!("{}:{layer_id}", reference.map_id),
         media_type: geotiff::MEDIA_TYPE.into(),

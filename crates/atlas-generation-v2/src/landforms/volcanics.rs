@@ -1414,7 +1414,7 @@ mod tests {
         spatial::{Graph, Node},
         structure::Province,
     };
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     /// A map of `frame` whose finest reading is `finest_m`.
     fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {

@@ -6,6 +6,7 @@ from atlas.gis.database import Database
 
 
 # Arconis: docs/architecture/subsystems.arconis#item=postgis
+# Arconis: docs/architecture/subsystems.arconis#item=r_schema
 def initialize(db: Database) -> None:
     scripts = Path(__file__).parent / "migrations"
     if not scripts.is_dir():

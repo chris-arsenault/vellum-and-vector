@@ -44,11 +44,9 @@ pub(crate) type LazyChunks<T> = RwLock<Vec<Option<Arc<Vec<T>>>>>;
 /// header prefetches succeed in one call on small objects.
 pub trait ByteStore: Send + Sync {
     fn put(&self, key: &str, bytes: &[u8]) -> Result<(), String>;
-    fn get(&self, key: &str) -> Result<Vec<u8>, String>;
     fn get_range(&self, key: &str, offset: u64, len: usize) -> Result<Vec<u8>, String>;
     fn exists(&self, key: &str) -> Result<bool, String>;
     fn delete(&self, key: &str) -> Result<(), String>;
-    fn delete_prefix(&self, prefix: &str) -> Result<(), String>;
 }
 
 /// Reference to a persisted product pack stored in a [`ByteStore`].
@@ -96,7 +94,6 @@ pub struct MemoryStore {
     objects: Mutex<BTreeMap<String, Vec<u8>>>,
     range_reads: AtomicUsize,
     range_bytes: AtomicUsize,
-    full_reads: AtomicUsize,
     writes: AtomicUsize,
 }
 
@@ -110,16 +107,12 @@ impl MemoryStore {
     pub fn range_bytes(&self) -> usize {
         self.range_bytes.load(Ordering::Relaxed)
     }
-    pub fn full_reads(&self) -> usize {
-        self.full_reads.load(Ordering::Relaxed)
-    }
     pub fn writes(&self) -> usize {
         self.writes.load(Ordering::Relaxed)
     }
     pub fn reset_stats(&self) {
         self.range_reads.store(0, Ordering::Relaxed);
         self.range_bytes.store(0, Ordering::Relaxed);
-        self.full_reads.store(0, Ordering::Relaxed);
         self.writes.store(0, Ordering::Relaxed);
     }
     pub fn object_len(&self, key: &str) -> Option<usize> {
@@ -139,14 +132,6 @@ impl ByteStore for MemoryStore {
         map.insert(key.to_owned(), bytes.to_vec());
         self.writes.fetch_add(1, Ordering::Relaxed);
         Ok(())
-    }
-    fn get(&self, key: &str) -> Result<Vec<u8>, String> {
-        let map = self.objects.lock().map_err(|_| "MemoryStore poisoned")?;
-        let data = map
-            .get(key)
-            .ok_or_else(|| format!("Missing store object {key}"))?;
-        self.full_reads.fetch_add(1, Ordering::Relaxed);
-        Ok(data.clone())
     }
     fn get_range(&self, key: &str, offset: u64, len: usize) -> Result<Vec<u8>, String> {
         let map = self.objects.lock().map_err(|_| "MemoryStore poisoned")?;
@@ -171,11 +156,6 @@ impl ByteStore for MemoryStore {
     fn delete(&self, key: &str) -> Result<(), String> {
         let mut map = self.objects.lock().map_err(|_| "MemoryStore poisoned")?;
         map.remove(key);
-        Ok(())
-    }
-    fn delete_prefix(&self, prefix: &str) -> Result<(), String> {
-        let mut map = self.objects.lock().map_err(|_| "MemoryStore poisoned")?;
-        map.retain(|k, _| !k.starts_with(prefix));
         Ok(())
     }
 }

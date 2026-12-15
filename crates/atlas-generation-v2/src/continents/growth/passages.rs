@@ -180,7 +180,7 @@ fn traced(from: &[usize], end: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     /// A ring of land about the frame's centre enclosing water of radius `inner`.
     fn ring(inner: f64) -> Mesh {

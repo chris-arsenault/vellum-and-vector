@@ -878,7 +878,7 @@ fn union(k: &dyn SpatialKernel, shapes: &[Geometry]) -> Result<Option<Geometry>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn gentle_corridor_bends_form_a_single_watertight_polygon_without_slits() {

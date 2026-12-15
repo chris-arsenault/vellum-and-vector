@@ -1,5 +1,5 @@
 use super::*;
-use atlas_gis::geometry::NativeGeos;
+use atlas_spatial::geometry::NativeGeos;
 mod places;
 mod works;
 

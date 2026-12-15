@@ -3,8 +3,8 @@
 use atlas_generation_v2::forming::{
     form, statistics, Extent, Favour, Ground, Place, Sample, Scattered, Seed, Style, Swell, Toll,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Geometry, Position};
+use atlas_spatial::geometry::NativeGeos;
 
 const KM: f64 = 1_000.;
 const MESH: f64 = 10. * KM;

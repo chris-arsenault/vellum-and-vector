@@ -1,7 +1,7 @@
 //! Interactive geology candidates are private to the execution host. Accept publishes the
 //! selected checkpoint through the ordinary GIS writer. Viewing only needs that publication.
-mod edits;
 use crate::planning::Planner;
+mod edits;
 mod naming;
 mod publication;
 mod storage;
@@ -18,39 +18,28 @@ use atlas_generation_v2::{
     structure::StructureControls,
     surface::Surface,
 };
-use atlas_gis::{
-    geometry::NativeGeos,
-    map_store::{FeatureQuery, Page},
+use atlas_map::{
+    spatial::SpatialKernel, Bounds, Geometry, Id, MapDescriptor, MapFeature, MapRef, Publisher,
+    RegionGeometry, RegionSelection,
 };
-use atlas_map::{MapDescriptor, MapFeature, Publisher};
+use atlas_spatial::{editing::FeatureQuery, geometry::NativeGeos};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, io, sync::Arc};
+
+#[derive(Deserialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub next: Option<Id>,
+}
 
 pub trait GenerationMaps: Publisher {
     fn open(&self, reference: &MapRef) -> io::Result<MapDescriptor>;
     fn features(&self, reference: &MapRef, query: &FeatureQuery) -> io::Result<Page<MapFeature>>;
 }
-impl<T: atlas_gis::map_store::MapAccess> GenerationMaps for T {
-    fn open(&self, reference: &MapRef) -> io::Result<MapDescriptor> {
-        atlas_gis::map_store::MapAccess::open(self, reference)
-    }
-    fn features(&self, reference: &MapRef, query: &FeatureQuery) -> io::Result<Page<MapFeature>> {
-        atlas_gis::map_store::MapAccess::features(self, reference, query)
-    }
-}
 pub trait AssetWriter {
     fn write(&self, location: &str, bytes: &[u8]) -> io::Result<()>;
 }
-impl AssetWriter for atlas_gis::map_files::MapFiles {
-    fn write(&self, location: &str, bytes: &[u8]) -> io::Result<()> {
-        self.write(location, bytes)
-    }
-}
-
-use atlas_map::{
-    spatial::SpatialKernel, Bounds, Geometry, Id, MapRef, RegionGeometry, RegionSelection,
-};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::{collections::BTreeMap, io, sync::Arc};
 
 fn error(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -249,9 +238,6 @@ pub enum SelectionFraming {
     rename_all_fields = "camelCase"
 )]
 pub enum Action {
-    Defaults {
-        local: Option<LocalScale>,
-    },
     Estimate {
         adopt: Option<MapRef>,
         quality: Option<Quality>,
@@ -320,19 +306,6 @@ pub struct Controls {
     roughness: f64,
 }
 impl Controls {
-    pub fn for_scale(local: Option<LocalScale>) -> Self {
-        let s = Settings::default();
-        let mut landforms = s.landforms;
-        if local.is_some() {
-            landforms.prominence = 4.;
-        }
-        Self {
-            coasts: s.coasts,
-            structure: s.structure,
-            landforms,
-            roughness: s.roughness,
-        }
-    }
     fn install(self, settings: &mut Settings) {
         settings.coasts = self.coasts;
         settings.structure = self.structure;
@@ -670,7 +643,6 @@ impl Workspace {
         root: Arc<dyn ByteStore>,
     ) -> io::Result<Value> {
         match action {
-            Action::Defaults { local } => Ok(json!(Controls::for_scale(local))),
             Action::Estimate {
                 adopt,
                 quality,
@@ -805,7 +777,14 @@ impl Workspace {
                                     .collect(),
                                 ..Default::default()
                             },
-                            landforms: Controls::for_scale(local).landforms,
+                            landforms: if local.is_some() {
+                                FormControls {
+                                    prominence: 4.,
+                                    ..Settings::default().landforms
+                                }
+                            } else {
+                                Settings::default().landforms
+                            },
                             seed: seed.unwrap_or(ancestor.settings.seed),
                             ..Default::default()
                         },
@@ -1161,7 +1140,6 @@ impl Workspace {
         Ok(result)
     }
 }
-pub use storage::{copy_saved, delete_map};
 
 /// Each later process's features as it made them, so one stage's contribution can be
 /// inspected on its own before later stages amend it.
@@ -1196,9 +1174,9 @@ fn adopt_coasts(d: &mut Draft, store: &dyn GenerationMaps, source: MapRef) -> io
     d.settings.instructions.adopted_region = map.profile == "region";
     d.footprint = Some(map.footprint);
     d.settings.instructions.adopted_coasts = Some(source.clone());
-    let mut query = atlas_gis::map_store::FeatureQuery {
+    let mut query = FeatureQuery {
         space_id: map.primary_space_id,
-        layer_ids: Some(vec![crate::authored_terrain::LAND_LAYER.into()]),
+        layer_ids: Some(vec!["vector:landmasses".into()]),
         ..Default::default()
     };
     loop {

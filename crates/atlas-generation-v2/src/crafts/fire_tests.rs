@@ -3,9 +3,9 @@ use crate::{
     hydrology::{Detail, Domain, HydroClimate, HydroFeature, Outlet, OutletKind, Reach, Site},
     magic_foundations::Source,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds};
 use atlas_publication::identity::Lineage;
+use atlas_spatial::geometry::NativeGeos;
 
 /// The sea along the southern edge, this many metres deep into the map.
 const SHORE: f64 = 20_000.;

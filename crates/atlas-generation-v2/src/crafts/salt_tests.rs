@@ -3,8 +3,8 @@ use crate::{
     crafts::testing::{domain, site},
     hydrology::{HydroClimate, HydroFeature},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Position};
+use atlas_spatial::geometry::NativeGeos;
 
 const PAN_AT: Point = [300_000., 250_000.];
 /// Warm, with the given rain.

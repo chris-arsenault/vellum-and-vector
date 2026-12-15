@@ -2,14 +2,14 @@
 //! for the current call. Lazy products retain only their pack reader.
 use crate::planning::HOST;
 use atlas_generation_v2::store::ByteStore;
-use atlas_gis::map_store::{FeatureQuery, Page};
 use atlas_host::{
     catalogues::{catalogues, odds},
-    geology::{AssetWriter, GenerationMaps, Workspace},
+    geology::{AssetWriter, GenerationMaps, Page, Workspace},
 };
 use atlas_map::{
     MapDescriptor, MapFeature, MapLayer, MapRef, PublicationBatch, PublishedAsset, Publisher,
 };
+use atlas_spatial::editing::FeatureQuery;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
@@ -85,10 +85,6 @@ impl ByteStore for Packs {
         })
         .map_err(|e| e.to_string())
     }
-    fn get(&self, key: &str) -> Result<Vec<u8>, String> {
-        Python::attach(|py| self.0.call_method1(py, "get", (key,))?.extract(py))
-            .map_err(|e: PyErr| e.to_string())
-    }
     fn get_range(&self, key: &str, offset: u64, len: usize) -> Result<Vec<u8>, String> {
         if len == 0 {
             return Ok(vec![]);
@@ -107,9 +103,6 @@ impl ByteStore for Packs {
     fn delete(&self, key: &str) -> Result<(), String> {
         Python::attach(|py| self.0.call_method1(py, "delete", (key,)).map(|_| ()))
             .map_err(|e| e.to_string())
-    }
-    fn delete_prefix(&self, _: &str) -> Result<(), String> {
-        Err("Drafts cannot delete whole maps".into())
     }
 }
 

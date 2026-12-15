@@ -109,7 +109,7 @@ mod tests {
     use super::*;
     use crate::landforms::{fields::LandformFields, mountain_form::MountainForm};
     use crate::scale::WorldFrame;
-    use atlas_gis::geometry::NativeGeos;
+    use atlas_spatial::geometry::NativeGeos;
 
     fn form(kind: Shape) -> Form {
         Form {

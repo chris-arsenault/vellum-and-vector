@@ -1,6 +1,6 @@
 use super::*;
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
+use atlas_spatial::geometry::NativeGeos;
 
 fn offer(n: u8, layer: &str, kind: &str, area: Bounds) -> Offer {
     Offer {

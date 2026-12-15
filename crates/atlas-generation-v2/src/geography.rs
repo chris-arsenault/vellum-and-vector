@@ -523,7 +523,7 @@ mod staging {
 
     #[test]
     fn geographic_amendments_skip_targets_whose_stage_has_not_run() {
-        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
         let mut g = Geology::default();
         let mut farms = WorkingLand::default();
         farms.clearings.push(crate::ecology::CoverChange {

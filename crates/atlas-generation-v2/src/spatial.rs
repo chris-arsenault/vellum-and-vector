@@ -413,8 +413,8 @@ pub fn points_along(line: &Geometry, step: f64) -> Vec<Point> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::{regions::rectangle, spatial::SpatialKernel};
+    use atlas_spatial::geometry::NativeGeos;
 
     /// Overlapping pieces are dissolved into one and separate ones kept apart, and the
     /// whole is a valid area of the pieces' union.

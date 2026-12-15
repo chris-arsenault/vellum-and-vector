@@ -28,6 +28,7 @@ class Storage(Protocol):
     def url(self, name: str, ttl: int = 900) -> str | None: ...
 
 
+# Arconis: docs/architecture/subsystems.arconis#item=gis
 @dataclass(frozen=True)
 class Files:
     root: Path

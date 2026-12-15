@@ -1,7 +1,7 @@
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::hexes::{marks, width_outline, Hex, HexGrid, MarkSource};
 use atlas_map::spatial::SpatialKernel;
 use atlas_map::{Bounds, Geometry, Position};
+use atlas_spatial::geometry::NativeGeos;
 
 fn square(w: f64, s: f64, e: f64, n: f64) -> Geometry {
     Geometry::Polygon {

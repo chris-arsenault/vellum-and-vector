@@ -23,8 +23,8 @@ use crate::{
     hydrology::WaterNetwork,
     languages::Voice,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
+use atlas_spatial::geometry::NativeGeos;
 
 fn make_ways(gov: Governance, pattern: Pattern, seafaring: f64) -> Ways {
     Ways {

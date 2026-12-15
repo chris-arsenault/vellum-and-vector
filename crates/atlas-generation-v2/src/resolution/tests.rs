@@ -21,9 +21,9 @@ use super::{
     },
 };
 use crate::{forming::Edge, scale::ScaleContext, spatial::Point, store::MemoryStore};
-use atlas_gis::geometry::NativeGeos;
 use atlas_hpc::PrefixProfile;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Geometry, Id, Position};
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 fn scale_of(frame: Bounds, spacing_m: f64, adaptive: u8) -> ScaleContext {

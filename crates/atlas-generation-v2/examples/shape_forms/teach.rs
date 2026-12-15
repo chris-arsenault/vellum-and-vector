@@ -47,9 +47,9 @@
 //! Edifice footprints keep the edifice, or a collapse's standing wall, to the north:
 //! shield, gullied, collapse, fissure and scoria (see each builder).
 use atlas_chance::chance::Chance;
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::spatial::{Overlay, SpatialKernel};
 use atlas_map::{Bounds, Geometry, Position};
+use atlas_spatial::geometry::NativeGeos;
 use serde_json::{json, Value};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 

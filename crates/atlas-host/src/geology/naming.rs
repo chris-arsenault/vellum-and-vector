@@ -670,8 +670,8 @@ fn titled(kind: &str) -> String {
 mod tests {
     use super::*;
     use atlas_generation_v2::languages::{self, Family};
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::{regions::rectangle, Bounds, Id};
+    use atlas_spatial::geometry::NativeGeos;
 
     /// Every base voice a world's families start from is spoken by the naming culture of
     /// its id, under the same name.

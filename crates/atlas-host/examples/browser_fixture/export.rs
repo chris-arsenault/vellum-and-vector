@@ -49,7 +49,7 @@ impl Publisher for Capture {
 pub fn write(root: &Path) -> io::Result<()> {
     fs::create_dir_all(root.join("map-assets"))?;
     let mut capture = Capture::default();
-    let (refs, saved) = supply(&mut capture, &MapFiles::new(root.join("map-assets")))?;
+    let (refs, saved) = supply(&mut capture, &root.join("map-assets"))?;
     let stream = fs::File::create_new(root.join("maps.json"))?;
     serde_json::to_writer(io::BufWriter::new(stream), &(refs, saved, capture.0))?;
     Ok(())

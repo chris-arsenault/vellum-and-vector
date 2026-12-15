@@ -59,7 +59,7 @@ mechanisms live in the documents below.
   generation processes; derive dimensions, amplitudes, counts, and thresholds continuously
   from physical extent (`ScaleContext`) and domain parameters.
 - Geometry questions such as nearest, clipping, containment and distance go through the
-  shared spatial kernel in `atlas-map`, backed by GEOS and R-trees.
+  spatial contracts in `atlas-map`, implemented with GEOS and R-trees in `atlas-spatial`.
 
 ### Boundaries
 
@@ -68,7 +68,7 @@ mechanisms live in the documents below.
   TypeScript holds the UI, view code and the HTTP facades.
 - Viewing, inspection and export read published GIS storage only and work with
   generation resources absent.
-- `atlas-map` and `atlas-gis` stay independent of generation and host code.
+- Python GIS, `atlas-map`, `atlas-spatial` and `atlas-raster` stay independent of generation and host code.
   Crate dependencies are an allow-list in
   `packages/atlas-context/src/rustFoundations.architecture.ts`.
 - A map runs on the LAN or hosted backend. The browser only uses server APIs.
@@ -124,7 +124,8 @@ mechanisms live in the documents below.
 | `crates/atlas-hpc`                       | Packed collections and numerical work buffers                         |
 | `crates/atlas-publication`               | Feature records, kind catalogue, raster writer, lineage               |
 | `crates/atlas-map`                       | Published-map values and spatial contracts                            |
-| `crates/atlas-gis`                       | SQLite and PostGIS storage, GIS queries, map files                    |
+| `crates/atlas-spatial`                   | GEOS, spatial indexes and geometry for edits                          |
+| `crates/atlas-raster`                    | Published raster decoding and sampling                               |
 | `crates/atlas-host`                      | Draft handles, native publication batches and catalogues                  |
 | `python/src/atlas`                       | HTTP, MCP, jobs, process plans, editing, publication and GIS                         |
 | `python/native`                          | Typed Rust bindings for numerical and spatial kernels                 |

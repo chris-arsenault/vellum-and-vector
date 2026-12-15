@@ -3,8 +3,8 @@
 use atlas_generation_v2::forming::{
     around, corridor, halo, level, plume, reach, shore, Carry, Contour, Edge, Network, Way,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Geometry, Position};
+use atlas_spatial::geometry::NativeGeos;
 
 const KM: f64 = 1_000.;
 

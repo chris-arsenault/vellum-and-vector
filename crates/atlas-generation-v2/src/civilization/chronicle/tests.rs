@@ -9,8 +9,8 @@ use crate::{
     },
     hydrology::{Outlet, Reach},
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 #[allow(clippy::too_many_arguments)]

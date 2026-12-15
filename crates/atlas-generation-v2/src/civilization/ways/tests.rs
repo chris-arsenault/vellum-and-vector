@@ -20,8 +20,8 @@ use crate::{
     landforms::Landforms,
     structure::Structure,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
+use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 
 fn flat_terrain(frame: Bounds, continents: Continents, anchors: Vec<HeightAnchor>) -> Terrain {

@@ -241,7 +241,7 @@ ADR superseded in full becomes a tombstone.
       discovers feature attributes with a JSON scan per request; derive them once
       per record revision like the other stored products.
 - [ ] **35. Keep buildings off a street's full width.** Authoring clearance
-      (`atlas-gis/src/authoring/clearance.rs`, `around`) finds nearby features by the
+      (`atlas-spatial/src/editing/clearance.rs`, `around`) finds nearby features by the
       building's bounds and tests streets by their centre line, so a building may
       stand on a street by up to about half its width before it is refused. Test the
       street's width as the town process does.

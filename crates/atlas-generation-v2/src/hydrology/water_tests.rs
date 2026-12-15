@@ -1,6 +1,6 @@
 use super::*;
 use crate::geography::{Owned, Upstream};
-use atlas_gis::geometry::NativeGeos;
+use atlas_spatial::geometry::NativeGeos;
 
 const SPACING: f64 = 10_000.;
 /// The sea along the southern edge, this many metres deep into the map.

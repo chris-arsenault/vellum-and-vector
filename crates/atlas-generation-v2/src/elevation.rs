@@ -2403,9 +2403,9 @@ mod tests {
     use crate::continents::Landmass;
     use crate::detail::DetailTrigger;
     use crate::structure::Province;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
     use atlas_materials::Crust;
+    use atlas_spatial::geometry::NativeGeos;
 
     #[test]
     fn adaptive_evaluator_unlocks_sub_cell_octaves_inside_detail_band_only() {

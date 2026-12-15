@@ -1,4 +1,4 @@
-//! Host storage bridge over `atlas-generation-v2::store::ledger` and [`FsByteStore`].
+//! Host storage bridge over `atlas-generation-v2::store::ledger` and the host-provided byte store.
 //!
 //! Replaces the old loose-file CBOR `.geology` directory cleanly ([ADR 0026]):
 //! - Each published revision writes one compact `RevisionManifest`, content-addressed product
@@ -6,7 +6,6 @@
 //! - Opening a revision reads only its manifest; products, parent slices, surface tiles, and
 //!   `prior` undo revisions load lazily on demand.
 use super::{error, Draft, PriorEntry};
-use crate::store_fs::FsByteStore;
 use atlas_generation_v2::{
     geology::Geology,
     store::{
@@ -14,12 +13,8 @@ use atlas_generation_v2::{
         ByteStore,
     },
 };
-use atlas_map::{Bounds, Id, MapRef};
-use std::{io, path::Path, sync::Arc};
-
-fn fs_store(root: &Path) -> Arc<dyn ByteStore> {
-    Arc::new(FsByteStore::new(root))
-}
+use atlas_map::{Bounds, MapRef};
+use std::{io, sync::Arc};
 
 pub(super) fn sampling_with(
     store: Arc<dyn ByteStore>,
@@ -174,16 +169,4 @@ pub(super) fn load_surface_with(
 
 pub(super) fn remove_revision_with(store: &dyn ByteStore, r: &MapRef) -> io::Result<()> {
     ledger::remove_manifest(store, r).map_err(error)
-}
-
-pub fn copy_saved(source: &Path, target: &Path, r: &MapRef) -> io::Result<()> {
-    ledger::copy_revision(fs_store(source), fs_store(target).as_ref(), r).map_err(error)
-}
-
-pub fn delete_map(root: &Path, id: Id) -> io::Result<()> {
-    delete_map_with(fs_store(root).as_ref(), id)
-}
-
-pub fn delete_map_with(store: &dyn ByteStore, id: Id) -> io::Result<()> {
-    ledger::delete_map(store, id).map_err(error)
 }

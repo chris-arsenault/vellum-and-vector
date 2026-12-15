@@ -56,9 +56,6 @@ class Disk:
     def exists(self, key: str) -> bool:
         return self.path(key).is_file()
 
-    def get(self, key: str) -> bytes:
-        return self.path(key).read_bytes()
-
     def read(self, key: str, offset: int, length: int) -> bytes:
         check(key, offset, length)
         with self.path(key).open("rb") as file:
@@ -95,13 +92,6 @@ class Bucket:
                 return False
             raise
         return True
-
-    def get(self, key: str) -> bytes:
-        body = self.client.get_object(Bucket=self.bucket, Key=self.name(key))["Body"]
-        try:
-            return body.read()
-        finally:
-            body.close()
 
     def read(self, key: str, offset: int, length: int) -> bytes:
         check(key, offset, length)

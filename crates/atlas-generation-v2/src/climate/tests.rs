@@ -6,12 +6,12 @@ use crate::{
     geography::{Owned, Upstream},
     spatial::smooth,
 };
-use atlas_gis::geometry::NativeGeos;
 use atlas_map::{
     regions::rectangle,
     spatial::{Overlay, Predicate, SpatialKernel},
     Bounds, Geometry, Id,
 };
+use atlas_spatial::geometry::NativeGeos;
 
 const FRAME: Bounds = Bounds(0., 0., 1_200_000., 600_000.);
 const STEP: f64 = 15_000.;

@@ -1252,8 +1252,8 @@ impl Continents {
 mod tests {
     use super::*;
     use crate::past::GreatCold;
-    use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
+    use atlas_spatial::geometry::NativeGeos;
 
     fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
         ScaleContext::from_sampling(frame, finest_m, 1, false, true)
