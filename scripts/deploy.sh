@@ -12,7 +12,6 @@ cd "${ROOT_DIR}"
 
 # Build Lambda artifacts (Python API and generation worker)
 make build-hosts
-cargo lambda build --release --bin atlas_worker
 
 # Build SPA frontend
 pnpm --dir frontend run build

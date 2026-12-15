@@ -6,7 +6,10 @@ The shared CI workflow builds the site and server artifacts. The Python API
 package at `target/lambda/atlas_api.zip` contains the typed extension, the
 temporary Rust generation adapter, the RDS trust bundle and the locked runtime
 dependencies. The LAN image receives the same files from `atlas/dist/python`.
-The Step Functions worker has its own deployment artifact. Terraform configures
+The API and Step Functions worker use separate Python 3.12 packages,
+`target/lambda/atlas_api.zip` and `target/lambda/atlas_worker.zip`. A stage
+invocation receives the job ID and the previous published revision. Retrying
+an already published stage returns the recorded progress. Terraform configures
 the CloudFront site, Cognito sign-in and API behind the shared ALB. The client
 reads runtime settings from `/config.js`. Map operations go to the API and
 generation jobs run on Lambda through Step Functions. Published data uses PostGIS

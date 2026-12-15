@@ -29,7 +29,7 @@ jobs:
           path: |
             python/native/target/release
             python/native/target/x86_64-unknown-linux-gnu/release
-          key: atlas-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/uv.lock', 'python/tools/build-wheel.sh', 'python/native/Cargo.*', 'python/native/src/**', 'crates/atlas-spatial/**', 'crates/atlas-names/**', 'crates/atlas-names/**', 'crates/atlas-raster/**', 'crates/atlas-publication/**', 'crates/atlas-hpc/**', 'crates/atlas-chance/**', 'crates/atlas-map/**', 'crates/atlas-catalogue/**', 'Cargo.toml') }}
+          key: atlas-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/uv.lock', 'python/tools/build-wheel.sh', 'python/native/Cargo.*', 'python/native/src/**', 'crates/atlas-spatial/**', 'crates/atlas-names/**', 'crates/atlas-raster/**', 'crates/atlas-publication/**', 'crates/atlas-hpc/**', 'crates/atlas-chance/**', 'crates/atlas-map/**', 'crates/atlas-catalogue/**', 'Cargo.toml') }}
       - run: make check-python
       - run: bash python/tools/check-wheel.sh
       - uses: pnpm/action-setup@v4
@@ -46,6 +46,7 @@ jobs:
         bash python/tools/check-package.sh
       rust_extra_ci_artifacts: |
         target/lambda/atlas_api.zip
+        target/lambda/atlas_worker.zip
         atlas/dist/python
       rust_result_inputs: |
         .github/workflows/ci.yml
@@ -59,7 +60,7 @@ jobs:
         rustfmt.toml
       deploy_artifacts: |
         target/lambda/atlas_api.zip
-        target/lambda/atlas_worker/bootstrap
+        target/lambda/atlas_worker.zip
         atlas/dist/python
         frontend/dist
         atlas/frontend/dist

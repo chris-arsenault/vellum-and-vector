@@ -10,6 +10,3 @@ truenas: true
 images:
   - atlas
   - database
-rust_artifacts:
-  lambdas:
-    - atlas_worker

@@ -24,5 +24,11 @@ cp crates/atlas-host/certs/rds-global-bundle.pem "$stage/runtime/"
 chmod -R a+rX "$stage/runtime"
 rm -f target/lambda/atlas_api.zip
 (cd "$stage/runtime" && zip -q -r "$root/target/lambda/atlas_api.zip" .)
+# Each package ships only its own native executable.
+install -m 755 "$2" "$stage/runtime/atlas_stage"
+strip "$stage/runtime/atlas_stage"
+rm -f target/lambda/atlas_worker.zip
+(cd "$stage/runtime" && zip -q -r "$root/target/lambda/atlas_worker.zip" . -x atlas_generation)
+rm "$stage/runtime/atlas_stage"
 rm -rf "$dist/python"
 mv "$stage/runtime" "$dist/python"

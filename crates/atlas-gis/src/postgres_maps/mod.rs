@@ -5,9 +5,7 @@ mod description;
 mod edits;
 mod features;
 mod hosted;
-pub use hosted::{
-    GenerationJobRecord, JobCommitGuard, NewGenerationJob, PoppedTerrainStep, TerrainHistoryStatus,
-};
+pub use hosted::{JobCommitGuard, PoppedTerrainStep, TerrainHistoryStatus};
 mod inventory;
 mod library;
 mod migration;

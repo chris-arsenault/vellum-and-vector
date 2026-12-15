@@ -46,10 +46,12 @@ check-python: native-wheel
 	cd python && uv run --no-sync basedpyright -p any.json
 	cd python && uv run --no-sync python tools/boundaries.py
 	cd python && uv run --no-sync python tools/contracts.py --check
+	cd python && uv run --no-sync python -m tools.processes --check
 	cd python && uv run --no-sync python -m pytest
 
 contracts: native-wheel
 	cd python && uv run --locked --inexact python tools/contracts.py
+	cd python && uv run --no-sync python -m tools.processes
 	cargo +$(NATIVE_RUST_TOOLCHAIN) run -p atlas-host --bin export_contracts
 	pnpm exec prettier --write packages/map/src/generated.ts packages/map/src/generatedEditing.ts packages/map/src/generatedStructure.ts packages/map/src/generatedGeography.ts packages/map/src/generatedAuthoring.ts packages/map/src/generatedCatalogues.ts
 
@@ -77,8 +79,8 @@ build:
 
 .PHONY: build-hosts test-python-hosts
 build-hosts: native-wheel
-	RUSTFLAGS="-Ctarget-cpu=x86-64" cargo lambda build --release --bin atlas_generation
-	bash python/tools/package.sh target/lambda/atlas_generation/bootstrap
+	RUSTFLAGS="-Ctarget-cpu=x86-64" cargo lambda build --release --bin atlas_generation --bin atlas_stage
+	bash python/tools/package.sh target/lambda/atlas_generation/bootstrap target/lambda/atlas_stage/bootstrap
 
 build-lan: build-hosts
 	pnpm --dir frontend run build
@@ -87,9 +89,15 @@ test-python-hosts: native-wheel
 	cargo +$(NATIVE_RUST_TOOLCHAIN) build -p atlas-host --bin atlas_generation --bin local_atlas
 	cd python && uv run --no-sync python -m tools.hosts
 
+.PHONY: test-python-stages
+test-python-stages: native-wheel
+	cargo +$(NATIVE_RUST_TOOLCHAIN) build -p atlas-host --bin atlas_generation --bin atlas_stage
+	cd python && uv run --no-sync python -m tools.stages
+	cd python && uv run --no-sync python -m tools.drafts
+
 test-postgis:
 	$(MAKE) test-python-gis
-	cargo +$(NATIVE_RUST_TOOLCHAIN) test -p atlas-host --features integration-tests --test postgres_maps
+	cargo +$(NATIVE_RUST_TOOLCHAIN) test -p atlas-host --features integration-tests --test postgres_maps --test hosted_jobs
 
 dev:
 	pnpm dev

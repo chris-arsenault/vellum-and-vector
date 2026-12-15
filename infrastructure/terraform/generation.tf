@@ -63,7 +63,9 @@ resource "aws_iam_role_policy" "worker_storage" {
 module "worker_lambda" {
   source            = "git::https://github.com/chris-arsenault/ahara-tf-patterns.git//modules/lambda?ref=34287b1925e1b5681281c1fb3ee9199211202ec9"
   name              = "${local.prefix}-worker"
-  binary            = "${path.module}/../../target/lambda/atlas_worker/bootstrap"
+  package_file      = "${path.module}/../../target/lambda/atlas_worker.zip"
+  runtime           = "python3.12"
+  handler           = "atlas.generation.worker.handler"
   role_arn          = aws_iam_role.worker.arn
   vpc               = module.ctx.vpc
   timeout           = 900
@@ -122,13 +124,22 @@ resource "aws_sfn_state_machine" "generation" {
 
   definition = jsonencode({
     Comment = "Runs Vellum & Vector generation stage groups sequentially with PostGIS resume boundaries."
-    StartAt = "RunStage"
+    StartAt = "Initialize"
     States = {
+      Initialize = {
+        Type = "Pass"
+        Parameters = {
+          "jobId.$"         = "$.jobId"
+          publishedRevision = null
+        }
+        Next = "RunStage"
+      }
       RunStage = {
         Type     = "Task"
         Resource = module.worker_lambda.function_arn
         Parameters = {
-          "jobId.$" = "$.jobId"
+          "jobId.$"             = "$.jobId"
+          "publishedRevision.$" = "$.publishedRevision"
         }
         Retry = [
           {
@@ -168,11 +179,12 @@ resource "aws_sfn_state_machine" "generation" {
         Type     = "Task"
         Resource = module.worker_lambda.function_arn
         Parameters = {
-          "jobId.$"    = "$.jobId"
-          "markFailed" = true
-          "error.$"    = "$.error.Cause"
+          "jobId.$"             = "$.jobId"
+          "publishedRevision.$" = "$.publishedRevision"
+          "markFailed"          = true
+          "error.$"             = "$.error.Cause"
         }
-        End = true
+        Next = "CheckDone"
       }
       Done = {
         Type = "Succeed"

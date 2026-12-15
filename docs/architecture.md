@@ -37,7 +37,8 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-hpc`           | Packed collections and reusable numerical work buffers                             |
 | `crates/atlas-materials`     | Craft, commodity, rock, crust, deposit and soil catalogues                         |
 | `crates/atlas-names`         | Naming                                                                             |
-| `crates/atlas-host`          | Generation bridge and stage worker                                                 |
+| `crates/atlas-host`          | Native draft operations, stage computation and publication                        |
+| `python/src/atlas/generation` | Process catalogue, LAN candidates, private manifests, stage selection and worker   |
 | `python/src/atlas/hosts`     | LAN, hosted API, job submission and MCP transports                                 |
 | `python/src/atlas/gis`       | Published reads, authoring, PostGIS transactions and asset storage                 |
 | `python/native`              | PyO3 bindings for geometry, editing, rasters, chance and packed computations       |
@@ -87,7 +88,9 @@ module that declares a catalogue.
 
 The web client uses HTTP for both deployments. The LAN server uses PostGIS and
 local files. On AWS the authenticated API uses PostGIS and private S3 storage.
-Step Functions invokes a worker for each generation stage group. See
+Step Functions invokes the Python worker once per generation stage group.
+Each request names the previous published revision. Python claims the attempt
+and the native publisher commits the map head and job progress together. See
 [ADR 0033](adr/0033-server-execution.md).
 
 Refinement creates an independent child from the parent's published geography and retained

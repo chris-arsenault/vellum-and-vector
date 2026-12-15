@@ -121,9 +121,17 @@ a disposable PostGIS instance. It does not contact a hosted atlas.
 `make build-hosts` uses cargo-lambda, Zig and zip on Linux. Run
 `bash python/tools/check-package.sh` to exercise the assembled package in
 both Python runtime images. The generation process uses an internal pipe to
-retain candidate state on LAN. The API Lambda uses it for catalogue lookups,
-generation defaults and validation of job requests. The worker still executes
-and publishes whole groups in Rust.
+retain numerical drafts on LAN. The API Lambda uses it for catalogue lookups
+and generation defaults. Python validates job requests, selects eligible
+stages and manages LAN candidate lifetimes. The Step Functions worker claims a job attempt and reads
+the last published manifest before running one native stage. Rust still
+publishes its outputs and advances the map head with the matching job attempt
+in one transaction. Run `make test-python-stages` for disposable PostGIS
+checks of publication, retry, refinement and the LAN workspace.
+
+Edit the ordered process catalogue in `python/src/atlas/generation/processes.py`.
+Run `cd python && uv run --no-sync python -m tools.processes` to regenerate
+the temporary Rust table used by native stages. The Python check rejects drift.
 
 The PostGIS checks exercise versioned saves, incremental publication, stale
 and interrupted writers, job ownership, raster access and edit history.
