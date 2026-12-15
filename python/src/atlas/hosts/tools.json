@@ -1,0 +1,450 @@
+[
+  {
+    "description": "Generate and edit the map. Start with {action:'start',map,viewer:true}. The result has candidate, instructions, features, processes with each run stage's strategy, owner and controls, and stages listing every stage in order with run true or false. Generation pauses after each stage: run the next one with change {kind:'advance'}; a new map started with allStages:true runs them all. Changing or rerolling a stage returns every later stage to pending. Apply {action:'vary',candidate,publishAs,change:{kind:'processControls',owner,controls}} to change one process. Reroll using {kind:'reroll',owner} or {kind:'rerollStage',stage}. For geographic declarations use {kind:'declare',instructions:[...]}. Each instruction has a UUID id, name, outcome (island, shield, volcanicBelt, range, plateau, valley, highland, lowland or river), required, reach in metres, optional height and placement. Placement kinds are anywhere, at(point), near(point,radius), within(outline), along(course), inside(feature) and between(first,second). Points are [x,y] metres. Use stable IDs to edit or reference declarations in the same call. A forget change removes one instruction. Earlier restores a checkpoint and discard closes candidate handles.",
+    "inputSchema": {
+      "properties": {
+        "action": {
+          "properties": {
+            "action": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "geology"
+  },
+  {
+    "description": "List saved maps on the atlas server with their map references. Pass `cursor` from a previous `next` to continue.",
+    "inputSchema": {
+      "properties": {
+        "cursor": {
+          "description": "Paging cursor from a previous result's `next`.",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "list_maps"
+  },
+  {
+    "description": "Create a new authored map that starts as open ocean with every layer of its profile and a terrain raster. Returns the map reference to pass to the other tools.",
+    "inputSchema": {
+      "properties": {
+        "height": {
+          "description": "Frame height in metres; the profile's default when omitted.",
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "profile": {
+          "description": "The level of the atlas the map represents.",
+          "enum": [
+            "world",
+            "region",
+            "city"
+          ],
+          "type": "string"
+        },
+        "width": {
+          "description": "Frame width in metres; the profile's default when omitted.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "profile"
+      ],
+      "type": "object"
+    },
+    "name": "create_map"
+  },
+  {
+    "description": "Describe a map: name, profile, bounds in metres [minX,minY,maxX,maxY], layers (id, name, source, geometry hints, feature counts) and the terrain raster size.",
+    "inputSchema": {
+      "properties": {
+        "map": {
+          "description": "Map reference object {\"mapId\":\"<uuid>\",\"revision\":\"<uuid>\"} exactly as returned by create_map or list_maps.",
+          "properties": {
+            "mapId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mapId",
+            "revision"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "map"
+      ],
+      "type": "object"
+    },
+    "name": "describe_map"
+  },
+  {
+    "description": "List every feature kind that can be placed, per layer: layer id, kind id, label, catalogue path and suggested geometry. Use the layer id and kind with apply_edit create. Results are capped at 200; pass `layer` to narrow.",
+    "inputSchema": {
+      "properties": {
+        "layer": {
+          "description": "Layer id such as vector:geology (the vector: prefix is optional).",
+          "type": "string"
+        },
+        "map": {
+          "description": "Map reference object {\"mapId\":\"<uuid>\",\"revision\":\"<uuid>\"} exactly as returned by create_map or list_maps.",
+          "properties": {
+            "mapId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mapId",
+            "revision"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "map"
+      ],
+      "type": "object"
+    },
+    "name": "list_kinds"
+  },
+  {
+    "description": "Read features on a map: id, layer, kind, name, geometry, attributes. Filters combine. Results are capped by `limit` (max 200); when `next` is returned pass it as `cursor` for the following page.",
+    "inputSchema": {
+      "properties": {
+        "bounds": {
+          "description": "[minX,minY,maxX,maxY] in metres.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "layer": {
+          "description": "Layer id such as vector:landmasses.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Default 50.",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "map": {
+          "description": "Map reference object {\"mapId\":\"<uuid>\",\"revision\":\"<uuid>\"} exactly as returned by create_map or list_maps.",
+          "properties": {
+            "mapId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mapId",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "text": {
+          "description": "Name text to match.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "map"
+      ],
+      "type": "object"
+    },
+    "name": "query_features"
+  },
+  {
+    "description": "Apply one vector edit to a map. All coordinates are map metres [x, y] inside the bounds that describe_map reports. `command` is an object with a `command` tag:\n- create: {\"command\":\"create\",\"layerId\":\"vector:landmasses\",\"kind\":\"landmass\",\"name\":\"Isle\",\"geometry\":{...},\"attributes\":{},\"creatorLayer\":null}. layerId and kind come from list_kinds; geometry must match the kind's suggested geometry. All of layerId, kind, geometry, attributes and creatorLayer are required (name may be null).\n- reshape: {\"command\":\"reshape\",\"id\":\"<feature id>\",\"geometry\":{...}} new vertices for one feature.\n- transform: {\"command\":\"transform\",\"ids\":[...],\"transform\":{\"translate\":[dx,dy],\"rotate\":degrees_ccw,\"scale\":1.0,\"about\":[x,y]}}.\n- duplicate: {\"command\":\"duplicate\",\"ids\":[...],\"offset\":[dx,dy]}.\n- delete: {\"command\":\"delete\",\"ids\":[...]}.\n- setAttributes: {\"command\":\"setAttributes\",\"ids\":[...],\"name\":\"New name\",\"attributes\":{\"key\":value}} (a null value removes the attribute).\nGeometry is GeoJSON: Point {\"type\":\"Point\",\"coordinates\":[x,y]}; LineString {\"type\":\"LineString\",\"coordinates\":[[x,y],...]}; Polygon {\"type\":\"Polygon\",\"coordinates\":[[[x,y],...]]} with the first ring closed (first point repeated last).\nWorked examples (create):\n1. Landmass polygon: {\"command\":\"create\",\"layerId\":\"vector:landmasses\",\"kind\":\"landmass\",\"name\":\"Isle\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[300,150],[700,150],[700,350],[300,350],[300,150]]]},\"attributes\":{},\"creatorLayer\":null}. Land polygons are the authority for land and sea: terrain follows them.\n2. River line: {\"command\":\"create\",\"layerId\":\"vector:rivers\",\"kind\":\"river\",\"name\":\"Glen burn\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[500,300],[480,250],[450,200]]},\"attributes\":{},\"creatorLayer\":null}.\n3. Point place (a peak): {\"command\":\"create\",\"layerId\":\"vector:geology\",\"kind\":\"peak\",\"name\":\"Mount Test\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[500,250]},\"attributes\":{},\"creatorLayer\":null}.\nOther commands (pasteStyle, addLayer, renameLayer, lockLayer, moveToLayer, mergeDown, deleteLayer) are accepted in the same tagged form. Returns the map reference, the ids of changed and created features and the undo history. Landmass edits re-conform terrain automatically.",
+    "inputSchema": {
+      "properties": {
+        "command": {
+          "description": "An EditCommand with a `command` tag.",
+          "properties": {
+            "command": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        "map": {
+          "description": "Map reference object {\"mapId\":\"<uuid>\",\"revision\":\"<uuid>\"} exactly as returned by create_map or list_maps.",
+          "properties": {
+            "mapId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mapId",
+            "revision"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "map",
+        "command"
+      ],
+      "type": "object"
+    },
+    "name": "apply_edit"
+  },
+  {
+    "description": "Sculpt the height grid of an authored map. Heights are metres, sea level is 0, positions and distances are map metres. Land polygons (landmass features) keep ocean below 0 and land above it; use these edits to shape relief within them. `edit` is {\"type\":..., \"value\":{...}}:\n- stroke: brush path. {\"type\":\"stroke\",\"value\":{\"points\":[[x,y],...],\"radius\":60,\"strength\":1.0,\"mode\":\"raise|lower|smooth|flatten|set\",\"target\":0,\"stepHeight\":400}}. strength is 0..1; stepHeight is metres a full-strength dab adds (raise) or removes (lower); target is the height flatten/set blend toward.\n- line: guide line with a height per vertex. {\"type\":\"line\",\"value\":{\"points\":[[x,y],...],\"heights\":[h,...],\"halfWidth\":2000}} (heights has one entry per point).\n- area: polygon raised or lowered to one height. {\"type\":\"area\",\"value\":{\"rings\":[[[x,y],...]],\"height\":1200,\"feather\":5000}} (outer ring first, then holes; feather is the soft skirt width, 0 for a hard edge).\n- peak: smooth summit. {\"type\":\"peak\",\"value\":{\"at\":[x,y],\"height\":2500,\"radius\":30000}}.\n- conform: {\"type\":\"conform\"} brings heights back in line with the coasts.\nReturns the changed pixel rectangle, terrain version and whether undo/redo remain.",
+    "inputSchema": {
+      "properties": {
+        "edit": {
+          "description": "A TerrainEdit: {type, value}.",
+          "properties": {
+            "type": {
+              "enum": [
+                "stroke",
+                "line",
+                "area",
+                "peak",
+                "conform"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        "map": {
+          "description": "Map reference object {\"mapId\":\"<uuid>\",\"revision\":\"<uuid>\"} exactly as returned by create_map or list_maps.",
+          "properties": {
+            "mapId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mapId",
+            "revision"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "map",
+        "edit"
+      ],
+      "type": "object"
+    },
+    "name": "edit_terrain"
+  },
+  {
+    "description": "Undo the last step. target `features` undoes the last vector edit; `terrain` the last terrain edit.",
+    "inputSchema": {
+      "properties": {
+        "map": {
+          "description": "Map reference object {\"mapId\":\"<uuid>\",\"revision\":\"<uuid>\"} exactly as returned by create_map or list_maps.",
+          "properties": {
+            "mapId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mapId",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "enum": [
+            "features",
+            "terrain"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "map",
+        "target"
+      ],
+      "type": "object"
+    },
+    "name": "undo"
+  },
+  {
+    "description": "Redo the last undone step. target `features` redoes a vector edit; `terrain` a terrain edit.",
+    "inputSchema": {
+      "properties": {
+        "map": {
+          "description": "Map reference object {\"mapId\":\"<uuid>\",\"revision\":\"<uuid>\"} exactly as returned by create_map or list_maps.",
+          "properties": {
+            "mapId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mapId",
+            "revision"
+          ],
+          "type": "object"
+        },
+        "target": {
+          "enum": [
+            "features",
+            "terrain"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "map",
+        "target"
+      ],
+      "type": "object"
+    },
+    "name": "redo"
+  },
+  {
+    "description": "List the vector edit steps (sequence, label, undone) of a map. Terrain edits are not listed; undo/redo report whether more remain.",
+    "inputSchema": {
+      "properties": {
+        "map": {
+          "description": "Map reference object {\"mapId\":\"<uuid>\",\"revision\":\"<uuid>\"} exactly as returned by create_map or list_maps.",
+          "properties": {
+            "mapId": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mapId",
+            "revision"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "map"
+      ],
+      "type": "object"
+    },
+    "name": "edit_history"
+  },
+  {
+    "description": "Start an asynchronous world or region generation job. Returns jobId and status; poll job_status until succeeded to get the published map reference and direct website URL.",
+    "inputSchema": {
+      "properties": {
+        "adaptive": {
+          "type": "integer"
+        },
+        "local": {
+          "description": "Optional LocalScale for city or ground/street refinement.",
+          "type": "object"
+        },
+        "name": {
+          "description": "Display name for the generated map.",
+          "type": "string"
+        },
+        "quality": {
+          "enum": [
+            "draft",
+            "standard",
+            "fine"
+          ],
+          "type": "string"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "selection": {
+          "description": "Optional parent RegionSelection to refine a child region or city.",
+          "type": "object"
+        },
+        "targetThrough": {
+          "description": "Optional stage group index to stop at (omit for all stages).",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "start_generation"
+  },
+  {
+    "description": "Read the current status, stage progress, published map reference, and direct editor URL of a generation job.",
+    "inputSchema": {
+      "properties": {
+        "jobId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId"
+      ],
+      "type": "object"
+    },
+    "name": "job_status"
+  },
+  {
+    "description": "Cancel an in-progress generation job so no further stages run or update the map head.",
+    "inputSchema": {
+      "properties": {
+        "jobId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId"
+      ],
+      "type": "object"
+    },
+    "name": "cancel_job"
+  }
+]

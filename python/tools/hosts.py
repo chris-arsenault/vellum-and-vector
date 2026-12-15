@@ -1,20 +1,29 @@
 """Host checks use an isolated database and a local Step Functions substitute."""
 
+import base64
 import json
-from contextlib import closing
+import os
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+from subprocess import check_output
 from tempfile import TemporaryDirectory
+from threading import Thread
 from unittest.mock import patch
 from uuid import UUID
 
 import cbor2
+import jwt
 
 from atlas.gis.database import RECORD, Database, Hosted, Lan, Maps, Record
 from atlas.gis.service import Reply
 from atlas.gis.storage import Files
+from atlas.hosts import lan, mcp
 from atlas.hosts.application import Application, Request
 from atlas.hosts.generation import Generation
+from atlas.hosts.hosted import Gateway
+from atlas.hosts.identity import Identity
+from atlas.hosts.results import rows
 from tools.postgis import ROOT, database
 
 BINARY = ROOT / "target/debug/atlas_generation"
@@ -82,13 +91,106 @@ def job_checks(db: Database, root: Path, gen: Generation) -> None:
     assert post(app, "/api/catalogues", {"method": "list"}).status == 200
 
 
+def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
+    identity = Identity(
+        "pool",
+        ("web",),
+        "key",
+        "api",
+        "domain",
+        "https://atlas.invalid",
+        lambda issuer, token: {"sub": "reader"},
+    )
+    flow = Executions()
+    gateway = Gateway(
+        identity,
+        lambda subject: nullcontext(Application(Maps(db, subject, Files(root)), gen, flow)),
+    )
+    token = jwt.encode(
+        {"iss": "pool", "client_id": "web", "sub": "reader"}, "test" * 10, algorithm="HS256"
+    )
+    headers = {"authorization": f"Bearer {token}"}
+    assert gateway.handle(Request("GET", "/api/jobs")).status == 401
+    assert (
+        gateway.handle(
+            Request("POST", "/mcp", headers, b'{"method":"notifications/initialized"}')
+        ).status
+        == 202
+    )
+
+    def rpc(method: str, params: Record) -> Record:
+        result = gateway.event(
+            {
+                "httpMethod": "POST",
+                "path": "/mcp",
+                "headers": headers,
+                "body": json.dumps({"method": method, "id": 1, "params": params}),
+            }
+        )
+        assert result["statusCode"] == 200, result
+        reply = RECORD.validate_json(base64.b64decode(str(result["body"])))
+        return RECORD.validate_python(reply["result"])
+
+    def tool(name: str, args: Record) -> Record:
+        result = rpc("tools/call", {"name": name, "arguments": args})
+        assert not result.get("isError"), result
+        return RECORD.validate_json(str(rows(result, "content")[0]["text"]))
+
+    assert len(rows(rpc("tools/list", {}), "tools")) == 14
+    job = tool("start_generation", {"name": "Isle"})
+    assert tool("job_status", {"jobId": job["jobId"]})["status"] == "queued"
+    assert tool("cancel_job", {"jobId": job["jobId"]})["status"] == "canceled"
+    created = tool("create_map", {"name": "Harbor", "profile": "city"})
+    ref = RECORD.validate_python(created["map"])
+    assert created["url"] == f"https://atlas.invalid/?map={ref['mapId']}"
+    assert tool("describe_map", {"map": ref})["name"] == "Harbor"
+    assert tool("list_kinds", {"map": ref})["layers"]
+    assert tool("query_features", {"map": ref})["features"] == []
+    assert tool("edit_history", {"map": ref})["steps"] == []
+    assert tool("list_maps", {})["maps"]
+    assert tool("geology", {"action": {"action": "defaults"}})["coasts"]
+
+
+def harness(gen: Generation, root: Path) -> None:
+    with lan.server(gen) as http:
+        thread = Thread(target=http.serve_forever)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{http.server_port}"
+            assert mcp.remote(url, Request("GET", "/?map=1")).body == b"editor"
+            tools = mcp.Tools(lambda req: mcp.remote(url, req))
+            reply = tools.rpc({"method": "tools/list", "id": 1})
+            assert reply and len(rows(RECORD.validate_python(reply["result"]), "tools")) == 11
+            assert RECORD.validate_python(tools.run("list_maps", {}))["maps"]
+            result = check_output(
+                [ROOT / "target/debug/local_atlas", "geology", '{"action":"defaults"}'],
+                env={
+                    **os.environ,
+                    "ATLAS_LOCAL_PORT": str(http.server_port),
+                    "ATLAS_LOCAL_HOST": "127.0.0.1",
+                    "ATLAS_LOCAL_HOME": str(root),
+                },
+            )
+            assert RECORD.validate_json(result)["coasts"]
+        finally:
+            http.shutdown()
+            thread.join()
+
+
 def local_checks(db: Database, root: Path) -> None:
     settings = {
         "ATLAS_MAP_DATABASE_URL": f"postgresql://postgres@127.0.0.1:{db.info.port}/postgres",
         "ATLAS_MAP_ASSETS": str(root / "maps"),
         "ATLAS_GENERATION_RESOURCES": str(root / "resources"),
     }
+    settings.update(
+        ATLAS_BIND="127.0.0.1:0",
+        ATLAS_MAP_READER_URL=settings["ATLAS_MAP_DATABASE_URL"],
+        ATLAS_FRONTEND=str(root),
+    )
+    (root / "index.html").write_text("editor")
     with patch.dict("os.environ", settings), closing(Generation(BINARY, lan=True)) as gen:
+        harness(gen, root)
         app = Application(Maps(db, Lan(), Files(root / "maps")), gen)
         inventory = post(app, "/api/contexts", {"method": "list"})
         assert inventory.status == 200, inventory
@@ -106,4 +208,5 @@ if __name__ == "__main__":
     with database() as db, TemporaryDirectory() as directory:
         with closing(Generation(BINARY, lan=False)) as gen:
             job_checks(db, Path(directory), gen)
+            gateway_checks(db, Path(directory), gen)
         local_checks(db, Path(directory))
