@@ -1,8 +1,7 @@
 use super::{codec, description::key, MapStore};
 use crate::sql::{column, Row, Value};
 use atlas_map::{
-    spatial::Predicate, Bounds, HistoryEntry, Id, MapEntity, MapFeature, MapRef,
-    PublishedAsset,
+    spatial::Predicate, Bounds, HistoryEntry, Id, MapEntity, MapFeature, MapRef, PublishedAsset,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, io};

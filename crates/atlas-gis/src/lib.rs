@@ -1,7 +1,7 @@
 //! GIS storage and queries shared by the viewer and publisher.
 //! This component cannot open numerical generation state or execute the generator.
 pub mod authoring;
-pub use atlas_spatial::{geometry,native_map_geometry};
+pub use atlas_spatial::{geometry, native_map_geometry};
 pub mod map_files;
 pub mod map_navigation;
 pub mod map_protocol;
