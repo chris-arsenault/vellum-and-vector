@@ -67,6 +67,7 @@ dependencies = [
  "atlas-spatial",
  "ciborium",
  "flate2",
+ "rayon",
  "rstar",
  "schemars",
  "serde",

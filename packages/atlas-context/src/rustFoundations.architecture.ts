@@ -209,6 +209,7 @@ const allowedDependencies: Record<string, string[]> = {
     "ciborium",
     "flate2",
     "rstar",
+    "rayon",
     "schemars",
     "serde",
     "serde_json",

@@ -23,6 +23,7 @@ use crate::{
     spatial::{intersects, mix, smooth, xy, LineIndex, Point},
 };
 use atlas_map::{spatial::SpatialKernel, Bounds, Geometry, Id};
+use rayon::prelude::*;
 use std::sync::Arc;
 
 /// Precomputed pure-Rust O(1) bilinear inward-distance field for a shaped 2D landform footprint,
@@ -201,113 +202,113 @@ impl LandformFields {
         let pad = (finest_m * 14.0).min(frame_span * 0.08).max(finest_m * 4.0);
         let active_frame = Bounds(frame.0 - pad, frame.1 - pad, frame.2 + pad, frame.3 + pad);
 
-        let mut zones = Vec::with_capacity(forms.len());
-        let mut patches = Vec::with_capacity(forms.len());
-        let mut scratch = GridScratch::default();
+        // Each patch reads one form and immutable map inputs. Indexed collection
+        // keeps zones and patches aligned with the original form order.
+        let (zones, patches) = forms
+            .par_iter()
+            .map_init(GridScratch::default, |scratch, f| {
+                if !intersects(f.support(), active_frame) {
+                    return Ok((None, None));
+                }
+                let outline_opt = match &f.framework {
+                    Some(Framework::Platform { outline, .. })
+                    | Some(Framework::Orogen { outline, .. }) => Some(outline),
+                    Some(Framework::Edifice {
+                        outline: Some(outline),
+                        ..
+                    })
+                    | Some(Framework::Impact {
+                        outline: Some(outline),
+                        ..
+                    }) => Some(outline),
+                    _ => None,
+                };
+                let zone = match outline_opt {
+                    Some(g) => FootprintZone::new(g)?,
+                    None => None,
+                };
 
-        for f in forms {
-            if !intersects(f.support(), active_frame) {
-                zones.push(None);
-                patches.push(None);
-                continue;
-            }
-            let outline_opt = match &f.framework {
-                Some(Framework::Platform { outline, .. })
-                | Some(Framework::Orogen { outline, .. }) => Some(outline),
-                Some(Framework::Edifice {
-                    outline: Some(outline),
-                    ..
-                })
-                | Some(Framework::Impact {
-                    outline: Some(outline),
-                    ..
-                }) => Some(outline),
-                _ => None,
-            };
-            let zone = match outline_opt {
-                Some(g) => FootprintZone::new(g)?,
-                None => None,
-            };
+                let patch = match &f.framework {
+                    Some(Framework::Orogen {
+                        form,
+                        tilt,
+                        branching,
+                        stations,
+                        ..
+                    }) => synthesize_orogen_patch(
+                        f,
+                        (*form, *tilt, *branching),
+                        stations,
+                        world,
+                        active_frame,
+                        seed,
+                        roughness,
+                        finest_m,
+                        parent_resolved_m,
+                        scratch,
+                    )?,
+                    Some(Framework::Platform {
+                        shoulder,
+                        tilt,
+                        steps,
+                        rim,
+                        ..
+                    }) if f.kind != Shape::Basin => synthesize_platform_patch(
+                        f,
+                        (*shoulder, *tilt, *steps, rim.map(|r| r.form)),
+                        zone.as_ref(),
+                        world,
+                        active_frame,
+                        seed,
+                        roughness,
+                        finest_m,
+                        parent_resolved_m,
+                        scratch,
+                    )?,
+                    Some(Framework::Edifice {
+                        form,
+                        summit,
+                        apron_bearing,
+                        last_eruption_years,
+                        ..
+                    }) if f.kind != Shape::Crater => synthesize_edifice_patch(
+                        f,
+                        *form,
+                        (*summit, *apron_bearing, *last_eruption_years),
+                        world,
+                        active_frame,
+                        seed,
+                        roughness,
+                        finest_m,
+                        parent_resolved_m,
+                        scratch,
+                    )?,
+                    Some(Framework::Impact {
+                        crater_form,
+                        fill,
+                        complex,
+                        preservation,
+                        ..
+                    }) => synthesize_impact_patch(
+                        f,
+                        *crater_form,
+                        (*fill, *complex, *preservation),
+                        world,
+                        active_frame,
+                        seed,
+                        roughness,
+                        finest_m,
+                        parent_resolved_m,
+                        scratch,
+                    )?,
+                    _ => None,
+                };
 
-            let patch = match &f.framework {
-                Some(Framework::Orogen {
-                    form,
-                    tilt,
-                    branching,
-                    stations,
-                    ..
-                }) => synthesize_orogen_patch(
-                    f,
-                    (*form, *tilt, *branching),
-                    stations,
-                    world,
-                    active_frame,
-                    seed,
-                    roughness,
-                    finest_m,
-                    parent_resolved_m,
-                    &mut scratch,
-                )?,
-                Some(Framework::Platform {
-                    shoulder,
-                    tilt,
-                    steps,
-                    rim,
-                    ..
-                }) if f.kind != Shape::Basin => synthesize_platform_patch(
-                    f,
-                    (*shoulder, *tilt, *steps, rim.map(|r| r.form)),
-                    zone.as_ref(),
-                    world,
-                    active_frame,
-                    seed,
-                    roughness,
-                    finest_m,
-                    parent_resolved_m,
-                    &mut scratch,
-                )?,
-                Some(Framework::Edifice {
-                    form,
-                    summit,
-                    apron_bearing,
-                    last_eruption_years,
-                    ..
-                }) if f.kind != Shape::Crater => synthesize_edifice_patch(
-                    f,
-                    *form,
-                    (*summit, *apron_bearing, *last_eruption_years),
-                    world,
-                    active_frame,
-                    seed,
-                    roughness,
-                    finest_m,
-                    parent_resolved_m,
-                    &mut scratch,
-                )?,
-                Some(Framework::Impact {
-                    crater_form,
-                    fill,
-                    complex,
-                    preservation,
-                    ..
-                }) => synthesize_impact_patch(
-                    f,
-                    *crater_form,
-                    (*fill, *complex, *preservation),
-                    world,
-                    active_frame,
-                    seed,
-                    roughness,
-                    finest_m,
-                    parent_resolved_m,
-                    &mut scratch,
-                )?,
-                _ => None,
-            };
-
-            zones.push(zone);
-            patches.push(patch);
-        }
+                Ok((zone, patch))
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .unzip();
 
         Ok(Self {
             ridges,

@@ -50,6 +50,7 @@ dependencies = [
  "atlas-publication",
  "ciborium",
  "flate2",
+ "rayon",
  "rstar",
  "schemars",
  "serde",
