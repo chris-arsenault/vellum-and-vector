@@ -12,8 +12,6 @@ declare global {
   }
 }
 
-const LOCAL_MODE_KEY = "vv.hosted.preferLocal";
-
 export function readHostedConfig(): HostedRuntimeConfig | null {
   const raw = window.__APP_CONFIG__;
   if (!raw?.apiBaseUrl || !raw.cognitoClientId || !raw.cognitoDomain) return null;
@@ -24,18 +22,6 @@ export function readHostedConfig(): HostedRuntimeConfig | null {
     cognitoClientId: raw.cognitoClientId,
     mcpUrl: raw.mcpUrl ?? "",
   };
-}
-
-export function prefersLocalMode(): boolean {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("mode") === "local") return true;
-  if (params.get("mode") === "hosted") return false;
-  return window.sessionStorage.getItem(LOCAL_MODE_KEY) === "1";
-}
-
-export function setPreferLocalMode(preferLocal: boolean) {
-  if (preferLocal) window.sessionStorage.setItem(LOCAL_MODE_KEY, "1");
-  else window.sessionStorage.removeItem(LOCAL_MODE_KEY);
 }
 
 export function readRequestedMapId(): string | null {

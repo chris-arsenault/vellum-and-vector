@@ -46,7 +46,7 @@ interface Props {
     regenerate(): void;
     openRevision(reference: MapRef): Promise<void>;
   };
-  context: Pick<AtlasContext, "maps" | "library" | "navigation" | "editing" | "mode" | "contexts">;
+  context: Pick<AtlasContext, "maps" | "library" | "navigation" | "editing" | "contexts">;
   map: MapDescriptor;
   saved?: SavedMapDocument;
   /** The presentation of the map viewed before this one; layer choices carry over. */
@@ -237,7 +237,7 @@ function FinishedSidebar({ model, authoring }: { model: Model; authoring: Author
   );
 }
 function FinishedHeader({ model }: { model: Model }) {
-  const { props, map, context, panel, setPanel } = model;
+  const { props, map, panel, setPanel } = model;
   return (
     <>
       {" "}
@@ -246,9 +246,7 @@ function FinishedHeader({ model }: { model: Model }) {
         <strong>{map.name}</strong>
         <button onClick={props.create}>New world</button>
         {props.newMap && <button onClick={props.newMap}>New map</button>}
-        <button onClick={props.library}>
-          {context.mode === "backend" ? "Server maps" : "Saved maps"}
-        </button>
+        <button onClick={props.library}>Server maps</button>
         <button onClick={props.lore}>Lore</button>
         <button onClick={props.catalogues}>Catalogues</button>
       </header>

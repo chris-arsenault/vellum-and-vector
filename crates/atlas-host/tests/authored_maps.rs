@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 //! An authored map starts as open ocean, takes landmasses and places by the ordinary edit
 //! commands, and has its terrain conformed to its coasts and sculpted with undo (ADR 0019).
 use atlas_gis::{

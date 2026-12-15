@@ -1,4 +1,4 @@
-//! Filesystem / OPFS [`ByteStore`] adapter for native LAN and browser WasmFS hosts.
+//! Filesystem [`ByteStore`] adapter for the LAN server.
 use atlas_generation_v2::store::ByteStore;
 use std::{
     fs::{self, File},
@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Local filesystem / OPFS implementation of [`ByteStore`] rooted at a private generation directory.
+/// Local filesystem implementation of [`ByteStore`] rooted at a private generation directory.
 #[derive(Clone, Debug)]
 pub struct FsByteStore {
     root: PathBuf,

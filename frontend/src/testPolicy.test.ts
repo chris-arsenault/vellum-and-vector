@@ -2,11 +2,6 @@ import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import { expect, it } from "vitest";
 
-it("fails immediately if a unit test reaches the Rust generator through a dynamic import", async () => {
-  const generation = await import("@atlas/engine");
-  expect(generation.initializeEngine).toThrow("Full generation is forbidden in unit tests");
-});
-
 it.each([
   ["src/example.test.ts", 'import { generateAtlas as run } from "@atlas/generation"; run();'],
   [

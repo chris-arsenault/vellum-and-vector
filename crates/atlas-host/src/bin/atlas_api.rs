@@ -2,7 +2,6 @@
 //!
 //! Serves subject-scoped GIS reads, authoring, persisted terrain undo, and S3 range-read
 //! assets over verified TLS PostgreSQL (`rustls` + RDS CA bundle) and private S3 (`assets/`).
-#![cfg(not(target_arch = "wasm32"))]
 
 use atlas_gis::map_files::MapFiles;
 use atlas_host::{

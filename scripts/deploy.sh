@@ -15,8 +15,7 @@ CARGO_TARGET_DIR=target-lambda cargo lambda build --release --bin atlas_api --bi
 mkdir -p target
 ln -sfn "$(pwd)/target-lambda/lambda" target/lambda
 
-# Build WASM browser engine and SPA frontend
-make wasm-engine
+# Build SPA frontend
 pnpm --dir frontend run build
 
 # Run PostGIS schema migrations before updating API/worker Lambdas

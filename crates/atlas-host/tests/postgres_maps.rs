@@ -1,4 +1,4 @@
-#![cfg(all(not(target_arch = "wasm32"), feature = "integration-tests"))]
+#![cfg(feature = "integration-tests")]
 //! PostGIS publication, row storage, queries, saves and the reader permission boundary.
 mod upgrade;
 

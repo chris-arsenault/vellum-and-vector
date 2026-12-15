@@ -2,7 +2,7 @@
 //! real-scale ground map (ADR 0016). Its only generated content is the shell (outer walls on
 //! each level, the street door); it needs no numerical generation, so the host that owns the
 //! map catalogue builds it directly and publishes it as a child of the ground map. The
-//! browser workspace and the LAN service share this path.
+//! hosted API and LAN service share this path.
 use atlas_catalogue::Closed;
 use atlas_gis::{
     map_files::MapFiles,
@@ -65,8 +65,7 @@ fn all<S: MapAccess + ?Sized>(
         query.cursor = next;
     }
 }
-/// A fresh random identity. Structure maps open in the browser too, where the private input
-/// store's helper is not compiled.
+/// A fresh random identity.
 fn random() -> atlas_map::Id {
     atlas_map::Id::from_bytes(*uuid::Uuid::new_v4().as_bytes())
 }

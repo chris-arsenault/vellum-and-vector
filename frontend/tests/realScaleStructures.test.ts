@@ -168,9 +168,7 @@ test("saving the ground map keeps the inn's drawn floors across a reload", async
   await expect(page.locator(".app-header strong")).toHaveText("Supplied glen");
   // The new, drawn floors are the glen's unsaved changes; its Save keeps them.
   const status = page.locator(".map-storage [role=status]");
-  await expect(status).toHaveText("Unsaved changes");
-  await page.getByRole("button", { name: "Save map", exact: true }).click();
-  await expect(status).toHaveText("Saved");
+  await expect(status).toHaveText("Stored on server");
   await page.reload();
   await openSavedFixture(page);
   await openGlen(page);

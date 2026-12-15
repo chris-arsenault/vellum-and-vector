@@ -116,9 +116,7 @@ test("dragging a river's vertex keeps the feature and its bridge, undoes and sur
   await editor.getByRole("button", { name: "Redo", exact: true }).click();
   await expect(history(editor).getByText("(undone)")).toHaveCount(0);
 
-  await expect(page.locator(".map-storage [role=status]")).toHaveText("Unsaved changes");
-  await page.getByRole("button", { name: "Save map", exact: true }).click();
-  await expect(page.locator(".map-storage [role=status]")).toHaveText("Saved");
+  await expect(page.locator(".map-storage [role=status]")).toHaveText("Stored on server");
   await page.reload();
   await openSavedFixture(page);
   await openGlen(page);

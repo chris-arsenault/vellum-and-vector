@@ -27,12 +27,9 @@ and port overrides; deployed credentials come from the platform.
 
 CI builds the declared `atlas_server` binary into `atlas/dist/`. The frontend build
 also stages its output in `atlas/frontend/dist/`. `atlas/Dockerfile` packages those outputs.
-The native server sets
-backend mode in the served HTML; static hosting declares browser mode. Backend mode
-uses the same-origin HTTP facade and does not initialize a local generation worker.
-An unavailable backend remains an error rather than selecting a different host.
+The editor uses same-origin HTTP. Backend failures stay visible.
 
-For a local packaging check on Linux with the native and WASM toolchains installed:
+For a local packaging check on Linux with the native toolchain installed:
 
 ```sh
 make build-lan

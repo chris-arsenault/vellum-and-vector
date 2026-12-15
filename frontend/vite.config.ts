@@ -13,18 +13,7 @@ const buildSha =
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
   worker: { format: "es" },
-  server: {
-    headers: {
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "Cross-Origin-Embedder-Policy": "require-corp",
-    },
-  },
-  preview: {
-    headers: {
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "Cross-Origin-Embedder-Policy": "require-corp",
-    },
-  },
+  server: { proxy: { "/api": process.env.ATLAS_DEV_SERVER ?? "http://127.0.0.1:44138" } },
   define: { "import.meta.env.VITE_BUILD_SHA": JSON.stringify(buildSha) },
   resolve: {
     alias:

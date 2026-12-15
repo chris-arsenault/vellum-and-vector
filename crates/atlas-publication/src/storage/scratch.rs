@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-/// Native files or an OPFS synchronous handle supplied by the selected worker host.
+/// Native files supplied by the selected worker host.
 pub trait RandomAccessFile {
     fn read(&mut self, into: &mut [u8], offset: u64) -> io::Result<usize>;
     fn write(&mut self, bytes: &[u8], offset: u64) -> io::Result<usize>;

@@ -11,9 +11,6 @@ integration-tests = ["dep:testcontainers"]
 crate-type = ["rlib"]
 
 [[bin]]
-name = "atlas_browser"
-
-[[bin]]
 name = "atlas_server"
 
 [[bin]]
@@ -45,12 +42,6 @@ ciborium = "0.2"
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen.workspace = true
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 postgres = { version = "0.19", features = ["with-serde_json-1"] }
 tiny_http = { version = "0.12", features = ["ssl-rustls"] }
 # The MCP adapter talks HTTP to the LAN backend and HTTPS (rustls) to Cognito JWKS.
@@ -78,9 +69,5 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 [lints]
 workspace = true
 
-[build-dependencies]
-cc = "1"
-
 [dev-dependencies]
-wasm-bindgen-test.workspace = true
 tiff = { version = "0.11", default-features = false, features = ["deflate"] }

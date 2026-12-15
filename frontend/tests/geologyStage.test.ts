@@ -1,5 +1,5 @@
 import { expect, test } from "./uiTest";
-import { openFixtureMap, openSavedFixture } from "./harness";
+import { fixtureMaps, openFixtureMap, openSavedFixture } from "./preparedMaps";
 import type { Locator, Page } from "@playwright/test";
 import type { MapRef } from "@atlas/map";
 
@@ -139,7 +139,7 @@ const worldStatus = "Hydrology done · Ecology pending";
 
 /** Sets up a world in the wizard; Generate opens its map with the Generation sidebar. */
 async function generateWorld(page: Page) {
-  const result = await openFixtureMap(page);
+  const { reference: result } = await fixtureMaps(page);
   await page.goto("/");
   await supplyGeology(page, result);
   await page.getByRole("button", { name: "New world", exact: true }).click();
@@ -181,7 +181,8 @@ test("@generation the sidebar lists the stages and runs the next one on request"
 });
 
 test("@generation a loaded generated map reopens its Generation sidebar", async ({ page }) => {
-  const map = await openFixtureMap(page);
+  const { reference: map } = await fixtureMaps(page);
+  await page.goto("/");
   await supplyGeology(page, map);
   await openSavedFixture(page);
   await page.getByRole("button", { name: "Generation", exact: true }).click();

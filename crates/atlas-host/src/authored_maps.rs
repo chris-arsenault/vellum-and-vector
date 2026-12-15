@@ -1,7 +1,7 @@
 //! Authored maps (ADR 0019): a world, region or city map a creator starts as open ocean and
 //! draws by hand. It is published like any finished map, with no numerical generation state:
 //! the profile's vector layers (every catalogue kind placeable), one terrain raster and an
-//! editing block whose kind is `Authored`. The browser workspace and the LAN service share
+//! editing block whose kind is `Authored`. The hosted API and LAN service share
 //! this path, as they share structure maps.
 use crate::authored_terrain::{
     edit_with as edit_terrain_with, reconform_with, step_with as step_terrain_with, TerrainEdit,

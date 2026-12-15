@@ -1,5 +1,5 @@
 pub mod assets;
-mod static_files;
+pub mod static_files;
 use atlas_gis::map_protocol::{EditingCall, LibraryCall, NavigationCall, ReadCall};
 use atlas_gis::{map_files::MapFiles, postgres_maps::PostgresMaps};
 use atlas_map::MapRef;
@@ -200,7 +200,7 @@ fn lock(store: &Mutex<PostgresMaps>) -> io::Result<MutexGuard<'_, PostgresMaps>>
         .lock()
         .map_err(|_| io::Error::other("Map service lock was poisoned"))
 }
-fn decode_request<T: serde::de::DeserializeOwned>(request: &mut Request) -> io::Result<T> {
+pub fn decode_request<T: serde::de::DeserializeOwned>(request: &mut Request) -> io::Result<T> {
     // JavaScript numbers may use either CBOR integer or float encoding. Requests
     // are structured values; deserialize through that model before typed fields.
     let value: serde_json::Value =

@@ -29,8 +29,7 @@ River settings also accept tributary connections and requirements for a shared r
 a confluence or waterways flanking a site.
 
 On an authored world or region, **Generate from authored coasts** copies the drawn land
-polygons into a new map as pinned inputs. In browser mode use **Save** to retain the map
-and its geology checkpoints after closing the tab.
+polygons into a new map as pinned inputs.
 
 **Add geographic instruction** in a Generation step lets you name a feature before it
 exists. For example, open **Landforms**, choose **Mountain range** and select **On a new
@@ -192,18 +191,13 @@ symbol rules. GIS and map-image exports download local files.
 
 ## Saving, the library and jobs
 
-In browser mode, choose **Save map** to retain the completed map, its views,
-presentation settings and navigation. **Saved maps** reopens it without regeneration.
-Browser saves belong to this browser and site origin; clearing site data removes them.
-Closing the tab stops browser generation.
+Use **My maps** in the hosted workspace or **Server maps** on the LAN.
+View preferences save automatically. Server jobs can continue after closing the tab.
+The editor reads published maps independently of private generation inputs.
+Earlier browser-only saves remain in the original browser profile. The server
+cannot open them and the editor does not upload or delete them.
 
-On the server, completed worlds and regions appear automatically in **Server maps**, and
-presentation and navigation preferences save automatically. Server maps are shared by
-home devices, and server jobs continue when a browser disconnects or closes progress.
-Private captured inputs remain on the same host for later refinement; viewing reads only
-the published GIS map.
-
-**Saved maps** or **Server maps** lists worlds and the regions refined from them as a
+The library lists worlds and the regions refined from them as a
 one-line-per-map tree. Each row shows the map's area in square kilometres, when the map
 was created and when it was last published, edited or saved; maps stored before these
 times were recorded show a dash. A map's generation shows on its row; running, stopped or failed

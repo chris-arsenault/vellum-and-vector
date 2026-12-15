@@ -152,14 +152,12 @@ const mapConsumers = [
   "frontend/src/publishedInteractions.ts",
   "packages/transport/src/mapReader.ts",
 ];
-it("both application generation hosts use the Rust producer", () => {
-  const browser = readFileSync(join(root, "crates/atlas-host/src/browser_workspace.rs"), "utf8");
-  const native = readFileSync(join(root, "crates/atlas-host/src/native_jobs.rs"), "utf8");
-  const worker = readFileSync(join(root, "frontend/src/atlasContext.worker.ts"), "utf8");
-  expect(browser).toContain("crate::geology::Workspace");
-  expect(native).toContain("crate::geology::Workspace");
-  expect(worker).toContain("new engine.BrowserWorkspace()");
+it("the editor only accesses the generator through the server", () => {
+  const client = readFileSync(join(root, "frontend/src/finishedAtlasContext.ts"), "utf8");
+  expect(client).toContain("httpMapEditing(");
+  expect(client).not.toContain("new Worker(");
   for (const path of [
+    "packages/engine/package.json",
     "crates/atlas-generation",
     "packages/generation/package.json",
     "packages/application/package.json",

@@ -1,7 +1,6 @@
 //! Durable serverless generation jobs (Phase 3): Step Functions orchestration,
 //! stage-group resumption from published revisions + ADR 0026 [`ByteStore`],
 //! and cancellation-safe PostGIS publication commits.
-#![cfg(not(target_arch = "wasm32"))]
 
 use crate::geology::{
     run_hosted_stage_step, Controls, Edit, HostedJobInit, HostedStageInput, SelectionFraming,
@@ -157,6 +156,7 @@ pub struct StageStepResult {
 
 /// Executes exactly one stage group of `job_id`, publishing a usable GIS revision and
 /// advancing `map.jobs` atomically if the job has not been canceled or superseded.
+// Arconis: docs/architecture/subsystems.arconis#item=j_aws_job — Runs a hosted stage group.
 pub fn execute_job_step(
     db: &mut PostgresMaps,
     files: &MapFiles,

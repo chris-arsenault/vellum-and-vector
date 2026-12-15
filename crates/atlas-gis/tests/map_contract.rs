@@ -1,8 +1,6 @@
 use atlas_gis::validate_map;
 use atlas_map::{Id, MapDescriptor, MapErrorCode, MapRef, MapValidation};
 use serde_json::{json, Value};
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen_test::wasm_bindgen_test as test;
 
 /// A fixture's identity from its name.
 fn id(name: &str) -> Id {

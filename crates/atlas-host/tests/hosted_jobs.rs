@@ -1,4 +1,4 @@
-#![cfg(all(not(target_arch = "wasm32"), feature = "integration-tests"))]
+#![cfg(feature = "integration-tests")]
 //! End-to-end Phase 3 integration test of durable serverless generation jobs:
 //! - Runs against a real PostGIS 16 container initialized with `db/migrations/001+002`.
 //! - Subject Alice submits an async world job (`POST /api/jobs`), fresh worker invocations

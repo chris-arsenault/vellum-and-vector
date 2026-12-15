@@ -1151,7 +1151,6 @@ impl Workspace {
 }
 /// Build a new `Draft` from a hosted job specification (world, refinement, or adopt)
 /// against an arbitrary ADR 0026 [`ByteStore`].
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct HostedJobInit {
     pub controls: Option<Controls>,
     pub local: Option<LocalScale>,
@@ -1168,7 +1167,6 @@ pub(crate) struct HostedJobInit {
 }
 
 /// Result of running one stage group on a hosted worker Lambda.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct HostedStageOutcome {
     pub published: MapRef,
     pub stage_through: usize,
@@ -1179,7 +1177,6 @@ pub(crate) struct HostedStageOutcome {
     pub committed: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Draft {
     fn ensure_published_surface_with(
         &mut self,
@@ -1231,7 +1228,6 @@ impl Draft {
 }
 
 /// Input bundle for [`run_hosted_stage_step`] keeping the call boundary concise.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct HostedStageInput<'a> {
     pub init: HostedJobInit,
     pub name: &'a str,
@@ -1251,7 +1247,6 @@ pub(crate) struct HostedStageInput<'a> {
 /// - Optionally applies a `Vary` edit when `edit` is supplied on an existing `map`.
 /// - Writes ADR 0026 packs to `byte_store`, writes pending GIS layers + assets, and commits
 ///   atomically via `PostgresMaps::finish_for_job` (refusing canceled/superseded attempts).
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_hosted_stage_step(
     db: &mut atlas_gis::postgres_maps::PostgresMaps,
     files: &MapFiles,
@@ -1315,7 +1310,6 @@ pub(crate) fn run_hosted_stage_step(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn advance_hosted_draft(
     draft: &mut Draft,
     resumed: bool,
@@ -1340,7 +1334,6 @@ fn advance_hosted_draft(
     draft.update_processes()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn commit_hosted_stage(
     db: &mut atlas_gis::postgres_maps::PostgresMaps,
     files: &MapFiles,
@@ -1377,7 +1370,6 @@ fn commit_hosted_stage(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn build_hosted_initial_draft(
     store: &dyn MapAccess,
     byte_store: Arc<dyn atlas_generation_v2::store::ByteStore>,
@@ -1404,7 +1396,6 @@ fn build_hosted_initial_draft(
     Ok(draft)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn validate_hosted_init(init: &HostedJobInit) -> io::Result<()> {
     if init.local.is_some() && init.selection.is_none()
         || init.centered_width.is_some() && init.local.is_none()
@@ -1425,7 +1416,6 @@ fn validate_hosted_init(init: &HostedJobInit) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn open_hosted_existing(
     store: &dyn MapAccess,
     byte_store: Arc<dyn atlas_generation_v2::store::ByteStore>,
@@ -1441,7 +1431,6 @@ fn open_hosted_existing(
     Ok(d)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn build_hosted_refinement_draft(
     store: &dyn MapAccess,
     byte_store: Arc<dyn atlas_generation_v2::store::ByteStore>,
@@ -1523,7 +1512,6 @@ fn build_hosted_refinement_draft(
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn build_hosted_world_draft(init: &HostedJobInit, adaptive: Option<u8>) -> io::Result<Draft> {
     let frame = init.frame.unwrap_or(Bounds(0., 0., 6_000_000., 3_000_000.));
     if !valid(frame) {

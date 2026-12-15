@@ -1,7 +1,7 @@
 //! S3-backed published asset storage (`AssetStore`) with range-reading `Read + Seek` for
 //! server-side `MapRasters`, plus verified TLS connectors for AWS RDS PostgreSQL.
-#![cfg(not(target_arch = "wasm32"))]
 
+// Arconis: docs/architecture/subsystems.arconis#item=cloud_store — Hosted asset storage.
 use atlas_generation_v2::store::ByteStore;
 use atlas_gis::map_files::{validate_location, AssetStore, ReadSeek};
 use aws_sdk_s3::{

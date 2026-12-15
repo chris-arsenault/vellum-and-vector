@@ -7,7 +7,7 @@ import "../src/styles.css";
 
 /** Exercise server-mode view autosave with the supplied catalog and the real library contract. */
 export async function openServerSaveFixture(reference: MapRef) {
-  const context = await openFinishedAtlas("browser");
+  const context = openFinishedAtlas(location.origin);
   const map = await context.maps.open(reference);
   const saved = await context.library.open(reference.mapId);
   const cache = new QueryClient();
@@ -21,7 +21,7 @@ export async function openServerSaveFixture(reference: MapRef) {
   root.render(
     <QueryClientProvider client={cache}>
       <FinishedMapEditor
-        context={{ ...context, mode: "backend" }}
+        context={context}
         map={map}
         saved={saved}
         open={unexpected}
@@ -39,7 +39,6 @@ export async function openServerSaveFixture(reference: MapRef) {
     () => {
       root.unmount();
       cache.clear();
-      void context.dispose();
     },
     { once: true }
   );

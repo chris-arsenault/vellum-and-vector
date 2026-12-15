@@ -1,7 +1,6 @@
 //! Stateless Streamable HTTP MCP endpoint (`/mcp`) and RFC 9728 / OAuth 2.0 metadata
 //! discovery (`/.well-known/*`) mounted on `atlas_api` with cryptographic Cognito JWKS
 //! verification and per-subject isolation.
-#![cfg(not(target_arch = "wasm32"))]
 
 use crate::mcp::{tool_definitions, Backend, Endpoint, Server};
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};

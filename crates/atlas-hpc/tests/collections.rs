@@ -1,6 +1,4 @@
 use atlas_hpc::*;
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen_test::wasm_bindgen_test as test;
 
 #[test]
 fn reusable_batches_discard_old_values_and_partial_failures() {

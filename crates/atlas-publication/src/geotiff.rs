@@ -100,10 +100,7 @@ async fn write_level<W: Write + Seek>(
     let covered = covered.read_values()?;
     let tiles = raster.grid.width.div_ceil(TILE_SIZE) as usize
         * raster.grid.height.div_ceil(TILE_SIZE) as usize;
-    #[cfg(not(target_arch = "wasm32"))]
     let batch = rayon::current_num_threads();
-    #[cfg(target_arch = "wasm32")]
-    let batch = 1;
     for plane in 0..=raster.planes.len() {
         let values = raster
             .planes
@@ -245,7 +242,6 @@ fn compress_tiles(
     values: &ReadValues<'_, f32>,
     tiles: std::ops::Range<usize>,
 ) -> io::Result<Vec<Vec<u8>>> {
-    #[cfg(not(target_arch = "wasm32"))]
     if let (Some(coverage), Some(values)) = (coverage.as_slice(), values.as_slice()) {
         use rayon::prelude::*;
         return tiles

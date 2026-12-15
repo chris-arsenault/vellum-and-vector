@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::{change_navigation, draw_region, region_choices, RegionInput};
 use atlas_map::spatial::{Overlay, Predicate, SpatialKernel};

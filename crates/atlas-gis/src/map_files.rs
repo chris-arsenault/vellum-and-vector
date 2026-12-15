@@ -13,7 +13,7 @@ impl<T: Read + Seek + Send> ReadSeek for T {}
 
 /// Host-agnostic storage backend for published GIS map assets (GeoTIFFs and GeoJSONs).
 ///
-/// Local/LAN and browser/OPFS hosts use [`FsAssetStore`]; AWS Lambda mounts an S3 adapter
+/// LAN servers use [`FsAssetStore`]; AWS Lambda mounts an S3 adapter
 /// scoped strictly to the published `assets/` prefix.
 pub trait AssetStore: Send + Sync {
     fn read(&self, location: &str) -> io::Result<Vec<u8>>;

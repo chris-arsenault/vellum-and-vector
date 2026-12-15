@@ -1,5 +1,4 @@
 //! Independent GIS records. No generation resource capability is held by this store.
-// Arconis: docs/architecture/subsystems.arconis#item=sqlite — SQLite/GEOS map store used by the browser workspace.
 mod access;
 pub mod codec;
 mod copy;
@@ -42,7 +41,6 @@ pub struct EncodedGeometry {
     pub bounds: Bounds,
 }
 #[derive(Clone)]
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub struct MapStore {
     db: Rc<Database>,
     geometry: NativeMapGeometry,

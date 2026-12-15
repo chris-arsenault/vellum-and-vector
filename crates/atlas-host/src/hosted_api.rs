@@ -1,7 +1,6 @@
 //! Hosted AWS Lambda HTTP API handler (`lambda_http`) backed by TLS PostGIS,
 //! S3 range-readable assets (`MapFiles` + `S3AssetStore`), account subject isolation
 //! (`map.owners`), and persisted terrain undo (`map.terrain_history`).
-#![cfg(not(target_arch = "wasm32"))]
 
 use crate::{
     authored_maps::{self, AuthoredCall, AuthoredResult},
@@ -591,6 +590,7 @@ impl HostedCore {
         })
     }
 
+    // Arconis: docs/architecture/subsystems.arconis#item=j_aws_store — Read published GIS data.
     fn handle_read(&self, subject: &str, call: ReadCall) -> Result<Vec<u8>, ApiError> {
         let map_id = call.reference().map_id;
         self.with_db(|db| {

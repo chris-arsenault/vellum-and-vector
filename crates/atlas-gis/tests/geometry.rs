@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::spatial::{Overlay, Predicate, SpatialKernel};
 use atlas_map::{Bounds, Geometry, Position};

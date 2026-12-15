@@ -1,26 +1,17 @@
 //! Application composition and generation hosting. GIS storage lives in atlas-gis.
 pub mod authored_maps;
 pub mod authored_terrain;
-#[cfg(target_arch = "wasm32")]
-pub mod browser_workspace;
 pub mod catalogues;
 pub mod context_files;
 pub mod context_inventory;
 pub mod geology;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod hosted_api;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod hosted_jobs;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod hosted_mcp;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod map_http;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod native_jobs;
 pub mod store_fs;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod store_s3;
 pub mod structure_maps;
 pub mod town_names;

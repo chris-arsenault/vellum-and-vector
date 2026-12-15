@@ -155,6 +155,7 @@ async function checkNavigation(page: import("./uiTest").Page) {
 }
 async function checkRegistry(page: import("./uiTest").Page) {
   const registry = page.getByRole("region", { name: "World feature registry" });
+  await registry.getByLabel("Registry scope").selectOption("map");
   await expect(registry.getByRole("status")).toContainText("5 matching features");
   await registry.getByRole("button", { name: "Expand table", exact: true }).click();
   await registry.getByRole("button", { name: "Settlement residents", exact: true }).click();
@@ -167,7 +168,7 @@ async function checkRegistry(page: import("./uiTest").Page) {
   await expect(registry.locator("tbody tr")).toHaveCount(1);
   await registry.getByLabel("Show River town on map").click();
   const selection = page.getByRole("complementary", { name: "Selection properties" });
-  await expect(selection.getByRole("button", { name: "Generate city map" })).toBeInViewport();
+  await expect(selection.getByRole("button", { name: "Generate street map" })).toBeInViewport();
   await expect(selection.getByLabel("Map name", { exact: true })).toHaveValue("River town");
   await expect(page.getByTitle("200 settlement residents", { exact: true })).toBeVisible();
   await expect(page.getByTitle("800 rural residents", { exact: true })).toBeVisible();

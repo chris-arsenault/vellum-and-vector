@@ -129,7 +129,7 @@ pub(super) fn output_grid(bounds: Bounds, settings: &Settings, child: bool) -> R
     let [base_w, base_h] = measures.dimensions();
     // Upscale uniform GeoTIFF rasters by the configured adaptive multiplier up to the
     // 3,400 px long-side cap so Draft 8x/16x and Standard 8x display their adaptive detail
-    // while keeping browser/WASM float32 rasters bounded.
+    // while keeping float32 rasters bounded.
     let max_long = 3_400_u32;
     let allowed = (max_long / base_w.max(base_h).max(1)).max(1);
     // Street and Ground already set `measures.adaptive == 1`, while City carries its

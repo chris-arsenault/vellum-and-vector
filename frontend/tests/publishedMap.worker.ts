@@ -4,24 +4,21 @@ import { NIL, v5 } from "uuid";
 import { openFinishedAtlas } from "../src/finishedAtlasContext";
 import { installFixtureMap } from "./fixturePublication.worker";
 
-let close: (() => Promise<void>) | undefined;
 let maps: MapReader | undefined;
 let navigation: MapNavigation | undefined;
 self.onmessage = async ({ data }) => {
   if (data?.kind === "navigation") return replyNavigation(data);
   if (data?.kind === "read") return replyRead(data);
   if (data === "close") {
-    await close?.();
     self.postMessage({ closed: true });
     return;
   }
   try {
     const { reference } = await installFixtureMap();
     // Reopening only map tables and assets proves no generation resource is needed for viewing.
-    const workspace = await openFinishedAtlas("browser");
+    const workspace = openFinishedAtlas(location.origin);
     maps = workspace.maps;
     navigation = workspace.navigation;
-    close = () => workspace.dispose();
     const map = await maps.open(reference);
     const sources = await Promise.all(
       map.layers
@@ -48,7 +45,6 @@ self.onmessage = async ({ data }) => {
     const shapes = illustration.map((asset) => JSON.parse(new TextDecoder().decode(asset.bytes)));
     self.postMessage({ map, sources, inspection, selection, geography, shapes });
   } catch (error) {
-    await close?.();
     self.postMessage({ error: String(error) });
   }
 };

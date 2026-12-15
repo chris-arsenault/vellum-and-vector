@@ -10,9 +10,9 @@ export interface LibraryProps {
   open(reference: MapRef, saved?: SavedMapDocument): void;
   retained(mapIds: Set<string>): void;
 }
-export function useStoredMaps(context: Pick<FinishedContext, "contexts" | "mode">) {
+export function useStoredMaps(context: Pick<FinishedContext, "contexts">) {
   return useQuery({
-    queryKey: ["stored-contexts", context.mode, "maps"],
+    queryKey: ["stored-contexts", "maps"],
     queryFn: ({ signal }) => context.contexts.maps({ signal }),
   });
 }
@@ -22,7 +22,7 @@ export function useContextLibrary(props: LibraryProps) {
   const [deleting, confirmDelete] = useState<{ target: DeleteContext; name: string } | null>(null);
   const maps = useStoredMaps(context);
   const inventory = useQuery({
-    queryKey: ["stored-contexts", context.mode],
+    queryKey: ["stored-contexts"],
     queryFn: ({ signal }) => context.contexts.list({ signal }),
     enabled: !maps.isPending,
   });
@@ -48,8 +48,8 @@ export function useContextLibrary(props: LibraryProps) {
   const remove = useMutation({
     mutationFn: (target: DeleteContext) => context.contexts.delete(target),
     onSuccess: (value) => {
-      cache.setQueryData(["stored-contexts", context.mode, "maps"], value.maps);
-      cache.setQueryData(["stored-contexts", context.mode], value);
+      cache.setQueryData(["stored-contexts", "maps"], value.maps);
+      cache.setQueryData(["stored-contexts"], value);
       props.retained(new Set(value.maps.map((map) => map.reference.mapId)));
       const retained = new Set(value.maps.map((map) => map.reference.mapId));
       detachDeletedChildren(cache, retained);

@@ -1,9 +1,7 @@
 # Architecture
 
-React and OpenLayers provide the TypeScript UI and map views. One Rust engine owns
-configuration, generation, naming, publication and storage behavior. It runs as WASM in
-a browser worker or natively on the LAN backend, with progress and cancellation. Both
-modes publish self-contained GIS maps through the same facade. Viewing, inspection and
+React and OpenLayers provide the TypeScript UI and map views. The LAN and hosted backends own
+configuration, generation, naming, publication and storage. Both publish self-contained GIS maps through the same facade. Viewing, inspection and
 export read published GIS storage and work with private generation resources absent.
 
 | Responsibility | Direction                                                                                      |
@@ -43,8 +41,7 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `packages/map`               | Map and generation contracts for the frontend, generated from Rust                 |
 | `packages/atlas-context`     | Host context contracts and the architecture suite                                  |
 | `packages/transport`         | Local and remote GIS and context facades                                           |
-| `packages/engine`            | The WASM artifact and its browser binding                                          |
-| `frontend/src`               | The editor and browser workspace worker                                            |
+| `frontend/src`               | The editor and backend client                                            |
 
 The viewer and a generator are separate clients of storage. A generator's publication
 step reads its numerical outputs and writes GIS layers and rasters through
@@ -75,8 +72,7 @@ Its inputs are an owned `Inputs` value with a typical case.
 `atlas-host` holds the one registry of every catalogue: `catalogues::catalogues()`
 returns each as a `CatalogueListing` (id, name, about, group, key type name, item schema,
 items and the inputs it is weighed by), and `catalogues::odds` weighs a catalogue for
-inputs a reader sets. Both hosts answer `CatalogueCall` — the browser worker through
-`BrowserWorkspace.catalogues`, the backends at `POST /api/catalogues` — and the frontend
+inputs a reader sets. Both backends serve `POST /api/catalogues`. The frontend
 reads it as `ContextServices.catalogues` on the Catalogues page. `make contracts` exports
 the listing types to `packages/map`. The registry tests check every catalogue's contract,
 that no two catalogues share an id or a key type name, and that every weighing takes
@@ -86,10 +82,10 @@ module that declares a catalogue.
 
 ## Execution hosts
 
-Both hosts link GEOS and SQLite directly. Browser workers mount OPFS at `/atlas`; Rust
-reads and writes its separate map and generation stores through WasmFS. Browser hosting
-requires cross-origin isolation headers for the filesystem worker. The LAN backend runs
-the same engine natively against PostGIS; see the [LAN guide](lan-backend.md).
+The web client uses HTTP for both deployments. The LAN server uses PostGIS and
+local files. On AWS the authenticated API uses PostGIS and private S3 storage.
+Step Functions invokes a worker for each generation stage group. See
+[ADR 0033](adr/0033-server-execution.md).
 
 Refinement creates an independent child from the parent's published geography and retained
 checkpoint; later parent changes leave existing children intact.

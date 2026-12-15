@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 //! Authoring commands, junction topology, undo and save on a small supplied real-scale map.
 use atlas_gis::{
     map_files::MapFiles,

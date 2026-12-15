@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { viewedChrome } from "./carriedPresentation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AtlasContext, AtlasMode } from "@atlas/context";
+import type { AtlasContext } from "@atlas/context";
 import type { MapRef, SavedMapDocument } from "@atlas/map";
-import { executionMode, openFinishedAtlas } from "./finishedAtlasContext";
+import { openFinishedAtlas } from "./finishedAtlasContext";
 import { GenerationWizard } from "./GenerationWizard";
 import { FinishedMapEditor } from "./FinishedMapEditor";
 import { FinishedMapLibrary } from "./FinishedMapLibrary";
@@ -26,50 +26,15 @@ interface Opened {
   reference: MapRef;
   saved?: SavedMapDocument;
 }
-function useAtlasContext(auth: HostedAuthState, hostedBackend: boolean) {
-  const mode: AtlasMode = hostedBackend ? "backend" : executionMode();
-  const backendUrl = hostedBackend
-    ? auth.config!.apiBaseUrl
-    : (import.meta.env.VITE_ATLAS_BACKEND_URL ?? location.origin);
-  const [context, setContext] = useState<FinishedContext | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const needsSignIn = Boolean(auth.config && !auth.preferLocal && !auth.session);
-
-  useEffect(() => {
-    if (!auth.ready || needsSignIn) return;
-    let disposed = false,
-      current: FinishedContext | undefined;
-    const close = () => {
-      const opened = current;
-      current = undefined;
-      return opened?.dispose();
-    };
-    const tokenProvider = hostedBackend ? auth.getAccessToken : undefined;
-    void openFinishedAtlas(mode, backendUrl, tokenProvider)
-      .then((opened) => {
-        if (disposed) return opened.dispose();
-        current = opened;
-        setContext(opened);
-      })
-      .catch((err: unknown) => {
-        void close();
-        if (!disposed) setError(err);
-      });
-    return () => {
-      disposed = true;
-      setContext(null);
-      void close();
-    };
-  }, [auth.ready, auth.getAccessToken, needsSignIn, mode, backendUrl, hostedBackend]);
-
-  return { context, error, needsSignIn };
-}
-
 export function App() {
   const auth = useHostedAuth();
-  const hostedBackend = Boolean(auth.config && !auth.preferLocal && auth.session);
-  const { context, error, needsSignIn } = useAtlasContext(auth, hostedBackend);
-
+  const hostedBackend = Boolean(auth.config);
+  const backendUrl =
+    auth.config?.apiBaseUrl ?? import.meta.env.VITE_ATLAS_BACKEND_URL ?? location.origin;
+  const context = useMemo(
+    () => openFinishedAtlas(backendUrl, hostedBackend ? auth.getAccessToken : undefined),
+    [backendUrl, hostedBackend, auth.getAccessToken]
+  );
   if (!auth.ready) {
     return (
       <main className="welcome">
@@ -79,16 +44,7 @@ export function App() {
       </main>
     );
   }
-  if (needsSignIn) return <HostedAuthPrompt auth={auth} />;
-  if (!context) {
-    return (
-      <main className="welcome">
-        <Brand />
-        <p>Opening atlas…</p>
-        <ErrorMessage error={error ?? auth.error} />
-      </main>
-    );
-  }
+  if (hostedBackend && !auth.session) return <HostedAuthPrompt auth={auth} />;
   return <Atlas context={context} auth={auth} hostedBackend={hostedBackend} />;
 }
 function useAtlas(context: FinishedContext, auth: HostedAuthState, hostedBackend: boolean) {
@@ -300,9 +256,7 @@ function AtlasWelcome({ state }: { state: ReturnType<typeof useAtlas> }) {
   const { auth, hostedBackend } = state;
   const description = hostedBackend
     ? `Signed in${auth.session?.email ? ` as ${auth.session.email}` : ""}. Maps are stored on your Ahara AWS workspace.`
-    : state.context.mode === "browser"
-      ? "Maps run in this browser. Save a map to keep it after closing the tab."
-      : "Worlds and regions are kept on your LAN server and available to your home devices.";
+    : "Worlds and regions are kept on your LAN server and available to your home devices.";
   return (
     <main className="welcome">
       <div className="welcome-card">
@@ -314,28 +268,16 @@ function AtlasWelcome({ state }: { state: ReturnType<typeof useAtlas> }) {
         </button>
         <button onClick={() => state.setNewMap(true)}>New map</button>
         <button onClick={() => state.setLibrary(true)}>
-          {hostedBackend
-            ? "My maps"
-            : state.context.mode === "backend"
-              ? "Server maps"
-              : "Saved maps"}
+          {hostedBackend ? "My maps" : "Server maps"}
         </button>
         <button onClick={() => state.setLore(true)}>Magic lore bible</button>
         <button onClick={() => state.setCatalogues(true)}>Catalogues</button>
         {hostedBackend && (
           <div className="hosted-account-actions">
-            <button type="button" onClick={() => auth.toggleLocalMode(true)}>
-              Browser-local mode
-            </button>
             <button type="button" onClick={auth.signOut}>
               Sign out
             </button>
           </div>
-        )}
-        {!hostedBackend && auth.config && (
-          <button type="button" onClick={() => auth.toggleLocalMode(false)}>
-            Switch to Ahara cloud workspace
-          </button>
         )}
       </div>
     </main>

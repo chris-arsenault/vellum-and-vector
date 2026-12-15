@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::hexes::{marks, width_outline, Hex, HexGrid, MarkSource};
 use atlas_map::spatial::SpatialKernel;

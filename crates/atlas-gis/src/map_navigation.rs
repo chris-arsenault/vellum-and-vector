@@ -38,16 +38,3 @@ impl NavigationOperation {
         .map_err(|error| error.to_string())
     }
 }
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn map_navigation(input: &str) -> Result<String, wasm_bindgen::JsValue> {
-    let run = || -> Result<String, String> {
-        let operation: NavigationOperation =
-            serde_json::from_str(input).map_err(|error| error.to_string())?;
-        let spatial = crate::geometry::NativeGeos::new(operation.precision()?)?;
-        let result = operation.execute(&spatial)?;
-        serde_json::to_string(&result).map_err(|error| error.to_string())
-    };
-    run().map_err(|error| wasm_bindgen::JsValue::from_str(&error))
-}

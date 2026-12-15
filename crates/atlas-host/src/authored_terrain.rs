@@ -59,7 +59,7 @@ pub struct PoppedStep {
     pub status: TerrainLogStatus,
 }
 
-/// Persistence backend for authored terrain undo/redo steps (in-memory on LAN/browser,
+/// Persistence backend for authored terrain undo/redo steps (in-memory on LAN,
 /// PostGIS `map.terrain_history` on serverless AWS Lambda).
 pub trait TerrainLog {
     fn push(&self, reference: &MapRef, patch: Vec<u8>) -> io::Result<TerrainLogStatus>;
@@ -139,10 +139,8 @@ impl TerrainLog for TerrainHistory {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub struct PostgresTerrainLog<'a>(pub &'a atlas_gis::postgres_maps::PostgresMaps);
 
-#[cfg(not(target_arch = "wasm32"))]
 impl TerrainLog for PostgresTerrainLog<'_> {
     fn push(&self, reference: &MapRef, patch: Vec<u8>) -> io::Result<TerrainLogStatus> {
         let s = self.0.push_terrain_step(reference, &patch)?;
@@ -174,7 +172,7 @@ impl TerrainLog for PostgresTerrainLog<'_> {
         })
     }
 }
-/// The one history of this host process, shared by the LAN service and the browser worker.
+/// The one history of this host process for the LAN service.
 pub fn history() -> &'static TerrainHistory {
     static HISTORY: std::sync::OnceLock<TerrainHistory> = std::sync::OnceLock::new();
     HISTORY.get_or_init(TerrainHistory::default)

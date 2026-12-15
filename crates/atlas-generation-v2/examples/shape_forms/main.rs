@@ -111,6 +111,7 @@ fn crater_name(form: CraterForm) -> &'static str {
         CraterForm::FreshEjecta => "fresh-crater",
         CraterForm::TerracedComplex => "complex-crater",
         CraterForm::ErodedAstrobleme => "astrobleme",
+        CraterForm::PeakRingBasin => "peak-ring-basin",
     }
 }
 

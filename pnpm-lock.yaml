@@ -55,9 +55,6 @@ importers:
       '@atlas/context':
         specifier: workspace:*
         version: link:../packages/atlas-context
-      '@atlas/engine':
-        specifier: workspace:*
-        version: link:../packages/engine
       '@atlas/map':
         specifier: workspace:*
         version: link:../packages/map
@@ -182,8 +179,6 @@ importers:
       '@atlas/map':
         specifier: workspace:*
         version: link:../map
-
-  packages/engine: {}
 
   packages/map: {}
 

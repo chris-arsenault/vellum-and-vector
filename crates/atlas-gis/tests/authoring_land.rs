@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 //! Land and cave tools on a small supplied real-scale map: placing and scattering objects,
 //! a hex's ground and cover, and cave walls reading the published rock and magic they cut.
 use atlas_gis::{

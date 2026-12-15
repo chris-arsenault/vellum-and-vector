@@ -8,7 +8,7 @@ use atlas_map::{authoring::EditCommand, MapRef};
 use serde::Deserialize;
 use std::io;
 
-/// Authoring calls on a real-scale map, shared by the browser worker and the LAN service.
+/// Authoring calls on a real-scale map, shared by the hosted and LAN services.
 #[derive(Deserialize)]
 #[serde(tag = "method", content = "args", rename_all = "camelCase")]
 pub enum EditingCall {

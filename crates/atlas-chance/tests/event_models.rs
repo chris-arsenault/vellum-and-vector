@@ -1,7 +1,5 @@
 use atlas_chance::chance::Chance;
 use atlas_map::Bounds;
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen_test::wasm_bindgen_test as test;
 
 #[test]
 fn a_bridge_respects_endpoints_retains_coarse_geometry_and_has_bridge_covariance() {

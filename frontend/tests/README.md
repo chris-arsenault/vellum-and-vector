@@ -13,19 +13,13 @@ test("finds a named place in the registry", async ({ page }) => {
 });
 ```
 
-The Playwright server command runs `make browser-fixture` once before the build.
-The Rust example publishes 25 explicit samples and supplied geographic records
-through the ordinary publication and save path. It does not run generation
-algorithms. Its ignored artifact contains only the saved GIS catalog and map assets,
-with no private numerical resources.
-
-`PreparedMaps` loads those files once per Playwright worker. Each scenario receives
-independent OPFS copies and opens the saved map through the normal facade.
+Playwright builds the client and runs the Rust `browser_fixture` example on loopback.
+It publishes the supplied GIS records without generation and resets the writable
+SQLite store for each scenario. One worker uses the ordinary HTTP facades.
 `openFixtureMap` returns the published map reference. Extend the supplied records
 when a UI assertion needs additional geography; do not generate a world for setup.
 
-Playwright still gives each test an independent context, including an isolated
-persistent profile for WebKit. Reuse immutable map data, not live pages, writable
+Playwright still gives each test an independent context, including WebKit. Reuse immutable map data, not live pages, writable
 contexts or another test's output. A retry or different test order must work.
 
 ## Rendering and generation

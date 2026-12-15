@@ -1,4 +1,4 @@
-//! The map capability shared by SQLite/WASM and PostGIS hosts. It contains no private inputs.
+//! The map capability shared by SQLite fixtures and PostGIS hosts. It contains no private inputs.
 use super::settlements::Settlement;
 use super::{
     FeatureQuery, MapStore, Page, RegistryPage, RegistryRequest, RelatedMaps, SaveRequest,

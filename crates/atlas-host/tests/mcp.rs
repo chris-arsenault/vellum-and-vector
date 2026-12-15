@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 //! The MCP adapter driven through in-memory stdio with a fake backend: no network.
 use atlas_host::mcp::{Backend, Endpoint, Server};
 use serde_json::{json, Value};

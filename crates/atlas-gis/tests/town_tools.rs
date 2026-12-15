@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 //! Town tools on a small supplied village: a lane drawn off a street joins it at a new vertex
 //! and is named; a placed building fronts its street on a plot and takes its address; moves,
 //! deletes and inserts renumber the streets they touch; addresses are found by number and

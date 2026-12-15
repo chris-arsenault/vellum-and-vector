@@ -3,7 +3,6 @@
 //! Each invocation runs one stage group against ADR 0026 `S3ByteStore` (`generation/`),
 //! writes published GeoTIFF/GeoJSON assets to `S3AssetStore` (`assets/`), and commits the
 //! resulting GIS revision + `map.jobs` progress atomically over verified TLS PostgreSQL.
-#![cfg(not(target_arch = "wasm32"))]
 
 use atlas_gis::map_files::MapFiles;
 use atlas_host::{
@@ -20,6 +19,7 @@ struct WorkerEnv {
     gen_store: Arc<S3ByteStore>,
 }
 
+// Arconis: docs/architecture/subsystems.arconis#item=cloud_worker — Hosted Lambda entry point.
 #[tokio::main]
 async fn main() -> Result<(), Error> {
     let _ = rustls::crypto::ring::default_provider().install_default();

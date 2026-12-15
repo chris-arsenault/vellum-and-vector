@@ -176,8 +176,6 @@ impl Worklist {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_arch = "wasm32")]
-    use wasm_bindgen_test::wasm_bindgen_test as test;
     #[test]
     fn resetting_stamps_including_wrap_discards_old_values() {
         let mut stamps = EpochStamps::<f64>::new(2);

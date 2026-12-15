@@ -1,7 +1,6 @@
 # Agent Guide
 
-Vellum & Vector is a web atlas for generating and authoring fictional worlds: one Rust
-engine, native and WASM, behind a React and OpenLayers frontend.
+Vellum & Vector is a web atlas for generating and authoring fictional worlds: a server engine behind a React and OpenLayers frontend.
 
 Keep this file to critical rules and pointers. Product direction, architecture and
 mechanisms live in the documents below.
@@ -64,14 +63,14 @@ mechanisms live in the documents below.
 ### Boundaries
 
 - Rust owns generation, naming, publication, storage and application behavior.
-  TypeScript holds the UI, view code and the local and remote facades.
+  TypeScript holds the UI, view code and the HTTP facades.
 - Viewing, inspection and export read published GIS storage only and work with
   generation resources absent.
 - `atlas-map` and `atlas-gis` stay independent of generation and host code.
   Crate dependencies are an allow-list in
   `packages/atlas-context/src/rustFoundations.architecture.ts`.
-- A map runs wholly in the browser or wholly on the LAN backend, with storage and
-  computation on one host. Public infrastructure serves frontend assets only.
+- A map runs on the LAN or hosted backend. The browser only uses server APIs.
+  See [ADR 0033](docs/adr/0033-server-execution.md) for the migration boundary.
 - Read and write the current map and configuration formats only. A format change
   replaces the old format.
 - Rust contracts generate the TypeScript types. Run `make contracts` after changing one.
@@ -114,22 +113,21 @@ mechanisms live in the documents below.
 
 | Path                                     | Purpose                                                                  |
 | ---------------------------------------- | ------------------------------------------------------------------------ |
-| `frontend/src`                           | React and OpenLayers editor, browser workspace client, generation worker |
+| `frontend/src`                           | React and OpenLayers editor, server workspace client |
 | `frontend/tests`                         | Browser scenarios on supplied maps                                       |
 | `packages/map`, `packages/atlas-context` | Map and generation contracts for the frontend                            |
 | `packages/transport`                     | Local and remote GIS and generation facades                              |
-| `packages/engine`                        | WASM artifact and browser binding                                        |
 | `crates/atlas-generation-v2`             | Current generator: stage, products, spatial queries, adaptive terrain    |
 | `crates/atlas-chance`                    | Chance, noise, fractals, branching and walks                             |
 | `crates/atlas-hpc`                       | Packed collections and numerical work buffers                            |
 | `crates/atlas-publication`               | Feature records, kind catalogue, raster writer, lineage                  |
 | `crates/atlas-map`                       | Published-map values and spatial contracts                               |
 | `crates/atlas-gis`                       | SQLite and PostGIS storage, GIS queries, map files                       |
-| `crates/atlas-host`                      | Jobs, native and browser composition, MCP server, catalogue registry     |
+| `crates/atlas-host`                      | Jobs, LAN and AWS composition, MCP server, catalogue registry     |
 | `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                         |
 | `crates/atlas-materials`                 | Craft, commodity, rock, crust, deposit and soil catalogues               |
 | `crates/atlas-catalogue`                 | The catalogue contract every authored catalogue is declared in           |
-| `infrastructure/terraform`               | Frontend hosting                                                         |
+| `infrastructure/terraform`               | Frontend and serverless hosting                                                         |
 
 ## Commands
 

@@ -1,5 +1,4 @@
-export { createAtlasContext } from "./context";
-export type { AtlasContext, AtlasMode, ContextFactories, ContextServices } from "./context";
+export type { AtlasContext } from "./context";
 export type {
   ContextInventory,
   ContextManagement,

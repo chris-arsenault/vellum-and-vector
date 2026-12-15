@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 //! A building's floors map on a small supplied ground map: the shell from the footprint with
 //! its front wall and door, levels from storeys, level commands with undo, connections to
 //! another level and to a cave passage on the parent, and the outside context read from the

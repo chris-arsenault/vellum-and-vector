@@ -22,7 +22,6 @@ ts-rs.workspace = true
 [dev-dependencies]
 atlas-gis.workspace = true
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 allocation-counter.workspace = true
 
 [[bench]]

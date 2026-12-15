@@ -9,7 +9,7 @@ import { useContextLibrary, type LibraryProps, type LibraryState } from "./useCo
 export function FinishedMapLibrary(props: LibraryProps) {
   const library = useContextLibrary(props);
   const dialog = useRef<HTMLDialogElement>(null);
-  const title = props.context.mode === "backend" ? "Server maps" : "Saved maps";
+  const title = "Server maps";
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();

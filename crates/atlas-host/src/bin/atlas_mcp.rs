@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 //! MCP server over stdio for authoring maps through a running atlas backend.
 //! Usage: `atlas_mcp [backend-url]`; the URL falls back to `ATLAS_URL`, then the local default.
 use atlas_host::mcp::{HttpBackend, Server};

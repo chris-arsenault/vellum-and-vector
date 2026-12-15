@@ -3,7 +3,7 @@
 A web atlas for creating fictional worlds for tabletop roleplaying, from continents and
 regions to settlements, caves and interiors. Creators generate geography, refine regions
 into independent maps that share coordinates, and draw real-scale and authored maps by
-hand. Generation and storage run together in the browser or on a LAN backend.
+hand. Generation and storage run together on the hosted or LAN backend.
 
 ## Quickstart
 
@@ -12,12 +12,11 @@ Use the Node version in `.node-version` and the pnpm version pinned in
 
 ```sh
 pnpm install --frozen-lockfile
-make wasm-engine
+ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44138 make local-up
 pnpm dev
 ```
 
-Vite prints the local URL. Local development needs no credentials, environment file or
-container. Check a change with:
+Vite prints the local URL. The local atlas uses Docker and a native server. Vite proxies /api to 127.0.0.1 on port 44138 by default. Set ATLAS_DEV_SERVER to use a different running backend. Check a change with:
 
 ```sh
 make ci

@@ -3,7 +3,7 @@ use atlas_gis::{map_files::MapFiles, map_store::MapAccess};
 use atlas_map::MapRef;
 use std::io::{self, Read, Seek, SeekFrom};
 use tiny_http::{Request, Response, ResponseBox, StatusCode};
-pub(super) fn serve(
+pub fn serve(
     request: &Request,
     maps: &dyn MapAccess,
     files: &MapFiles,

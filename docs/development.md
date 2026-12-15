@@ -9,28 +9,16 @@ From the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
-make wasm-engine
+ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44138 make local-up
 pnpm dev
 ```
 
-Vite serves the frontend on its printed local URL. Local development needs no
-environment file, runtime configuration script, credential or container.
+Vite serves the frontend on its printed local URL. The local atlas uses Docker and a native server. Vite proxies /api to 127.0.0.1 on port 44138 by default. Set ATLAS_DEV_SERVER to use a different running backend.
 
 ## Toolchains
 
 Native development needs a C/C++ toolchain and CMake for bundled GEOS. `make rust-check`
 uses upstream stable Rust and Clippy for the native gates.
-
-The browser build uses the Emscripten SDK, Ninja, the nightly Rust toolchain pinned in
-the `Makefile` with `rust-src`, and the `wasm-bindgen` CLI matching `Cargo.lock`.
-Sulion's toolset supplies them. On other workbenches, activate the Emscripten SDK and
-put the matching CLI on `PATH` before building. The browser build compiles the Rust
-standard library with shared-memory support for WasmFS's OPFS worker.
-
-Run `make wasm-engine` before direct frontend development or focused TypeScript tests.
-It builds the optimized browser engine and its bindings into `packages/engine/dist`.
-`make typecheck`, `make test` and the workspace build include that build; CI builds it
-before its TypeScript checks. Rebuild after changing the Rust browser boundary.
 
 ## Checks
 
@@ -41,7 +29,7 @@ pnpm --dir frontend exec playwright install chromium
 make test-browser
 ```
 
-The production build is `frontend/dist/` and includes its generation worker.
+The production build is `frontend/dist/` and contains only the server-backed editor and assets.
 
 | Check                                                       | Covers                                                                          |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -64,9 +52,8 @@ server and its database, with a kept world and regional selections. Run `make lo
 
 ## Browser scenarios
 
-The scenarios exercise the production WASM engine on supplied GIS maps; their rules are
-in the [browser scenario guide](../frontend/tests/README.md). The browser tests start
-and stop their own Vite server, and `make browser-fixture` prepares the supplied maps.
+The [browser scenarios](../frontend/tests/README.md) start a native loopback fixture
+server for the built web client. They use supplied maps over HTTP.
 CI runs the unit, architecture and Rust checks; run browser scenarios locally.
 
 The standard Playwright configuration excludes scenarios tagged `@deferred-authoring`.

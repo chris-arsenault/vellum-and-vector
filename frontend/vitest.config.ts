@@ -11,7 +11,6 @@ export default defineConfig({
       "src/**/*.scale.test.ts",
       "../packages/**/*.integration.test.ts",
     ],
-    setupFiles: ["./src/testSetup.ts"],
     testTimeout: 30000,
   },
 });

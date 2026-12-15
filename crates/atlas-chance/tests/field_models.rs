@@ -1,7 +1,5 @@
 use atlas_chance::chance::*;
 use atlas_map::Bounds;
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen_test::wasm_bindgen_test as test;
 
 fn seed(i: i32) -> Chance {
     Chance::named(i, "field model tests")

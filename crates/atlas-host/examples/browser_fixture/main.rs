@@ -2,6 +2,7 @@
 //! No generation process runs.
 mod real_scale;
 mod records;
+mod server;
 mod town;
 
 use atlas_catalogue::Closed;
@@ -69,12 +70,12 @@ pub struct RasterSpec {
 fn main() -> io::Result<()> {
     let root = std::env::temp_dir().join(format!("atlas-ui-fixture-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(root.join("map-assets"))?;
-    let result = build(&root);
+    let result = server::serve(&root);
     fs::remove_dir_all(&root)?;
     result
 }
 
-fn build(root: &Path) -> io::Result<()> {
+fn build(root: &Path) -> io::Result<(MapStore, MapFiles, Value)> {
     let mut maps = MapStore::open_database(Rc::new(Database::open(root.join("maps.sqlite"))?))?;
     let files = MapFiles::new(root.join("map-assets"));
     let spatial = NativeGeos::new(1e-6).map_err(io::Error::other)?;
@@ -138,28 +139,11 @@ fn build(root: &Path) -> io::Result<()> {
             "2026-11-14T00:00:00Z".into(),
         )?;
     }
-    drop(maps);
-
-    let mut out_files =
-        vec![json!({"path":["maps.sqlite"], "bytes":fs::read(root.join("maps.sqlite"))?})];
-    for entry in fs::read_dir(root.join("map-assets"))? {
-        let entry = entry?;
-        out_files.push(json!({
-            "path": ["map-assets", entry.file_name().to_string_lossy()],
-            "bytes": fs::read(entry.path())?,
-        }));
-    }
-    let output =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.artifacts/browser-fixture.json");
-    fs::create_dir_all(output.parent().unwrap())?;
-    fs::write(
-        output,
-        serde_json::to_vec(&json!({
-            "reference": island_ref,
-            "child": coastal_ref,
-            "files": out_files,
-        }))?,
-    )
+    Ok((
+        maps,
+        files,
+        json!({"reference": island_ref,"child":coastal_ref}),
+    ))
 }
 
 pub struct FeatureSpec<'a> {

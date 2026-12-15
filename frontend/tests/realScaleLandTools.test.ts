@@ -81,8 +81,7 @@ const named = (map: Exported, name: string) =>
 test("a drawn river keeps its widths and stays one feature when moved", async ({ page }) => {
   const { editor, at } = await openGlen(page);
   await tool(editor, "Draw a river or stream").click();
-  // A stream's sizes are its catalogue true size: narrow, typical and wide.
-  await choose(editor, "Size", "Wide (5 m)");
+  await editor.getByLabel("Width (m)", { exact: true }).fill("5");
   await editor.getByLabel("Name", { exact: true }).fill("New beck");
   await drawLine(page, at, [
     [41, 42],

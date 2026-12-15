@@ -38,3 +38,4 @@ generator's reference commit (`4ed62500`).
 | [0030](0030-lean-gis-and-multiscale-generation-subjects.md)      | Lean finished-map GIS and multiscale generation subjects in ByteStore                 | Accepted; record roles and runner superseded by 0031              | 2026-12-13 | GIS, generation      |
 | [0031](0031-library-owned-scale-resolution.md)                   | Library-owned progressive geographic resolution                                       | Accepted                                                          | 2026-12-14 | Generation           |
 | [0032](0032-shape-profiles-generic-shaper-and-feature-catalogues.md) | Shape profiles: one generic shaper, feature forms as catalogues                   | Accepted                                                          | 2026-12-14 | Generation, chance   |
+| [0033](0033-server-execution.md) | Server execution and a typed Python backend | Accepted | 2026-12-15 | Hosts, generation |

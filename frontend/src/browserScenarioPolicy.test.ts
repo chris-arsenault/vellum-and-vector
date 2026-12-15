@@ -39,16 +39,5 @@ it("requires an explicit observed boundary and never permits unsupplied geology 
   scenario(true, true);
   expect(() => assertGenerationScenario()).not.toThrow();
   expect(() => new window.Worker("raster.worker.js")).not.toThrow();
-  const worker = new window.Worker("atlasContext.worker.js") as unknown as WorkerStub;
-  expect(() =>
-    worker.postMessage({
-      id: 1,
-      operation: {
-        service: "editing",
-        call: { method: "geology", args: [{ action: "start" }] },
-      },
-    })
-  ).toThrow("supply geology candidates");
-  worker.postMessage({ id: 2, operation: { kind: "readRasters" } });
-  expect(worker.messages).toHaveLength(1);
+  expect(() => window.supplyGeology({ action: "start" })).toThrow("supply geology candidates");
 });

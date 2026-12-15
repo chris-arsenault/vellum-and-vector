@@ -9,7 +9,7 @@ import { ErrorMessage } from "./ErrorMessage";
 import { useSavedFloors } from "./structureSave";
 
 interface Props {
-  context: Pick<FinishedContext, "mode" | "library">;
+  context: Pick<FinishedContext, "library">;
   map: MapDescriptor;
   saved?: SavedMapDocument;
   value: PublishedPresentation;
@@ -41,7 +41,7 @@ export function FinishedSave({ context, map, saved, value, navigation, edits }: 
   const persist = save.mutate;
   // Save waits while the building floors are read, so it records them as they stand.
   const ready = navigation !== null && map.state === "complete" && !reading;
-  const automatic = context.mode === "backend" && !clean && ready;
+  const automatic = !clean && ready;
   useEffect(() => {
     if (!automatic || save.isPending || save.isError) return;
     const timer = setTimeout(() => persist(), 500);
@@ -49,24 +49,21 @@ export function FinishedSave({ context, map, saved, value, navigation, edits }: 
   }, [automatic, navigation, value, save.isPending, save.isError, persist]);
   return (
     <div className="map-storage">
-      <span role="status">{storageLabel(context.mode, save.isPending, !!stored, clean)}</span>
-      {(context.mode === "browser" || save.isError) && (
+      <span role="status">
+        {save.isError
+          ? "View not saved"
+          : save.isPending || automatic
+            ? "Saving view…"
+            : "Stored on server"}
+      </span>
+      {save.isError && (
         <button disabled={save.isPending || !ready} onClick={() => save.mutate()}>
-          {saveLabel(context.mode, save.isPending)}
+          Retry saving view
         </button>
       )}
       <ErrorMessage error={save.error} />
     </div>
   );
-}
-function storageLabel(mode: string, pending: boolean, stored: boolean, clean: boolean) {
-  if (mode === "backend") return pending ? "Saving view…" : "Stored on server";
-  if (!stored) return "Not saved";
-  return clean ? "Saved" : "Unsaved changes";
-}
-function saveLabel(mode: string, pending: boolean) {
-  if (pending) return "Saving…";
-  return mode === "backend" ? "Retry saving view" : "Save map";
 }
 function matchesSavedView(
   map: MapDescriptor,

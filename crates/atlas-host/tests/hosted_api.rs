@@ -1,4 +1,4 @@
-#![cfg(all(not(target_arch = "wasm32"), feature = "integration-tests"))]
+#![cfg(feature = "integration-tests")]
 //! End-to-end Phase 2 integration test of the hosted Lambda API (`HostedService`):
 //! - Runs against a real PostGIS 16 container initialized with `db/migrations/001+002`.
 //! - Subject Alice creates an authored map, draws land, sculpts terrain, and verifies persisted

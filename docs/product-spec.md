@@ -46,17 +46,13 @@ maps view, inspect, save and export like any published map. See
 selection and refinement, inspection, presentation, explicit local saves and export
 apply to them. Completed causal generation history is separate from undo.
 
-**Execution and storage.** The product runs wholly in the browser or wholly on a LAN
-backend, with computation and storage together. One Rust engine runs on both hosts. The
-browser UI reads finished GIS maps; numerical generation inputs have separate storage
-and lifetimes. Completed browser jobs retain maps and captured refinement inputs;
-explicit Save stores view and selection changes. Server worlds and child maps are
-retained automatically and discoverable in Server maps; presentation preferences save
-automatically. Browser jobs stop with the tab; backend jobs belong to the service. Both
-retain their latest supported checkpoint for explicit resumption. The library groups
+**Execution and storage.** The web editor uses the hosted service or a LAN backend.
+Each server owns its jobs, published maps and separate generation inputs.
+Server maps and view preferences save automatically. Closing the browser does
+not cancel a server job. Retained inputs support refinement and resumption. The library groups
 worlds, regions and jobs, and exposes unattached or incompatible records for deletion.
 Real-scale maps and authored maps are edited through one command set that MCP shares.
-See [ADR 0015](adr/0015-finished-maps-and-execution-hosts.md).
+See [ADR 0033](adr/0033-server-execution.md).
 
 **Magic.** The seven magic systems (Fire, Aurora, Pressure, Greenwood, Salt, Hallowed,
 Veil) are first-class world effects and processes with distinct physical motivations.
@@ -974,7 +970,7 @@ epoch durations. Closing progress does not cancel a job; Cancel generation does.
 Epoch previews are separate from published map revisions. In backend mode, the library
 lists server jobs so another client can observe them after the original browser closes.
 Job requests and one replaced checkpoint remain on their execution host. A service
-restart or browser-mode tab closure interrupts execution; Resume continues from the
+restart can interrupt execution. Resume continues from the
 latest supported completed boundary. Before the first checkpoint, the UI offers
 Restart from beginning. Jobs never resume automatically. Successful publication
 retires the checkpoint; deleting a job leaves its completed map accessible.

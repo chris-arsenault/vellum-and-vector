@@ -6,7 +6,7 @@
 //! - [`TiledField`] and [`AdaptiveSurface`] — macro-tiled dense fields and adaptive terrain tiles
 //! - [`KeyedTable`] and [`Document`] — key-indexed lookup tables and small structured records
 //!
-//! Host crates (`atlas-host`) supply [`ByteStore`] implementations for local filesystem/OPFS and S3.
+//! Host crates (`atlas-host`) supply [`ByteStore`] implementations for local filesystem and S3.
 // Arconis: docs/architecture/subsystems.arconis#item=numerical — curated persistent containers and range-readable packs.
 pub mod keyed;
 pub mod ledger;

@@ -1,4 +1,3 @@
-#![cfg(not(target_arch = "wasm32"))]
 //! The pure shape rules of authoring on explicit inputs, through the GEOS kernel.
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{

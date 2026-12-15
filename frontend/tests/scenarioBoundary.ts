@@ -9,19 +9,11 @@ declare global {
   interface Window {
     atlasScenario: { rendering: boolean; generation: boolean };
     generationCalls: string[];
-    supplyGeology: (
-      worker: Worker,
-      message: {
-        id: number;
-        operation?: {
-          service: string;
-          call?: {
-            method: string;
-            args: { action: string; candidate?: string; change?: GeologyChange }[];
-          };
-        };
-      }
-    ) => boolean;
+    supplyGeology: (action: {
+      action: string;
+      candidate?: string;
+      change?: GeologyChange;
+    }) => unknown;
     geologyFixture?: {
       /** The geology the sidebar opens on. */
       first: { controls: GeologyControls; [key: string]: unknown };
@@ -41,7 +33,7 @@ declare global {
 export function assertGenerationScenario() {
   if (window.atlasScenario?.generation) return;
   const message =
-    "Browser scenario policy: use openFixtureMap for setup; worker lifecycle tests must declare @generation or generationLifecycle.";
+    "Browser scenario policy: use openFixtureMap for setup; generation lifecycle tests must declare @generation or generationLifecycle.";
   console.error(message);
   throw new Error(message);
 }
@@ -60,15 +52,7 @@ export function installScenarioBoundary({ rendering, generation = false }: Scena
         console.error(message);
         throw new Error(message);
       }
-      const worker: Worker = Reflect.construct(target, args);
-      if (url.includes("atlasContext.worker")) {
-        const send = worker.postMessage.bind(worker);
-        worker.postMessage = (value, options?: Transferable[] | StructuredSerializeOptions) => {
-          if (window.supplyGeology(worker, value)) return;
-          send(value, Array.isArray(options) ? { transfer: options } : options);
-        };
-      }
-      return worker;
+      return Reflect.construct(target, args);
     },
   });
 }
@@ -117,19 +101,10 @@ export function installSuppliedReplies() {
     fixture.publishedAs = action.publishAs;
     return fixture.second;
   }
-  window.supplyGeology = (worker, message) => {
-    const call = message.operation?.call;
-    if (message.operation?.service !== "editing" || call?.method !== "geology") return false;
-    const [action] = call.args;
+  window.supplyGeology = (action) => {
     if (action.action !== "available" && action.action !== "discard")
       window.generationCalls.push(action.action);
     if (window.geologyFixture && action.change) window.geologyFixture.lastChange = action.change;
-    const response = candidate(window.geologyFixture, action);
-    queueMicrotask(() =>
-      worker.dispatchEvent(
-        new MessageEvent("message", { data: { id: message.id, value: response } })
-      )
-    );
-    return true;
+    return candidate(window.geologyFixture, action);
   };
 }
