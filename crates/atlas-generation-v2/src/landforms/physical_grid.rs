@@ -31,7 +31,7 @@ const CONTOUR8: [f64; 8] = [
 ];
 
 /// Reusable packed work buffers for landform grid synthesis (stays out of persisted products).
-pub(crate) struct GridScratch {
+pub struct GridScratch {
     heap: KeyedHeap,
     radix: RadixScratch,
     seen: BitSet,
@@ -184,7 +184,7 @@ pub(crate) fn norm01_active(
     clippy::too_many_arguments,
     reason = "Continuous vector ridge & summit kernel evaluates segments, peaks, normal grids, radii, age, and asymmetry directly into S and Rh buffers"
 )]
-pub(crate) fn vector_ridge_hardness(
+pub fn vector_ridge_hardness(
     bounds: Bounds,
     rows: usize,
     cols: usize,
@@ -743,7 +743,7 @@ pub(crate) fn priority_flood_mfd(
     clippy::too_many_arguments,
     reason = "Coupled stream-power solver takes height buffer, rock hardness, grid dimensions, incision rate, hillslope diffusion, iteration count, and reusable HPC scratch"
 )]
-pub(crate) fn evolve_stream_power(
+pub fn evolve_stream_power(
     h: &mut [f64],
     hardness: &[f64],
     rows: usize,
@@ -770,7 +770,7 @@ pub(crate) fn evolve_stream_power(
             scratch.blur_a = blur_dst;
             scratch.blur_b = blur_tmp;
         }
-        priority_flood_mfd(h, rows, cols, 1e-7, 1.25, scratch);
+        scratch.drainage(h, rows, cols);
         scratch.sp_buf.clear();
         scratch.sp_buf.reserve(n);
         for i in 0..n {
@@ -820,7 +820,7 @@ pub(crate) fn evolve_stream_power(
     clippy::too_many_arguments,
     reason = "Angle-of-repose talus solver reads height buffer, rock hardness, dimensions, base talus slope, hardness boost, relaxation rate, iteration count, and scratch"
 )]
-pub(crate) fn talus_relax(
+pub fn talus_relax(
     h: &mut [f64],
     hardness: &[f64],
     rows: usize,
@@ -989,5 +989,34 @@ impl PhysicalPatch {
             Some(coarse) => self.bicubic_in(&self.heights, p) - self.bicubic_in(coarse, p),
             None => 0.0,
         }
+    }
+}
+
+impl GridScratch {
+    /// Accumulate contributing area in cells and measure slope after depression filling.
+    pub fn drainage(&mut self, heights: &[f64], rows: usize, cols: usize) {
+        priority_flood_mfd(heights, rows, cols, 1e-7, 1.25, self);
+    }
+
+    pub fn filled_heights(&self) -> &[f64] {
+        &self.filled
+    }
+}
+
+#[cfg(test)]
+mod experiments {
+    use super::*;
+
+    #[test]
+    fn resistant_ridges_lose_less_height_and_talus_lowers_a_peak() {
+        let mut scratch = GridScratch::default();
+        let mut soft = [0.; 25];
+        soft[12] = 1.;
+        let mut hard = soft;
+        evolve_stream_power(&mut soft, &[0.; 25], 5, 5, 0.05, 0., 1, &mut scratch);
+        evolve_stream_power(&mut hard, &[1.; 25], 5, 5, 0.05, 0., 1, &mut scratch);
+        assert!(hard[12] > soft[12]);
+        talus_relax(&mut hard, &[0.; 25], 5, 5, 0.1, 1., 0.3, 1, &mut scratch);
+        assert!(hard[12] < soft[12] && hard[11] > soft[11]);
     }
 }

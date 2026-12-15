@@ -387,8 +387,8 @@ def run(st: VolcanicStyle, seed: int) -> dict:
     above = np.maximum(0.0, after_collapse - base["plain"])
     h1 = P["relief"] * (base["plain"] + above * (1.0 - P["weather_k"] * W * ((1.0 - R) ** 1.3)))
 
-    h_incised, A = native.evolve_stream_power(h1, R, kappa=P["kappa"] * P["relief"], diffusion=P["diffusion"], iters=8)
-    h_talus = native.talus_relax(h_incised, R, base_talus=0.013 * P["relief"], hard_boost=3.8, rate=0.35, iters=8)
+    h_incised, A = native.incise(h1, R, kappa=P["kappa"] * P["relief"], diffusion=P["diffusion"], iters=8)
+    h_talus = native.talus(h_incised, R, base_talus=0.013 * P["relief"], hard_boost=3.8, rate=0.35, iters=8)
     h2 = ndi.gaussian_filter(h_talus, 0.5)
     print(f"  {st.label():46s} {time.time() - t0:.2f}s")
     return dict(

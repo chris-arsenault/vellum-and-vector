@@ -317,7 +317,7 @@ def run(st: MountainStyle, seed: int) -> dict:
     W = 1.0 - norm01(bill, 1.0, 99.0)
     h1 = uplift * (1.0 - P["weather_k"] * W * (1.0 - R))
 
-    h2, A = native.evolve_stream_power(h1, R, kappa=0.045 * P["relief"], diffusion=P["diffusion"])
+    h2, A = native.incise(h1, R, kappa=0.045 * P["relief"], diffusion=P["diffusion"])
     h2 = ndi.gaussian_filter(h2, 0.6)
 
     # Extract vector skeleton with crest-accordance & col-sag weights + vector summits in world coordinates
@@ -661,7 +661,7 @@ def _refine_window(root_r: dict, parent_r: dict, center_world: tuple[float, floa
     # Scale incision depth and diffusion continuously with physical grid spacing (1 / total_zoom)
     kappa_child = (0.045 / (total_zoom ** 0.42)) * P["relief"]
     diff_child = P["diffusion"] * (0.82 ** oct_extra)
-    h2_eval, A_eval = native.evolve_stream_power(h1, R, kappa=kappa_child, diffusion=diff_child, iters=8)
+    h2_eval, A_eval = native.incise(h1, R, kappa=kappa_child, diffusion=diff_child, iters=8)
     h2_eval = ndi.gaussian_filter(h2_eval, 0.55)
 
     sl = slice(pad_px, pad_px + N)

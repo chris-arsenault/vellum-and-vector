@@ -1,6 +1,7 @@
 //! Packed, native-endian f64 in row-major order. Borrowed buffers never cross detach.
 mod authoring;
 mod drafts;
+mod landforms;
 mod planning;
 mod publication;
 mod raster;
@@ -129,6 +130,7 @@ fn structure_vocabulary() -> &'static str {
 #[pymodule]
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     science::register(m)?;
+    landforms::register(m)?;
     m.add_class::<drafts::Drafts>()?;
     m.add_function(wrap_pyfunction!(publication::geometry_wkb, m)?)?;
     m.add_function(wrap_pyfunction!(drafts::catalogue_items, m)?)?;

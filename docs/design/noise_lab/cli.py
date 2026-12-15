@@ -101,9 +101,6 @@ def main():
 
     args = parser.parse_args()
     t0 = time.time()
-    if args.cmd not in ("topo", "image"):
-        native.ensure_lib()
-
     if args.cmd == "image":
         from .images import inspect_image
         try:

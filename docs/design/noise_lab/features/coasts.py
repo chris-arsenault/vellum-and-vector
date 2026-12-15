@@ -219,7 +219,7 @@ def _build_macro_margin(st: CoastStyle4D, cseed: int, n_macro: int = 384) -> dic
     # all the way across the coastal plain & exposed lowstand shelf BEFORE Holocene sea-level flooding!
     z_lift = z_pre - VMIN + 0.05
     kappa_fluv = (0.068 if st.fabric == "dendritic" else 0.046) * (0.65 + 0.55 * rel)
-    z_carved_lift, area = native.evolve_stream_power(z_lift, R_bed, kappa=kappa_fluv, diffusion=0.025, iters=11)
+    z_carved_lift, area = native.incise(z_lift, R_bed, kappa=kappa_fluv, diffusion=0.025, iters=11)
     z_sub = (z_carved_lift + VMIN - 0.05)
 
     # If glacial_strandflat: U-overdeepen the real high-flux trunk valleys into branching glacial fjords + mouth moraine sills!
@@ -402,8 +402,8 @@ def run(st: CoastStyle4D, seed: int = 7,
     # Local subaerial gully & cliff-talus refinement on positive land!
     pos_h = np.maximum(h1, 0.0)
     R_fine = np.clip(R_base + 0.22 * (fine_rid - 0.5), 0.06, 0.98)
-    incised, A = native.evolve_stream_power(pos_h, R_fine, kappa=0.020 / (zoom ** 0.22), diffusion=0.016, iters=5)
-    incised = native.talus_relax(incised, R_fine, base_talus=0.015 / (zoom ** 0.48), hard_boost=4.4, rate=0.35, iters=5)
+    incised, A = native.incise(pos_h, R_fine, kappa=0.020 / (zoom ** 0.22), diffusion=0.016, iters=5)
+    incised = native.talus(incised, R_fine, base_talus=0.015 / (zoom ** 0.48), hard_boost=4.4, rate=0.35, iters=5)
     h2 = np.where(h1 > 0.0, np.maximum(ndi.gaussian_filter(incised, 0.35), 0.0015), ndi.gaussian_filter(h1, 0.38))
 
     if zoom < 1.5:

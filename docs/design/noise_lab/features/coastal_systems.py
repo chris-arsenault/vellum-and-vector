@@ -573,7 +573,7 @@ def _build_macro_system(st: CoastalSystemStyle, cseed: int, n_macro: int = 384) 
     R_bed = np.clip(0.30 + 0.55 * ridges, 0.10, 0.96)
     pos_land = np.maximum(z_carved, 0.0)
     if np.any(pos_land > 0.03):
-        incised, area = native.evolve_stream_power(pos_land, R_bed, kappa=0.034 * (0.4 + 0.8 * rel), diffusion=0.02, iters=7)
+        incised, area = native.incise(pos_land, R_bed, kappa=0.034 * (0.4 + 0.8 * rel), diffusion=0.02, iters=7)
         z_carved = np.where(z_carved > 0.0, np.maximum(incised, 0.002), z_carved)
     else:
         area = np.ones_like(z_carved)
@@ -615,8 +615,8 @@ def run(st: CoastalSystemStyle, seed: int = 7,
     h1 = z_base + upland_crags + shore_cren + marsh_creeks
     pos_h = np.maximum(h1, 0.0)
     R_fine = np.clip(R_base + 0.20 * (fine_rid - 0.5), 0.06, 0.98)
-    incised, A = native.evolve_stream_power(pos_h, R_fine, kappa=0.018 / (zoom ** 0.22), diffusion=0.015, iters=5)
-    incised = native.talus_relax(incised, R_fine, base_talus=0.015 / (zoom ** 0.48), hard_boost=4.2, rate=0.35, iters=5)
+    incised, A = native.incise(pos_h, R_fine, kappa=0.018 / (zoom ** 0.22), diffusion=0.015, iters=5)
+    incised = native.talus(incised, R_fine, base_talus=0.015 / (zoom ** 0.48), hard_boost=4.2, rate=0.35, iters=5)
     h2 = np.where(h1 > 0.0, np.maximum(ndi.gaussian_filter(incised, 0.35), 0.0015), ndi.gaussian_filter(h1, 0.36))
 
     if zoom < 1.5:

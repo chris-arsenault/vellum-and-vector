@@ -101,7 +101,7 @@ def render_field_gallery(out_dir: Path, seed: int = 42) -> list[Path]:
             ax.scatter(pts[:, 0], pts[:, 1], s=7, c="#ff8c42", edgecolors="#111", linewidths=0.3)
         ax.set_title(title, color="#eee", loc="left", fontsize=11)
         ax.set_axis_off()
-    fig.suptitle(f"noise_lab · Pure Python/C spatial field primitives (seed {seed})",
+    fig.suptitle(f"noise_lab · Native and experimental spatial fields (seed {seed})",
                  color="#fff", fontsize=14, x=0.02, ha="left")
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     p1 = out_dir / "fields_primitives.png"

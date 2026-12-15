@@ -335,8 +335,8 @@ def run(st: ImpactStyle, seed: int = 7,
     # Light post-impact stream gully & talus relaxation (stronger on degraded/breached craters, minimal on fresh/infilled floor)
     kappa = (0.016 + 0.032 * st.wear) / (zoom ** 0.18)
     diff = (0.012 + 0.045 * st.wear) / (zoom ** 0.16)
-    incised, A = native.evolve_stream_power(h1, R_hard, kappa=kappa, diffusion=diff, iters=6)
-    relaxed = native.talus_relax(incised, R_hard, base_talus=0.015 / (zoom ** 0.45), hard_boost=3.8, rate=0.35, iters=7)
+    incised, A = native.incise(h1, R_hard, kappa=kappa, diffusion=diff, iters=6)
+    relaxed = native.talus(incised, R_hard, base_talus=0.015 / (zoom ** 0.45), hard_boost=3.8, rate=0.35, iters=7)
     # Keep sediment-infilled playa floor crisp and flat where infill is high
     flat_floor_mask = smoothstep(z_fill_level + 0.018, z_fill_level - 0.005, h1) * in_cavity * smoothstep(0.25, 0.75, infill) * (1.0 - smoothstep(0.15, 0.45, S_cen))
     h2 = ndi.gaussian_filter(lerp(relaxed, h1, 0.72 * flat_floor_mask), 0.40)

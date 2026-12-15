@@ -32,11 +32,7 @@ fn conditioned<'py>(
 ) -> PyResult<Bound<'py, PyBytes>> {
     let points = vector(py, points)?;
     let points = records::<2>(&points)?;
-    let pins = if pins.item_count() == 0 && pins.dimensions() == 1 {
-        Vec::new()
-    } else {
-        vector(py, pins)?
-    };
+    let pins = optional_vector(py, pins)?;
     let observations: Vec<_> = records::<4>(&pins)?
         .iter()
         .map(|&[x, y, value, deviation]| Observation {
@@ -142,7 +138,7 @@ fn cellular<'py>(
     samples(py, &values)
 }
 
-fn dimensions([rows, cols]: [usize; 2], n: usize) -> PyResult<()> {
+pub(super) fn dimensions([rows, cols]: [usize; 2], n: usize) -> PyResult<()> {
     if rows < 2 || cols < 2 || rows.checked_mul(cols) != Some(n) {
         return Err(PyValueError::new_err(
             "Expected a matching grid of at least 2 by 2",
@@ -257,4 +253,12 @@ fn branches<'py>(
         })
         .collect();
     Ok((samples(py, &segments)?, samples(py, &junctions)?))
+}
+
+pub(super) fn optional_vector(py: Python<'_>, data: PyBuffer<f64>) -> PyResult<Vec<f64>> {
+    if data.item_count() == 0 && data.dimensions() == 1 {
+        Ok(Vec::new())
+    } else {
+        vector(py, data)
+    }
 }

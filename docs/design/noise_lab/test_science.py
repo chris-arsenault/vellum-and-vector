@@ -8,12 +8,20 @@ def test_conditioning():
     x, y = np.meshgrid(np.arange(5), np.arange(3))
 
     def draw(values, uncertainty):
-        return native.conditioned(x, y, (2., 1.), 0., np.zeros((len(values), 2)),
-                                  np.array(values), np.array(uncertainty), 30)
+        return native.conditioned(
+            x,
+            y,
+            (2.0, 1.0),
+            0.0,
+            np.zeros((len(values), 2)),
+            np.array(values),
+            np.array(uncertainty),
+            30,
+        )
 
     prior = draw([], [])
     assert prior.shape == x.shape and not prior.flags.writeable
-    assert abs(draw([4.], [.1])[0, 0] - 4) < abs(prior[0, 0] - 4)
+    assert abs(draw([4.0], [0.1])[0, 0] - 4) < abs(prior[0, 0] - 4)
     with pytest.raises(ValueError):
         draw([1], [-1])
     with pytest.raises(ValueError):
@@ -21,25 +29,66 @@ def test_conditioning():
 
 
 def test_paired_fields_and_tree():
-    x = np.array([[0., 2., 3.], [1., .5, .9]])
+    x = np.array([[0.0, 2.0, 3.0], [1.0, 0.5, 0.9]])
     y = x[::-1, :]
     grid = native.fractal2d(x, y, 6)
-    assert grid.shape == x.shape and np.std(grid) > .01
-    assert np.mean(abs(grid-native.fractal2d(x, y, 7))) > .01
+    assert grid.shape == x.shape and np.std(grid) > 0.01
+    assert np.mean(abs(grid - native.fractal2d(x, y, 7))) > 0.01
     first, second = native.worley2d(x, y, 8)
     assert (second >= first).all()
-    guide = native.gabor2d(x.shape, (0.,0.,1.,1.), 7, .2, y, x+1)
-    assert guide.shape == x.shape and np.std(guide) > .01
+    guide = native.gabor2d(x.shape, (0.0, 0.0, 1.0, 1.0), 7, 0.2, y, x + 1)
+    assert guide.shape == x.shape and np.std(guide) > 0.01
     with pytest.raises(ValueError):
         native.fractal2d(x, y[0], 6)
     with pytest.raises(ValueError):
-        native.gabor2d(x.shape, (0.,0.,1.,1.), 7, .2, y, -1.)
-    edges, nodes = native.branches(np.ones((12,12)), np.ones((12,12)), 76, 45, 120, 7)
+        native.gabor2d(x.shape, (0.0, 0.0, 1.0, 1.0), 7, 0.2, y, -1.0)
+    edges, nodes = native.branches(np.ones((12, 12)), np.ones((12, 12)), 76, 45, 120, 7)
     assert len(edges) > 10 and nodes.shape[1] == 3
     assert (edges[:, :4] >= 0).all() and (edges[:, :4] <= 1).all()
 
 
 def test_closed_candidate():
     import atlas_native
+
     with pytest.raises(ValueError, match="closed"):
-        native.heights(atlas_native.Drafts(), "00000000-0000-0000-0000-000000000001", np.ones((2,2)))
+        native.heights(
+            atlas_native.Drafts(),
+            "00000000-0000-0000-0000-000000000001",
+            np.ones((2, 2)),
+        )
+
+
+def test_resistance_and_routing():
+    y, x = np.mgrid[-20:21, -24:25]
+    ridge = (1 - abs(x) / 24) * (1 - y**2 / 400)
+    soft, area = native.incise(ridge, np.zeros_like(ridge), 0.04, 0, 3)
+    hard, _ = native.incise(ridge, np.ones_like(ridge), 0.04, 0, 3)
+    assert np.mean(ridge - soft) > 2 * np.mean(ridge - hard) > 0
+    assert area.max() > 4 and not area.flags.writeable
+    relaxed = native.talus(hard, np.zeros_like(hard), 0.002)
+    assert relaxed.max() < hard.max()
+    bowl = -ridge.copy()
+    _, slope, filled = native.drainage(bowl)
+    assert filled[20, 24] > bowl[20, 24] and np.min(slope) >= 0.0
+    with pytest.raises(ValueError):
+        native.incise(ridge, ridge.T, 0.04, 0.02)
+    with pytest.raises(ValueError):
+        native.incise(ridge, ridge, -0.04, 0.02)
+
+
+def test_ridge_segment():
+    shape = (13, 17)
+    ridge, rock = native.vector_ridge_hardness(
+        shape,
+        (0.0, 0.0, 16.0, 12.0),
+        np.array([[2.0, 6.0, 14.0, 6.0, 1.0, 1.0]]),
+        np.empty((0, 3)),
+        np.zeros(shape),
+        np.ones(shape),
+        3.0,
+        2.0,
+        1.0,
+        0.5,
+        0.0,
+    )
+    assert ridge[6, 8] > ridge[0, 8] and rock[6, 8] > rock[0, 8]

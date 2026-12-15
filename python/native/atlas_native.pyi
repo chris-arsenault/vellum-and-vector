@@ -102,3 +102,27 @@ def branches(
     root: int,
     limits: tuple[int, int],
 ) -> tuple[bytes, bytes]: ...
+def incise(
+    shape: tuple[int, int],
+    heights: memoryview[float],
+    hardness: memoryview[float],
+    kappa: float,
+    diffusion: float,
+    iters: int,
+) -> tuple[bytes, bytes]: ...
+def drainage(shape: tuple[int, int], heights: memoryview[float]) -> tuple[bytes, bytes, bytes]: ...
+def talus(
+    shape: tuple[int, int],
+    heights: memoryview[float],
+    hardness: memoryview[float],
+    controls: tuple[float, float, float],
+    iters: int,
+) -> bytes: ...
+def ridge(
+    shape: tuple[int, int],
+    bounds: tuple[float, float, float, float],
+    segments: memoryview[float],
+    peaks: memoryview[float],
+    normals: tuple[memoryview[float], memoryview[float]],
+    controls: tuple[float, float, float, float, float],
+) -> tuple[bytes, bytes]: ...

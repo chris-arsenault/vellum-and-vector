@@ -403,12 +403,11 @@ def run(st: IslandStyle, seed: int = 7,
         h1 = np.where(raw_land > 0.0, np.maximum(crown_h, 0.004), bathy) + stack_peaks
         # Stream-power carve strictly on positive island land while preserving bathymetry below 0!
         pos_land = np.maximum(h1, 0.0)
-        incised, A = native.evolve_stream_power(pos_land, R_hard, kappa=0.038 / (zoom ** 0.18), diffusion=0.03, iters=7)
-        incised = native.talus_relax(incised, R_hard, base_talus=0.016 / (zoom ** 0.45), hard_boost=4.2, rate=0.35, iters=6)
+        incised, A = native.incise(pos_land, R_hard, kappa=0.038 / (zoom ** 0.18), diffusion=0.03, iters=7)
+        incised = native.talus(incised, R_hard, base_talus=0.016 / (zoom ** 0.45), hard_boost=4.2, rate=0.35, iters=6)
         h2 = np.where(h1 > 0.0, np.maximum(ndi.gaussian_filter(incised, 0.4), 0.003), ndi.gaussian_filter(h1, 0.45))
 
     if is_atoll:
-        _, _, _ = native.flow(np.maximum(h2, 0.0))
         A = np.ones_like(h2)
 
     print(f"  {st.label():54s} {time.time() - t0:.2f}s")

@@ -51,3 +51,9 @@ For a computed local candidate, `native.heights(drafts, candidate, xy, fidelity_
 Run `scripts/science image .artifacts/local-atlas/maps/geo-world/map.png --crop 100 100 480 340 --compare .artifacts/local-atlas/maps/geo-world/layer-geology.png` for an annotated PNG and JSON in `.artifacts/noise-lab/out`. Supply already registered renders of equal dimensions. Crops use top-left x, y, width, height after orientation. Select luminance or a channel with `--channel luma|r|g|b|a` and an inclusive `--threshold` between 0 and 1. Transparent pixels are excluded. Amber outlines and cyan skeletons describe the threshold mask. Measurements use source pixels, eight-connected regions and zero-based pixel centers. The change panel measures the largest absolute change across opacity and premultiplied RGB at each pixel. The curve averages that change after successive reductions. Labels and shading can affect measurements.
 
 Use `scripts/science topo --maps geo-world --window geo-world:Ridge:3000,1500,250` to read a terrain window centered at 3000 km east and 1500 km north with a half-width of 250 km. Rasterio reads elevation from band 1 of north-up exports. Native experiments never read these images.
+
+## Physical experiments
+
+The galleries call the generation library for vector ridge resistance, multidirectional drainage, incision with diffusion, and talus. Pass matching 2D arrays with uniform cell spacing. Heights, incision coefficient and talus height per cell use the same vertical units. Resistance is dimensionless. Contributing area counts cells. The incision result reports drainage after the last erosion iteration, before subsequent talus or display smoothing.
+
+Stream power now uses the native sampled percentile over active cells and native boundary conditions. A flat margin can still affect drainage. Compare sections from the same inputs when interpreting changes across revisions.

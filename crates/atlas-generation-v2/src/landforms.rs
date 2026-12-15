@@ -17,7 +17,7 @@ mod impacts;
 mod local;
 pub mod mountain_form;
 mod orogens;
-pub(crate) mod physical_grid;
+pub mod physical_grid;
 pub mod rim_form;
 mod rims;
 mod skeletons;
