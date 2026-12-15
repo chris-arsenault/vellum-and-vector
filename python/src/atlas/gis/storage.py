@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
-from dataclasses import dataclass
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeGuard
 
@@ -112,3 +115,45 @@ def s3_client(value: object) -> S3Client:
     if not is_s3(value):
         raise TypeError("Expected an S3 client")
     return value
+
+
+@dataclass
+class Staged:
+    """A new name is written before its row changes. Retire the previous name after commit."""
+
+    store: Storage
+    new: set[str] = field(default_factory=set[str])
+    retired: set[str] = field(default_factory=set[str])
+
+    def read(self, name: str, offset: int, length: int) -> bytes:
+        return self.store.read(name, offset, length)
+
+    def size(self, name: str) -> int:
+        return self.store.size(name)
+
+    def url(self, name: str) -> str | None:
+        return self.store.url(name)
+
+    def put(self, name: str, body: bytes, media_type: str) -> None:
+        self.store.put(name, body, media_type)
+        self.new.add(name)
+
+    def remove(self, name: str) -> None:
+        self.retired.add(name)
+
+
+@contextmanager
+def staged_assets(store: Storage) -> Generator[Staged]:
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    changes = Staged(store)
+    committed = False
+    try:
+        yield changes
+        committed = True
+    finally:
+        for name in changes.retired if committed else changes.new:
+            try:
+                store.remove(name)
+            except (OSError, BotoCoreError, ClientError):
+                logging.exception("Could not remove unreferenced asset %s", name)

@@ -1,4 +1,5 @@
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from botocore.response import StreamingBody
@@ -6,7 +7,7 @@ from botocore.session import Session
 from botocore.stub import Stubber
 
 from atlas.gis.assets import byte_range
-from atlas.gis.storage import PrivateAssets, location, s3_client
+from atlas.gis.storage import Files, PrivateAssets, location, s3_client, staged_assets
 
 
 @pytest.mark.parametrize("name", ["../pack.bin", "x/y.png", "map.TIF", "a..tif", "x"])
@@ -54,3 +55,20 @@ def test_private_storage() -> None:
         store.put("map.tif", b"data", "image/tiff")
         store.remove("map.tif")
         stub.assert_no_pending_responses()
+
+
+def test_staged_edits(tmp_path: Path) -> None:
+    store = Files(tmp_path)
+    store.put("old.tif", b"old", "image/tiff")
+    with pytest.raises(ValueError, match="stale"), staged_assets(store) as staging:
+        staging.put("new.tif", b"new", "image/tiff")
+        staging.remove("old.tif")
+        raise ValueError("stale")
+    assert store.size("old.tif") == 3
+    assert not store.path("new.tif").exists()
+    with staged_assets(store) as staging:
+        staging.put("new.tif", b"new", "image/tiff")
+        staging.remove("old.tif")
+        assert store.size("old.tif") == 3
+    assert not store.path("old.tif").exists()
+    assert store.size("new.tif") == 3

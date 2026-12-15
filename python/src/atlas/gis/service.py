@@ -15,11 +15,13 @@ from atlas.gis import queries as q
 from atlas.gis import spatial as sp
 from atlas.gis.database import Maps
 from atlas.gis.description import describe
+from atlas.gis.editing import editing
 from atlas.gis.inspection import Inspect, inspect
 from atlas.gis.library import NAVIGATION, library, navigation
 from atlas.gis.navigation import Commit, commit
 from atlas.gis.regions import Choices, Draw, select
 from atlas.gis.registry import Registry, registry
+from atlas.gis.storage import staged_assets
 
 COMMAND = TypeAdapter(
     Annotated[
@@ -100,6 +102,8 @@ def dispatch(maps: Maps, path: str, body: bytes) -> bytes:
                     return cbor2.dumps(sp.areas(maps, *query.args))
                 case sp.SelectRegion():
                     return cbor2.dumps(sp.select_region(maps, *query.args))
+        case "/api/maps/editing":
+            return cbor2.dumps(editing(maps, body))
         case "/api/maps/library":
             return cbor2.dumps(library(maps, body))
         case "/api/maps/navigation":
@@ -115,6 +119,10 @@ def dispatch(maps: Maps, path: str, body: bytes) -> bytes:
 
 def request(maps: Maps, path: str, body: bytes) -> Reply:
     try:
+        if path == "/api/maps/editing":
+            with staged_assets(maps.storage) as storage, maps.db.transaction():
+                editing_maps = Maps(maps.db, maps.access, storage)
+                return Reply(200, "application/cbor", dispatch(editing_maps, path, body))
         with maps.db.transaction():
             return Reply(200, "application/cbor", dispatch(maps, path, body))
     except PermissionError:

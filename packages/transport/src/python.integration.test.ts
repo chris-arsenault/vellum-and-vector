@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { httpMapReader } from "./httpMapReader";
+import { httpMapEditing } from "./httpMapEditing";
 import { httpMapLibrary } from "./httpMapLibrary";
 import { httpMapNavigation } from "./httpMapNavigation";
 
@@ -247,3 +248,43 @@ test("snaps a drawing and locates an existing region", async () => {
     ).childId
   ).toBe("region");
 });
+
+test("creates and reopens authored ground across terrain edits and undo", async () => {
+  const editing = httpMapEditing(base);
+  const library = httpMapLibrary(base);
+  const reader = httpMapReader(base);
+  const ref = await editing.newMap({
+    name: "Straits",
+    profile: "region",
+    width: 1600,
+    height: 100,
+  });
+  const map = await reader.open(ref);
+  expect(map.realScale?.kind).toBe("authored");
+  expect(map.layers.some((layer) => layer.id === "vector:landmasses")).toBe(true);
+  const original = await reader.asset(ref, ref.mapId + ":terrain");
+  const result = await editing.terrain(ref, {
+    type: "stroke",
+    value: {
+      points: [[800, 50]],
+      mode: "raise",
+      strength: 1,
+      radius: 20,
+      stepHeight: 100,
+      target: 0,
+    },
+  });
+  expect(result.rect).toBeTruthy();
+  expect(result.canUndo).toBe(true);
+  const changed = await reader.asset(ref, ref.mapId + ":terrain");
+  expect(changed.bytes.length).toBeGreaterThan(0);
+  expect(original.bytes.length).toBeGreaterThan(0);
+  const undo = await editing.undoTerrain(ref);
+  expect(undo.canRedo).toBe(true);
+  expect(undo.canUndo).toBe(false);
+  expect((await editing.redoTerrain(ref)).canUndo).toBe(true);
+  expect((await library.open(ref.mapId)).reference).toEqual(ref);
+  await expect(
+    editing.undoTerrain({ ...reference, mapId: reference.mapId.slice(0, -1) + "3" })
+  ).rejects.toThrow(/denied/);
+}, 20000);

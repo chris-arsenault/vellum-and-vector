@@ -6,7 +6,7 @@ use atlas_gis::{
     map_store::{FeatureQuery, MapAccess, Page},
 };
 use atlas_map::{Geometry, Id, LayerSource, MapDescriptor, MapRef, Position};
-use atlas_publication::authored::{HeightArea, HeightLine, HeightPeak, Rect, Stroke, Terrain};
+use atlas_publication::authored::{Rect, Terrain};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, sync::Mutex};
 use ts_rs::TS;
@@ -14,17 +14,7 @@ use ts_rs::TS;
 pub const TERRAIN_LAYER: &str = "terrain";
 pub const LAND_LAYER: &str = "vector:landmasses";
 
-/// One change to the height grid of an authored map.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(tag = "type", content = "value", rename_all = "camelCase")]
-pub enum TerrainEdit {
-    Stroke(Stroke),
-    Line(HeightLine),
-    Area(HeightArea),
-    Peak(HeightPeak),
-    /// Bring the heights back into line with the coasts, as after redrawing a landmass.
-    Conform,
-}
+pub use atlas_publication::authored::TerrainEdit;
 /// What a terrain edit changed. `version` grows with every terrain write so the viewer can
 /// reload the raster.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -257,14 +247,6 @@ pub fn coasts<S: MapAccess + ?Sized>(store: &S, map: &MapDescriptor) -> io::Resu
         query.cursor = next;
     }
 }
-fn union(a: Rect, b: Rect) -> Rect {
-    Rect {
-        col0: a.col0.min(b.col0),
-        row0: a.row0.min(b.row0),
-        col1: a.col1.max(b.col1),
-        row1: a.row1.max(b.row1),
-    }
-}
 impl TerrainHistory {
     fn steps(&self) -> io::Result<std::sync::MutexGuard<'_, BTreeMap<Id, Steps>>> {
         self.0
@@ -303,15 +285,8 @@ pub fn edit_with<S: MapAccess + ?Sized>(
 ) -> io::Result<TerrainOutcome> {
     let mut loaded = load(store, files, reference)?;
     let old = loaded.terrain.clone();
-    let rect = match edit {
-        TerrainEdit::Stroke(stroke) => loaded.terrain.brush(stroke)?,
-        TerrainEdit::Line(line) => loaded.terrain.apply_line(line)?,
-        TerrainEdit::Area(area) => loaded.terrain.apply_area(area)?,
-        TerrainEdit::Peak(peak) => loaded.terrain.apply_peak(peak)?,
-        TerrainEdit::Conform => loaded.terrain.full(),
-    };
     let all = coasts(store, &loaded.map)?;
-    let rect = union(rect, loaded.terrain.conform(&all, Some(rect))?);
+    let rect = loaded.terrain.apply_edit(edit, &all)?;
     save(files, &loaded)?;
     let patch = encode_step(&Step {
         rect,

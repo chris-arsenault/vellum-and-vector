@@ -3,6 +3,7 @@
 //! writer of map rasters with the paged arrays it writes through. Nothing here knows a
 //! generation process or a numerical field.
 pub mod authored;
+pub mod authoring_catalog;
 pub mod catalogue;
 pub mod control;
 pub mod features;

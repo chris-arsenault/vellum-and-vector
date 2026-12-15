@@ -54,6 +54,9 @@ def test_invalid_buffers() -> None:
 def test_installed_signatures(tmp_path: Path) -> None:
     stub = Path("native/atlas_native.pyi").read_text()
     functions = {
+        "restore_terrain": atlas_native.restore_terrain,
+        "paint_terrain": atlas_native.paint_terrain,
+        "authoring_catalog": atlas_native.authoring_catalog,
         "terrain_raster": atlas_native.terrain_raster,
         "draw_region": atlas_native.draw_region,
         "region_choices": atlas_native.region_choices,

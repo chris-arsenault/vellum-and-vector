@@ -5,6 +5,8 @@
 mod brush;
 mod coast;
 mod codec;
+mod edit;
+pub use edit::TerrainEdit;
 mod geom;
 mod shape;
 

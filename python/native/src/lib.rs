@@ -1,4 +1,5 @@
 //! Packed, native-endian f64 in row-major order. Borrowed buffers never cross detach.
+mod authoring;
 mod raster;
 mod regions;
 use atlas_chance::chance::Chance;
@@ -98,6 +99,9 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
     m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
     m.add_function(wrap_pyfunction!(raster::terrain_raster, m)?)?;
+    m.add_function(wrap_pyfunction!(authoring::authoring_catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(authoring::paint_terrain, m)?)?;
+    m.add_function(wrap_pyfunction!(authoring::restore_terrain, m)?)?;
     m.add_function(wrap_pyfunction!(structure_vocabulary, m)?)?;
     m.add_function(wrap_pyfunction!(regions::check_regions, m)?)?;
     m.add_function(wrap_pyfunction!(regions::put_region, m)?)?;

@@ -7,24 +7,15 @@ use crate::authored_terrain::{
     edit_with as edit_terrain_with, reconform_with, step_with as step_terrain_with, TerrainEdit,
     TerrainHistory, TerrainLog, TerrainOutcome, LAND_LAYER,
 };
-use atlas_catalogue::Closed;
 use atlas_gis::{
     authoring::EditStore, map_files::MapFiles, map_protocol::EditingCall, map_store::MapAccess,
 };
 use atlas_map::{
-    authoring::{shape_of, Shape},
-    Bounds, CreatorLayer, GeometryType, LayerCatalog, LayerSource, MapDescriptor, MapFrame,
-    MapLayer, MapProperty, MapRef, MapSpace, Position, PropertyType, PublicationBatch,
-    PublicationState, PublishedAsset, RealScale, RealScaleKind, RegionGeometry, RegionScale,
-    VectorSource,
+    Bounds, CreatorLayer, LayerCatalog, LayerSource, MapDescriptor, MapFrame, MapLayer, MapRef,
+    MapSpace, Position, PublicationBatch, PublicationState, PublishedAsset, RealScale,
+    RealScaleKind, RegionGeometry, RegionScale, VectorSource,
 };
-use atlas_publication::{
-    authored::Terrain,
-    catalogue::{presets, style, FeatureKindFacts, FeatureTypes, Layer},
-    layers::{self, LayerId},
-    raster::RasterGrid,
-    Profile,
-};
+use atlas_publication::{authored::Terrain, catalogue::Layer, raster::RasterGrid, Profile};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};
 use ts_rs::TS;
@@ -136,67 +127,9 @@ fn random() -> atlas_map::Id {
 fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
-/// The layers a new map offers: the delivered system's vector layers for its profile.
+pub(crate) use atlas_publication::authoring_catalog::catalogue_of;
 pub(crate) fn vocabulary(profile: AuthoredProfile) -> BTreeMap<String, Layer> {
-    let mut all = layers::builtin();
-    all.retain(|id, layer| {
-        layer.profiles.contains(&profile.layers())
-            && layer.vector()
-            && !LayerId::of(id).is_some_and(|l| l.item().underground)
-            && id != "hexes"
-    });
-    all
-}
-/// The shape a new feature of a kind is drawn as, which the editor offers first.
-fn suggested(layer: &str, kind: &str) -> Vec<GeometryType> {
-    match shape_of(layer) {
-        Some(Shape::Line) => return vec![GeometryType::LineString],
-        Some(Shape::Area) => return vec![GeometryType::Polygon],
-        None => {}
-    }
-    match (layer, kind) {
-        ("geology", "range" | "gorge" | "escarpment" | "strait" | "fjord" | "pass") => {
-            vec![GeometryType::LineString]
-        }
-        ("geology", "plateau" | "hill" | "mesa" | "bay" | "moraine" | "caldera" | "crater") => {
-            vec![GeometryType::Polygon]
-        }
-        _ => vec![GeometryType::Point],
-    }
-}
-pub(crate) fn catalogue_of(layer: &Layer, all: &BTreeMap<String, Layer>) -> LayerCatalog {
-    let types = FeatureTypes {
-        layers: all,
-        magic: &[],
-    };
-    let mut feature_types: Vec<_> = types.available(&layer.id).into_values().collect();
-    for kind in &mut feature_types {
-        kind.geometries = suggested(&layer.id, &kind.kind);
-    }
-    feature_types.sort_by_key(|kind| {
-        FeatureKindFacts::of(&layer.id, &kind.kind).map_or(usize::MAX, |k| k.rank)
-    });
-    let mut properties = BTreeMap::new();
-    for key in ["name", "kind"] {
-        properties.insert(
-            key.into(),
-            MapProperty {
-                kind: PropertyType::String,
-            },
-        );
-    }
-    let mut default_style = style(layer);
-    default_style.visible = true;
-    LayerCatalog {
-        path: vec![layer.name.clone()],
-        common: true,
-        feature_types,
-        default_style: Some(default_style),
-        presets: presets(layer),
-        properties,
-        examples: Vec::new(),
-        geometries: Vec::new(),
-    }
+    atlas_publication::authoring_catalog::vocabulary(profile.layers())
 }
 pub(crate) fn descriptor(
     request: &NewMapRequest,
