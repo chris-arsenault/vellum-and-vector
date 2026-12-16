@@ -8,6 +8,8 @@ able to observe the effect in a production drainage calculation using the
 same installed native binary.
 
 This document expands [ADR 0035](../../adr/0035-generation-domain-ownership.md).
+[Copperhead](../copperhead.md) describes the authoring behavior, algorithms
+and shared designs to preserve as execution moves into Python.
 The [process inventory](../../generation.md#process-ownership) describes the
 current implementation. The examples below illustrate the intended division
 of work. They do not define new Python APIs or propose changes to the science.
