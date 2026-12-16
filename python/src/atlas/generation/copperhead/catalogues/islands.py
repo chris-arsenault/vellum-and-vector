@@ -27,16 +27,20 @@ class Setting:
 
 @dataclass(frozen=True)
 class Island(Entry):
-    stands_alone: bool
-    landmark: bool
     oceanic_margin: bool
     satellite_chain: str | None
     elongation: float
-    offshore_multiples: XY
     jitter: float = 0.45
 
     def weight(self, g: Setting) -> float:
         raise NotImplementedError
+
+    def aspect(self, roll: float) -> float:
+        return max(1.0, self.elongation * (0.85 + 0.39 * roll))
+
+    def constituent_span(self, radii: XY) -> float | None:
+        # Satellites scale with the flank width available for their chain.
+        return 0.36 * radii[1] if self.satellite_chain else None
 
     def clearance(self, radii: XY, detail: float) -> float:
         return max(max(radii) * 1.35, detail * 2.0)
@@ -195,22 +199,16 @@ ISLANDS: tuple[Island, ...] = (
         name="Continental shelf island",
         about="A detached crustal block or drowned ridge summit standing out on the continental shelf beyond the mainland surf and skerry belt.",
         elongation=1.72,
-        landmark=True,
         oceanic_margin=False,
-        offshore_multiples=(2.4, 5.0),
         satellite_chain="drowned-archipelago",
-        stands_alone=True,
     ),
     Foreland(
         key="soundForelandIsle",
         name="Sound-enclosing foreland island",
         about="An elongated shore-parallel moraine or cordilleran island hugging close off a mainland bight to enclose a broad inland sound, with forked tail spits or inner gulf islets and outer barrier bars.",
         elongation=4.85,
-        landmark=True,
         oceanic_margin=False,
-        offshore_multiples=(0.28, 0.82),
         satellite_chain="barrier-chain",
-        stands_alone=True,
         jitter=0.14,
     ),
     Keys(
@@ -218,11 +216,8 @@ ISLANDS: tuple[Island, ...] = (
         name="Peninsula-tip key chain",
         about="A sweeping bowed arc of stepping-stone coral keys, moraine shoal islands, or plunging ridge peaks trailing seaward off a mainland cape or peninsula tip.",
         elongation=3.6,
-        landmark=True,
         oceanic_margin=False,
-        offshore_multiples=(0.45, 1.45),
         satellite_chain="barrier-chain",
-        stands_alone=True,
         jitter=0.24,
     ),
     Volcanic(
@@ -230,33 +225,24 @@ ISLANDS: tuple[Island, ...] = (
         name="Volcanic island",
         about="A steep oceanic or back-arc volcanic island emerging from deep water, flanked by satellite vents along its trend.",
         elongation=1.25,
-        landmark=True,
         oceanic_margin=True,
-        offshore_multiples=(3.0, 6.0),
         satellite_chain="volcanic-arc",
-        stands_alone=True,
     ),
     Atoll(
         key="coralAtollIsle",
         name="Coral reef island",
         about="A low carbonate island or reef-rimmed cay in warm seas, surrounded by a ring of reef motus and passes.",
         elongation=1.85,
-        landmark=True,
         oceanic_margin=True,
-        offshore_multiples=(2.8, 5.8),
         satellite_chain="atoll-ring",
-        stands_alone=True,
     ),
     Outer(
         key="outerIslet",
         name="Outer shelf islet",
         about="A solitary offshore rocky islet, outer bank cay, or satellite island flanking a larger offshore island group.",
         elongation=1.52,
-        landmark=False,
         oceanic_margin=False,
-        offshore_multiples=(2.4, 5.0),
         satellite_chain=None,
-        stands_alone=True,
     ),
 )
 BY_KEY = {item.key: item for item in ISLANDS}

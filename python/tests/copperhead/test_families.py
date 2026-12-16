@@ -2,14 +2,15 @@
 
 from dataclasses import replace
 
-from shapely import Point, Polygon, box
+from shapely import LineString, Point, Polygon, box
 
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.coasts import BY_KEY as COASTS
 from atlas.generation.copperhead.catalogues.coasts import Causes
 from atlas.generation.copperhead.catalogues.islands import BY_KEY, OUTLINE_DRAWS, Setting
 from atlas.generation.copperhead.chance import keyed
-from atlas.generation.copperhead.families.islands import Islands, occurrence
+from atlas.generation.copperhead.families import resolution
+from atlas.generation.copperhead.families.islands import Islands, Shelf, occurrence
 from atlas.generation.copperhead.families.population import members
 from atlas.generation.copperhead.families.resolution import Effect, Family, Occupied
 from atlas.generation.copperhead.planet import Planet
@@ -17,7 +18,7 @@ from atlas.generation.copperhead.processes.continents import Controls, region, r
 from atlas.generation.copperhead.products.continents import Continents, Landmass
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.shapes import Frame, realize
-from atlas.generation.copperhead.spatial import union
+from atlas.generation.copperhead.spatial import Geometry, GroundIndex, union
 
 PLAIN = Scale(bounds=(0, 0, 800000, 400000), cylindrical=False, latitudes=None)
 MAIN = identity(7, "main")
@@ -25,7 +26,9 @@ PIN = Landmass(MAIN, box(50000, 50000, 250000, 350000), pinned=True)
 
 
 def test_shelf_population_survives_direct_and_nested_refinement() -> None:
-    root = resolve(Continents(7, PLAIN, (PIN,)), Controls())
+    # Make the same physical shelf unresolved at world scale.
+    coarse = PLAIN.model_copy(update={"bounds": (0.0, 0.0, 2e6, 1e6)})
+    root = resolve(Continents(7, coarse, (PIN,)), Controls())
     d = root.islands.distributions[0]
     sequence = list(members(d))
     assert sequence[0].magnitude > sequence[-1].magnitude
@@ -38,6 +41,12 @@ def test_shelf_population_survives_direct_and_nested_refinement() -> None:
     new = {s.id for s in direct.islands.subjects} - old
     assert new and new.intersection(s.id for s in nested.islands.subjects)
     assert new.issubset(m.id for m in sequence)
+    assert new <= direct.islands.distributions[0].placed
+    # A retained shelf cannot place one of its own members again after a crop
+    # has removed the member's actual position from view.
+    shelf_only = replace(direct.islands, subjects=())
+    replay = resolve(replace(direct, land=(), islands=shelf_only), Controls())
+    assert new.isdisjoint(s.id for s in replay.islands.subjects)
     assert all(w.islands.distributions[0].id == d.id for w in (direct, nested))
     assert all(
         s.radii.localize_m >= direct.scale.resolve_m for s in direct.islands.subjects if s.id in new
@@ -62,7 +71,7 @@ def test_detail_does_not_spend_satellites_until_constituents_can_be_placed() -> 
     child = region(root, (300000, 120000, 500000, 280000))
     assert any(s.id == whole.id and s.decomposed for s in child.islands.resolved)
     parts = [s for s in child.islands.resolved if s.parent == whole.id]
-    assert parts and all(p.anchor and p.anchor.host == whole.id for p in parts)
+    assert parts and all(p.uncertainty_m == 0 for p in parts)
     assert any(m.reaches for m in child.land if m.id in {s.id for s in parts})
     again = resolve(child, Controls())
     assert {s.id for s in again.islands.subjects} == {s.id for s in child.islands.subjects}
@@ -153,3 +162,117 @@ def test_site_search_uses_both_sides_and_excludes_the_mainland() -> None:
     sites = model.sites([Search(MAIN, Point(250000, 200000), 24000.0, 600.0)])[0]
     assert sites and all(s.point.x > 250000 for s in sites)
     assert max(s.point.x for s in sites) - min(s.point.x for s in sites) > 5000
+
+
+def test_longer_shelf_supports_more_peers_at_the_same_physical_spacing() -> None:
+    short, long = [
+        Shelf(MAIN, LineString([(0, 0), (length, 0)]), 10000).population(1.0)
+        for length in (100000, 400000)
+    ]
+    assert short.spacing_m == long.spacing_m
+    assert len(list(members(long))) > len(list(members(short)))
+
+
+def test_overlapping_crops_keep_the_same_satellites_after_filtering() -> None:
+    whole = occurrence(
+        identity(6, "isle"),
+        MAIN,
+        Point(400000, 200000),
+        BY_KEY["continentalIsle"],
+        (27000.0, 9000.0),
+        0.0,
+        0.55,
+    )
+    parent = resolve(Continents(13, PLAIN, (), Family(subjects=(whole,))), Controls())
+    a = region(parent, (300000, 120000, 460000, 280000))
+    b = region(parent, (340000, 120000, 500000, 280000))
+    overlap = a.domain.intersection(b.domain)
+    left, right = [
+        {
+            s.id: s.centre
+            for s in w.islands.resolved
+            if s.parent == whole.id and overlap.covers(s.centre)
+        }
+        for w in (a, b)
+    ]
+    shared = left.keys() & right.keys()
+    assert shared and left.keys() == right.keys()
+    # The same slot must still be its own nearest neighbour in the other crop.
+    for uid in shared:
+        assert min(right, key=lambda k, uid=uid: left[uid].distance(right[k])) == uid
+
+
+def test_no_open_water_within_uncertainty_keeps_the_established_site_pending() -> None:
+    s = occurrence(
+        identity(6, "isle"),
+        MAIN,
+        Point(244000, 200000),
+        BY_KEY["outerIslet"],
+        (600.0, 400.0),
+        0.0,
+        0.55,
+    )
+    s = replace(s, uncertainty_m=1000.0)
+    parent = Continents(13, PLAIN, (PIN,), Family(subjects=(s,)))
+    w = resolve(parent, Controls(roughness=0, fragmentation=0))
+    assert w.islands.pending == (s,)
+    assert len(w.land) == 1
+
+
+def test_unbuilt_whole_cannot_spawn_an_orphan_satellite_group() -> None:
+    s = occurrence(
+        identity(6, "isle"),
+        MAIN,
+        Point(256000, 200000),
+        BY_KEY["continentalIsle"],
+        (27000.0, 9000.0),
+        0.0,
+        0.55,
+    )
+    parent = Continents(13, PLAIN, (PIN,), Family(subjects=(s,)))
+    child = region(parent, (210000, 120000, 340000, 280000), Controls(roughness=0, fragmentation=0))
+    assert child.islands.pending == (s,)
+    assert not child.islands.resolved
+
+
+def test_established_narrow_island_gets_banks_when_detail_allows() -> None:
+    s = occurrence(
+        identity(7, "sound"),
+        MAIN,
+        Point(400000, 200000),
+        BY_KEY["soundForelandIsle"],
+        (2100.0, 370.0),
+        0.0,
+        0.55,
+    )
+    assert s.radii.localize_m > PLAIN.resolve_m and s.radii.extent_m < PLAIN.detail
+    root = resolve(Continents(13, PLAIN, (), Family(subjects=(s,))), Controls())
+    assert root.islands.pending == (s,)
+    child = region(root, (350000, 150000, 450000, 250000))
+    assert child.islands.resolved[0].id == s.id and child.land[0].id == s.id
+
+
+def test_effect_can_be_resolved_without_population_or_body_work() -> None:
+    emitter = resolution.Subject(
+        MAIN, Point(100, 100), resolution.Radii(20, 20), "source", effects=(Effect(600, "heat"),)
+    )
+    scale = Scale(bounds=(500, 0, 900, 200), cylindrical=False, latitudes=None)
+
+    def footprint(s: resolution.Subject[str], e: Effect) -> Geometry:
+        return s.centre.buffer(e.reach_m)
+
+    result: tuple[Family[str], list[object]] = resolution.resolve(
+        scale, scale.frame, Family(subjects=(emitter,)), footprint=footprint
+    )
+    family, ground = result
+    area = family.subjects[0].effects[0].footprint
+    assert area and area.intersects(scale.frame) and not ground
+    assert not family.within(box(800, 0, 850, 200)).subjects
+
+
+def test_ground_index_distinguishes_interior_water_and_dry_ground() -> None:
+    shore = box(0, 0, 1200, 1200).difference(box(300, 300, 900, 900))
+    ground = GroundIndex([shore])
+    assert ground.distance(Point(200, 200)) == 0
+    assert ground.distance(Point(600, 600)) > 250
+    assert ground.distance(Point(1400, 600)) > 150

@@ -167,13 +167,34 @@ estimates sea-level and glacial air temperatures from authored world
 conditions and latitude. Children inherit these inputs. No climate process
 or generated climate product is needed.
 
+### How a family survives refinement
+
+The [island family](../../python/src/atlas/generation/copperhead/families/islands.py)
+interprets a coastline as potential habitat. It chooses a shelf width, an
+area budget and spacing tied to that width. A longer shelf at the same
+width can support more islands. Once established, the distribution keeps
+the full shelf and its identity. A child resumes the [ranked population](../../python/src/atlas/generation/copperhead/families/population.py)
+on that original support, even if the parent could place no individual.
+
 The [shared resolver](../../python/src/atlas/generation/copperhead/families/resolution.py)
-retains whole shelf supports so a crop can resume the same ranked population.
-`Scale.resolve_m` governs independent placement and the appearance of parts.
-`Scale.detail` governs the outline of an established subject. A parent can
-therefore carry a distribution without sites, a site without an outline,
-or an island whose satellites first appear in a child. The resolver keeps
-positional uncertainty and the reach of effects separate from body size.
+reserves existing subjects first. A site can move only within its inherited
+uncertainty, and its remaining search area must fit inside the old one.
+Pinned sites stay fixed. The family supplies only the operations it uses.
+An existing body can acquire parts without running a population model or
+creating land again. An effect can reach a crop from outside the frame,
+independently of the body's extent.
+
+For a long, narrow island, length determines when `Scale.resolve_m` allows
+an independent site. Width determines when `Scale.detail` allows its banks
+to be drawn. Successful outline construction returns the updated subject
+and its land together. Only an established body can reveal satellites, when
+their own span reaches the placement scale. Satellites and offshore chain
+members inherit their identities from their original layout slots before
+clearance and clipping. A chain member retains its course and group identity.
+An accepted declaration reserves a pinned body before shelf placement and
+requires no inferred geological form.
+
+### Continental products
 
 `world` grows land over the globe, shapes the coasts, crops to the requested
 latitude band, restores pins and resolves the island family. `adopt` uses

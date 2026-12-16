@@ -10,7 +10,12 @@ from shapely import LineString, Point
 
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.families import islands, resolution
-from atlas.generation.copperhead.products.continents import Continents, Landmass, Origin
+from atlas.generation.copperhead.products.continents import (
+    Continents,
+    IslandDomain,
+    Landmass,
+    Origin,
+)
 from atlas.generation.copperhead.scale import Bounds, Scale
 from atlas.generation.copperhead.spatial import Geometry, area, copies, crop, union
 
@@ -95,13 +100,22 @@ def finish(world: Continents, instructions: Instructions) -> Continents:
     for p, low, high in instructions.landforms:
         if not low <= offshore(p) <= high:
             raise ValueError("Coastline conflicts with a pinned landform")
+    return world
+
+
+def declare(world: Continents, instructions: Instructions) -> Continents:
+    # Reserve accepted declarations before the shelf population competes for water.
     for d in instructions.declarations:
         if d.radius <= 0:
             raise ValueError("An island needs a positive radius")
+        if any(m.id == d.id for m in world.land) or any(
+            s.id == d.id for s in world.islands.subjects
+        ):
+            raise ValueError("An island declaration needs a unique identity")
         patch = d.centre.buffer(d.radius)
         if (
             not world.domain.covers(patch)
-            or offshore(d.centre) >= -1.6 * d.radius
+            or world.distance(np.array([[d.centre.x, d.centre.y]])).item(0) >= -1.6 * d.radius
             or any(p.intersects(patch) for p in instructions.protected_marine)
             or any(h <= 0 and patch.covers(p) for p, h in instructions.heights)
             or any(high <= 0 and patch.covers(p) for p, _, high in instructions.landforms)
@@ -114,7 +128,21 @@ def finish(world: Continents, instructions: Instructions) -> Continents:
         origin = Origin(
             "oceanic", track=LineString([(x - d.radius, y), (x + d.radius, y)]), radius=d.radius
         )
-        world = replace(world, land=(*world.land, Landmass(d.id, patch, origin)))
+        # The declaration fixes the body and centre. It makes no claim about
+        # the island's geological habit or the existence of a satellite chain.
+        declared = resolution.Subject(
+            d.id,
+            d.centre,
+            resolution.Radii(2 * d.radius, 2 * d.radius),
+            IslandDomain(None, None, (d.radius, d.radius), 0.0, 0.0),
+            body=patch,
+            pinned=True,
+        )
+        world = replace(
+            world,
+            land=(*world.land, Landmass(d.id, patch, origin, pinned=True)),
+            islands=replace(world.islands, subjects=(*world.islands.subjects, declared)),
+        )
     return world
 
 
@@ -123,13 +151,38 @@ def resolve(
     c: Controls,
     period: float | None = None,
     conditions: tuple[Conditions, ...] = (),
+    chains: tuple[islands.Isle, ...] = (),
 ) -> Continents:
     def shape(masses: list[Landmass]) -> list[Landmass]:
         return coast.shape(world.seed, world.scale, c, masses, None, union([]), conditions)
 
     model = islands.Islands(world, c.roughness, c.fragmentation, shape)
-    family, ground = resolution.resolve(model, world.scale, world.domain, world.islands, period)
-    return replace(world, islands=family, land=(*world.land, *ground))
+    # Warp and coast refinement can change a known body's outline. The producer
+    # already supplied its identity, physical dimensions and relationships.
+    land = {m.id: m for m in world.land}
+    known = tuple(
+        replace(s, body=m.geometry, centre=m.geometry.representative_point())
+        for s in chains
+        if (m := land.get(s.id)) is not None
+    )
+    family, ground = resolution.resolve(
+        world.scale,
+        world.domain,
+        world.islands,
+        period=period,
+        known=known,
+        population=model,
+        settlement=model,
+        articulate=model.articulate,
+        decompose=model.decompose,
+    )
+    subjects = tuple(
+        replace(s, body=m.geometry, pinned=m.pinned or s.pinned)
+        if (m := land.get(s.id)) is not None
+        else s
+        for s in family.subjects
+    )
+    return replace(world, islands=replace(family, subjects=subjects), land=(*world.land, *ground))
 
 
 def world(
@@ -147,7 +200,9 @@ def world(
     protected = union(g for p in pins for g in copies(p.geometry, s))
     budget = controls.land_fraction * s.frame.area - sum(p.geometry.area for p in pins)
     if budget <= 0:
-        return finish(resolve(Continents(seed, scale, pins), controls), instructions)
+        return finish(
+            resolve(declare(Continents(seed, scale, pins), instructions), controls), instructions
+        )
     m = growth.mesh(seed, s, controls, protected)
     if trace:
         trace.mark("mesh")
@@ -178,9 +233,11 @@ def world(
         land[i] = breakup.split(mass, excluded, controls.fragmentation, m.cell, s)
     if trace:
         trace.mark("rift", land)
+    chains: list[tuple[Landmass, islands.Isle]] = []
     if land:
         occupied = union([fixed, *(g for a in [*land, *pins] for g in copies(a.geometry, s))])
-        land += breakup.archipelagos(seed, s, controls, [*land, *pins], occupied)
+        chains = breakup.archipelagos(seed, s, controls, [*land, *pins], occupied)
+        land.extend(m for m, _ in chains)
     if trace:
         trace.mark("chains", land)
     for i, warped in enumerate(coast.warp(seed, s, controls, land)):
@@ -197,7 +254,11 @@ def world(
     land = settle(clipped, scale.frame, fixed)
     if trace:
         trace.mark("coasts", land)
-    result = resolve(Continents(seed, scale, (*pins, *land)), controls)
+    result = resolve(
+        declare(Continents(seed, scale, (*pins, *land)), instructions),
+        controls,
+        chains=tuple(s for _, s in chains),
+    )
     result = finish(result, instructions)
     if trace:
         trace.mark("islands", list(result.land))
@@ -205,9 +266,8 @@ def world(
 
 
 def adopt(seed: int, scale: Scale, instructions: Instructions) -> Continents:
-    return finish(
-        Continents(process_seed(seed), scale, pinned(instructions.pins, scale)), instructions
-    )
+    base = Continents(process_seed(seed), scale, pinned(instructions.pins, scale))
+    return finish(declare(base, instructions), instructions)
 
 
 def region(
@@ -285,5 +345,8 @@ def region(
     land = settle(shaped, domain, fixed)
     result = Continents(parent.seed, child, (*locks, *land), parent.islands, footprint=domain)
     return finish(
-        resolve(result, controls, s.width if s.cylindrical else None, conditions), instructions
+        resolve(
+            declare(result, instructions), controls, s.width if s.cylindrical else None, conditions
+        ),
+        instructions,
     )

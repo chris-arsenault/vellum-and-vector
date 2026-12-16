@@ -126,6 +126,8 @@ def family_summary(product, parent=None):
     family = product.islands
     prior = {s.id for s in parent.islands.subjects} if parent else set()
     current = {s.id for s in family.subjects}
+    waiting = {s.id for s in parent.islands.pending} if parent else set()
+    chains = {m.id: m.origin.chain_id for m in product.land if m.origin.chain_id}
     return dict(
         resolve_m=product.scale.resolve_m,
         detail_m=product.scale.detail,
@@ -135,7 +137,10 @@ def family_summary(product, parent=None):
         bodies=len(family.resolved),
         without_outline=len(family.pending),
         decomposed=sum(s.decomposed for s in family.subjects),
-        parts=sum(s.parent is not None for s in family.subjects),
+        inherited_sites_outlined=sum(s.id in waiting for s in family.resolved),
+        chains=len(set(chains.values())),
+        chain_members=len(chains),
+        satellites=sum(s.parent is not None and s.id not in chains for s in family.subjects),
     )
 
 
@@ -214,22 +219,26 @@ def render(path, w, trace, child, stats, baseline):
         axes[3],
         child.scale if child else s,
         "04    Refined coast",
-        f"{stats['child']['family']['inherited_subjects']} inherited in gold    /    {stats['child']['family']['new_subjects']} new in blue"
+        f"{stats['child']['family']['inherited_subjects']} inherited in gold    /    "
+        f"{stats['child']['family']['new_subjects']} new in blue    /    "
+        f"{stats['child']['family']['inherited_sites_outlined']} gained an outline"
         if child
         else "No coast intersects the frame.",
     )
     if child:
         draw(axes[3], child.surface)
         inherited = {s.id for s in w.islands.subjects}
-        sites = child.islands.subjects
-        axes[3].scatter(
-            [s.centre.x for s in sites],
-            [s.centre.y for s in sites],
-            c=["#ffb340" if s.id in inherited else "#9adff0" for s in sites],
-            s=14,
-            zorder=3,
-            linewidths=0,
-        )
+        for sites, filled in [(child.islands.pending, False), (child.islands.resolved, True)]:
+            colours = ["#ffb340" if s.id in inherited else "#9adff0" for s in sites]
+            axes[3].scatter(
+                [s.centre.x for s in sites],
+                [s.centre.y for s in sites],
+                facecolors=colours if filled else "none",
+                edgecolors=colours,
+                s=16,
+                zorder=3,
+                linewidths=1,
+            )
     panel(axes[4], s, "05    Copperhead", summary(stats["copperhead"]))
     draw(axes[4], w.surface)
     if baseline is not None:
@@ -270,7 +279,7 @@ def run(args):
         stages_s=trace.seconds,
         coast_forms=Counter(r.form for m in w.land for r in m.reaches),
         origins=Counter(m.origin.kind for m in w.land),
-        island_forms=Counter(s.domain.form for s in w.islands.resolved),
+        island_forms=Counter(s.domain.form or "declared" for s in w.islands.resolved),
         pending=len(w.islands.pending),
         family=family_summary(w),
     )
@@ -283,7 +292,8 @@ def run(args):
     child = None
     if not w.coast.is_empty:
         # Prefer a site whose outline could emerge at the finer scale.
-        sites = w.islands.pending or w.islands.resolved
+        emerging = [s for s in w.islands.pending if s.radii.extent_m < scale.detail]
+        sites = emerging or w.islands.pending or w.islands.resolved
         p = (
             max(sites, key=lambda s: s.radii.extent_m).centre
             if sites

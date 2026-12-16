@@ -1,5 +1,6 @@
 """Shared physical resolution. A population persists even when none of it can yet be placed."""
 
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from math import hypot
 from typing import Protocol
@@ -8,12 +9,12 @@ from uuid import UUID
 from shapely import Point
 from shapely.affinity import translate
 
-from atlas.generation.copperhead.arrays import identity, key
+from atlas.generation.copperhead.arrays import key
 from atlas.generation.copperhead.chance import ranked
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 
-from .population import Distribution, Member, members
+from .population import Distribution, Member
 
 
 @dataclass(frozen=True)
@@ -31,31 +32,43 @@ class Effect:
 
 
 @dataclass(frozen=True)
-class Anchor:
-    host: UUID
-    azimuth: float
-    radial_share: float
-
-
-@dataclass(frozen=True)
 class Subject[D]:
     id: UUID
     centre: Point
     radii: Radii
     domain: D
     uncertainty_m: float = 0.0
-    landmark: bool = False
     pinned: bool = False
     parent: UUID | None = None
-    anchor: Anchor | None = None
     body: Geometry | None = None
     decomposed: bool = False
     effects: tuple[Effect, ...] = ()
 
     def reaches(self, frame: Geometry) -> bool:
-        return (self.body is not None and self.body.intersects(frame)) or frame.distance(
-            self.centre
-        ) <= max(self.radii.extent_m, self.uncertainty_m, *(e.reach_m for e in self.effects))
+        distance = frame.distance(self.centre)
+        if any(
+            e.footprint.intersects(frame) if e.footprint is not None else distance <= e.reach_m
+            for e in self.effects
+        ):
+            return True
+        if self.body is not None:
+            return self.body.intersects(frame) or frame.covers(self.centre)
+        return distance <= self.uncertainty_m + self.radii.localize_m / 2
+
+    def shifted(self, dx: float) -> "Subject[D]":
+        if dx == 0:
+            return self
+        return replace(
+            self,
+            centre=Point(self.centre.x + dx, self.centre.y),
+            body=translate(self.body, xoff=dx) if self.body is not None else None,
+            effects=tuple(
+                replace(e, footprint=translate(e.footprint, xoff=dx))
+                if e.footprint is not None
+                else e
+                for e in self.effects
+            ),
+        )
 
 
 @dataclass(frozen=True)
@@ -77,15 +90,7 @@ class Family[D]:
         held: list[Subject[D]] = []
         for s in self.subjects:
             for dx in shifts:
-                shifted = (
-                    s
-                    if not dx
-                    else replace(
-                        s,
-                        centre=Point(s.centre.x + dx, s.centre.y),
-                        body=translate(s.body, xoff=dx) if s.body is not None else None,
-                    )
-                )
+                shifted = s.shifted(dx)
                 if shifted.reaches(frame):
                     held.append(shifted)
                     break
@@ -105,6 +110,7 @@ class Search:
     within_m: float
     extent_m: float
     bearing: float = 0.0
+    carrier: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -120,19 +126,20 @@ class Articulation[D, G]:
     ground: G
 
 
-class Model[D, G](Protocol):
+class Population[D](Protocol):
+    """A family chooses its population law and how to find eligible sites."""
+
     def distributions(self) -> list[Distribution]: ...
-    def known(self) -> list[Subject[D]]: ...
-    def accounted_budget(self, s: Subject[D]) -> float: ...
-    def radii(self, magnitude: float) -> Radii: ...
+    def members(self, distribution: Distribution) -> Iterator[Member]: ...
+    def largest_span(self, magnitude: float) -> float: ...
     def sites(self, searches: list[Search]) -> list[list[Site]]: ...
     def localize(self, choices: list[tuple[Member, Site]]) -> list[Subject[D]]: ...
+
+
+class Settlement[D](Protocol):
     def search(self, s: Subject[D]) -> Search: ...
+    def sites(self, searches: list[Search]) -> list[list[Site]]: ...
     def settle(self, s: Subject[D], site: Site) -> Subject[D]: ...
-    def articulate(self, subjects: list[Subject[D]]) -> list[Articulation[D, G]]: ...
-    def decompose(self, subjects: list[Subject[D]]) -> list[list[Subject[D]]]: ...
-    def effects(self, s: Subject[D]) -> tuple[Effect, ...]: ...
-    def footprint(self, s: Subject[D], e: Effect) -> Geometry | None: ...
 
 
 class Occupied:
@@ -151,22 +158,14 @@ class Occupied:
 
 
 def site_orders(
-    frame: Geometry, searches: list[Search], groups: list[list[Site]], nearest: bool = False
+    frame: Geometry, searches: list[Search], groups: list[list[Site]]
 ) -> list[list[Site]]:
-    if nearest:
-        return [
-            sorted(
-                (s for s in sites if frame.covers(s.point)),
-                key=lambda s, q=q: s.point.distance(q.at),
-            )
-            for q, sites in zip(searches, groups, strict=True)
-        ]
     rows: list[tuple[int, dict[int, tuple[Site, float]]]] = []
     for q, sites in zip(searches, groups, strict=True):
         options: dict[int, tuple[Site, float]] = {}
         for site in sites:
             p = site.point
-            if not frame.covers(p):
+            if not frame.covers(p) or p.distance(q.at) > q.within_m:
                 continue
             nearness = max(0.0, 1 - (p.distance(q.at) / q.within_m) ** 2)
             options[key(q.id, p.wkb_hex)] = (site, site.weight * nearness)
@@ -174,29 +173,22 @@ def site_orders(
     return ranked(0, "settle a place", rows)
 
 
-def open_distributions[D, G](
-    model: Model[D, G], scale: Scale, parent: Family[D], held: dict[UUID, Subject[D]]
+def open_distributions(
+    prior: tuple[Distribution, ...], fresh: list[Distribution]
 ) -> list[Distribution]:
-    result = list(parent.distributions)
-    prior = {d.id for d in result}
-    for spec in sorted(model.distributions(), key=lambda s: s.id):
-        if spec.id in prior:
+    result = list(prior)
+    ids = {d.id for d in prior}
+    for spec in sorted(fresh, key=lambda s: s.id):
+        if spec.id in ids:
             continue
-        d = spec.uncovered(parent.distributions)
-        if d.budget <= 0:
-            continue
-        uncertainty = max(scale.resolve_m, d.uncertainty_m)
-        claimed = sum(
-            model.accounted_budget(s)
-            for s in held.values()
-            if s.parent is None and d.support.distance(s.centre) <= uncertainty
-        )
-        result.append(replace(d, uncertainty_m=uncertainty, claimed=min(d.budget, claimed)))
+        d = spec.uncovered(tuple(p for p in prior if p.carrier == spec.carrier))
+        if d.budget > 0:
+            result.append(d)
     return result
 
 
-def localize[D, G](
-    model: Model[D, G],
+def localize[D](
+    model: Population[D],
     scale: Scale,
     frame: Geometry,
     distributions: list[Distribution],
@@ -207,38 +199,38 @@ def localize[D, G](
     candidates: list[Member] = []
     searches: list[Search] = []
     for d in distributions:
-        for m in members(d):
-            size = model.radii(m.magnitude)
-            if size.localize_m < scale.resolve_m:
-                break
-            if m.id in existing or not frame.covers(m.nominal):
+        for m in model.members(d):
+            span = model.largest_span(m.magnitude)
+            if span < scale.resolve_m:
+                break  # The population supplies descending magnitudes.
+            if m.id in d.placed or m.id in existing or not frame.covers(m.nominal):
                 continue
             candidates.append(m)
-            searches.append(Search(m.id, m.nominal, d.uncertainty_m, size.extent_m))
+            searches.append(Search(m.id, m.nominal, d.uncertainty_m, span, carrier=d.carrier))
     if not searches:
         return
     orders = site_orders(frame, searches, model.sites(searches))
-    # Evaluate possible sites in one batch. Admit occurrences in rank order using their
-    # actual dimensions, so an ineligible form cannot reserve ground from a later one.
     options = [(m, site) for m, order in zip(candidates, orders, strict=True) for site in order]
-    proposed = iter(model.localize(options))
-    for m, q, order in zip(candidates, searches, orders, strict=True):
-        candidates_here = [next(proposed) for _ in order]
-        if m.id in held:
+    # Admission in rank order respects earlier claims, even when several sites
+    # were evaluated in the same native batch.
+    decided: set[UUID] = set()
+    placed: dict[UUID, set[UUID]] = {}
+    for (m, _), subject in zip(options, model.localize(options), strict=True):
+        if m.id in decided or occupied.blocked(m.id, subject.centre, subject.radii.extent_m):
             continue
-        for subject in candidates_here:
-            if occupied.blocked(q.id, subject.centre, q.extent_m):
-                continue
-            if subject.radii.localize_m >= scale.resolve_m and not occupied.blocked(
-                subject.id, subject.centre, subject.radii.extent_m
-            ):
-                held[subject.id] = replace(subject, uncertainty_m=scale.detail)
-                occupied.hold(subject.id, subject.centre, subject.radii.extent_m)
-            break
+        # Defer a small form. Trying other sites until a long form wins biases the population.
+        decided.add(m.id)
+        if subject.radii.localize_m >= scale.resolve_m:
+            placed.setdefault(m.source.id, set()).add(m.id)
+            held[m.id] = replace(subject, uncertainty_m=min(scale.detail, m.source.uncertainty_m))
+            occupied.hold(m.id, subject.centre, subject.radii.extent_m)
+    for i, d in enumerate(distributions):
+        if d.id in placed:
+            distributions[i] = replace(d, placed=d.placed | placed[d.id])
 
 
-def settle[D, G](
-    model: Model[D, G],
+def settle[D](
+    model: Settlement[D],
     scale: Scale,
     frame: Geometry,
     held: dict[UUID, Subject[D]],
@@ -252,84 +244,106 @@ def settle[D, G](
         and s.uncertainty_m > scale.detail
         and frame.covers(s.centre)
     ]
-    nearest = False
-    while searches:
-        orders = site_orders(frame, searches, model.sites(searches), nearest)
-        retry: list[Search] = []
-        for q, order in zip(searches, orders, strict=True):
-            site = next(
-                (site for site in order if not occupied.blocked(q.id, site.point, q.extent_m)), None
+    if not searches:
+        return
+    orders = site_orders(frame, searches, model.sites(searches))
+    for q, order in zip(searches, orders, strict=True):
+        old = held[q.id]
+        for site in order:
+            # The child's remaining search area must fit inside the parent's.
+            remaining = old.uncertainty_m - old.centre.distance(site.point)
+            if remaining < 0 or occupied.blocked(q.id, site.point, q.extent_m):
+                continue
+            held[q.id] = replace(
+                model.settle(old, site),
+                centre=site.point,
+                uncertainty_m=min(scale.detail, remaining),
             )
-            if site:
-                held[q.id] = replace(
-                    model.settle(held[q.id], site), centre=site.point, uncertainty_m=scale.detail
-                )
-                occupied.hold(q.id, site.point, q.extent_m)
-            elif q.within_m < hypot(scale.width, scale.height):
-                retry.append(replace(q, within_m=q.within_m * 2))
-        searches = retry
-        nearest = True
+            occupied.hold(q.id, site.point, q.extent_m)
+            break
 
 
 def resolve[D, G](
-    model: Model[D, G],
     scale: Scale,
     frame: Geometry,
     parent: Family[D],
+    *,
+    known: tuple[Subject[D], ...] = (),
     period: float | None = None,
+    population: Population[D] | None = None,
+    settlement: Settlement[D] | None = None,
+    articulate: Callable[[list[Subject[D]]], list[Articulation[D, G]]] | None = None,
+    decompose: Callable[[list[Subject[D]]], list[list[Subject[D]]]] | None = None,
+    footprint: Callable[[Subject[D], Effect], Geometry | None] | None = None,
 ) -> tuple[Family[D], list[G]]:
+    """Refine established geography. Each operation is independently supplied.
+
+    Known subjects can come directly from authors or from delineated ground.
+    A population is needed only to discover additional occurrences.
+    """
     carried = parent.within(frame, period)
     held = {s.id: s for s in carried.subjects}
     existing = {s.id for s in parent.subjects}
-    for s in model.known():
+    for s in known:
         old = held.get(s.id)
-        if old is None or (s.pinned and not old.pinned):
+        if old is None or s.pinned or not old.pinned:
             held[s.id] = s
-        elif old.body is not None:
-            held[s.id] = replace(old, body=s.body)
     existing.update(held)
     occupied = Occupied()
     for s in held.values():
         if frame.covers(s.centre):
             occupied.hold(s.id, s.centre, s.radii.extent_m)
-    distributions = open_distributions(model, scale, carried, held)
-    localize(model, scale, frame, distributions, held, occupied, existing)
-    settle(model, scale, frame, held, occupied)
+    distributions = list(carried.distributions)
+    if settlement is not None:
+        settle(settlement, scale, frame, held, occupied)
+    if population is not None:
+        distributions = open_distributions(carried.distributions, population.distributions())
+        localize(population, scale, frame, distributions, held, occupied, existing)
+
     ground: list[G] = []
-    work: list[UUID] = [s.id for s in held.values() if frame.covers(s.centre)]
+    work: list[UUID] = list(held)
     while work:
+        on_map = [uid for uid in work if frame.covers(held[uid].centre)]
         ready = [
             held[uid]
-            for uid in work
+            for uid in on_map
             if held[uid].body is None and held[uid].radii.extent_m >= scale.detail
         ]
-        if ready:
-            for made in model.articulate(ready):
+        if ready and articulate is not None:
+            for made in articulate(ready):
                 held[made.subject.id] = made.subject
                 ground.append(made.ground)
-        wholes: list[Subject[D]] = []
-        for uid in work:
-            s = held[uid]
-            if (
-                not s.decomposed
-                and s.radii.constituent_m is not None
-                and s.radii.constituent_m >= scale.resolve_m
-            ):
-                wholes.append(s)
-                s = replace(s, decomposed=True)
-            effects = tuple(
-                replace(e, footprint=model.footprint(s, e)) if e.reach_m >= scale.detail else e
-                for e in model.effects(s)
-            )
-            held[uid] = replace(s, effects=effects)
+        if footprint is not None:
+            for uid in work:
+                s = held[uid]
+                held[uid] = replace(
+                    s,
+                    effects=tuple(
+                        replace(e, footprint=footprint(s, e))
+                        if e.footprint is None and e.reach_m >= scale.detail
+                        else e
+                        for e in s.effects
+                    ),
+                )
+        if decompose is None:
+            break
+        wholes = [
+            s
+            for uid in on_map
+            if (s := held[uid]).body is not None
+            and not s.decomposed
+            and s.radii.constituent_m is not None
+            and s.radii.constituent_m >= scale.resolve_m
+        ]
+        if not wholes:
+            break
         work = []
-        if wholes:
-            for whole, children in zip(wholes, model.decompose(wholes), strict=True):
-                for i, child in enumerate(children):
-                    uid = identity(whole.id, f"part/{i}")
-                    if uid in existing or uid in held:
-                        continue
-                    held[uid] = replace(child, id=uid, parent=whole.id, uncertainty_m=scale.detail)
-                    if frame.covers(child.centre):
-                        work.append(uid)
+        for whole, children in zip(wholes, decompose(wholes), strict=True):
+            held[whole.id] = replace(whole, decomposed=True)
+            for child in children:
+                # A slot belongs to the original layout, before any crop or clearance filter.
+                if child.id in existing or child.id in held:
+                    continue
+                held[child.id] = replace(child, parent=whole.id)
+                work.append(child.id)
     return Family(tuple(distributions), tuple(held.values())), ground

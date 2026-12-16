@@ -51,6 +51,13 @@ def test_pin_survives_growth_and_a_declaration_needs_free_water() -> None:
     adopted = adopt(8, PLAIN, Instructions(pins=(PIN,), declarations=(island, rejected)))
     assert adopted.notices and any(m.id == island.id for m in adopted.land)
     assert all(m.id != rejected.id for m in adopted.land)
+    (declared,) = adopted.islands.subjects
+    assert declared.id == island.id and declared.body is not None and declared.pinned
+    assert declared.domain.form is None
+    child = region(adopted, (600000, 150000, 700000, 250000))
+    assert [s.id for s in child.islands.subjects] == [island.id]
+    assert child.islands.resolved[0].domain == declared.domain
+    assert child.islands.resolved[0].body == child.land[0].geometry
     with pytest.raises(ValueError, match="pinned height"):
         adopt(8, PLAIN, Instructions(pins=(PIN,), heights=((PIN.geometry.centroid, -1.0),)))
 
@@ -76,7 +83,6 @@ def test_finer_child_resolves_existing_subject_in_place() -> None:
         Point(275000, 200000),
         Radii(600, 600),
         IslandDomain(MAIN, "continentalIsle", (600, 300), 0, 0.55),
-        landmark=True,
     )
     family = Family(subjects=(subject,))
     parent = Continents(9, PLAIN, (PIN,), family)
@@ -139,3 +145,39 @@ def test_rift_moves_intact_blocks_only_where_they_have_room() -> None:
     blocked = rift(m, PLAIN.frame, 1.0, 1000.0, PLAIN)
     assert blocked.origin.kind == "continental"
     assert blocked.geometry.equals(m.geometry)
+
+
+def test_atoll_members_keep_their_course_identity_across_crops() -> None:
+    from dataclasses import replace
+
+    from atlas.generation.copperhead import forms
+    from atlas.generation.copperhead.processes.continents import breakup, resolve
+    from atlas.generation.copperhead.products.continents import Origin
+
+    points = np.array([(320000.0, 200000.0), (390000.0, 200000.0), (460000.0, 200000.0)])
+    chain = forms.Chain(
+        "atoll-ring",
+        points,
+        np.column_stack((points, np.tile([8000.0, 4000.0, 0.0], (3, 1)))),
+        [
+            np.array(Point(x, 200000.0).buffer(2000.0).exterior.coords)
+            for x in (320000.0, 390000.0, 460000.0)
+        ],
+    )
+    origin = Origin("oceanic")
+    all_members = breakup.lay(chain, MAIN, origin, union([]), PLAIN, 0.55)
+    crossed = replace(chain, outlines=[chain.outlines[i] for i in (0, 0, 2)])
+    clear = breakup.lay(crossed, MAIN, origin, union([]), PLAIN, 0.55)
+    assert [s.id for _, s in clear] == [all_members[i][1].id for i in (0, 2)]
+    visible = breakup.lay(chain, MAIN, origin, box(300000, 190000, 340000, 210000), PLAIN, 0.55)
+    assert len(visible) == 2 and [s.id for _, s in visible] == [s.id for _, s in all_members[1:]]
+    world = resolve(
+        Continents(1, PLAIN, tuple(m for m, _ in all_members)),
+        Controls(),
+        chains=tuple(s for _, s in all_members),
+    )
+    child = region(world, (370000, 160000, 500000, 240000))
+    assert len(child.land) == 2
+    assert {s.id for s in child.islands.resolved} == {m.id for m in child.land}
+    assert all(m.origin.form == "atoll-ring" and m.origin.chain_id == MAIN for m in child.land)
+    assert all(s.parent == MAIN and s.domain.form == "outerIslet" for s in child.islands.resolved)

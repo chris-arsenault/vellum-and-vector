@@ -22,6 +22,7 @@ class Origin:
     track: Geometry | None = None
     radius: float = 0.0
     form: str | None = None
+    chain_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -42,8 +43,8 @@ class Water:
 
 @dataclass(frozen=True)
 class IslandDomain:
-    mainland: UUID
-    form: str
+    mainland: UUID | None
+    form: str | None
     radii: XY
     bearing: float
     roughness: float

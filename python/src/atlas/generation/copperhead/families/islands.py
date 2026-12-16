@@ -1,6 +1,6 @@
 """An offshore shelf population, its physical sites, land bodies and satellite groups."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from math import atan2, cos, hypot, pi, sin, sqrt
 from uuid import UUID
@@ -29,10 +29,10 @@ from atlas.generation.copperhead.products.continents import (
     Origin,
 )
 from atlas.generation.copperhead.shapes import Frame, Primitive, realize
-from atlas.generation.copperhead.spatial import Geometry, area, copies, polygons, union
+from atlas.generation.copperhead.spatial import Geometry, GroundIndex, area, copies, polygons, union
 
-from .population import Distribution, Member
-from .resolution import Anchor, Articulation, Effect, Radii, Search, Site, Subject
+from .population import Distribution, Member, members
+from .resolution import Articulation, Radii, Search, Site, Subject
 
 type Isle = Subject[IslandDomain]
 type Shape = Callable[[list[Landmass]], list[Landmass]]
@@ -44,23 +44,29 @@ def axes(magnitude: float, elongation: float) -> XY:
     return ry * ratio, ry
 
 
+def habit(domain: IslandDomain) -> Island:
+    # An authored outline can be complete without a geological classification.
+    if domain.form is None:
+        raise ValueError("A generated island needs a catalogue form")
+    return BY_KEY[domain.form]
+
+
 def occurrence(
     uid: UUID,
-    mainland: UUID,
+    mainland: UUID | None,
     centre: Point,
     item: Island,
     radii: XY,
     bearing: float,
     roughness: float,
 ) -> Isle:
-    extent = 2 * radii[1]
-    size = Radii(extent, extent, 0.18 * extent if item.satellite_chain else None)
+    # A narrow island can establish a sound before its banks can be drawn.
+    size = Radii(2 * radii[1], 2 * radii[0], item.constituent_span(radii))
     return Subject(
         uid,
         centre,
         size,
         IslandDomain(mainland, item.key, radii, bearing, roughness),
-        landmark=item.landmark,
     )
 
 
@@ -69,6 +75,20 @@ class Shelf:
     mainland: UUID
     line: Geometry
     width: float
+
+    def population(self, activity: float) -> Distribution:
+        # Shelf width sets the local scale of detached blocks and intervening water.
+        # Extending the coast adds opportunities at that scale.
+        return Distribution(
+            identity(self.mainland, "offshore-shelf"),
+            self.mainland,
+            self.line,
+            budget=0.048 * activity * self.line.length * self.width / 1e6,
+            spacing_m=3 * self.width,
+            uncertainty_m=self.width * 1.35,
+            concentration=0.54,
+            clustering=0.62,
+        )
 
     def sample(self, station: float) -> tuple[Point, float]:
         d = max(0.0, min(station, self.line.length))
@@ -124,32 +144,24 @@ class Islands:
         self.fragmentation = fragmentation
         self.shape = shape
         self.shores = [s for m in world.land if (s := shelf(m, world))]
-        self.land = [image for m in world.land for image in copies(m.geometry, self.scale)]
-        self.index = STRtree(self.land)
+        self.ground = GroundIndex(
+            [image for m in world.land for image in copies(m.geometry, self.scale)]
+        )
         self.reaches = [r for m in world.land for r in m.reaches]
         self.lines = [r.line for r in self.reaches]
         self.traces = STRtree(self.lines)
         self.created: list[Geometry] = []
 
-    def distance(self, p: Point) -> float:
-        if not self.land:
-            return float("inf")
-        return p.distance(self.land[int(self.index.nearest(p))])
-
     def clear(self, p: Point, clearance: float) -> bool:
-        frame = self.world.domain
-        return (
-            frame.covers(p)
-            and (self.world.footprint is None or frame.boundary.distance(p) > clearance)
-            and self.distance(p) > clearance
-        )
+        # A crop edge is not a coast. Clip the finished body to the footprint.
+        return self.world.domain.covers(p) and self.ground.distance(p) > clearance
 
     def normal(self, p: Point, ry: float) -> XY | None:
-        if not self.land:
+        if not self.ground.land:
             return None
         h = max(ry * 0.5, 40.0)
-        dx = self.distance(Point(p.x + h, p.y)) - self.distance(Point(p.x - h, p.y))
-        dy = self.distance(Point(p.x, p.y + h)) - self.distance(Point(p.x, p.y - h))
+        dx = self.ground.distance(Point(p.x + h, p.y)) - self.ground.distance(Point(p.x - h, p.y))
+        dy = self.ground.distance(Point(p.x, p.y + h)) - self.ground.distance(Point(p.x, p.y - h))
         length = hypot(dx, dy)
         return (dx / length, dy / length) if length > 1e-4 else None
 
@@ -193,46 +205,13 @@ class Islands:
         if self.roughness <= 0 and self.fragmentation <= 0:
             return []
         activity = (0.30 + 0.70 * self.roughness) * (0.45 + 0.85 * self.fragmentation)
-        return [
-            Distribution(
-                identity(s.mainland, "offshore-shelf"),
-                s.mainland,
-                s.line,
-                0.048 * activity * s.line.length * s.width / 1e6,
-                0.032 * s.line.length,
-                s.width * 1.35,
-                0.54,
-                0.62,
-            )
-            for s in self.shores
-        ]
+        return [s.population(activity) for s in self.shores]
 
-    def known(self) -> list[Isle]:
-        result: list[Isle] = []
-        for m in self.world.land:
-            if m.origin.kind not in ("shelf", "oceanic"):
-                continue
-            default = "volcanicIsle" if m.origin.kind == "oceanic" else "continentalIsle"
-            item = BY_KEY.get(m.origin.form or "", BY_KEY[default])
-            s = occurrence(
-                m.id,
-                m.origin.mainland or m.id,
-                m.geometry.representative_point(),
-                item,
-                axes(m.geometry.area / 1e6, item.elongation),
-                0.0,
-                self.roughness,
-            )
-            result.append(replace(s, body=m.geometry, pinned=m.pinned))
-        return result
+    def members(self, distribution: Distribution) -> Iterator[Member]:
+        return members(distribution)
 
-    def accounted_budget(self, s: Isle) -> float:
-        # Shelf intensity is independent of existing chain area.
-        return 0.0
-
-    def radii(self, magnitude: float) -> Radii:
-        extent = 2 * axes(magnitude, 1.7)[1]
-        return Radii(extent, extent)
+    def largest_span(self, magnitude: float) -> float:
+        return 2 * axes(magnitude, max(item.aspect(1) for item in ISLANDS))[0]
 
     def sites(self, searches: list[Search]) -> list[list[Site]]:
         result: list[list[Site]] = [[] for _ in searches]
@@ -240,6 +219,8 @@ class Islands:
         stations: list[tuple[int, Point, float, float]] = []
         for i, q in enumerate(searches):
             for s in self.shores:
+                if q.carrier is not None and q.carrier != s.mainland:
+                    continue
                 if s.line.distance(q.at) > 1.5 * q.within_m:
                     continue
                 nearest = s.line.project(q.at)
@@ -275,7 +256,7 @@ class Islands:
             Setting(
                 key(m.id, "form"),
                 rugged[i],
-                unit(self.distance(s.point) / m.source.uncertainty_m),
+                unit(self.ground.distance(s.point) / m.source.uncertainty_m),
                 unit((0.5 + 0.5 * volcanic.item(i)) ** 2),
                 self.warmth(s.point),
                 m.magnitude / (m.magnitude + 8),
@@ -295,7 +276,7 @@ class Islands:
         result: list[Isle] = []
         for i, ((m, site), item) in enumerate(zip(choices, items, strict=True)):
             item = item or BY_KEY["outerIslet"]
-            radii = axes(m.magnitude, item.elongation * (0.85 + 0.39 * rolls.item(i, 0)))
+            radii = axes(m.magnitude, item.aspect(rolls.item(i, 0)))
             strike = site.bearing + item.jitter * (2 * rolls.item(i, 1) - 1)
             result.append(
                 occurrence(m.id, m.source.carrier, site.point, item, radii, strike, self.roughness)
@@ -303,7 +284,9 @@ class Islands:
         return result
 
     def search(self, s: Isle) -> Search:
-        return Search(s.id, s.centre, s.uncertainty_m, s.radii.extent_m, s.domain.bearing)
+        return Search(
+            s.id, s.centre, s.uncertainty_m, s.radii.extent_m, s.domain.bearing, s.domain.mainland
+        )
 
     def settle(self, s: Isle, site: Site) -> Isle:
         return replace(s, domain=replace(s.domain, bearing=site.bearing))
@@ -312,9 +295,7 @@ class Islands:
         eligible = [
             s
             for s in subjects
-            if self.clear(
-                s.centre, BY_KEY[s.domain.form].clearance(s.domain.radii, self.scale.detail)
-            )
+            if self.clear(s.centre, habit(s.domain).clearance(s.domain.radii, self.scale.detail))
         ]
         if not eligible:
             return []
@@ -329,7 +310,7 @@ class Islands:
         groups: list[list[Primitive]] = []
         for i, s in enumerate(eligible):
             d = s.domain
-            item = BY_KEY[d.form]
+            item = habit(d)
             rx, ry = d.radii
             angle = item.orient(d.bearing, self.normal(s.centre, ry), rolls[i, :])
             oriented[s.id] = replace(s, domain=replace(d, bearing=angle))
@@ -343,7 +324,7 @@ class Islands:
             if body.is_empty:
                 continue
             origin = Origin("shelf", mainland=d.mainland, form=d.form)
-            if BY_KEY[d.form].oceanic_margin:
+            if habit(d).oceanic_margin:
                 direction = np.array([cos(d.bearing), sin(d.bearing)]) * d.radii[0]
                 centre = np.array([s.centre.x, s.centre.y])
                 origin = Origin(
@@ -358,7 +339,7 @@ class Islands:
             body = area(mass.geometry.intersection(self.world.domain))
             if (
                 body.is_empty
-                or len(self.index.query(body, predicate="intersects"))
+                or len(self.ground.index.query(body, predicate="intersects"))
                 or any(body.intersects(g) for g in self.created)
             ):
                 continue
@@ -374,7 +355,7 @@ class Islands:
         rows: list[tuple[int, str, bool]] = []
         for i, s in enumerate(subjects):
             d = s.domain
-            form = BY_KEY[d.form].satellite_chain
+            form = habit(d).satellite_chain
             if not form:
                 continue
             ring = CHAINS[form].satellite_ring
@@ -449,13 +430,5 @@ class Islands:
                     strike,
                     s.domain.roughness,
                 )
-                result[i].append(
-                    replace(part, anchor=Anchor(s.id, atan2(dy, dx), hypot(dx, dy) / rx))
-                )
+                result[i].append(part)
         return result
-
-    def effects(self, s: Isle) -> tuple[Effect, ...]:
-        return ()
-
-    def footprint(self, s: Isle, e: Effect) -> Geometry | None:
-        return None

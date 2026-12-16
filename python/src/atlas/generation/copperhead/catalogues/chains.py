@@ -22,6 +22,7 @@ class Site:
 
 @dataclass(frozen=True)
 class ChainForm(Entry):
+    member_form: str
     teachers: str
     character: Character
     closed: bool
@@ -57,6 +58,7 @@ class ChainForm(Entry):
 CHAINS: tuple[ChainForm, ...] = (
     ChainForm(
         key="volcanic-arc",
+        member_form="volcanicIsle",
         name="Volcanic arc",
         about="Volcanoes risen behind a trench where one plate sinks under another: a long, evenly spaced line of islands of much one size, bowed out toward the ocean, standing off the mainland across a back-arc sea.",
         teachers="Lesser Antilles and Kuril Islands (Natural Earth 10 m land, scripts/chain-teachers.py); fitted with shape_forms chains fit",
@@ -97,6 +99,7 @@ CHAINS: tuple[ChainForm, ...] = (
     ),
     ChainForm(
         key="hotspot-track",
+        member_form="volcanicIsle",
         name="Hotspot track",
         about="Volcanoes a plume raised one after another as the plate moved over it: a nearly straight line, the youngest and largest island at its head, each behind it older, more worn and more sunk.",
         teachers="Hawaiian Islands to Kure and Society Islands (Natural Earth 10 m land, scripts/chain-teachers.py); fitted with shape_forms chains fit",
@@ -137,6 +140,7 @@ CHAINS: tuple[ChainForm, ...] = (
     ),
     ChainForm(
         key="barrier-chain",
+        member_form="outerIslet",
         name="Barrier chain",
         about="Sand the waves heaped into bars off a low, gently shelving shore: long, thin islands end to end along the coast, a lagoon behind them and narrow tidal inlets between.",
         teachers="West and East Frisian Islands and Outer Banks (Natural Earth 10 m land, scripts/chain-teachers.py); fitted with shape_forms chains fit, the bow and wander left to the shore",
@@ -177,6 +181,7 @@ CHAINS: tuple[ChainForm, ...] = (
     ),
     ChainForm(
         key="atoll-ring",
+        member_form="outerIslet",
         satellite_ring=True,
         name="Atoll ring",
         about="A reef grown up round a sinking volcano in a warm sea until the volcano drowned: a ring of small low islets along the reef, a lagoon within, and passes between them.",
@@ -218,6 +223,7 @@ CHAINS: tuple[ChainForm, ...] = (
     ),
     ChainForm(
         key="drowned-archipelago",
+        member_form="continentalIsle",
         satellite_ring=True,
         name="Drowned-coast archipelago",
         about="A hilly or ice-scoured coast drowned by the sea: a dense crowd of many small islands of every size hugging the mainland, the hilltops of the land that was.",

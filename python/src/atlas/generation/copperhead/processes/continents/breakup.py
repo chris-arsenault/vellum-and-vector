@@ -14,7 +14,9 @@ from atlas.generation.copperhead import forms
 from atlas.generation.copperhead.arrays import XY, Field, identity, key
 from atlas.generation.copperhead.catalogues import chains
 from atlas.generation.copperhead.catalogues.bays import BASINS, Gate
+from atlas.generation.copperhead.catalogues.islands import BY_KEY
 from atlas.generation.copperhead.chance import draws, fields, keyed
+from atlas.generation.copperhead.families.islands import Isle, occurrence
 from atlas.generation.copperhead.products.continents import Landmass, Origin
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.shapes import lobes
@@ -229,8 +231,15 @@ def offshore(line: LineString, start: float, length: float, spacing: float) -> F
     return np.column_stack((p, unit[:, 1], -unit[:, 0]))
 
 
-def lay(chain: forms.Chain, obstacle: Geometry, s: Scale) -> Geometry:
-    pieces: list[Polygon] = []
+def lay(
+    chain: forms.Chain, uid: UUID, origin: Origin, obstacle: Geometry, s: Scale, roughness: float
+) -> list[tuple[Landmass, Isle]]:
+    """Keep each original course slot, including its parent and physical axes."""
+    item = BY_KEY[chains.BY_KEY[chain.form].member_form]
+    origin = replace(
+        origin, chain_id=uid, form=chain.form, track=origin.track or LineString(chain.track)
+    )
+    pieces: list[tuple[Landmass, Isle]] = []
     for i in range(len(chain.bodies)):
         row = chain.bodies[i, :]
         poly = Polygon(chain.outlines[i])
@@ -238,14 +247,28 @@ def lay(chain: forms.Chain, obstacle: Geometry, s: Scale) -> Geometry:
             continue
         if not s.cylindrical and not s.frame.contains(poly):
             continue
-        if obstacle.is_empty or poly.distance(obstacle) > row.item(3) / 2:
-            pieces.append(poly)
-    return union(pieces)
+        if not obstacle.is_empty and poly.distance(obstacle) <= row.item(3) / 2:
+            continue
+        # Layout separates ideal axes. The realized rims can still cross,
+        # which gives the coast solver two incompatible starting courses.
+        if any(poly.intersects(m.geometry) for m, _ in pieces):
+            continue
+        part = occurrence(
+            identity(uid, f"member/{i}"),
+            origin.mainland,
+            Point(row.item(0), row.item(1)),
+            item,
+            (row.item(2) / 2, row.item(3) / 2),
+            row.item(4),
+            roughness,
+        )
+        pieces.append((Landmass(part.id, poly, origin), replace(part, parent=uid, body=poly)))
+    return pieces
 
 
 def archipelagos(
     seed: int, s: Scale, c: Controls, land: list[Landmass], occupied: Geometry
-) -> list[Landmass]:
+) -> list[tuple[Landmass, Isle]]:
     if c.land_fraction == 0:
         return []
     specs: list[chains.Site] = []
@@ -335,15 +358,15 @@ def archipelagos(
                 points[:, 2:] *= -1
         plans.append(forms.CoursePlan(item, site.key, site.size, length, points))
         chosen.append((uid, origin))
-    groups: list[Landmass] = []
+    groups: list[tuple[Landmass, Isle]] = []
     for (uid, origin), chain in zip(
         chosen, forms.chains(seed, c.roughness / 0.55, s.detail, plans), strict=True
     ):
         if chain is None:
             continue
-        shape = lay(chain, occupied, s)
-        if not shape.is_empty:
-            origin = replace(origin, form=chain.form, track=origin.track or LineString(chain.track))
-            groups.append(Landmass(uid, shape, origin))
+        pieces = lay(chain, uid, origin, occupied, s, c.roughness)
+        if pieces:
+            groups.extend(pieces)
+            shape = union(m.geometry for m, _ in pieces)
             occupied = union([occupied, *copies(shape, s)])
     return groups
