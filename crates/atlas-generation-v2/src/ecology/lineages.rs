@@ -339,7 +339,7 @@ impl<'a> Pool<'a> {
             .collect();
         // The land the low sea left: what stands above it, read from the terrain.
         let bared = if low < 0. {
-            let terrain = self.d.terrain.evaluator(k)?;
+            let terrain = self.d.ground();
             let detail = self.d.detail_map();
             let height = |p: Point| terrain.height(p, detail.at(p));
             self.d.field_tracer()?.above(self.d.frame, &height, low)?

@@ -191,7 +191,7 @@ impl WaterNetwork {
         c: &WaterControls,
         r: &Reach,
     ) -> Result<Option<Geometry>, String> {
-        let scale = d.scale_context();
+        let scale = d.scale;
         let reach_len_m = d.kernel.length(&r.geometry)?.max(1.);
         let seed = u64::from_le_bytes(d.lineage.world.to_bytes()[..8].try_into().unwrap_or([0; 8]));
         let (mut mods, excluded_along_m) =
@@ -235,7 +235,7 @@ impl WaterNetwork {
         d: &Domain<'_>,
         c: &WaterControls,
         index: usize,
-        dry_land: Option<&Geometry>,
+        dry_land: Option<&dyn atlas_map::spatial::AreaMask>,
     ) -> Result<(), String> {
         let r = &self.reaches[index];
         let reach_id = r.id;
@@ -427,7 +427,7 @@ fn floodplain_polygon(
     d: &Domain<'_>,
     c: &WaterControls,
     r: &Reach,
-    dry_land: Option<&Geometry>,
+    dry_land: Option<&dyn atlas_map::spatial::AreaMask>,
 ) -> Result<Option<Geometry>, String> {
     let min_flood_q = (d.spacing * d.spacing * 0.01 / 31_557_600.).max(0.05);
     if r.slope >= 0.015 || r.runoff_m3_s < min_flood_q || c.floodplains <= 0. {
@@ -446,8 +446,8 @@ fn floodplain_polygon(
     let Some(land) = dry_land else {
         return Ok(Some(plain));
     };
-    Ok(d.kernel
-        .overlay(&plain, land, Overlay::Intersection)?
+    Ok(land
+        .intersection(&plain)?
         .and_then(atlas_map::regions::polygon))
 }
 
@@ -460,7 +460,7 @@ impl WaterNetwork {
         seed: u64,
         parent: Option<&Self>,
     ) -> Result<(), String> {
-        let scale = d.scale_context();
+        let scale = d.scale;
         self.resolve_river_mouth_family(d, scale, c, seed, parent)?;
         self.resolve_karst_family(d, scale, c, seed, parent)?;
         self.resolve_lake_family(d, ice, c, seed, parent)
@@ -587,7 +587,7 @@ impl WaterNetwork {
         seed: u64,
         parent: Option<&Self>,
     ) -> Result<(), String> {
-        let scale = d.scale_context();
+        let scale = d.scale;
         let mut lake_zones = Vec::new();
         if d.detail != Detail::World {
             for rec in &ice.records {

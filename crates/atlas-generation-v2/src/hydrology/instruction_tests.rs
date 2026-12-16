@@ -22,6 +22,7 @@ fn domain(k: &NativeGeos) -> Domain<'_> {
         outline: rectangle(bounds),
         spacing: 80.,
         adaptive: 1,
+        scale: crate::scale::ScaleContext::from_lengths(bounds, 80., 1, false, false),
         lineage: Lineage::of_world(12),
         detail: Detail::World,
         wrap: None,

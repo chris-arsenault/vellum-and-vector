@@ -427,6 +427,9 @@ impl<F: Family> Step<'_, F> {
                 anchor,
                 domain,
             } = spec;
+            // Ground no finer than this map places features is all it can say about where the
+            // ones it has not placed lie.
+            distribution.uncertainty_m = distribution.uncertainty_m.max(self.scale.resolve_m);
             distribution.budget *= 1. - covered;
             distribution.claimed = self.claimed_on(&distribution)?;
             let support = distribution.support.clone();

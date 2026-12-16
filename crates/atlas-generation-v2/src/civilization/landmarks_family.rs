@@ -429,7 +429,7 @@ impl Family for Landmarks<'_, '_> {
 
     fn distributions(
         &self,
-        scale: ScaleContext,
+        _: ScaleContext,
     ) -> Result<Vec<DistributionSpec<Self::Domain>>, String> {
         let density = 0.45 + 1.10 * self.controls.density;
         let mut out = Vec::new();
@@ -473,8 +473,8 @@ impl Family for Landmarks<'_, '_> {
                     idx
                 ),
             );
-            let distribution = Distribution::new(clipped, budget, spacing_m)
-                .with_uncertainty((0.20 * span_m).max(scale.resolve_m * 1.1));
+            let distribution =
+                Distribution::new(clipped, budget, spacing_m).with_uncertainty(0.20 * span_m);
             out.push(DistributionSpec {
                 id,
                 kind: format!("regional-landmarks-{octave}"),
@@ -491,9 +491,8 @@ impl Family for Landmarks<'_, '_> {
     }
 
     fn radii(&self, distribution: &Subject<Self::Domain>, magnitude: f64) -> Radii {
-        let floor_m = self.scale.detail_m.max(8.);
         let scale_mult = 0.65 + 0.85 * self.controls.scale;
-        let hw = (60.0 * scale_mult).max(floor_m);
+        let hw = 60.0 * scale_mult;
         let hl = hw * 1.35;
         let spacing_m = distribution
             .roles
@@ -522,10 +521,7 @@ impl Family for Landmarks<'_, '_> {
             }
         }
 
-        let spread = search
-            .within_m
-            .min(self.scale.span_m * 0.45)
-            .max(self.scale.detail_m * 3.);
+        let spread = search.within_m.min(self.scale.span_m * 0.45);
         let scatter = Chance::for_seed(self.seed ^ 0x1A4D_11A4, "landmark.sites")
             .about(&search.at[0].to_bits().to_le_bytes())
             .about(&search.at[1].to_bits().to_le_bytes());
@@ -637,7 +633,6 @@ impl Family for Landmarks<'_, '_> {
             pt = site.point;
         }
         let scale_mult = 0.65 + 0.85 * self.controls.scale;
-        let floor_m = self.scale.detail_m.max(8.);
         let base_half_w = match form {
             LandmarkForm::WaterMill => 28.0,
             LandmarkForm::RoadWaystation => 42.0,
@@ -647,7 +642,7 @@ impl Family for Landmarks<'_, '_> {
             LandmarkForm::AncientRuin => 135.0,
             _ => 75.0,
         } * scale_mult;
-        let half_width_m = base_half_w.max(floor_m);
+        let half_width_m = base_half_w;
         let half_length_m = (half_width_m * facts.elongation).max(half_width_m);
         let mut radii = self.radii(distribution, magnitude);
         radii.extent_m = 2. * half_width_m;
@@ -724,13 +719,11 @@ impl Family for Landmarks<'_, '_> {
         }
         let k = self.kernel();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self.scale.detail_m.max(0.10 * dom.half_width_m).max(2.5);
-        let mut edge = FormEdge::of_map(seed, "landmark-precinct", mesh_m);
-        edge.pull_m = edge.pull_m.max(0.12 * dom.half_width_m);
-        edge.scale_m = edge.scale_m.max(0.55 * dom.half_width_m);
+        let grain_m = self.scale.grain_m(dom.half_width_m);
+        let edge = FormEdge::of_body(seed, "landmark-precinct", dom.half_width_m, grain_m);
         let lobe_noise = Noise::new(
             Chance::for_seed(seed, "landmark-lobe"),
-            (0.85 * dom.half_width_m).max(mesh_m * 4.),
+            0.85 * dom.half_width_m,
             3,
         );
         let raw = if matches!(
@@ -752,7 +745,7 @@ impl Family for Landmarks<'_, '_> {
                     .max(1e-6);
                     let base = 1. / denom;
                     let probe = [center[0] + base * dir[0], center[1] + base * dir[1]];
-                    (base * (1.0 + 0.18 * lobe_noise.signed(probe))).max(mesh_m)
+                    base * (1.0 + 0.18 * lobe_noise.signed(probe))
                 },
                 &edge,
             )?

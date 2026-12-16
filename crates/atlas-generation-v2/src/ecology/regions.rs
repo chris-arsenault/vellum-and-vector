@@ -111,6 +111,9 @@ pub struct Character {
 pub struct NaturalRegion {
     #[serde(with = "crate::store::compact_id")]
     pub id: Id,
+    /// The parent map's region whose ground this is: a finer map divides that region into
+    /// several, of which only the largest can keep its identity.
+    pub within: Option<Id>,
     #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub area_km2: f64,
@@ -183,7 +186,7 @@ struct Piece {
     geometry: Geometry,
     km2: f64,
     made_of: Vec<(Character, f64)>,
-    /// The parent's region it lies in, while it stands whole.
+    /// The parent's region whose ground it is; none on the ground of a body this map adds.
     kept: Option<Id>,
 }
 impl Piece {
@@ -453,7 +456,7 @@ impl NaturalRegions {
             .map(|p| p.least_km2.max(least_km2 * 1.5))
             .unwrap_or(f64::INFINITY);
         let sizes = (least_km2, parent_least);
-        let terrain = d.terrain.evaluator(k)?;
+        let terrain = d.ground();
         let fidelity = d.fidelity();
         let height = |p: Point| terrain.height(p, d.detail_map().at(p));
         let feet = Feet {
@@ -825,29 +828,19 @@ fn split(
         return Ok(vec![p]);
     };
     let c = p.character();
-    let kept = p.kept;
-    let mut parts_with_area = vec![];
-    for g in [inside, outside].into_iter().flat_map(parts) {
-        let km2 = k.area(&g)? / 1e6;
+    let mut out = vec![];
+    for geometry in [inside, outside].into_iter().flat_map(parts) {
+        let km2 = k.area(&geometry)? / 1e6;
         if km2 > 0. {
-            parts_with_area.push((g, km2));
+            out.push(Piece {
+                geometry,
+                km2,
+                made_of: vec![(c, km2)],
+                kept: p.kept,
+            });
         }
     }
-    let largest = parts_with_area
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1 .1.total_cmp(&b.1 .1))
-        .map(|(i, _)| i);
-    Ok(parts_with_area
-        .into_iter()
-        .enumerate()
-        .map(|(i, (geometry, km2))| Piece {
-            geometry,
-            km2,
-            made_of: vec![(c, km2)],
-            kept: if Some(i) == largest { kept } else { None },
-        })
-        .collect())
+    Ok(out)
 }
 /// The area parts of an overlay of two areas; lines and points either leaves are dropped.
 fn areal(

@@ -470,10 +470,16 @@ fn paired_drop_stay_put_and_budget_accounting_hold() {
         .set
         .write_beside(store.as_ref(), FamilyKey::Cascades, "test_water")
         .unwrap();
-    let loaded =
-        SubjectSet::<ToyDomain>::load_beside(store, FamilyKey::Cascades, "test_water", None)
-            .unwrap();
-    assert_eq!(loaded, s_res.set);
+    let load = || {
+        SubjectSet::<ToyDomain>::load_beside(store.clone(), FamilyKey::Cascades, "test_water", None)
+            .unwrap()
+    };
+    assert_eq!(load(), s_res.set);
+    // A product made again with none leaves none of its old ones behind.
+    SubjectSet::<ToyDomain>::default()
+        .write_beside(store.as_ref(), FamilyKey::Cascades, "test_water")
+        .unwrap();
+    assert!(load().is_empty());
 }
 
 #[test]
@@ -797,7 +803,6 @@ fn compositional_locus_realizer_and_profile_stretch_decomposer_produce_non_unifo
         relief_m: 18.,
         base_incision_m: 5.,
         rim_competence: 0.65,
-        detail_m: 6.,
         shape_corridor: true,
         assembly: travertine_asm,
     };
@@ -832,7 +837,7 @@ fn compositional_locus_realizer_and_profile_stretch_decomposer_produce_non_unifo
             end_frac: 0.75,
             total_drop_m: 24.,
             corridor_width_m: 32.,
-            detail_m: 8.,
+            part_m: 20.,
         },
         &|pt, _| {
             let s1 = if pt[0] < 352. {

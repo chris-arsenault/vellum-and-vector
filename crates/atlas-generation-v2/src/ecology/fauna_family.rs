@@ -244,7 +244,7 @@ pub(super) struct FaunaContext<'a> {
 
 struct Fauna<'a> {
     d: &'a Domain<'a>,
-    terrain: crate::elevation::Evaluator<'a>,
+    terrain: std::rc::Rc<crate::elevation::Evaluator<'a>>,
     scale: ScaleContext,
     seed: u64,
     controls: &'a FaunaControls,
@@ -416,13 +416,12 @@ impl Fauna<'_> {
         let b = self.kernel().bounds(&r.geometry)?;
         let dx = (b.2 - b.0).abs().max(1.);
         let dy = (b.3 - b.1).abs().max(1.);
-        let floor_m = self.scale.detail_m.max(4.);
-        let half_length_m = (0.5 * dx.max(dy)).max(floor_m);
+        let half_length_m = 0.5 * dx.max(dy);
         let half_width_m = if form == FaunaForm::MigrationCorridor {
-            (0.08 * half_length_m).max(floor_m * 1.5)
+            0.08 * half_length_m
         } else {
             let area = self.kernel().area(&r.geometry)?.max(1.);
-            (area / (PI * half_length_m)).clamp(floor_m, half_length_m)
+            (area / (PI * half_length_m)).min(half_length_m)
         };
         let at = xy(self.kernel().interior_position(&r.geometry)?);
         let waypoints = match &r.geometry {
@@ -481,8 +480,7 @@ impl Fauna<'_> {
             return Ok(None);
         }
         let b = self.kernel().bounds(&l.geometry)?;
-        let territory_r =
-            (0.25 * ((b.2 - b.0).abs() + (b.3 - b.1).abs())).max(self.scale.detail_m * 3.);
+        let territory_r = 0.25 * ((b.2 - b.0).abs() + (b.3 - b.1).abs());
         let (reg_id, reg_km2) =
             self.natural
                 .places(self.kernel())?
@@ -570,15 +568,13 @@ impl Family for Fauna<'_> {
                 continue;
             }
             let span_m = (reg.area_km2.max(0.01) * 1e6).sqrt();
-            let spacing_m = (FAUNA_SPACING_SHARE * scale.span_m)
-                .max(scale.resolve_m * 5.0)
-                .max(MIN_FAUNA_SPACING_M);
+            let spacing_m = (FAUNA_SPACING_SHARE * span_m).max(MIN_FAUNA_SPACING_M);
             let dist_id = self
                 .d
                 .lineage
                 .own("fauna-tract", &format!("{}:fauna", reg.id));
             let distribution = Distribution::new(poly, total_km2, spacing_m)
-                .with_uncertainty((0.20 * span_m).max(scale.resolve_m * 1.2))
+                .with_uncertainty(0.20 * span_m)
                 .with_character(FAUNA_CONCENTRATION, FAUNA_CLUSTERING);
             out.push(DistributionSpec {
                 id: dist_id,
@@ -617,10 +613,7 @@ impl Family for Fauna<'_> {
             return Ok(Vec::new());
         };
         let reg_idx_opt = self.region_index(subj.domain.region_id);
-        let spread = search
-            .within_m
-            .min(self.scale.span_m * 0.45)
-            .max(self.scale.detail_m * 3.);
+        let spread = search.within_m.min(self.scale.span_m * 0.45);
         let terrain = &self.terrain;
         let scatter = Chance::for_seed(self.seed ^ 0x4641_554e, "fauna.sites")
             .about(&search.at[0].to_bits().to_le_bytes())
@@ -759,18 +752,15 @@ impl Family for Fauna<'_> {
         let k = self.kernel();
         let facts = dom.form.item();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self.scale.detail_m.max(0.08 * dom.half_width_m).max(4.0);
-        let mut edge = self.d.edge(seed, "fauna-range");
-        edge.mesh_m = edge.mesh_m.max(mesh_m);
-        edge.pull_m = edge.pull_m.max(0.14 * dom.half_width_m);
-        edge.scale_m = edge.scale_m.max(0.60 * dom.half_width_m);
+        let grain_m = self.scale.grain_m(dom.half_width_m);
+        let edge = crate::forming::Edge::of_body(seed, "fauna-range", dom.half_width_m, grain_m);
 
         if facts.point_locus {
             let pt_geom = Geometry::Point {
                 coordinates: Position::XY(center),
             };
-            let territory = halo(k, center, &|_| dom.half_width_m.max(mesh_m), &edge)?
-                .unwrap_or_else(|| pt_geom.clone());
+            let territory =
+                halo(k, center, &|_| dom.half_width_m, &edge)?.unwrap_or_else(|| pt_geom.clone());
             subject.geometry = pt_geom;
             return Ok(Articulation {
                 body: Some(Body::new(territory, dom.half_width_m)),
@@ -805,7 +795,7 @@ impl Family for Fauna<'_> {
         } else {
             let lobe_noise = Noise::new(
                 Chance::for_seed(seed, "fauna-halo"),
-                (0.85 * dom.half_width_m).max(mesh_m * 4.),
+                0.85 * dom.half_width_m,
                 3,
             );
             halo(
@@ -822,7 +812,7 @@ impl Family for Fauna<'_> {
                     let base = 1. / denom;
                     let probe = [center[0] + base * dir[0], center[1] + base * dir[1]];
                     let lobe = 1.0 + 0.22 * lobe_noise.signed(probe);
-                    (base * lobe).max(mesh_m)
+                    base * lobe
                 },
                 &edge,
             )?
@@ -934,7 +924,7 @@ pub(super) fn resolve_fauna(ctx: FaunaContext<'_>) -> Result<SubjectSet<FaunaDom
         .filter_map(|s| atlas_map::regions::polygon(s.geometry.clone()))
         .collect();
     let exclusion_index = k.index(&exclusions)?;
-    let terrain = ctx.d.terrain.evaluator(k)?;
+    let terrain = ctx.d.ground();
     let family = Fauna {
         d: ctx.d,
         terrain,
@@ -1008,7 +998,8 @@ pub(super) fn fauna_features(
         } else {
             match subj.roles.body.as_ref() {
                 Some(b) => b.geometry.clone(),
-                None => continue,
+                // Too small for this map to outline, it is still shown where it lies.
+                None => subj.geometry.clone(),
             }
         };
         let attributes = if dom.form == FaunaForm::ApexLair {

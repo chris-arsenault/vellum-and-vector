@@ -1872,6 +1872,7 @@ mod tests {
             outline: atlas_map::regions::rectangle(child_frame),
             spacing: 250.,
             adaptive: 1,
+            scale: crate::scale::ScaleContext::from_lengths(child_frame, 250., 1, false, true),
             lineage: Lineage::of_world(9).refined(b"thermal-child"),
             detail: crate::hydrology::Detail::Region,
             wrap: None,

@@ -31,6 +31,16 @@ const bannedResolutionTerms =
 const familyScaleBypasses =
   /\b(?:resolves_extent|resolves_localization|resolves_articulation|ScaleBand|is_world|is_regional|is_local)\b|\bDetail::(?:World|Region|Metric)\b|\.\s*metric\b/g;
 
+/** A solver's mesh: how many stations a process can afford, never how large a feature is. */
+const familyMeshReads = /\.\s*measures\s*\(|\bfinest_step_m\b|\.\s*spacing\b(?!\s*\()/g;
+
+/** A feature's own size raised until the map can show it. */
+const familyWidenedSizes =
+  /\b(?:(?:half_)?(?:width|length)|radius|r[xy]|depth|drop|reach)_m\s*[:=](?!=)[^;,]*\.max\([^;,)]*\b(?:detail_m|resolve_m)\b/g;
+
+/** What a map shows, stated as a length instead of taken from the map's extent. */
+const statedScale = /\bScaleContext::from_lengths\b/g;
+
 const familyBackdoorShaping = /\bshaping\.amendment\s*\(|"channel-surface"/g;
 
 const familyOwnedPrimitives =
@@ -87,6 +97,23 @@ describe("Progressive geographic resolution architecture (Essay v2)", () => {
       hits,
       "Geographic resolution uses the Essay's Radius Test extents and continuous physical " +
         "derivations rather than sheet-label renown rules or fixed-metre clamps."
+    ).toEqual([]);
+  });
+
+  it("sizes features from what carries them and maps from their extent, never from a mesh", () => {
+    const { familyFiles, nonFamilyFiles } = classifyCrateModules();
+    const meshSizes = familyFiles.flatMap(({ file, code }) => [
+      ...lineHits(file, code, familyMeshReads),
+      ...lineHits(file, code, familyWidenedSizes),
+    ]);
+    // `Terrain::scale_context` restates the lengths the geology of the same map was given.
+    const stated = [...familyFiles, ...nonFamilyFiles]
+      .filter(({ file }) => !/(?:src\/(?:scale|elevation)|\/testing)\.rs$/.test(file))
+      .flatMap(({ file, code }) => lineHits(file, code, statedScale));
+    expect(
+      [...meshSizes, ...stated],
+      "A feature keeps its own size on every map: one too small to shape stays a point until a " +
+        "finer map shapes it. What a map shows follows from its extent and quality."
     ).toEqual([]);
   });
 
@@ -168,6 +195,16 @@ describe("Progressive resolution library surface and Presences media", () => {
         familyScaleBypasses
       )
     ).toHaveLength(3);
+    expect(
+      lineHits("m.rs", "let a = d.spacing; let b = s.measures(f, None).step_m;", familyMeshReads)
+    ).toHaveLength(2);
+    expect(
+      lineHits(
+        "n.rs",
+        "let half_width_m = (0.4 * w).max(2. * scale.detail_m); let clear_m = w.max(scale.detail_m);",
+        familyWidenedSizes
+      )
+    ).toHaveLength(1);
     expect(
       lineHits("water_forms.rs", "let s = CorridorLocusSpec { .. };", familyOwnedPrimitives)
     ).toHaveLength(1);

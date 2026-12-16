@@ -26,57 +26,71 @@ fn poles_retain_longitude_and_only_longitude_wraps() {
     }
 }
 
+/// What a map shows follows from its extent and quality alone: not from how many maps lie
+/// between it and the world, and not from the mesh its solvers happen to use.
 #[test]
-fn hierarchy_and_selected_quality_both_control_the_physical_sampling() {
-    use atlas_generation_v2::scale::{ScaleBand, ScaleContext};
-    let standard = Scale::default().child(7.2e11, 1, None);
-    let fine = Scale::default().child(7.2e11, 1, Some(Quality::Fine));
-    assert!((standard.nominal_resolve_m(None).powi(2) / 1e6 - 8.).abs() < 1e-6);
-    assert!((standard.nominal_resolve_m(None) / fine.nominal_resolve_m(None) - 2.).abs() < 1e-6);
-    let nested = fine.child(2.88e10, 1, None);
-    assert!(
-        nested.level > fine.level
-            && nested.nominal_resolve_m(None) < fine.nominal_resolve_m(None) / 4.
-    );
+fn what_a_map_shows_follows_its_extent_at_every_scale() {
+    use atlas_generation_v2::{
+        geology::LocalScale,
+        scale::{ScaleBand, ScaleContext},
+    };
+    let map = |km: [f64; 2]| Bounds(0., 0., km[0] * 1e3, km[1] * 1e3);
+    let ladder = [
+        (ScaleBand::World, [6_000., 3_000.]),
+        (ScaleBand::Country, [1_000., 720.]),
+        (ScaleBand::Province, [200., 150.]),
+        (ScaleBand::Local, [40., 30.]),
+        (ScaleBand::City, [10., 8.]),
+    ];
+    let context = |scale: Scale, (band, km): (ScaleBand, [f64; 2])| {
+        ScaleContext::of(
+            map(km),
+            scale,
+            (band == ScaleBand::City).then_some(LocalScale::City),
+            band != ScaleBand::World,
+            None,
+        )
+    };
+    let mut stepped = Scale::default();
+    let mut coarser: Option<ScaleContext> = None;
+    for rung in ladder {
+        let (band, km) = rung;
+        let shown = context(stepped, rung);
+        assert_eq!(shown.band, band);
+        // The same share of every map, so each finer map shows features its parent cannot.
+        let share = shown.resolve_m / (km[0] * km[1] * 1e6).sqrt();
+        assert!((share - 1. / 300.).abs() < 1e-9, "{band:?} shows {share}");
+        assert!(shown.detail_m <= shown.resolve_m);
+        if let Some(parent) = coarser {
+            assert!(shown.resolve_m < parent.resolve_m && shown.detail_m < parent.detail_m);
+        }
+        // Reached straight from the world it shows what it shows reached one map at a time.
+        if band != ScaleBand::World {
+            let direct = Scale::default().child(km[0] * km[1] * 1e6, 1, None);
+            assert_eq!(context(direct, rung).resolve_m, shown.resolve_m);
+            assert_eq!(context(direct, rung).detail_m, shown.detail_m);
+        }
+        let finer = Scale {
+            quality: Quality::Fine,
+            ..stepped
+        };
+        assert!(context(finer, rung).resolve_m < shown.resolve_m);
+        coarser = Some(shown);
+        stepped = stepped.child(km[0] * km[1] * 1e6 / 25., 1, None);
+    }
+}
 
-    // Continuous physical-extent observable length: a 200x150 km province jumped directly from
-    // World gets the exact same resolve_m and ScaleBand as one stepped through Country.
-    let province = Bounds(0., 0., 200_000., 150_000.);
-    let direct = Scale::default().child(200_000. * 150_000., 1, None);
-    let stepped = standard.child(200_000. * 150_000., 1, None);
-    assert!(
-        (direct.measures(province, None).resolve_m - stepped.measures(province, None).resolve_m)
-            .abs()
-            < 1e-6
-    );
-
-    let country_ctx = ScaleContext::of(
-        Bounds(0., 0., 1_000_000., 720_000.),
-        standard,
-        None,
-        true,
-        Some(20_000.),
-    );
-    let province_ctx = ScaleContext::of(
-        province,
-        stepped,
-        None,
-        true,
-        Some(country_ctx.least_region_km2),
-    );
-    let local_ctx = ScaleContext::of(
-        Bounds(0., 0., 40_000., 30_000.),
-        stepped.child(1.2e9, 1, None),
-        None,
-        true,
-        Some(province_ctx.least_region_km2),
-    );
-    assert_eq!(country_ctx.band, ScaleBand::Country);
-    assert_eq!(province_ctx.band, ScaleBand::Province);
-    assert_eq!(local_ctx.band, ScaleBand::Local);
-    assert!(country_ctx.least_region_km2 < 20_000.);
-    assert!(province_ctx.least_region_km2 < country_ctx.least_region_km2 * 0.5);
-    assert!(local_ctx.least_region_km2 < province_ctx.least_region_km2 * 0.5);
+#[test]
+fn a_finer_quality_spends_more_mesh_stations() {
+    let ground = Bounds(0., 0., 1_000_000., 720_000.);
+    let step = |quality| {
+        Scale::default()
+            .child(7.2e11, 1, Some(quality))
+            .measures(ground, None)
+            .step_m
+    };
+    assert!(step(Quality::Fine) < step(Quality::Standard));
+    assert!(step(Quality::Standard) < step(Quality::Draft));
 }
 
 #[test]
@@ -95,6 +109,10 @@ fn crossing_the_longitude_seam_keeps_the_terrain_profile_and_polar_land_has_no_e
     };
     let settings = Settings {
         geography: Some(polar),
+        scale: Scale {
+            quality: Quality::Draft,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let world = Stage {

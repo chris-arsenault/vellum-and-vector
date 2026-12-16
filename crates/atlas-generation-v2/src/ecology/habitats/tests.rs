@@ -170,6 +170,7 @@ fn share_of_grassland(n: usize, options: &[(Habitat, f64)]) -> f64 {
 fn natural_region(r: u32) -> NaturalRegion {
     NaturalRegion {
         id: Id::v5(Id::NIL, &r.to_be_bytes()),
+        within: None,
         geometry: rectangle(atlas_map::Bounds(0., 0., 1., 1.)),
         area_km2: 1.,
         character: Character {
@@ -335,38 +336,52 @@ fn child_map_biomes_adapt_when_refined_terrain_rises_above_treeline() {
     .unwrap();
 
     let parent_id = Id::from_name("parent-forest-region");
+    let old_lake = Id::from_name("an old lake");
     let mut lowland_reg = natural_region(0);
     lowland_reg.id = parent_id;
+    lowland_reg.within = Some(parent_id);
     lowland_reg.geometry = rectangle(atlas_map::Bounds(0., 0., 10_000., 10_000.));
     let mut ridge_reg = natural_region(1);
-    ridge_reg.id = parent_id;
+    ridge_reg.within = Some(parent_id);
     ridge_reg.geometry = rectangle(atlas_map::Bounds(10_000., 0., 20_000., 10_000.));
     let natural = NaturalRegions {
         regions: vec![lowland_reg, ridge_reg],
         least_km2: 10.,
         links: vec![],
-        bodies: vec![],
+        bodies: vec![Body {
+            id: Id::from_name("this map's lake bed"),
+            kind: BodyKind::LakeBed,
+            cause: old_lake,
+            geometry: rectangle(atlas_map::Bounds(2_000., 2_000., 6_000., 6_000.)),
+            area_km2: 16.,
+            region: Some(0),
+            conditions: Default::default(),
+        }],
+    };
+    let parents = |name: &str, source, habitat| Patch {
+        id: Id::from_name(name),
+        source,
+        geometry: cover.clone(),
+        value: Regime {
+            habitat,
+            cause: RegimeCause::Trees,
+            summer_c: 21.,
+            winter_c: 7.,
+            rain_mm: 1_000.,
+            water: 1.2,
+            dry_season: 0.2,
+            shown: false,
+        },
+        scale_m: 1_000.,
+        seed: 1,
+        pinned: false,
     };
     let parent_biomes = Biomes {
-        held: vec![(parent_id, Habitat::SeasonalForest)],
-        regions: vec![Patch {
-            id: Id::from_name("parent-patch"),
-            source: None,
-            geometry: cover,
-            value: Regime {
-                habitat: Habitat::SeasonalForest,
-                cause: RegimeCause::Trees,
-                summer_c: 21.,
-                winter_c: 7.,
-                rain_mm: 1_000.,
-                water: 1.2,
-                dry_season: 0.2,
-                shown: false,
-            },
-            scale_m: 1_000.,
-            seed: 1,
-            pinned: false,
-        }],
+        held: vec![
+            (parent_id, Habitat::SeasonalForest),
+            (old_lake, Habitat::Grassland),
+        ],
+        regions: vec![parents("parent-patch", None, Habitat::SeasonalForest)],
         ..Default::default()
     };
     let c = BiomeControls::default();
@@ -398,6 +413,33 @@ fn child_map_biomes_adapt_when_refined_terrain_rises_above_treeline() {
             .all(|(h, _)| matches!(h, Habitat::Alpine | Habitat::Tundra)),
         "uplifted ridge must admit cold alpine/tundra regimes: {alpine_opts:?}"
     );
+
+    // The parent's regime stays on its ground where the ground admits it, and on the same body.
+    let forest = weighing.kept(Place::Region(0), &lowland_opts);
+    assert_eq!(forest, Some(Habitat::SeasonalForest));
+    assert_eq!(weighing.kept(Place::Region(1), &alpine_opts), None);
+    let lake_bed = weighing.kept(Place::Body(0), &lowland_opts);
+    assert_eq!(lake_bed, Some(Habitat::Grassland));
+
+    // The forest left below the treeline is still the parent's forest; the ridge is new ground.
+    let held = [forest, Some(Habitat::Alpine), lake_bed];
+    let bed_site = site(14., 14., 1_000., 0.8, 0.2);
+    let sites = [Some(lowland_site), Some(alpine_site), Some(bed_site)];
+    let (joined, _) = regions::Joining {
+        d: &d,
+        natural: &natural,
+        held: &held,
+        sites: &sites,
+        favoured: &[],
+        zones: &[],
+        parent: Some(&parent_biomes),
+    }
+    .regions()
+    .unwrap();
+    let of = |h| joined.iter().find(|b| b.value.habitat == h).unwrap().id;
+    assert_eq!(of(Habitat::SeasonalForest), Id::from_name("parent-patch"));
+    assert_ne!(of(Habitat::Alpine), Id::from_name("parent-patch"));
+    assert_eq!(of(Habitat::Grassland), Id::v5(old_lake, b"grassland"));
 
     let marsh_patch = Patch {
         id: Id::from_name("marsh-patch"),

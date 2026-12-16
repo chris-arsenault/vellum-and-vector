@@ -297,7 +297,7 @@ impl<'a, 'd> Karst<'a, 'd> {
         let soluble_rock = site.rock.item().solubility;
         let solubility = soluble_rock.max(((site.permeability - 0.65) / 0.30).clamp(0., 1.));
         let moisture = ((site.climate.rainfall_mm_year - 400.) / 1_100.).clamp(0., 1.);
-        let probe = (self.scale.resolve_m * 0.5).max(12.);
+        let probe = 0.5 * (ground_km2 * 1e6).sqrt();
         let h_xp = self
             .domain
             .height_at([p[0] + probe, p[1]], self.scale.detail_m)?;
@@ -511,8 +511,12 @@ impl Family for Karst<'_, '_> {
 
         match d.form {
             KarstForm::PoljeField | KarstForm::PittedPavement => {
-                let mesh_m = self.scale.detail_m.min(0.28 * d.half_width_m).max(4.);
-                let edge = Edge::of_map(self.seed ^ 0x4a75_7f1d, "karst tract", mesh_m);
+                let edge = Edge::of_body(
+                    self.seed ^ 0x4a75_7f1d,
+                    "karst tract",
+                    d.half_width_m,
+                    self.scale.grain_m(d.half_width_m),
+                );
                 let reach =
                     |dir: Point| oval_reach(dir, d.bearing_rad, d.half_length_m, d.half_width_m);
                 let Some(poly) = halo(self.kernel(), center, &reach, &edge)?
@@ -811,6 +815,7 @@ mod tests {
             outline: rectangle(bounds),
             spacing,
             adaptive: 1,
+            scale: crate::scale::ScaleContext::from_lengths(bounds, spacing, 1, false, true),
             lineage: Lineage::of_world(37),
             detail: Detail::Region,
             wrap: None,

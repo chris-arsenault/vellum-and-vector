@@ -441,16 +441,15 @@ impl<'a> MagicLoci<'a> {
                 )?
             }
             FormationShape::ValleySeep => {
-                let scale_m = d.half_width_m.max(self.scale.detail_m);
-                let downhill = |q: Point| self.ground.valley_downhill(q, scale_m);
+                let downhill = |q: Point| self.ground.valley_downhill(q, d.half_width_m);
                 plume(
                     k,
                     &[center],
                     &downhill,
                     Carry {
-                        reach_m: (2. * d.half_length_m).max(scale_m * 2.5),
-                        step_m: (0.4 * d.half_length_m).max(scale_m * 0.5),
-                        width_m: d.half_width_m.max(scale_m * 0.8),
+                        reach_m: 2. * d.half_length_m,
+                        step_m: 0.4 * d.half_length_m,
+                        width_m: d.half_width_m,
                         spread: 0.28,
                     },
                     edge,
@@ -463,9 +462,9 @@ impl<'a> MagicLoci<'a> {
                     &[center],
                     &wind_fn,
                     Carry {
-                        reach_m: (2. * d.half_length_m).max(self.scale.detail_m * 3.),
-                        step_m: (0.4 * d.half_length_m).max(self.scale.detail_m * 0.5),
-                        width_m: d.half_width_m.max(self.scale.detail_m * 0.8),
+                        reach_m: 2. * d.half_length_m,
+                        step_m: 0.4 * d.half_length_m,
+                        width_m: d.half_width_m,
                         spread: 0.32,
                     },
                     edge,
@@ -544,7 +543,7 @@ impl Family for MagicLoci<'_> {
                 id: Id::v5(l.id, b"magic-locus-tract"),
                 kind: CRAFT_TRACT_KIND.into(),
                 distribution: Distribution::new(poly, budget_km2, spacing_m)
-                    .with_uncertainty((LOCUS_SEARCH_SHARE * span_m).max(scale.resolve_m * 1.2))
+                    .with_uncertainty(LOCUS_SEARCH_SHARE * span_m)
                     .with_character(LOCUS_CONCENTRATION, LOCUS_CLUSTERING),
                 anchor: CarrierAnchor::Free,
                 domain: MagicLocusDomain::tract(
@@ -642,8 +641,13 @@ impl Family for MagicLoci<'_> {
             return Ok(Articulation::default());
         }
         let d = &subject.domain;
-        let mesh_m = self.scale.detail_m.max(0.08 * d.half_width_m).max(1.5);
-        let edge = Edge::of_map(self.seed ^ 0x4d41_6749, "magic locus", mesh_m);
+        let grain_m = self.scale.grain_m(d.half_width_m);
+        let edge = Edge::of_body(
+            self.seed ^ 0x4d41_6749,
+            "magic locus",
+            d.half_width_m,
+            grain_m,
+        );
         let Some(geom) = self.shape_locus_geometry(d, center, &edge)? else {
             return Ok(Articulation::default());
         };

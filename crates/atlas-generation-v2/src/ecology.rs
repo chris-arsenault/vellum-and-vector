@@ -185,6 +185,9 @@ pub struct Domain<'a> {
     deposits: Vec<&'a Reshaping>,
     presences: std::rc::Rc<crate::resolution::Presences>,
     climate: &'a dyn Fn(Point) -> Result<Atmosphere, String>,
+    /// The map's ground, ready to read. Preparing it shapes every landform, so all readers of
+    /// this domain share one.
+    ground: std::rc::Rc<crate::elevation::Evaluator<'a>>,
 }
 impl<'a> Domain<'a> {
     pub fn new(
@@ -214,7 +217,11 @@ impl<'a> Domain<'a> {
             deposits: vec![],
             presences: Default::default(),
             climate,
+            ground: std::rc::Rc::new(t.evaluator(k)?),
         })
+    }
+    fn ground(&self) -> std::rc::Rc<crate::elevation::Evaluator<'a>> {
+        self.ground.clone()
     }
     /// What water and ice laid on the ground, read station by station.
     pub fn with_deposits(mut self, fields: Vec<&'a Reshaping>) -> Self {
@@ -231,17 +238,7 @@ impl<'a> Domain<'a> {
         self.terrain.reading_m()
     }
     pub(crate) fn scale(&self) -> crate::scale::ScaleContext {
-        let resolve_m = self.fidelity();
-        let adaptive = self.terrain.adaptive_multiplier.unwrap_or(1).max(1);
-        let local_metric = matches!(self.detail, Detail::City | Detail::Street | Detail::Ground);
-        let regional = self.detail != Detail::World;
-        crate::scale::ScaleContext::from_lengths(
-            self.frame,
-            resolve_m,
-            adaptive,
-            local_metric,
-            regional,
-        )
+        self.terrain.scale_context()
     }
     pub(crate) fn detail_map(&self) -> &DetailMap {
         &self.detail_map

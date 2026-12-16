@@ -376,7 +376,7 @@ impl RegionalPlaces {
         }
         result.mass_burials.extend(burials);
         result.bind_burials(d, inputs.settlements, &controls.mass_burials)?;
-        let scale = d.scale();
+        let scale = d.scale;
         let (cw_set, cw_ground) = super::crossings_works::resolve_crossings_and_works(
             d,
             scale,

@@ -795,7 +795,6 @@ impl Stage<'_> {
                         g.land()?,
                         seed,
                         s.structure,
-                        s.scale,
                         ctx,
                     )?
                 } else {
@@ -809,7 +808,7 @@ impl Stage<'_> {
                     )?
                 };
                 if source == Source::Regional {
-                    rock.regional_islands(k, g.land()?, seed, s)?;
+                    rock.regional_islands(k, g.land()?, seed, s, self.scale_context()?)?;
                 }
                 rock.adopt(k, &pins.provinces, g.land()?)?;
                 Product::Rock(Arc::new(rock))
@@ -1038,7 +1037,7 @@ impl Stage<'_> {
                 };
                 Product::Height(Arc::new(Terrain {
                     earthworks: vec![],
-                    sampling_metres: Some(s.scale.measures(self.frame, s.local).resolve_m),
+                    sampling_metres: Some(self.scale_context()?.resolve_m),
                     adaptive_multiplier: Some(s.scale.adaptive_multiplier(s.local)),
                     geography: s.geography,
                     constructed: true,

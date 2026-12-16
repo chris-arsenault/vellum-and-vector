@@ -57,7 +57,8 @@ pub(super) fn formed(
         if piece.km2 >= least_km2 {
             seeds.push(Seed {
                 at: xy(k.interior_position(&piece.geometry)?),
-                cause: piece.kept,
+                // Several pieces may be one parent region's ground, so none is its source.
+                cause: None,
                 km2: 0.,
                 reach_m: f64::INFINITY,
             });
@@ -115,6 +116,7 @@ pub(super) fn formed(
         let share = share(k, &place, pieces, &shapes, &shape_bounds, character)?;
         out.push(NaturalRegion {
             id,
+            within: pieces[i].kept,
             geometry: place.geometry,
             area_km2: place.km2,
             character,
@@ -192,6 +194,29 @@ fn share(
 mod tests {
     use super::*;
 
+    /// A climate line through a parent's region leaves both sides that region's ground.
+    #[test]
+    fn a_region_split_by_a_climate_line_stays_its_parents_ground_on_both_sides() {
+        let k = atlas_spatial::geometry::NativeGeos::new(0.01).unwrap();
+        let parent = Id::v5(Id::NIL, b"a parent's region");
+        let character = Character {
+            relief: crate::ecology::regions::Relief::Plain,
+            landform: None,
+            crust: None,
+            warmth: crate::ecology::regions::Warmth::Temperate,
+            wetness: crate::ecology::regions::Wetness::Arid,
+        };
+        let whole = Piece {
+            geometry: atlas_map::regions::rectangle(Bounds(0., 0., 30_000., 10_000.)),
+            km2: 300.,
+            made_of: vec![(character, 300.)],
+            kept: Some(parent),
+        };
+        let line = atlas_map::regions::rectangle(Bounds(20_000., -1., 40_000., 10_001.));
+        let sides = super::super::split(&k, whole, Some(&line), None).unwrap();
+        assert_eq!(sides.len(), 2);
+        assert!(sides.iter().all(|side| side.kept == Some(parent)));
+    }
     #[test]
     fn nearby_region_seeds_within_one_kilometre_get_distinct_ids() {
         let lineage = Lineage::of_world(42);

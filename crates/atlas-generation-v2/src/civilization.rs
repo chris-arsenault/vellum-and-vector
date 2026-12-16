@@ -113,6 +113,8 @@ pub struct Domain<'a> {
     pub frame: Bounds,
     pub detail: Detail,
     pub lineage: Lineage,
+    /// What this map shows, from its extent and quality.
+    pub scale: crate::scale::ScaleContext,
     inputs: &'a CivilInputs<'a>,
     outline: Geometry,
     land: Option<Rc<dyn AreaMask>>,
@@ -162,6 +164,7 @@ impl<'a> Domain<'a> {
             frame,
             detail,
             lineage,
+            scale: terrain.scale_context(),
             inputs,
             outline,
             land,
@@ -253,17 +256,6 @@ impl<'a> Domain<'a> {
     }
     fn reach(&self) -> f64 {
         span(self.frame)
-    }
-    pub fn scale(&self) -> crate::scale::ScaleContext {
-        let local = matches!(self.detail, Detail::City | Detail::Street)
-            .then_some(crate::geology::LocalScale::City);
-        crate::scale::ScaleContext::of(
-            self.frame,
-            crate::scale::Scale::default(),
-            local,
-            self.detail != Detail::World,
-            None,
-        )
     }
 }
 fn point(p: Point) -> Geometry {

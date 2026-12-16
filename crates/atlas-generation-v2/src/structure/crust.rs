@@ -30,7 +30,7 @@ struct Crust<'a> {
     scale: f64,
     draw: Chance,
     controls: StructureControls,
-    sampling: crate::scale::Scale,
+    shown: crate::scale::ScaleContext,
 }
 impl Crust<'_> {
     fn province(
@@ -157,7 +157,7 @@ pub(super) fn compose(
     mass: &Landmass,
     seed: u64,
     controls: StructureControls,
-    sampling: crate::scale::Scale,
+    shown: crate::scale::ScaleContext,
     provinces: &mut Vec<Arc<Province>>,
 ) -> Result<(), String> {
     let draw = Chance::for_seed(seed, "crustal setting").about(&mass.id.to_bytes());
@@ -170,11 +170,10 @@ pub(super) fn compose(
         scale,
         draw,
         controls,
-        sampling,
+        shown,
     };
-    let bounds = k.bounds(&mass.geometry)?;
-    let detail_m = if sampling.adaptive_multiplier(None) > 1 {
-        sampling.measures(bounds, None).detail_m()
+    let detail_m = if shown.adaptive > 1 {
+        shown.detail_m
     } else {
         0.
     };
@@ -378,7 +377,7 @@ impl Crust<'_> {
             bearing,
             controls,
             scale,
-            sampling,
+            shown,
             ..
         } = *self;
         let Some(rock) = interior.take() else {
@@ -388,12 +387,8 @@ impl Crust<'_> {
         // shield; the others take the rock their history left, as diversity allows.
         // Their contacts stay in place as material diversity or activity changes.
         let count = 3 + (4. / controls.spacing).round() as usize;
-        let bounds = k.bounds(&rock)?;
-        let octaves = sampling.adaptive_multiplier(None).ilog2().min(5) as usize;
-        let floor_m = sampling
-            .measures(bounds, None)
-            .detail_m()
-            .max(if sampling.level == 0 { 1_200. } else { 80. });
+        let octaves = shown.adaptive.ilog2().min(5) as usize;
+        let floor_m = shown.detail_m;
         let terranes = terranes::partition(
             k,
             &rock,

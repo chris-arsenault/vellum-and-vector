@@ -117,7 +117,7 @@ fn position(h: f64, low: f64, high: f64) -> usize {
 /// The earlier products a place is measured from, gathered once for a map.
 pub(super) struct Measure<'a> {
     pub d: &'a Domain<'a>,
-    terrain: crate::elevation::Evaluator<'a>,
+    terrain: std::rc::Rc<crate::elevation::Evaluator<'a>>,
     lithology: Lithology<'a>,
     /// Each landmass's coast buffered by 1 m, indexed by bounds.
     coast_near: Vec<IndexedShape>,
@@ -163,7 +163,7 @@ impl<'a> Measure<'a> {
         }
         Ok(Self {
             d,
-            terrain: d.terrain.evaluator(k)?,
+            terrain: d.ground(),
             lithology: Lithology::new(
                 k,
                 &d.terrain.structure,

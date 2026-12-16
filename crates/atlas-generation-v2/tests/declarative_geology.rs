@@ -32,6 +32,7 @@ fn generate(s: &Settings, base: &Geology) -> Result<Geology, String> {
 }
 fn blank() -> Settings {
     let mut s = Settings::default();
+    s.scale.quality = atlas_generation_v2::scale::Quality::Draft;
     s.instructions.adopted_coasts = Some(MapRef {
         map_id: Id::from_name("blank"),
         revision: Id::from_name("initial"),

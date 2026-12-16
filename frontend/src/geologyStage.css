@@ -84,6 +84,18 @@
 .geology-steps {
   position: relative;
 }
+/* What the parent map has changed, above the stages a refresh would redraw. */
+.geology-parent-changes {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #dfcf9d;
+  border-radius: 3px;
+  background: #fbf4dd;
+  color: #4d4320;
+}
 /* The stages in the order they run, each with its state and what can be done to it now. */
 .generation-stages {
   display: grid;

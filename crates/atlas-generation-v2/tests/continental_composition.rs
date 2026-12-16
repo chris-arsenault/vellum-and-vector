@@ -2,6 +2,8 @@ use atlas_generation_v2::{
     continents::{CoastControls, Continents, Landmass},
     elevation::Terrain,
     landforms::{FormControls, Landforms, Shape},
+    past::GreatCold,
+    scale::{Quality, Scale, WorldFrame},
     spatial::{at, Graph},
     structure::{Corridor, Crust, Province, Structure, StructureControls},
 };
@@ -22,6 +24,20 @@ fn mainland(bounds: Bounds) -> Continents {
     }
 }
 
+/// A world's land at Draft quality: these checks ask where land lies, not how its shores are cut.
+fn drafted(k: &NativeGeos, bounds: Bounds, seed: u64, controls: &CoastControls) -> Continents {
+    let world = WorldFrame {
+        bounds,
+        geography: None,
+    };
+    let scale = Scale {
+        quality: Quality::Draft,
+        ..Default::default()
+    };
+    let cold = GreatCold::default();
+    Continents::at_scale(k, world, seed, controls, &[], scale, &cold).unwrap()
+}
+
 #[test]
 fn size_distribution_changes_which_continent_dominates_the_world() {
     let k = NativeGeos::new(0.01).unwrap();
@@ -31,7 +47,7 @@ fn size_distribution_changes_which_continent_dominates_the_world() {
             size_variation: variation,
             ..Default::default()
         };
-        let world = Continents::world(&k, bounds, seed, &controls, &[]).unwrap();
+        let world = drafted(&k, bounds, seed, &controls);
         let areas: Vec<_> = world
             .land
             .iter()
@@ -55,7 +71,7 @@ fn changing_physical_extent_moves_land_at_the_same_relative_coordinates() {
     let k = NativeGeos::new(0.01).unwrap();
     let sample = |width| {
         let bounds = Bounds(0., 0., width, width / 2.);
-        let world = Continents::world(&k, bounds, 42, &CoastControls::default(), &[]).unwrap();
+        let world = drafted(&k, bounds, 42, &CoastControls::default());
         let points: Vec<_> = (0..32 * 16)
             .map(|i| {
                 Position::XY(at(

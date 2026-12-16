@@ -34,7 +34,11 @@ coast, add a hotspot or fault, or reshape it. Under Elevation, click the map to 
 height at a point. A later stage's settings list its processes, each with its own
 settings and reroll. Use **Layers** to inspect the resulting geography and the
 published climate fields. Refining a selection opens setup for a child of the selected
-parent revision.
+map.
+
+When the map a child was refined from has changed or gained a stage since, the child's
+sidebar names what changed. **Refresh from parent** redraws what depends on it and keeps
+the child's pins, instructions and settings.
 
 In the Hydrology step, **Add geographic instruction** can name a river near a point,
 inside a landmass or along a sketched course. Draw a course downstream to its outlet.

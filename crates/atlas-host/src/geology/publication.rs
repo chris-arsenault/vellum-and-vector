@@ -896,6 +896,10 @@ fn write_pending(
         evaluator,
     } = accepted;
     let g = &draft.geology;
+    let surface = draft
+        .published
+        .as_ref()
+        .ok_or_else(|| error("Missing accepted terrain surface"))?;
     let (mut map, profile) = map_descriptor(draft, reference, name);
     let Records {
         features: rows,
@@ -914,7 +918,12 @@ fn write_pending(
                 .measure(
                     evaluator.detail(),
                     map.spaces[0].periodic_width.is_some(),
-                    |p| evaluator.height(p, 0.),
+                    // The accepted surface already holds this terrain at these cells.
+                    |p| {
+                        surface
+                            .sample_clamped(p)
+                            .ok_or_else(|| "Terrain window is missing".to_owned())
+                    },
                 )
                 .map_err(error)?
         } else {
@@ -1060,10 +1069,6 @@ fn write_pending(
         // Only the display asset writers need pixels. All vector facts are complete.
         let grid = output_grid(draft.frame, &draft.settings, draft.parent.is_some());
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
-        let surface = draft
-            .published
-            .as_ref()
-            .ok_or_else(|| error("Missing accepted terrain surface"))?;
         raster_into(surface, grid, fidelity, &mut scratch.heights)?;
         let coverage = coverage(draft.footprint.as_ref(), grid, k, &mut scratch.points)?;
         publish_terrain(

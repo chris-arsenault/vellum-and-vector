@@ -116,6 +116,29 @@ fn nearby_forest_patches_join_into_one_place() {
         3
     );
 }
+/// A finer map that finds small woods beside a forest still shows the same forest: the
+/// joined place is the one its largest patch is, whichever patches join it.
+#[test]
+fn a_joined_place_is_the_place_its_largest_record_is() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let great = |n| {
+        let area = Bounds(0., 0., 80_000., 80_000.);
+        offer(n, "biomes", "seasonal-forest", area)
+    };
+    let small = |n, x: f64| {
+        let area = Bounds(x, 0., x + 5_000., 5_000.);
+        offer(n, "biomes", "rain-forest", area)
+    };
+    for n in 1..8 {
+        let forest = great(n);
+        let shown = compose(&k, vec![small(20, 90_000.), forest, small(21, 85_000.)]).unwrap();
+        let joined = shown
+            .iter()
+            .find(|o| o.attributes.get("members").is_some())
+            .expect("the woods join the forest");
+        assert_eq!(joined.subject.place_id, Some(great(n).id));
+    }
+}
 /// An individual is shown on the instance it was raised from and never on its own;
 /// every shown record carries its tier.
 #[test]

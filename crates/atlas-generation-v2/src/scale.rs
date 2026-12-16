@@ -1,4 +1,4 @@
-//! Physical sampling and the coordinate frame inherited by every generation owner.
+//! What a map shows, how finely its solvers work, and the coordinate frame every owner inherits.
 use crate::geology::LocalScale;
 use atlas_catalogue::Closed;
 use atlas_map::Bounds;
@@ -22,6 +22,14 @@ impl Quality {
             Self::Fine => 16,
         }
     }
+    /// How coarse this quality is beside Standard: Draft works at twice the length, Fine at half.
+    fn coarseness(self) -> f64 {
+        match self {
+            Self::Draft => 2.,
+            Self::Standard => 1.,
+            Self::Fine => 0.5,
+        }
+    }
 }
 
 /// Supported power-of-two adaptive detail multipliers (`1×` = off, up to `32×`).
@@ -35,12 +43,19 @@ pub const REGION_SUBDIVISION: f64 = 25.0;
 /// Reference continental world area (`6,000 × 3,000 km` = `18,000,000 km²`).
 const WORLD_REFERENCE_AREA: f64 = 6e6 * 3e6;
 
-/// Observable localization length (`m`) on a Standard-quality reference continental world.
-const WORLD_OBSERVABLE_RESOLVE_M: f64 = 14_142.135_623_730_95;
+/// The smallest thing a Standard map of any extent picks out, as a share of the map's size
+/// (`sqrt(area)`): one millimetre on a 30 cm sheet, the least mark a reader can tell apart.
+const LEGIBLE_SHARE: f64 = 1. / 300.;
 
-/// Continuous physical share of `sqrt(frame_area)` resolved on a Standard-quality regional or
-/// city map, independent of how many parent refinement hops led to the frame.
-const EXTENT_OBSERVABLE_SHARE: f64 = 1.0 / 273.8612787525831;
+/// The same for a tabletop map, as a share of its hex: a wall, ledge or tree within the hex.
+const LEGIBLE_HEX_SHARE: f64 = 1. / 3.;
+
+/// Stations a Standard solver mesh spends on the reference world. Meshes are a compute budget:
+/// they set how finely a field is solved, never which features exist or how large they are.
+const WORLD_MESH_STATIONS: f64 = 90_000.;
+
+/// Stations a Standard solver mesh spends on any refined map.
+const REFINED_MESH_STATIONS: f64 = 75_000.;
 
 /// Authoring band of a map, determined by its physical extent and local map kind
 /// rather than how many parent refinement hops led to it.
@@ -78,8 +93,8 @@ impl ScaleBand {
     }
 }
 
-/// Continuous physical-scale context shared across generation processes so regional
-/// thresholds and feature tiers derive from map extent rather than hop count or binary flags.
+/// What a map shows, in metres, from its physical extent and chosen quality. Feature rules read
+/// these lengths; solver meshes have their own step in [`Measures`], which features never read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScaleContext {
     pub band: ScaleBand,
@@ -87,9 +102,9 @@ pub struct ScaleContext {
     pub frame_area_km2: f64,
     pub span_m: f64,
     pub diagonal_m: f64,
-    /// Smallest individual feature anomaly scale (`m`) localized onto this map.
+    /// The smallest feature this map places on its own: smaller ones stay in a `Distribution`.
     pub resolve_m: f64,
-    /// Finest articulated landform/body/effect detail length (`m`) shaped on this map.
+    /// The finest shape this map gives a feature, and how finely its ground is read.
     pub detail_m: f64,
     pub adaptive: u8,
     pub regional: bool,
@@ -97,7 +112,17 @@ pub struct ScaleContext {
     pub parent_least_km2: Option<f64>,
 }
 
+/// How much of a body's half-width its shape is worked in where the map itself is coarser: enough
+/// to keep its outline and proportions.
+const BODY_GRAIN_SHARE: f64 = 0.25;
+
 impl ScaleContext {
+    /// How finely a body `half_width_m` to each side is shaped: as finely as this map shows, and
+    /// where the map is coarser, finely enough that the body keeps its own size and form. A body
+    /// is never widened to be seen: one too small for the map stays a point until a finer map.
+    pub fn grain_m(self, half_width_m: f64) -> f64 {
+        self.detail_m.min(BODY_GRAIN_SHARE * half_width_m)
+    }
     /// Build physical scale context from frame bounds, scale settings, local map kind,
     /// regional flag, and optional parent `least_region_km2`.
     pub fn of(
@@ -112,7 +137,8 @@ impl ScaleContext {
         let frame_area_km2 = (w * h) / 1e6;
         let span_m = w.min(h);
         let diagonal_m = w.hypot(h);
-        let measures = scale.measures(frame, local);
+        let resolve_m = scale.legible_m(frame, local);
+        let adaptive = scale.adaptive_multiplier(local);
         let band = ScaleBand::classify(frame_area_km2, local, regional);
         let raw_least = match band {
             ScaleBand::World => 20_000.,
@@ -137,9 +163,9 @@ impl ScaleContext {
             frame_area_km2,
             span_m,
             diagonal_m,
-            resolve_m: measures.resolve_m,
-            detail_m: measures.detail_m(),
-            adaptive: measures.adaptive,
+            resolve_m,
+            detail_m: resolve_m / f64::from(adaptive.max(1)),
+            adaptive,
             regional,
             least_region_km2,
             parent_least_km2,
@@ -366,17 +392,21 @@ pub struct Scale {
     #[serde(default)]
     pub adaptive: Option<u8>,
 }
+/// How finely solvers and rasters work over a map: a compute budget in stations. What the map
+/// shows is [`ScaleContext`]'s to say.
+///
 /// Map-relative distances are fractions of the short axis. Areas use the full
 /// rectangular footprint and volumes take a physical thickness in metres.
 #[derive(Clone, Copy, Debug)]
 pub struct Measures {
     pub bounds: Bounds,
-    pub resolve_m: f64,
+    /// Metres between neighbouring mesh stations.
+    pub step_m: f64,
     pub adaptive: u8,
 }
 impl Measures {
-    pub fn detail_m(self) -> f64 {
-        self.resolve_m / f64::from(self.adaptive.max(1))
+    pub fn finest_step_m(self) -> f64 {
+        self.step_m / f64::from(self.adaptive.max(1))
     }
     pub fn length(self, fraction: f64) -> f64 {
         crate::spatial::span(self.bounds) * fraction
@@ -389,7 +419,7 @@ impl Measures {
     }
     pub fn raster_dimensions(self) -> [u32; 2] {
         [self.bounds.2 - self.bounds.0, self.bounds.3 - self.bounds.1]
-            .map(|length| (length / self.resolve_m).ceil().max(1.) as u32)
+            .map(|length| (length / self.step_m).ceil().max(1.) as u32)
     }
 }
 impl Scale {
@@ -412,12 +442,20 @@ impl Scale {
         }
         self.quality.default_adaptive()
     }
+    /// The smallest feature a map of this extent places on its own. One law for every map, so a
+    /// province reached straight from the world shows what one reached through a country does.
+    fn legible_m(self, frame: Bounds, local: Option<LocalScale>) -> f64 {
+        if let Some(LocalScale::Street { hex_size } | LocalScale::Ground { hex_size }) = local {
+            return hex_size.item().across_flats * LEGIBLE_HEX_SHARE / f64::from(self.hex_edges());
+        }
+        let w = (frame.2 - frame.0).abs().max(1.);
+        let h = (frame.3 - frame.1).abs().max(1.);
+        (w * h).sqrt() * LEGIBLE_SHARE * self.quality.coarseness()
+    }
+    /// The mesh solvers and rasters use over `bounds`.
     pub fn measures(self, bounds: Bounds, local: Option<LocalScale>) -> Measures {
-        let nominal = self.nominal_resolve_m(local);
-        // Ground and street observable lengths follow the chosen tabletop hex.
-        // Regional and city frames derive observable length continuously from physical extent
-        // so jumping directly to a 200 km province matches stepping World -> Country -> Province.
-        let resolve_m = if matches!(
+        let nominal = self.nominal_step_m(local);
+        let step_m = if matches!(
             local,
             Some(LocalScale::Ground { .. } | LocalScale::Street { .. })
         ) {
@@ -425,29 +463,19 @@ impl Scale {
         } else {
             let w = (bounds.2 - bounds.0).abs().max(1.);
             let h = (bounds.3 - bounds.1).abs().max(1.);
-            let long = w.max(h);
-            let spans_along = match self.quality {
-                Quality::Draft => 96.,
-                Quality::Standard => 192.,
-                Quality::Fine => 384.,
-            };
+            // However narrow the map, its long axis keeps enough stations to solve along.
+            let along = w.max(h) / (192. / self.quality.coarseness());
             if self.level == 0 && local.is_none() {
-                nominal.min(long / spans_along)
+                nominal.min(along)
             } else {
-                let quality_factor = match self.quality {
-                    Quality::Draft => 2.,
-                    Quality::Standard => 1.,
-                    Quality::Fine => 0.5,
-                };
-                let extent = (w * h).sqrt() * EXTENT_OBSERVABLE_SHARE * quality_factor;
-                extent.min(long / spans_along)
+                let station = (w * h / REFINED_MESH_STATIONS).sqrt() * self.quality.coarseness();
+                station.min(along)
             }
         };
-        let adaptive = self.adaptive_multiplier(local);
         Measures {
             bounds,
-            resolve_m,
-            adaptive,
+            step_m,
+            adaptive: self.adaptive_multiplier(local),
         }
     }
     /// Build continuous physical-scale context for a map frame.
@@ -491,19 +519,15 @@ impl Scale {
             Quality::Fine => 3,
         }
     }
-    pub fn nominal_resolve_m(self, local: Option<LocalScale>) -> f64 {
+    /// The mesh step of a map at this level of the hierarchy, or of one tabletop hex.
+    pub fn nominal_step_m(self, local: Option<LocalScale>) -> f64 {
         if let Some(LocalScale::Street { hex_size } | LocalScale::Ground { hex_size }) = local {
             let triangles = 6. * f64::from(self.hex_edges()).powi(2);
             return (hex_size.item().across_flats.powi(2) * 3_f64.sqrt() / 2. / triangles).sqrt();
         }
-        let standard =
-            WORLD_OBSERVABLE_RESOLVE_M / REGION_SUBDIVISION.sqrt().powi(self.level as i32);
-        standard
-            * match self.quality {
-                Quality::Draft => 2.,
-                Quality::Standard => 1.,
-                Quality::Fine => 0.5,
-            }
+        (WORLD_REFERENCE_AREA / WORLD_MESH_STATIONS).sqrt()
+            / REGION_SUBDIVISION.sqrt().powi(self.level as i32)
+            * self.quality.coarseness()
     }
     /// Keep enough samples to resolve the physical shape even in a coarse world.
     pub fn trace_step(self, reach: f64, minimum_segments: f64) -> f64 {
@@ -512,7 +536,7 @@ impl Scale {
             Quality::Standard => minimum_segments * 1.5,
             Quality::Fine => minimum_segments * 2.,
         };
-        (reach / minimum).min(self.nominal_resolve_m(None) * 0.5)
+        (reach / minimum).min(self.nominal_step_m(None) * 0.5)
     }
 }
 

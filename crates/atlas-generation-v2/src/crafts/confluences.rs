@@ -438,7 +438,7 @@ impl Family for CraftMeetings<'_> {
                 id: Id::v5(m.id, b"meeting-front"),
                 kind: MEETING_FRONT_KIND.into(),
                 distribution: Distribution::new(poly, budget_km2, spacing_m)
-                    .with_uncertainty((0.20 * span_m).max(scale.resolve_m * 1.2))
+                    .with_uncertainty(0.20 * span_m)
                     .with_character(0.74, 0.34),
                 anchor: CarrierAnchor::Free,
                 domain: CraftMeetingDomain {
@@ -474,7 +474,7 @@ impl Family for CraftMeetings<'_> {
                 id: Id::v5(wz.id, b"wild-zone-front"),
                 kind: MEETING_FRONT_KIND.into(),
                 distribution: Distribution::new(poly, budget_km2, spacing_m)
-                    .with_uncertainty((0.20 * span_m).max(scale.resolve_m * 1.2))
+                    .with_uncertainty(0.20 * span_m)
                     .with_character(0.74, 0.34),
                 anchor: CarrierAnchor::Free,
                 domain: CraftMeetingDomain {
@@ -579,8 +579,13 @@ impl Family for CraftMeetings<'_> {
         }
         let d = &subject.domain;
         let facts = d.form.item();
-        let mesh_m = self.scale.detail_m.max(0.08 * d.half_width_m).max(1.5);
-        let edge = Edge::of_map(self.seed ^ 0x434f_4e46, "craft meeting", mesh_m);
+        let grain_m = self.scale.grain_m(d.half_width_m);
+        let edge = Edge::of_body(
+            self.seed ^ 0x434f_4e46,
+            "craft meeting",
+            d.half_width_m,
+            grain_m,
+        );
         let mut earthworks = Vec::new();
 
         let raw = if d.form == CraftMeetingForm::SteamFractures {

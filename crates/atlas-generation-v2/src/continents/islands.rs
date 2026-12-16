@@ -629,9 +629,7 @@ impl<'a> Islands<'a> {
             if mass_span <= 200. {
                 continue;
             }
-            let shelf_width_m = (mass_span * 0.05)
-                .min(ctx.scale.span_m * 0.14)
-                .max(ctx.scale.detail_m * 8.);
+            let shelf_width_m = (mass_span * 0.05).min(ctx.scale.span_m * 0.14);
             // Strip tiny nearshore `shaped.bodies` skerries before extracting the mainland shore
             // so hundreds of skerry rings neither inflate `shore.length_m` nor bloat line sampling.
             let polys = polygons(&mass.geometry)?;
@@ -685,11 +683,7 @@ impl<'a> Islands<'a> {
             // inlet so fractal shore length neither inflates shelf area nor pulls samples inland.
             let shelf_line = ctx
                 .kernel
-                .resample_trace(
-                    &clipped,
-                    (shelf_width_m * 0.22).max(ctx.scale.resolve_m),
-                    None,
-                )
+                .resample_trace(&clipped, shelf_width_m * 0.22, None)
                 .unwrap_or(clipped);
             let length_m = ctx.kernel.length(&shelf_line)?;
             if length_m <= 50. {
@@ -933,9 +927,7 @@ impl Family for Islands<'_> {
         }
         let mut out = Vec::new();
         for shore in &self.shores {
-            let spacing_m = (SHELF_SPACING_SHARE * shore.length_m)
-                .max(self.scale.resolve_m * 1.4)
-                .min(self.scale.span_m * 0.22);
+            let spacing_m = SHELF_SPACING_SHARE * shore.length_m;
             let shelf_area_km2 = shore.length_m * shore.shelf_width_m / 1e6;
             let activity = (0.30 + 0.70 * self.roughness) * (0.45 + 0.85 * self.fragmentation);
             let intensity_km2 = SHELF_INTENSITY_SHARE * activity * shelf_area_km2;
@@ -1156,7 +1148,7 @@ impl Family for Islands<'_> {
                 Some(g) => g,
                 None => closed_oval(center, (d.rx_m, d.ry_m), eff_bearing, step),
             },
-            IslandForm::CoralAtollIsle if d.ry_m > self.scale.detail_m * 4.2 => {
+            IslandForm::CoralAtollIsle => {
                 match atoll_ring_geometry(
                     self.kernel,
                     center,
@@ -1258,8 +1250,8 @@ impl Family for Islands<'_> {
                 .collect();
             (arc, false)
         };
-        let head_m = (0.42 * ry).max(self.scale.detail_m * 1.2);
-        let least_m = (0.14 * ry).max(self.scale.detail_m * 0.9);
+        let head_m = 0.42 * ry;
+        let least_m = 0.14 * ry;
         let laid = lay(&course, closed, &plan.chain, head_m, least_m, roll);
         let islet_facts = IslandForm::OuterIslet.item();
         let (sin_b, cos_b) = strike.sin_cos();

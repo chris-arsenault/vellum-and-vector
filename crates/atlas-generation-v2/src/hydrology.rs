@@ -96,8 +96,11 @@ pub struct Domain<'a> {
     pub kernel: &'a dyn SpatialKernel,
     pub bounds: Bounds,
     pub outline: Geometry,
+    /// Metres between stations of the drainage mesh.
     pub spacing: f64,
     pub adaptive: u8,
+    /// What this map shows, from its extent and quality.
+    pub scale: crate::scale::ScaleContext,
     pub lineage: Lineage,
     pub detail: Detail,
     pub wrap: Option<f64>,
@@ -111,18 +114,6 @@ pub struct Domain<'a> {
     pub sample: Box<dyn Fn(Point) -> Result<Site, String> + 'a>,
 }
 impl<'a> Domain<'a> {
-    /// Physical scale context of this domain (`resolve_m`, `detail_m`, `frame_area_km2`, `band`),
-    /// used to parameterize discovery and physical shaping continuously without `Detail` buckets.
-    pub fn scale_context(&self) -> crate::scale::ScaleContext {
-        crate::scale::ScaleContext::from_lengths(
-            self.bounds,
-            self.spacing,
-            self.adaptive,
-            self.detail == Detail::Metric,
-            self.detail != Detail::World,
-        )
-    }
-
     pub fn new(
         k: &'a dyn SpatialKernel,
         terrain: &'a Terrain,
@@ -133,7 +124,7 @@ impl<'a> Domain<'a> {
         let fidelity = settings
             .scale
             .measures(terrain.frame, settings.local)
-            .resolve_m;
+            .step_m;
         Self::at_fidelity(
             k,
             terrain,
@@ -228,6 +219,7 @@ impl<'a> Domain<'a> {
             // Resolve basin-scale drainage on a coarser support than terrain raster pixels.
             spacing: fidelity * 3.,
             adaptive,
+            scale: terrain.scale_context(),
             lineage,
             detail,
             wrap: world.width(),

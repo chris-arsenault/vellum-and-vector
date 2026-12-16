@@ -69,11 +69,13 @@ impl Grid {
         ((0..cols).contains(&nx) && (0..rows).contains(&ny)).then(|| (ny * cols + nx) as usize)
     }
     /// A Gaussian average of station values with `sigma` metres of spread. Weights renormalise
-    /// at the edge of the ground so the margin is not pulled toward nothing.
+    /// at the edge of the ground so the margin is not pulled toward nothing, and no station
+    /// is sought beyond it.
     pub fn blur(&self, values: &[f64], sigma: f64) -> Vec<f64> {
         let [sx, sy] = self.steps();
         let pass = |values: &[f64], step: f64, along: [isize; 2]| {
-            let reach = (3. * sigma / step).ceil() as isize;
+            let reach =
+                ((3. * sigma / step).ceil() as isize).min(self.cols.max(self.rows) as isize);
             let weights: Vec<f64> = (-reach..=reach)
                 .map(|k| (-0.5 * (k as f64 * step / sigma).powi(2)).exp())
                 .collect();

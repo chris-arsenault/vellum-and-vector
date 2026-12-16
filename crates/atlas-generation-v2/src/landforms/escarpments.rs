@@ -472,9 +472,7 @@ impl<'a> Escarpments<'a> {
     }
 
     fn setting_at(&self, p: Point, ground_km2: f64) -> Result<CaprockSetting, String> {
-        let probe_m = (ground_km2.max(1e-4) * 1e6)
-            .sqrt()
-            .max(self.scale.detail_m * 3.);
+        let probe_m = (ground_km2 * 1e6).sqrt();
         let (bedding, competence, base_res, base_rock) = match self.lithology.at(p)? {
             Some((_, rock)) => {
                 let facts = rock.item();

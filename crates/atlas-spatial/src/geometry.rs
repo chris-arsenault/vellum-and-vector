@@ -266,19 +266,31 @@ impl NativeGeos {
     #[track_caller]
     fn reduce(&self, value: &Geometry, allow_empty: bool) -> SpatialResult<Native> {
         let geometry = coordinates::read(value).map_err(|e| e.to_string())?;
-        if !geometry.is_valid().map_err(|e| e.to_string())? {
+        if let Some(refusal) = Self::refusal(&geometry)? {
             let trace = std::backtrace::Backtrace::capture();
             if trace.status() == std::backtrace::BacktraceStatus::Captured {
                 eprintln!("Invalid input to GEOS at {trace}");
             }
-            return Err(format!(
-                "Geometry must be valid: {} ({:?}, bounds {:?}, read at {})",
-                geometry.is_valid_reason().map_err(|e| e.to_string())?,
-                geometry.geometry_type().map_err(|e| e.to_string())?,
-                geometry.get_extent().ok(),
-                std::panic::Location::caller(),
-            ));
+            return Err(refusal);
         }
+        self.snap(&geometry, allow_empty)
+    }
+    /// Why `geometry` is not a valid shape, or `None` when it is one.
+    #[track_caller]
+    fn refusal(geometry: &Native) -> SpatialResult<Option<String>> {
+        if geometry.is_valid().map_err(|e| e.to_string())? {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "Geometry must be valid: {} ({:?}, bounds {:?}, read at {})",
+            geometry.is_valid_reason().map_err(|e| e.to_string())?,
+            geometry.geometry_type().map_err(|e| e.to_string())?,
+            geometry.get_extent().ok(),
+            std::panic::Location::caller(),
+        )))
+    }
+    #[track_caller]
+    fn snap(&self, geometry: &Native, allow_empty: bool) -> SpatialResult<Native> {
         let snapped = geometry
             .set_precision(self.precision, Precision::ValidOutput)
             .map_err(|e| e.to_string())?;
@@ -675,8 +687,14 @@ impl SpatialKernel for NativeGeos {
             },
         }))
     }
+    /// A drawn outline that crosses itself is refused without a trace: callers try one here and
+    /// rebuild it when it is.
     fn canonical(&self, value: &Geometry) -> SpatialResult<Geometry> {
-        Self::json(self.read_exact(value)?)?
+        let geometry = coordinates::read(value).map_err(|e| e.to_string())?;
+        if let Some(refusal) = Self::refusal(&geometry)? {
+            return Err(refusal);
+        }
+        Self::json(self.snap(&geometry, false)?)?
             .ok_or_else(|| "A canonical feature needs nonempty geometry".into())
     }
     fn area(&self, value: &Geometry) -> SpatialResult<f64> {

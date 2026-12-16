@@ -556,30 +556,13 @@ fn rerun_from(
     d.update_processes(planner)
 }
 
-/// Non-destructively refresh only the child processes whose consumed parent inputs changed
-/// (or where optional parent coast/earthwork products were newly added), keeping all child
-/// pins, declarations, height anchors, and process controls intact.
+/// Redraw the child processes that read a parent product which has changed or been made since,
+/// and everything after them, keeping the child's pins, declarations, heights and controls.
 fn refresh_parent(d: &mut Draft, previous: &Settings, planner: Planner) -> io::Result<()> {
-    let Some(ancestor) = d.ancestor.as_ref() else {
+    if d.ancestor.is_none() {
         return Err(error("This map has no parent to refresh from"));
-    };
-    let mut stale: std::collections::BTreeSet<P> = d.stale_parent_owners().into_iter().collect();
-    if d.settings.local.is_none() {
-        for opt in [P::MagicPressure, P::MagicAurora] {
-            if ancestor.has_product(opt) && !d.parent_inputs.contains_key(opt.owner()) {
-                stale.insert(opt);
-            }
-        }
     }
-    for facts in P::after_geology() {
-        let opt = facts.entry.key;
-        if facts.earthworks
-            && ancestor.has_product(opt)
-            && !d.parent_inputs.contains_key(opt.owner())
-        {
-            stale.insert(opt);
-        }
-    }
+    let stale = d.stale_parent_owners();
     let first_affected = P::ALL.iter().copied().find(|&owner| {
         d.geology.has_product(owner)
             && parent_reads_of(owner, d.settings.local)

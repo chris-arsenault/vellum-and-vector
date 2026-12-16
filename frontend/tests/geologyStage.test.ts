@@ -1,7 +1,7 @@
 import { expect, test } from "./uiTest";
 import { fixtureMaps, openFixtureMap, openSavedFixture } from "./preparedMaps";
 import type { Locator, Page } from "@playwright/test";
-import type { MapRef } from "@atlas/map";
+import type { GeologyPreview, MapRef } from "@atlas/map";
 
 const isle = {
   id: "isle",
@@ -86,11 +86,11 @@ const localTerrain = {
   origin: { owner: "elevation", producer: "elevation", strategy: "local-terrain", inputs: [] },
 };
 /** Supplies the geology the sidebar opens on and the reply to every change made in it. */
-async function supplyGeology(page: Page, result: MapRef) {
+async function supplyGeology(page: Page, result: MapRef, opened: Partial<GeologyPreview> = {}) {
   await page.evaluate(
-    ({ geology, localTerrain, result }) => {
+    ({ geology, localTerrain, result, opened }) => {
       window.geologyFixture = {
-        first: { ...geology, candidate: "original", heights: [10, 20, -100, -200] },
+        first: { ...geology, ...opened, candidate: "original", heights: [10, 20, -100, -200] },
         second: {
           ...geology,
           candidate: "redrawn",
@@ -113,7 +113,7 @@ async function supplyGeology(page: Page, result: MapRef) {
         result,
       };
     },
-    { geology, localTerrain, result }
+    { geology, localTerrain, result, opened }
   );
 }
 const fixture = (page: Page) => page.evaluate(() => window.geologyFixture);
@@ -187,6 +187,27 @@ test("@generation a loaded generated map reopens its Generation sidebar", async 
   await openSavedFixture(page);
   await page.getByRole("button", { name: "Generation", exact: true }).click();
   await expect(stageStatus(page)).toHaveText(worldStatus);
+});
+
+test("@generation a map behind its parent names the changes and refreshes on request", async ({
+  page,
+}) => {
+  const { reference: map } = await fixtureMaps(page);
+  await page.goto("/");
+  await supplyGeology(page, map, {
+    parentChanges: [
+      { owner: "elevation", name: "Elevation" },
+      { owner: "rivers-lakes", name: "Rivers and lakes" },
+    ],
+  });
+  await openSavedFixture(page);
+  await page.getByRole("button", { name: "Generation", exact: true }).click();
+  const notice = sidebar(page).getByRole("region", { name: "Parent map changes" });
+  await expect(notice).toContainText("Elevation, Rivers and lakes");
+  await action(notice, "Refresh from parent").click();
+  await expect.poll(() => lastChange(page)).toEqual({ kind: "refreshParent" });
+  // The refreshed map is up to date, so the notice goes.
+  await expect(notice).toHaveCount(0);
 });
 
 test("@generation a later stage's process shows its own features for inspection", async ({

@@ -4,6 +4,22 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- A refined map's Generation sidebar names what its parent map has changed or gained since
+  the map was drawn, and **Refresh from parent** takes it up while keeping the map's pins,
+  instructions and settings. [Using the atlas](docs/using-the-atlas.md#working-through-stages-on-the-lan)
+
+- What a map shows now follows from its size and quality alone, so a province reached
+  straight from the world shows what one reached through a country does, and features keep
+  their own size from map to map. Worlds smaller than 6,000 km across show finer coasts and
+  features than before; larger worlds show coarser ones.
+  [Generation](docs/generation.md#world-frame-and-detail)
+
+- A refined map keeps more of what its parent shows. It is as wet as its parent on the same
+  ground, where it used to get about half the rain. Biomes the parent drew keep their ground
+  wherever the finer terrain still allows them, and a forest, desert or range keeps its name.
+  Estuaries, ox-bow lakes and valley glaciers keep their own width instead of spreading far
+  beyond their rivers. Hydrology and ecology are much faster on country-sized maps.
+
 - The editor now uses the hosted service or a LAN server for generation and
   storage. Existing server maps remain available. Earlier browser-only saves
   stay in their original browser profile. The editor can no longer open them

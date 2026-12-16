@@ -451,7 +451,7 @@ fn crafts(w: &Formations<'_>) -> Result<Vec<Found>, String> {
 /// A basin's floor: its ground below the lower `FLOOR` share of its height, floor to rim.
 fn floor(w: &Formations<'_>, ground: &Geometry) -> Result<Option<Geometry>, String> {
     let k = w.d.k;
-    let terrain = w.d.terrain.evaluator(k)?;
+    let terrain = w.d.ground();
     let mesh_m = w.d.fidelity();
     let height = |p: Point| terrain.height(p, w.d.detail_map().at(p));
     let b = k.bounds(ground)?;
@@ -495,7 +495,7 @@ impl Formation for Placers {
         let rivers: Vec<&Support> = w.d.supports(&[SupportKind::River]).collect();
         let courses: Vec<Geometry> = rivers.iter().map(|r| r.geometry.clone()).collect();
         let index = k.index(&courses)?;
-        let terrain = w.d.terrain.evaluator(k)?;
+        let terrain = w.d.ground();
         for s in &w.found {
             let Some(travel_km) = s.commodity.and_then(|c| c.item().placer_km) else {
                 continue;

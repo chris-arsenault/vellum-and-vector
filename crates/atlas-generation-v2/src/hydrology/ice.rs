@@ -1181,7 +1181,7 @@ impl IceGeography {
         let present = Regime::present(controls, past);
         let resolved = resolve_glaciers(GlacierContext {
             domain,
-            scale: domain.scale_context(),
+            scale: domain.scale,
             seed,
             density: controls.density,
             freezing_c: present.freezing,

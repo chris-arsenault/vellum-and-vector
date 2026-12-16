@@ -596,7 +596,7 @@ identity and outline; it does not load and copy every numerical layer.
 ### 9.3 Refinement contract — normative behavior
 
 1. **Select:** Choose a geographic subject and outline within its parent.
-2. **Resolve:** Slice declared inputs from the immediate (`depth = 1`) parent's current head into self-contained child packs and record per-owner `parent_inputs` watermarks.
+2. **Resolve:** Slice declared inputs from the immediate (`depth = 1`) parent's current head into self-contained child packs and record which version of each parent product was read (`parent_inputs`). Name what the parent has changed since, and redraw it on request while keeping the child's pins, instructions and controls.
 3. **Locate:** Keep the map's world coordinates and source relationships.
 4. **Choose:** Select regional detail, seed and applicable domains.
 5. **Refine:** Develop finer surface geography through dedicated regional algorithms without repeating the world's history or advancing time.

@@ -34,16 +34,18 @@ Three structural issues accumulated along the parent/child refinement boundary:
 - Child maps reference their **living `parent_map_id`**, resolved against `map.heads` in
   PostGIS and `<parent_map_id>/head.avpk` in `ByteStore`. `parent_revision_id` is removed
   from GIS descriptions, checkpoints, and `Manifest`.
-- Each child `Manifest` records `parent_inputs: BTreeMap<OwnerId, String>` (the parent
-  product pack key last consumed by each child process owner):
+- Each child `RevisionManifest` records `parent_inputs: BTreeMap<String, Id>`: for every
+  parent product its processes read, by owner, the version the child was made from. A
+  product keeps its earlier mark until every child process that read it has read it again:
   - Advancing a parent map to new stages immediately unlocks dependent child stages via
     `schedule.py` against the parent's current head.
   - Editing or regenerating an upstream parent stage leaves existing children playable and
-    viewable from their own persisted packs, flags affected child owners as stale where
-    `child.parent_inputs[owner] != parent_head.products[owner]`, and updates them on
-    explicit `Edit::RefreshParent` (or stage rerun) while preserving child-authored pins,
-    protected masks, and control overrides.
-- Both `ByteStore` (`collect_map_garbage`) and PostGIS (`prune_map_revisions`) retain only
+    viewable from their own persisted packs. A parent product that was changed, withdrawn
+    or made since the child read it is listed in the map's `parentChanges`, which the
+    Generation sidebar names. Explicit `Edit::RefreshParent` redraws the first child
+    process that reads one of them and everything after it, preserving child-authored
+    pins, protected masks, and control overrides.
+- Both `ByteStore` (`gc_map_packs`) and PostGIS (`prune_revisions`) retain only
   the active head plus `MAX_PRIOR_REVISIONS = 3` undo revisions per map, pruning
   superseded manifests, unreferenced product packs, family sidecars, and `.parent-surface`
   sidecars.
@@ -64,9 +66,12 @@ Three structural issues accumulated along the parent/child refinement boundary:
 
 - `ScaleContext` exposes continuous physical observable lengths (`resolve_m` for
   localization/decomposition and `detail_m` for body/effect articulation and settled
-  uncertainty) derived continuously from physical map extent and `Quality`. Virtual
-  cell-grid counts (`WORLD_CELL_AREA`, `REGIONAL_TARGET_CELLS`, `spacing_m`, `finest_m`,
-  `min_cells_across`) are removed.
+  uncertainty) derived continuously from physical map extent and `Quality`, the same way
+  for a world, a region and a city. Virtual cell-grid counts (`WORLD_CELL_AREA`,
+  `REGIONAL_TARGET_CELLS`, `spacing_m`, `finest_m`, `min_cells_across`) are removed.
+- A solver's mesh has its own step (`Measures::step_m`), a compute budget that family code
+  never reads. A feature keeps the size its carrier gives it on every map; one too small to
+  shape stays a point until a finer map shapes it (`ScaleContext::grain_m`).
 
 ### 4. Three-layer multiscale refinement law
 
@@ -84,7 +89,7 @@ Three structural issues accumulated along the parent/child refinement boundary:
    - Inherited and off-screen `Landforms` (`Orogens`, `Escarpments`, `Volcanics`,
      `Impacts`) whose physical `support()` reaches into the child window run their own
      feature generators at child resolution and contribute `fine_synthesis -
-     parent_coarse_band` (`local_residual`), synthesizing finer dendritic spurs, rim
+parent_coarse_band` (`local_residual`), synthesizing finer dendritic spurs, rim
      canyons, and volcanic barrancos onto off-screen flanks without shifting macro height.
    - Child ground relief adds zero-mean centered band-pass octaves
      (`Fractal::sample_band_centered`) below `ground_resolved_m`.
@@ -102,7 +107,8 @@ Three structural issues accumulated along the parent/child refinement boundary:
      that already settled off-screen on the parent never duplicate inside an adjacent
      child crop.
    - River thalweg refinement (`water_adaptive::refine_network`) pins already-articulated
-     or position-locked `OnCourse` waterfalls and mouths as exact corridor waypoints;
+     or position-locked `OnCourse` waterfalls and mouths as exact corridor waypoints on maps
+     with adaptive detail, which street and ground maps leave off by default;
      regional overland road refinement (`ways/overland.rs`) and city approach curving
      (`urban/ways.rs`) pin inherited bridges, fords, and mountain passes as corridor
      waypoints while preserving `Pass` identities.

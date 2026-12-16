@@ -82,6 +82,7 @@ function Stages({ session, stage, engine }: StagesProps) {
   };
   return (
     <>
+      <ParentChanges changes={stage.parentChanges ?? []} session={session} />
       <GenerationStages stage={stage} session={session} open={open} />
       <InstructionOverlay engine={engine} model={model} inspecting={opened !== null} />
       {opened && (
@@ -94,6 +95,33 @@ function Stages({ session, stage, engine }: StagesProps) {
         />
       )}
     </>
+  );
+}
+/** Says what the parent map has changed since this map was drawn, and offers to take it up. */
+function ParentChanges({
+  changes,
+  session,
+}: {
+  changes: NonNullable<GeologyPreview["parentChanges"]>;
+  session: GeologySession;
+}) {
+  if (changes.length === 0) return null;
+  return (
+    <section className="geology-parent-changes" aria-label="Parent map changes">
+      <p>
+        The parent map has changed since this map was drawn:{" "}
+        <strong>{changes.map((change) => change.name).join(", ")}</strong>.
+      </p>
+      <p className="hint">Refreshing keeps this map’s pins, instructions and settings.</p>
+      <button
+        type="button"
+        className="geology-go"
+        disabled={session.busy}
+        onClick={() => void session.change({ kind: "refreshParent" })}
+      >
+        Refresh from parent
+      </button>
+    </section>
   );
 }
 /** Outlines the open step's or process's features while a stage's settings are open. */

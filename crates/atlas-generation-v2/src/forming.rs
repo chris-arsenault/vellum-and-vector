@@ -26,7 +26,8 @@ use atlas_map::{spatial::SpatialKernel, Geometry, Id};
 mod forms;
 mod grow;
 pub use forms::{
-    around, band, corridor, halo, level, plume, reach, shore, Carry, Contour, Edge, Network, Way,
+    around, band, corridor, corridor_by_share, halo, level, plume, reach, shore, Carry, Contour,
+    Edge, Network, Way,
 };
 mod lattice;
 mod outline;

@@ -216,7 +216,7 @@ def check_living_parent_and_refresh(app: Application, root: Path, parent_initial
 
     # Opening child (without passing explicit parent!) resolves living parent head and unlocks stage 1.
     c_open = call({"action": "start", "map": child_ref.model_dump(mode="json")})
-    assert c_open["parentStale"] is False
+    assert c_open["parentChanges"] == []
     c_adv = call(
         {"action": "vary", "candidate": c_open["candidate"], "change": {"kind": "advance"}}
     )
@@ -253,8 +253,7 @@ def check_living_parent_and_refresh(app: Application, root: Path, parent_initial
     )
 
     c_stale = call({"action": "start", "map": child_ref.model_dump(mode="json")})
-    assert c_stale["parentStale"] is True
-    assert c_stale["staleOwners"] == ["magic-sources"]
+    assert [p["owner"] for p in rows(c_stale, "parentChanges")] == ["magic-sources"]
 
     # RefreshParent recomputes only stale stages and preserves child controls & pins.
     c_refreshed = call(
@@ -265,8 +264,7 @@ def check_living_parent_and_refresh(app: Application, root: Path, parent_initial
         }
     )
     assert app.geology({"action": "discard", "candidates": [c_stale["candidate"]]}) is None
-    assert c_refreshed["parentStale"] is False
-    assert c_refreshed["staleOwners"] == []
+    assert c_refreshed["parentChanges"] == []
     child_panel = next(p for p in rows(c_refreshed, "processes") if p["owner"] == "magic-sources")
     assert RECORD.validate_python(child_panel["controls"])["pressure"] == 0.85
     if landform_ids:

@@ -216,6 +216,7 @@ pub(super) fn settlements(
     let inputs = SettlementInputs {
         kernel: k,
         frame: terrain.frame,
+        scale: terrain.scale_context(),
         wrap: terrain.coordinates().width(),
         outline: &outline,
         detail,

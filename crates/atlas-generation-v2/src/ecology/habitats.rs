@@ -235,8 +235,8 @@ pub struct Biomes {
     /// another regime than its place's (belts.rs); each records its place as its source.
     #[serde(default)]
     pub belts: Vec<Patch<Regime>>,
-    /// The regime each natural region holds, by the region's identity: what a refined
-    /// map keeps.
+    /// The regime each natural region holds, by the region's identity, and each body, by
+    /// that of the feature it is: what a refined map keeps.
     #[serde(default)]
     pub(crate) held: Vec<(Id, Habitat)>,
 }
@@ -348,13 +348,17 @@ impl Biomes {
                 held[n] = Some(z.kind);
                 continue;
             }
-            // Refined terrain re-evaluates local climate, treeline, drainage, and craft media
-            // while `Weighing::options` applies `PARENT_KEEPS` soft continuity where viable.
             if let Some(h) = weighing.crafted(place, site) {
                 held[n] = Some(h);
                 continue;
             }
             let options = weighing.options(place, site)?;
+            let kept = weighing.kept(place, &options);
+            if kept.is_some() {
+                held[n] = kept;
+                drawn_here[n] = kept;
+                continue;
+            }
             held[n] = drawn(&options, power, draw.about(&id.to_bytes()).unit([0., 0.]));
             drawn_here[n] = held[n];
         }
@@ -374,8 +378,10 @@ impl Biomes {
             held: natural
                 .regions
                 .iter()
+                .map(|r| r.id)
+                .chain(natural.bodies.iter().map(|b| b.cause))
                 .zip(&held)
-                .filter_map(|(r, h)| Some((r.id, (*h)?)))
+                .filter_map(|(id, h)| Some((id, (*h)?)))
                 .collect(),
             ..Self::default()
         };
@@ -386,6 +392,7 @@ impl Biomes {
             sites: &sites,
             favoured: &biomes.favoured,
             zones: &biomes.zones,
+            parent,
         }
         .regions()?;
         biomes.regions = joined.0;
@@ -494,35 +501,32 @@ impl Weighing<'_> {
     fn crafted(&self, place: Place, site: &Site) -> Option<Habitat> {
         craft(self.natural, place).and_then(|kind| crafted(kind, site))
     }
+    /// The regime the parent map holds on a place's ground, its region's or that of the same
+    /// body, wherever this map's finer reading of the ground still admits it.
+    fn kept(&self, place: Place, options: &[(Habitat, f64)]) -> Option<Habitat> {
+        let ground = match place {
+            Place::Region(r) => self.natural.regions[r].within?,
+            Place::Body(b) => self.natural.bodies[b].cause,
+        };
+        let (_, held) = self.parent?.held.iter().find(|k| k.0 == ground)?;
+        options.iter().any(|o| o.0 == *held).then_some(*held)
+    }
     /// The regimes a place admits, each with how strongly it competes there.
     fn options(&self, place: Place, site: &Site) -> Result<Vec<(Habitat, f64)>, String> {
         let k = self.d.k;
         let (g, _, _) = self.natural.shape(place);
         let inherited = match self.parent {
             Some(parent) => {
-                // The parent's regime by shared natural-region identity or spatial cover.
-                let by_id = match place {
-                    Place::Region(r) => parent
-                        .held
-                        .iter()
-                        .find(|k| k.0 == self.natural.regions[r].id)
-                        .map(|k| k.1),
-                    Place::Body(_) => None,
-                };
-                match by_id {
-                    Some(h) => Some(h),
-                    None => {
-                        let p = crate::spatial::xy(k.interior_position(g)?);
-                        parent
-                            .regions
-                            .iter()
-                            .find(|r| {
-                                k.covers_points(&r.geometry, &[Position::XY(p)])
-                                    .is_ok_and(|c| c[0])
-                            })
-                            .map(|r| r.value.habitat)
-                    }
-                }
+                // The parent's regime on the ground this place was added to.
+                let p = crate::spatial::xy(k.interior_position(g)?);
+                parent
+                    .regions
+                    .iter()
+                    .find(|r| {
+                        k.covers_points(&r.geometry, &[Position::XY(p)])
+                            .is_ok_and(|c| c[0])
+                    })
+                    .map(|r| r.value.habitat)
             }
             None => None,
         };

@@ -31,6 +31,9 @@ fn mountain<'a>(k: &'a NativeGeos, temperature: f64, rain: f64) -> Domain<'a> {
         outline: rectangle(bounds),
         spacing: 300.,
         adaptive: 1,
+        scale: atlas_generation_v2::scale::ScaleContext::from_lengths(
+            bounds, 300., 1, false, false,
+        ),
         lineage: Lineage::of_world(42),
         detail: Detail::World,
         wrap: None,

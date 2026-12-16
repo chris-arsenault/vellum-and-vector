@@ -23,7 +23,8 @@ use atlas_map::{regions::polygon, spatial::SpatialKernel, Bounds, Geometry, Id, 
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
 
-/// Where a refined map shapes landform outlines: its frame, and the parent's finest length there.
+/// Where a refined map shapes landform outlines: its frame, and the finest shape
+/// the parent map already gave them there.
 #[derive(Clone, Copy, Debug)]
 pub struct Refinement {
     pub frame: Bounds,

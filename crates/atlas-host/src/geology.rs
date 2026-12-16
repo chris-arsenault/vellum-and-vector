@@ -1,6 +1,7 @@
 //! Interactive geology candidates are private to the execution host. Accept publishes the
 //! selected checkpoint through the ordinary GIS writer. Viewing only needs that publication.
 use crate::planning::Planner;
+use atlas_catalogue::Closed as _;
 mod edits;
 mod naming;
 mod publication;
@@ -68,7 +69,7 @@ fn adaptive_surface_fidelity(frame: Bounds, settings: &Settings, pixel_fidelity:
     }
     let measures = settings.scale.measures(frame, settings.local);
     if measures.adaptive > 1 {
-        measures.resolve_m.max(pixel_fidelity)
+        measures.step_m.max(pixel_fidelity)
     } else {
         pixel_fidelity
     }
@@ -109,46 +110,51 @@ struct Draft {
     surface_key: Option<String>,
 }
 impl Draft {
-    fn sync_parent_inputs(&mut self, previous: Option<&Geology>) {
-        let Some(ancestor) = self.ancestor.as_ref() else {
-            self.parent_inputs.clear();
-            return;
-        };
-        let mut referenced = std::collections::BTreeSet::new();
+    /// Each parent product this map's own processes read, with the processes that read it.
+    fn parent_reads(&self) -> BTreeMap<ProcessId, Vec<ProcessId>> {
+        let mut reads = BTreeMap::<_, Vec<_>>::new();
         for &owner in ProcessId::ALL {
-            if !self.geology.has_product(owner) {
-                continue;
-            }
-            let deps = parent_reads_of(owner, self.settings.local);
-            let changed = previous
-                .is_none_or(|prev| prev.revision_id(owner) != self.geology.revision_id(owner));
-            for dep in deps {
-                referenced.insert(dep.owner());
-                if changed {
-                    if let Some(pid) = ancestor.revision_id(dep) {
-                        self.parent_inputs.insert(dep.owner().to_owned(), pid);
-                    } else {
-                        self.parent_inputs.remove(dep.owner());
-                    }
+            if self.geology.has_product(owner) {
+                for read in parent_reads_of(owner, self.settings.local) {
+                    reads.entry(read).or_default().push(owner);
                 }
             }
         }
-        self.parent_inputs
-            .retain(|key, _| referenced.contains(key.as_str()));
+        reads
     }
+    /// Record which version of each parent product this map was made from. A product keeps its
+    /// earlier mark until every process that read it has read it again.
+    fn sync_parent_inputs(&mut self, previous: &Geology) {
+        let Some(ancestor) = self.ancestor.clone() else {
+            self.parent_inputs.clear();
+            return;
+        };
+        let reads = self.parent_reads();
+        for (read, readers) in &reads {
+            let remade = |&owner| previous.revision_id(owner) != self.geology.revision_id(owner);
+            if !readers.iter().all(remade) {
+                continue;
+            }
+            match ancestor.revision_id(*read) {
+                Some(id) => self.parent_inputs.insert(read.owner().to_owned(), id),
+                None => self.parent_inputs.remove(read.owner()),
+            };
+        }
+        self.parent_inputs
+            .retain(|owner, _| reads.keys().any(|read| read.owner() == owner));
+    }
+    /// The parent products that differ from what this map was made from: changed, withdrawn, or
+    /// made since. [`Edit::RefreshParent`] redraws what reads them.
     fn stale_parent_owners(&self) -> Vec<ProcessId> {
         let Some(ancestor) = self.ancestor.as_ref() else {
             return Vec::new();
         };
-        let mut stale = Vec::new();
-        for &owner in ProcessId::ALL {
-            if let Some(&recorded) = self.parent_inputs.get(owner.owner()) {
-                if ancestor.revision_id(owner) != Some(recorded) {
-                    stale.push(owner);
-                }
-            }
-        }
-        stale
+        self.parent_reads()
+            .into_keys()
+            .filter(|read| {
+                ancestor.revision_id(*read) != self.parent_inputs.get(read.owner()).copied()
+            })
+            .collect()
     }
     fn reload_live_parent(&mut self, root: Arc<dyn ByteStore>) -> io::Result<()> {
         let Some(parent) = self.parent.clone() else {
@@ -277,7 +283,7 @@ impl Draft {
             .generate_processes(&self.kernel()?, &mut candidate, planner.geography)
             .map_err(error)?;
         self.geology.accept(candidate).map_err(error)?;
-        self.sync_parent_inputs(Some(&previous));
+        self.sync_parent_inputs(&previous);
         self.invalidate_earthworks(&previous)
     }
     fn invalidate_earthworks(&mut self, previous: &Geology) -> io::Result<()> {
@@ -334,7 +340,7 @@ impl Draft {
             .generate_processes(&kernel, &mut next, planner.geography)
             .map_err(error)?;
         self.geology.accept(next).map_err(error)?;
-        self.sync_parent_inputs(Some(&previous));
+        self.sync_parent_inputs(&previous);
         self.invalidate_earthworks(&previous)
     }
 }
@@ -740,14 +746,14 @@ fn sampling_estimate(
         }
     };
     let measure = scale.measures(bounds, local);
-    let spacing = measure.resolve_m;
+    let spacing = measure.step_m;
     let cell_area = spacing.powi(2);
     Ok(json!({
         "quality": scale.quality,
         "level": scale.level,
         "spacing": spacing,
         "adaptive": measure.adaptive,
-        "finestSpacing": measure.detail_m(),
+        "finestSpacing": measure.finest_step_m(),
         "cellArea": cell_area,
         "cells": (area / cell_area).ceil(),
     }))
@@ -1365,13 +1371,11 @@ impl Workspace {
             g.latitude(world.bounds, d.frame.3)
         ]));
         result["instructions"] = json!(edits::instructions(&d));
-        let stale_owners: Vec<&str> = d
+        result["parentChanges"] = json!(d
             .stale_parent_owners()
             .into_iter()
-            .map(ProcessId::owner)
-            .collect();
-        result["parentStale"] = json!(!stale_owners.is_empty());
-        result["staleOwners"] = json!(stale_owners);
+            .map(|p| json!({"owner": p.owner(), "name": p.item().entry.name}))
+            .collect::<Vec<_>>());
         self.drafts.insert(id, d);
         Ok(result)
     }
@@ -1686,5 +1690,77 @@ mod tests {
         );
         assert_eq!(draft.geology.loaded_count(), 0);
         assert_eq!(draft.ancestor.as_ref().unwrap().loaded_count(), 0);
+    }
+
+    #[test]
+    fn a_map_is_behind_its_parent_until_every_process_that_read_the_change_reads_it_again() {
+        use atlas_generation_v2::{
+            geography::Outcome,
+            geology::Product,
+            past::WorldPast,
+            stage::{Change, Origin, Revision},
+        };
+        let made = |geology: &Geology, owner: ProcessId, seed: u64| {
+            let mut next = geology.clone();
+            let mut candidate = next.branch();
+            let origin = Origin {
+                notices: Default::default(),
+                owner: owner.owner().into(),
+                producer: owner.owner().into(),
+                strategy: "world".into(),
+                seed,
+                instructions: Id::NIL,
+                inputs: vec![],
+                base: None,
+                cause: None,
+                change: Change::Whole,
+            };
+            let product = Product::Geography(Arc::new(Outcome::Past(WorldPast::default())));
+            candidate
+                .install(vec![Revision::create(origin, product).unwrap()], |_| Ok(()))
+                .unwrap();
+            next.accept(candidate).unwrap();
+            next
+        };
+        let parent = made(&Geology::default(), ProcessId::Elevation, 1);
+        let mut d = Draft {
+            viewer: false,
+            frame: Bounds(0., 0., 1., 1.),
+            space: Id::NIL,
+            world: Id::NIL,
+            base: None,
+            base_checkpoint: None,
+            parent: None,
+            footprint: None,
+            ancestor: None,
+            settings: Settings::default(),
+            geology: Geology::default(),
+            parent_inputs: BTreeMap::new(),
+            prior: vec![],
+            surface: None,
+            published: None,
+            surface_key: None,
+        };
+        let before = d.geology.clone();
+        d.geology = made(&before, ProcessId::LandmassTopology, 1);
+        d.geology = made(&d.geology, ProcessId::Elevation, 1);
+        d.ancestor = Some(Arc::new(parent.clone()));
+        d.sync_parent_inputs(&before);
+        assert_eq!(d.stale_parent_owners(), vec![]);
+
+        // The parent changes one product and makes another this map would have read.
+        let parent = made(&parent, ProcessId::Elevation, 2);
+        d.ancestor = Some(Arc::new(made(&parent, ProcessId::MagicPressure, 1)));
+        let behind = vec![ProcessId::Elevation, ProcessId::MagicPressure];
+        assert_eq!(d.stale_parent_owners(), behind);
+
+        // Remaking only the ground leaves the coast drawn from the earlier parent.
+        let before = d.geology.clone();
+        d.geology = made(&before, ProcessId::Elevation, 2);
+        d.sync_parent_inputs(&before);
+        assert_eq!(d.stale_parent_owners(), behind);
+        d.geology = made(&d.geology, ProcessId::LandmassTopology, 2);
+        d.sync_parent_inputs(&before);
+        assert_eq!(d.stale_parent_owners(), vec![]);
     }
 }

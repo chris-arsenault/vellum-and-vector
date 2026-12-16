@@ -207,6 +207,7 @@ impl Structure {
         land: &Continents,
         seed: u64,
         settings: &crate::geology::Settings,
+        shown: crate::scale::ScaleContext,
     ) -> Result<(), String> {
         let mut added = vec![];
         for mass in &land.land {
@@ -216,14 +217,7 @@ impl Structure {
                 .iter()
                 .any(|d| d.outcome == crate::intent::GeographicOutcome::Island && d.id == mass.id)
             {
-                crust::compose(
-                    k,
-                    mass,
-                    seed,
-                    settings.structure,
-                    settings.scale,
-                    &mut added,
-                )?;
+                crust::compose(k, mass, seed, settings.structure, shown, &mut added)?;
             }
         }
         self.adopt(k, &added, land)
@@ -261,16 +255,17 @@ impl Structure {
         {
             return Err("Invalid geological structure controls".into());
         }
+        let shown = crate::scale::ScaleContext::of(world.bounds, scale, None, false, None);
         let mut provinces = vec![];
         for mass in &land.land {
-            crust::compose(kernel, mass, seed, controls, scale, &mut provinces)?;
+            crust::compose(kernel, mass, seed, controls, shown, &mut provinces)?;
         }
         let belts = tectonics::compose(kernel, world, land, &mut provinces, seed, controls)?;
         Ok(Self { provinces, belts })
     }
     #[expect(
         clippy::too_many_arguments,
-        reason = "Refinement needs the child's frame, outline, land, seed, structure controls, sampling scale and ScaleContext; none derives from another"
+        reason = "Refinement needs the child's frame, outline, land, seed, structure controls and ScaleContext; none derives from another"
     )]
     pub fn region(
         &self,
@@ -280,7 +275,6 @@ impl Structure {
         land: &Continents,
         seed: u64,
         controls: StructureControls,
-        sampling: crate::scale::Scale,
         ctx: crate::scale::ScaleContext,
     ) -> Result<Self, String> {
         let mut marine_provinces: Vec<Arc<Province>> = vec![];
@@ -441,7 +435,7 @@ impl Structure {
                         + local_draw.signed([0., split_idx as f64]) * 0.65;
                     let local_id = Id::v5(
                         p.id,
-                        &serde_json::to_vec(&(bounds, seed, sampling.level, split_idx))
+                        &serde_json::to_vec(&(bounds, seed, split_idx))
                             .map_err(|e| e.to_string())?,
                     );
                     let root = Node {
@@ -666,7 +660,7 @@ fn cover_uncovered_land(
                 center,
                 crust,
                 bearing: draw.angle([3., 0.]),
-                length: area.sqrt().max(ctx.resolve_m),
+                length: area.sqrt(),
                 corridors: Graph::default(),
             });
         } else if let Some(ni) = nearest {
@@ -767,7 +761,7 @@ mod regional_tests {
             ..StructureControls::default()
         };
         let refined = parent_structure
-            .region(&k, frame, None, &refined_land, 42, controls, scale, ctx)
+            .region(&k, frame, None, &refined_land, 42, controls, ctx)
             .unwrap();
         let cont: Vec<_> = refined
             .provinces

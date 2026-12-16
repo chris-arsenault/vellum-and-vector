@@ -74,6 +74,8 @@ pub(super) struct Joining<'a> {
     pub sites: &'a [Option<Site>],
     pub favoured: &'a [Zone<Habitat>],
     pub zones: &'a [Zone<Habitat>],
+    /// The parent map's biomes, on a refined map.
+    pub parent: Option<&'a Biomes>,
 }
 /// The biome regions of a map, and each place's region by its place among them.
 pub(super) type Joined = (Vec<Patch<Regime>>, Vec<Option<u32>>);
@@ -91,6 +93,17 @@ impl Joining<'_> {
             let (a, b) = (l.a as usize, l.b as usize);
             if self.held[a].is_some() && self.held[a] == self.held[b] {
                 joins.join(a, b);
+            }
+        }
+        // Regions of one biome on the parent map are one biome here, however this map's frame
+        // parts them.
+        let inherited = (0..n)
+            .map(|r| self.inherited(r))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut first = std::collections::BTreeMap::new();
+        for (r, biome) in inherited.iter().enumerate() {
+            if let Some(biome) = biome {
+                joins.join(*first.entry(*biome).or_insert(r), r);
             }
         }
         for places in joins.groups(|r| self.held[r].is_some()) {
@@ -111,7 +124,9 @@ impl Joining<'_> {
                         .total_cmp(&self.natural.regions[b].area_km2)
                 })
                 .expect("a group has a region");
-            let id = Id::v5(self.natural.regions[largest].id, class_name(h).as_bytes());
+            let id = inherited[largest].unwrap_or_else(|| {
+                Id::v5(self.natural.regions[largest].id, class_name(h).as_bytes())
+            });
             for &r in &places {
                 place_region[r] = Some(out.len() as u32);
             }
@@ -130,11 +145,28 @@ impl Joining<'_> {
                 continue;
             }
             place_region[at] = Some(out.len() as u32);
-            let id = Id::v5(body.id, class_name(h).as_bytes());
+            // The same body on the parent map is the same biome.
+            let id = Id::v5(body.cause, class_name(h).as_bytes());
             out.push(self.patch(id, body.geometry.clone(), h, &[Place::Body(b)])?);
         }
         out.extend(self.authored()?);
         Ok((out, place_region))
+    }
+    /// The parent map's biome that natural region `r` lies in, where it holds the same regime.
+    fn inherited(&self, r: usize) -> Result<Option<Id>, String> {
+        let (Some(parent), Some(h)) = (self.parent, self.held[r]) else {
+            return Ok(None);
+        };
+        let at = self
+            .d
+            .k
+            .interior_position(&self.natural.regions[r].geometry)?;
+        for biome in parent.regions.iter().filter(|b| b.value.habitat == h) {
+            if self.d.k.covers_points(&biome.geometry, &[at])?[0] {
+                return Ok(Some(biome.id));
+            }
+        }
+        Ok(None)
     }
     /// An author's ground, drawn as the author drew it.
     fn authored(&self) -> Result<Vec<Patch<Regime>>, String> {

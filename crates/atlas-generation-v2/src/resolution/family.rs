@@ -107,8 +107,12 @@ where
         family: FamilyKey,
         product_key: &str,
     ) -> Result<(), String> {
+        let key = family.side_key(product_key);
         if !self.is_empty() {
-            self.write_to(store, &family.side_key(product_key))?;
+            self.write_to(store, &key)?;
+        } else if store.exists(&key)? {
+            // A product made again under the same key may hold none where it once held some.
+            store.delete(&key)?;
         }
         Ok(())
     }
@@ -282,6 +286,19 @@ pub struct Search<'a, D> {
     pub within_m: f64,
     pub distribution: Option<&'a Subject<D>>,
     pub established: Option<&'a Subject<D>>,
+}
+
+impl<D> Search<'_, D> {
+    /// How far across the ground being read for a site is: the feature's own extent, or the
+    /// spacing its distribution places features at.
+    pub fn own_span_m(&self) -> f64 {
+        let placed = self.established.map(|s| s.radii.extent_m);
+        let spread = || {
+            let whole = self.distribution?.roles.distribution.as_ref()?;
+            Some(whole.spacing_m)
+        };
+        placed.or_else(spread).unwrap_or(self.within_m)
+    }
 }
 
 /// Candidate physical site offered by [`Family::sites`].

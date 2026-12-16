@@ -432,9 +432,10 @@ pub struct CapturedParent {
     /// padded frame. Stored out-of-line at `<elevation_pack_key>.parent-surface`.
     #[serde(skip)]
     pub surface: Option<Arc<Surface>>,
-    /// Parent's finest ground fractal reading spacing (`m`) inside this child's frame.
+    /// The finest ground detail the parent map already shows here, in metres. This map adds only
+    /// finer detail, so nothing is drawn twice.
     pub ground_resolved_m: f64,
-    /// Parent's landform `PhysicalPatch` synthesis step (`m`) inside this child's frame.
+    /// The same for the parent's landforms: how finely it already drew their ridges and slopes.
     pub patch_resolved_m: f64,
     /// Number of leading `Terrain.anchors` inherited from the parent.
     pub anchor_count: usize,
@@ -991,7 +992,18 @@ impl Terrain {
         self.coordinates()
             .sample(p, |q| sampled_band(seed, q, wavelength, fidelity))
     }
-    /// Metres between the terrain's base (`1×`) readings in quiet interiors.
+    /// What this map shows, from its extent and quality. Every process after geology reads the
+    /// same lengths here.
+    pub fn scale_context(&self) -> crate::scale::ScaleContext {
+        crate::scale::ScaleContext::from_lengths(
+            self.frame,
+            self.reading_m(),
+            self.adaptive_multiplier(),
+            self.local,
+            self.has_parent(),
+        )
+    }
+    /// How finely quiet interiors are read, in metres: the smallest feature the map places.
     pub fn reading_m(&self) -> f64 {
         self.sampling_metres
             .unwrap_or(crate::spatial::span(self.frame) * 0.002)

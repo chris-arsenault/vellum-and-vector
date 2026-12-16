@@ -5,7 +5,7 @@ use super::{
 use crate::{
     chance::{Chance, Noise},
     geography::Upstream,
-    spatial::{mix, smooth, span, Point},
+    spatial::{smooth, span, Point},
 };
 use serde::{Deserialize, Serialize};
 
@@ -189,6 +189,34 @@ fn trace(
     };
     path
 }
+/// A finer map's moisture: its parent's, changed by what ground finer than the parent's
+/// stations does to it. That change is how `local`, the moisture this map works out for
+/// itself, departs from what the parent's stations would hold of it: a share of the rain
+/// and the demand, a difference in the season and the fog.
+fn refined(parent: &Field<4>, local: Field<4>) -> Field<4> {
+    // Ground between stations is read by how near each is, falling to nothing one spacing
+    // away: a tent, whose spread is its half-width over the root of six.
+    let [sx, sy] = parent.grid.steps().map(|step| step / 6_f64.sqrt());
+    let broad: [Vec<f64>; 4] = std::array::from_fn(|j| {
+        let values: Vec<f64> = local.values.iter().map(|v| f64::from(v[j])).collect();
+        local.grid.blur(&values, sx.max(sy))
+    });
+    Field::from_fn(&local.grid, |i, p| {
+        let here = local.values[i].map(f64::from);
+        parent.at(p).map_or(here, |old| {
+            std::array::from_fn(|j| {
+                let around = broad[j][i];
+                if j >= 2 {
+                    (old[j] + here[j] - around).clamp(0., 1.)
+                } else if around > 0. {
+                    old[j] * here[j] / around
+                } else {
+                    old[j]
+                }
+            })
+        })
+    })
+}
 /// Moisture runs last in climate. Air takes up water over the sea as warm as currents
 /// have made it, carries it along the wind, and yields it as rain where it rises: into the
 /// low pressure the wind was drawn from and up the ground in its way.
@@ -272,11 +300,12 @@ pub fn moisture(
             * (1. - 0.28 * hollow - 0.16 * fog).max(0.45)
             * (1. + 0.20 * (wind_speed - 1.0).max(0.));
         let season = (0.18 + 0.58 * monsoon + 0.12 * storm + 0.09 * axis[1].abs()).clamp(0., 1.);
-        let local = [rain, demand, season, fog];
-        parent.and_then(|v| v.field.at(p)).map_or(local, |old| {
-            std::array::from_fn(|j| mix(old[j], local[j], 0.85))
-        })
+        [rain, demand, season, fog]
     });
+    let field = match parent {
+        Some(parent) => refined(&parent.field, field),
+        None => field,
+    };
     Ok(Moisture {
         field: field.inherit(d, parent.map(|v| &v.field)),
         anchors: c.anchors.clone(),

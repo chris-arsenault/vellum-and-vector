@@ -737,8 +737,7 @@ impl<'a> Orogens<'a> {
                     } else {
                         OrogenForm::SubductionTrench
                     };
-                    let half_w = (belt.width * (0.48 + ctx.controls.width * 0.95))
-                        .max(ctx.scale.detail_m * 3.);
+                    let half_w = belt.width * (0.48 + ctx.controls.width * 0.95);
                     // Require ocean clearance of at least 35% of belt half-width so trenches and
                     // mid-ocean ridges stay cleanly in ocean basins and never cut dry land.
                     let ocean_clear = (half_w * 0.35).max(ctx.scale.detail_m * 2.);
@@ -918,7 +917,8 @@ impl<'a> Orogens<'a> {
                 },
             });
         }
-        let reach_m = (self.scale.detail_m * 4.).max(2_500.);
+        // A belt is felt as far from its axis as the range it would raise is across.
+        let reach_m = (ground_km2 * 1e6).sqrt();
         let window = Bounds(
             p[0] - reach_m,
             p[1] - reach_m,

@@ -41,7 +41,7 @@ pub(super) struct Belting<'a> {
 impl Belting<'_> {
     /// Every belt of the map's natural regions.
     pub fn belts(&self) -> Result<Vec<Patch<Regime>>, String> {
-        let terrain = self.d.terrain.evaluator(self.d.k)?;
+        let terrain = self.d.ground();
         let height = |p: Point| terrain.height(p, self.d.detail_map().at(p));
         let mut coast: Option<Option<Geometry>> = None;
         let mut out = vec![];

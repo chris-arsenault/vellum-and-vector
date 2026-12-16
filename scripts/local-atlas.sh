@@ -229,7 +229,7 @@ profile() {
     -e ATLAS_PROFILE_NAMESPACE="$(readlink /proc/self/ns/pid)" \
     -v "$root:$root:ro" -v "$out:/out" vellum-profile:local sh -c '
       pid=$(for p in /proc/[0-9]*; do
-        [ "$(cat "$p/comm" 2>/dev/null)" = atlas_generatio ] || continue
+        case "$(cat "$p/comm" 2>/dev/null)" in atlas_server | atlas_generatio*) ;; *) continue ;; esac
         [ "$(readlink "$p/ns/pid" 2>/dev/null)" = "$ATLAS_PROFILE_NAMESPACE" ] || continue
         if sed -n "/^NSpid:/s/.*[[:space:]]//p" "$p/status" | grep -qx "$ATLAS_PROFILE_PID"; then
           echo "${p#/proc/}"

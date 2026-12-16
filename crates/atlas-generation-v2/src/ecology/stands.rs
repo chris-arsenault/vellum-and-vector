@@ -41,6 +41,9 @@ const MIN_STAND_SPACING_M: f64 = 180.0;
 const STAND_CONSTITUENT_SHARE: f64 = 0.12;
 const TREELINE_SUMMER_C: f64 = 10.0;
 const CLIFF_SLOPE: f64 = 0.62;
+/// The least share of its ground a stand keeps once fields, roads and water are cut from it;
+/// with less it is scattered trees.
+const STAND_REMNANT_SHARE: f64 = 0.1;
 const SITE_CANDIDATES: usize = 8;
 
 /// Morphological form of a discrete ecological stand, glade clearing, or disturbance scar.
@@ -274,7 +277,7 @@ pub(super) struct StandContext<'a> {
 
 struct Stands<'a> {
     d: &'a Domain<'a>,
-    terrain: crate::elevation::Evaluator<'a>,
+    terrain: std::rc::Rc<crate::elevation::Evaluator<'a>>,
     scale: ScaleContext,
     seed: u64,
     controls: &'a CoverControls,
@@ -531,7 +534,7 @@ impl Family for Stands<'_> {
                 .lineage
                 .own("stand-tract", &format!("{place_id}:stands:{octave}"));
             let distribution = Distribution::new(poly, total_km2, spacing_m)
-                .with_uncertainty((0.22 * span_m).max(scale.resolve_m * 1.2))
+                .with_uncertainty(0.22 * span_m)
                 .with_character(
                     STAND_CONCENTRATION,
                     (STAND_CLUSTERING + 0.35 * (1. - self.controls.openness)).clamp(0.1, 0.9),
@@ -572,10 +575,7 @@ impl Family for Stands<'_> {
             return Ok(Vec::new());
         };
         let place_pair = self.place_by_id(subj.domain.place_id);
-        let spread = search
-            .within_m
-            .min(self.scale.span_m * 0.45)
-            .max(self.scale.detail_m * 3.);
+        let spread = search.within_m.min(self.scale.span_m * 0.45);
         let scatter = Chance::for_seed(self.seed ^ 0x5741_4e44, "stand.sites")
             .about(&search.at[0].to_bits().to_le_bytes())
             .about(&search.at[1].to_bits().to_le_bytes());
@@ -693,7 +693,7 @@ impl Family for Stands<'_> {
     fn settle(&self, subject: &mut Subject<Self::Domain>, site: &Site) -> Result<(), String> {
         subject.domain.bearing_rad = site.bearing_rad;
         if subject.domain.form == StandForm::RiparianGallery {
-            let reach = (subject.domain.half_length_m * 1.5).max(self.scale.detail_m * 3.);
+            let reach = subject.domain.half_length_m * 1.5;
             if let Some((_, _, bearing)) = self.nearest_river(site.point, reach) {
                 subject.domain.bearing_rad = bearing;
             }
@@ -720,16 +720,13 @@ impl Family for Stands<'_> {
         }
         let k = self.kernel();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self.scale.detail_m.max(0.08 * dom.half_width_m).max(2.5);
-        let mut edge = self.d.edge(seed, "stand-edge");
-        edge.mesh_m = edge.mesh_m.max(mesh_m);
-        edge.pull_m = edge.pull_m.max(0.14 * dom.half_width_m);
-        edge.scale_m = edge.scale_m.max(0.60 * dom.half_width_m);
+        let grain_m = self.scale.grain_m(dom.half_width_m);
+        let edge = crate::forming::Edge::of_body(seed, "stand-edge", dom.half_width_m, grain_m);
         let terrain = &self.terrain;
         let draw = Chance::for_seed(seed, "stand-ecotone");
         let lobe_noise = Noise::new(
             Chance::for_seed(seed, "stand-lobe"),
-            (0.85 * dom.half_width_m).max(mesh_m * 4.),
+            0.85 * dom.half_width_m,
             3,
         );
 
@@ -755,13 +752,13 @@ impl Family for Stands<'_> {
                     let t = (along / total).clamp(0., 1.);
                     let taper = (t * PI).sin().powf(0.35).max(0.28);
                     let swell = 1.0 + 0.32 * lobe_noise.signed(pt);
-                    (dom.half_width_m * taper * swell).max(mesh_m * 0.6)
+                    dom.half_width_m * taper * swell
                 },
                 &edge,
             )?
         } else {
             let woody = matches!(dom.form, StandForm::WoodlandStand);
-            let grad_step = (0.42 * dom.half_width_m).max(mesh_m * 4.);
+            let grad_step = 0.42 * dom.half_width_m;
             halo(
                 k,
                 center,
@@ -791,7 +788,7 @@ impl Family for Stands<'_> {
                         1.
                     };
                     let lobe = 1.0 + 0.24 * lobe_noise.signed(probe);
-                    (base * ecotone * lobe).max(mesh_m * 0.75)
+                    base * ecotone * lobe
                 },
                 &edge,
             )?
@@ -835,7 +832,8 @@ impl Family for Stands<'_> {
                 None => return Ok(Articulation::default()),
             }
         }
-        if k.area(&geom)? < (self.scale.detail_m * 1.5).powi(2) {
+        let grown_m2 = PI * dom.half_length_m * dom.half_width_m;
+        if k.area(&geom)? < STAND_REMNANT_SHARE * grown_m2 {
             return Ok(Articulation::default());
         }
         subject.geometry = geom.clone();
@@ -1052,7 +1050,7 @@ pub(super) fn resolve_stands(ctx: StandContext<'_>) -> Result<SubjectSet<StandDo
         .map(|s| s.geometry.clone())
         .collect();
     let river_index = k.index(&rivers)?;
-    let terrain = ctx.d.terrain.evaluator(k)?;
+    let terrain = ctx.d.ground();
     let family = Stands {
         d: ctx.d,
         terrain,
@@ -1079,7 +1077,6 @@ pub(super) fn resolve_stands(ctx: StandContext<'_>) -> Result<SubjectSet<StandDo
     if family.exclusions.is_empty() && ctx.parent.is_none() {
         return Ok(resolved.set);
     }
-    let min_area_m2 = (ctx.scale.detail_m * 1.5).powi(2);
     let mut trimmed = Vec::new();
     for mut subj in resolved.set.all()? {
         if !subj.is_distribution() && !subj.domain.is_tract {
@@ -1120,7 +1117,7 @@ pub(super) fn resolve_stands(ctx: StandContext<'_>) -> Result<SubjectSet<StandDo
                         }
                     }
                 }
-                if wiped || k.area(&geom)? < min_area_m2 {
+                if wiped || k.area(&geom)? < STAND_REMNANT_SHARE * k.area(&body.geometry)? {
                     continue;
                 }
                 subj.geometry = geom.clone();
@@ -1326,6 +1323,7 @@ mod tests {
         let natural = NaturalRegions {
             regions: vec![NaturalRegion {
                 id: reg_id,
+                within: None,
                 geometry: cover,
                 area_km2: 144.,
                 character: Character {

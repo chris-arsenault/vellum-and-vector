@@ -317,6 +317,8 @@ pub struct SettlementInputs<'a> {
     pub wrap: Option<f64>,
     pub outline: &'a Geometry,
     pub detail: Detail,
+    /// What this map shows, from its extent and quality.
+    pub scale: crate::scale::ScaleContext,
     pub lineage: Lineage,
     pub continents: &'a Continents,
     pub natural: &'a NaturalRegions,
@@ -330,20 +332,6 @@ pub struct SettlementInputs<'a> {
     pub families: Option<&'a LanguageFamilies>,
     pub chronicle: Option<&'a WorldChronicle>,
     pub height: &'a dyn Fn(Point) -> Result<f64, String>,
-}
-
-impl SettlementInputs<'_> {
-    pub fn scale(&self) -> crate::scale::ScaleContext {
-        let local = matches!(self.detail, Detail::City | Detail::Street)
-            .then_some(crate::geology::LocalScale::City);
-        crate::scale::ScaleContext::of(
-            self.frame,
-            crate::scale::Scale::default(),
-            local,
-            self.detail != Detail::World,
-            None,
-        )
-    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -600,7 +588,7 @@ impl Settlements {
             }
         }
 
-        let scale = inputs.scale();
+        let scale = inputs.scale;
         let raw_subjects = super::settlements_family::resolve_settlement_subjects(
             inputs,
             scale,

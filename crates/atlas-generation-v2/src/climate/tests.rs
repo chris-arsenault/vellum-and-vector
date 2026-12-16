@@ -174,6 +174,50 @@ fn regional_climate_keeps_parent_crossings_and_shared_edge_samples() {
         .iter()
         .any(|r| world.ocean.routes.iter().any(|s| s.id == r.id)));
 }
+/// A refined map reads hills its parent could not, and its broad country stays as wet as the
+/// parent made it: the hills move rain about within that country.
+#[test]
+fn a_refined_map_is_as_wet_as_its_parent_and_varies_over_its_own_hills() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let world = run(domain(), &ClimateControls::default(), &quiet);
+    let crop = Bounds(220_000., 180_000., 580_000., 420_000.);
+    let hills = |p: Point| {
+        let [h, c] = relief(p);
+        let hill = (p[0] / 4_000.).sin() * (p[1] / 4_600.).sin();
+        [h + 320. * (1. + hill), c]
+    };
+    let d = ClimateDomain::fixture(crop, 3_000., None, hills);
+    let region = testing::run(&k, &d, &ClimateControls::default(), Some(&world));
+    let rain = |c: &Climate, p: Point| c.moisture.sample(p).unwrap().annual_mm;
+    let mut varied = 0.;
+    for (x, y) in (0..3).flat_map(|x| (0..2).map(move |y| (x, y))) {
+        let at = |i: usize, j: usize| {
+            [
+                260_000. + 100_000. * x as f64 + 4_000. * i as f64,
+                210_000. + 100_000. * y as f64 + 4_000. * j as f64,
+            ]
+        };
+        let points: Vec<Point> = (0..20)
+            .flat_map(|i| (0..20).map(move |j| (i, j)))
+            .map(|(i, j)| at(i, j))
+            .collect();
+        let mean = |c: &Climate| points.iter().map(|&p| rain(c, p)).sum::<f64>() / 400.;
+        let (parent, child) = (mean(&world), mean(&region));
+        assert!(
+            (child / parent - 1.).abs() < 0.15,
+            "country {x},{y} had {parent:.0} mm on the parent and {child:.0} mm refined"
+        );
+        varied += points
+            .iter()
+            .map(|&p| (rain(&region, p) / rain(&world, p) - child / parent).abs())
+            .sum::<f64>()
+            / 2_400.;
+    }
+    assert!(
+        varied > 0.04,
+        "the refined map's hills vary its rain by {varied:.3}"
+    );
+}
 #[test]
 fn reversing_wind_moves_the_lee_and_changes_which_side_of_a_ridge_gets_rain() {
     let mut controls = ClimateControls::default();

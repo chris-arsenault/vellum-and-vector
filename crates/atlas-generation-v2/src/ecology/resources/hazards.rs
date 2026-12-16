@@ -292,7 +292,7 @@ impl Formation for AvalancheCountry {
             return Ok(None);
         };
         let from = c.level_floor_m(l);
-        let terrain = w.d.terrain.evaluator(w.d.k)?;
+        let terrain = w.d.ground();
         let mesh_m = w.d.fidelity();
         let height = |p: Point| terrain.height(p, w.d.detail_map().at(p));
         let contour = Contour {
@@ -540,7 +540,7 @@ fn bands(
 ) -> Result<Option<Geometry>, String> {
     let k = w.d.k;
     let c = w.natural.conditions(place);
-    let terrain = w.d.terrain.evaluator(k)?;
+    let terrain = w.d.ground();
     let mesh_m = w.d.fidelity();
     let height = |p: Point| terrain.height(p, w.d.detail_map().at(p));
     let edge = w.edge(purpose);

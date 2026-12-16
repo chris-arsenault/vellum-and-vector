@@ -5,13 +5,13 @@ LAN and hosted deployments. Each backend keeps published maps separate from
 private generation inputs. A viewer can inspect or export a published map
 even when the generation inputs are unavailable.
 
-| Responsibility | Implementation |
-| --- | --- |
-| Editor | TypeScript renders maps, manages interaction and calls the server. |
-| Application | Python validates requests, handles HTTP and MCP, and manages jobs and edits. |
-| Generation | Python selects processes and schedules batches. Rust executes the selected operations through PyO3. |
-| Publication | Rust encodes generated features and rasters. Python validates batches, writes assets and commits revisions. |
-| Storage | PostGIS holds map records. LAN files or private S3 objects hold published assets and separate generation packs. |
+| Responsibility | Implementation                                                                                                  |
+| -------------- | --------------------------------------------------------------------------------------------------------------- |
+| Editor         | TypeScript renders maps, manages interaction and calls the server.                                              |
+| Application    | Python validates requests, handles HTTP and MCP, and manages jobs and edits.                                    |
+| Generation     | Python selects processes and schedules batches. Rust executes the selected operations through PyO3.             |
+| Publication    | Rust encodes generated features and rasters. Python validates batches, writes assets and commits revisions.     |
+| Storage        | PostGIS holds map records. LAN files or private S3 objects hold published assets and separate generation packs. |
 
 Every area has a geographic parent, footprint and coordinate frame. Features keep their
 identity as finer representations are authored. Layer views compose the same geography.
@@ -30,27 +30,27 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 
 ## Components
 
-| Component                    | Owns                                                                               |
-| ---------------------------- | ---------------------------------------------------------------------------------- |
-| `crates/atlas-map`           | The finished-map contract: published-map values and spatial contracts              |
-| `crates/atlas-spatial`       | GEOS, spatial indexes and geometry for editing                                    |
-| `crates/atlas-raster`        | Decoding and sampling of published rasters                                        |
-| `crates/atlas-catalogue`     | The catalogue contract every authored catalogue is declared in                     |
-| `crates/atlas-publication`   | Feature records, the kind and layer catalogues, the raster writer and lineage      |
-| `crates/atlas-generation-v2` | The current generator: world, regional and local geology, adaptive terrain samples |
-| `crates/atlas-chance`        | Chance and noise                                                                   |
-| `crates/atlas-hpc`           | Packed collections and reusable numerical work buffers                             |
-| `crates/atlas-materials`     | Craft, commodity, rock, crust, deposit and soil catalogues                         |
-| `crates/atlas-names`         | Naming                                                                             |
-| `crates/atlas-host`          | Packed draft operations, catalogue functions and batch encoding                        |
+| Component                     | Owns                                                                               |
+| ----------------------------- | ---------------------------------------------------------------------------------- |
+| `crates/atlas-map`            | The finished-map contract: published-map values and spatial contracts              |
+| `crates/atlas-spatial`        | GEOS, spatial indexes and geometry for editing                                     |
+| `crates/atlas-raster`         | Decoding and sampling of published rasters                                         |
+| `crates/atlas-catalogue`      | The catalogue contract every authored catalogue is declared in                     |
+| `crates/atlas-publication`    | Feature records, the kind and layer catalogues, the raster writer and lineage      |
+| `crates/atlas-generation-v2`  | The current generator: world, regional and local geology, adaptive terrain samples |
+| `crates/atlas-chance`         | Chance and noise                                                                   |
+| `crates/atlas-hpc`            | Packed collections and reusable numerical work buffers                             |
+| `crates/atlas-materials`      | Craft, commodity, rock, crust, deposit and soil catalogues                         |
+| `crates/atlas-names`          | Naming                                                                             |
+| `crates/atlas-host`           | Packed draft operations, catalogue functions and batch encoding                    |
 | `python/src/atlas/generation` | Process catalogue, LAN candidates, private manifests, stage selection and worker   |
-| `python/src/atlas/hosts`     | LAN, hosted API, job submission and MCP transports                                 |
-| `python/src/atlas/gis`       | Published reads, authoring, PostGIS transactions and asset storage                 |
-| `python/native`              | PyO3 bindings for geometry, editing, rasters, chance and packed computations       |
-| `packages/map`               | Map and generation contracts generated from Python and Rust                 |
-| `packages/atlas-context`     | Host context contracts and the architecture suite                                  |
-| `packages/transport`         | HTTP GIS and context facades                                                       |
-| `frontend/src`               | The editor and backend client                                                      |
+| `python/src/atlas/hosts`      | LAN, hosted API, job submission and MCP transports                                 |
+| `python/src/atlas/gis`        | Published reads, authoring, PostGIS transactions and asset storage                 |
+| `python/native`               | PyO3 bindings for geometry, editing, rasters, chance and packed computations       |
+| `packages/map`                | Map and generation contracts generated from Python and Rust                        |
+| `packages/atlas-context`      | Host context contracts and the architecture suite                                  |
+| `packages/transport`          | HTTP GIS and context facades                                                       |
+| `frontend/src`                | The editor and backend client                                                      |
 
 ## Map requests and edits
 
@@ -147,7 +147,8 @@ Refinement links each child map to its living `parent_map_id` resolved against `
 and `<parent_map_id>/head.avpk` ([ADR 0034](adr/0034-living-parent-boundary-and-multiscale-refinement.md)).
 Advancing a parent map immediately unlocks dependent child stages; editing or regenerating
 an upstream parent stage leaves existing children viewable from their own self-contained
-packs, marks affected child stages stale via per-owner `parent_inputs` watermarks, and
-refreshes them non-destructively while preserving child-authored pins, locks, and controls.
+packs. The child records which version of each parent product it was made from
+(`parent_inputs`), the Generation sidebar names what has changed since, and a requested
+refresh redraws what depends on it while preserving child-authored pins, locks, and controls.
 Superseded revisions outside the active head plus 3 prior undo revisions are garbage-collected
 in both PostGIS and `ByteStore`.

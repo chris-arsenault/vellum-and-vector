@@ -15,6 +15,13 @@ fn domain<'a>(
         frame,
         detail,
         lineage: Lineage::of_world(42),
+        scale: crate::scale::ScaleContext::of(
+            frame,
+            Default::default(),
+            None,
+            detail != Detail::World,
+            None,
+        ),
         inputs,
         land: Some(k.prepare_area(&outline).unwrap()),
         outline,

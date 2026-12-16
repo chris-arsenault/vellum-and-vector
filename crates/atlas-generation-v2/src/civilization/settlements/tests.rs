@@ -37,6 +37,7 @@ fn rect_region(
     let area_km2 = (b.2 - b.0) * (b.3 - b.1) / 1e6;
     NaturalRegion {
         id: Id::from_name(name),
+        within: None,
         geometry: rectangle(b),
         area_km2,
         character: Character {
@@ -678,6 +679,13 @@ impl SettlementFixture {
             wrap: None,
             outline: &outline,
             detail,
+            scale: crate::scale::ScaleContext::of(
+                frame,
+                Default::default(),
+                None,
+                detail != Detail::World,
+                None,
+            ),
             lineage: Lineage::of_world(42),
             continents: &self.continents,
             natural: &self.natural,

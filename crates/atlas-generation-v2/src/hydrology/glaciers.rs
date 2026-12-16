@@ -10,7 +10,7 @@
 use super::{point, trace, Domain, Earthwork, HydroFeature, Meltwater};
 use crate::{
     chance::Chance,
-    forming::{corridor, halo, Edge},
+    forming::{corridor, corridor_by_share, halo, Edge},
     resolution::{
         carve_valley_corridor, draw_weighed, resolve, Articulation, Authority, Body, BodyZone,
         CarrierAnchor, Distribution, DistributionSpec, EarthworkPiece, Effect, Family, FamilyKey,
@@ -326,7 +326,7 @@ impl<'a, 'd> Glaciers<'a, 'd> {
     }
 
     fn downhill_bearing(&self, p: Point, step_m: f64) -> Result<(f64, f64), String> {
-        let probe = step_m.max(self.scale.detail_m * 2.).max(20.);
+        let probe = step_m;
         let h0 = self.domain.height_at(p, self.scale.detail_m)?;
         let hx_pos = self
             .domain
@@ -572,7 +572,7 @@ impl Family for Glaciers<'_, '_> {
             if !self.domain.holds(pt) || self.domain.coast(pt)? <= self.scale.detail_m {
                 continue;
             }
-            let (bearing, slope) = self.downhill_bearing(pt, self.scale.resolve_m)?;
+            let (bearing, slope) = self.downhill_bearing(pt, search.own_span_m())?;
             if slope < 0.05 {
                 continue;
             }
@@ -645,8 +645,12 @@ impl Family for Glaciers<'_, '_> {
         if !self.domain.holds(center) || self.domain.coast(center)? < 0. {
             return Ok(Articulation::default());
         }
-        let mesh_m = self.scale.detail_m.min(0.28 * d.half_width_m).max(2.);
-        let edge = Edge::of_map(self.seed ^ 0x61ac_1e75, "glacial landform", mesh_m);
+        let edge = Edge::of_body(
+            self.seed ^ 0x61ac_1e75,
+            "glacial landform",
+            d.half_width_m,
+            self.scale.grain_m(d.half_width_m),
+        );
         let mut earthworks = Vec::new();
         let mut meltwater = None;
 
@@ -683,10 +687,10 @@ impl Family for Glaciers<'_, '_> {
                         });
                     }
                 }
-                let poly = corridor(
+                let poly = corridor_by_share(
                     self.kernel(),
                     &line,
-                    &|_, frac| d.half_width_m * mix(0.75, 1.05, 1. - 0.5 * (frac - 0.4).abs()),
+                    &|share| d.half_width_m * mix(0.75, 1.05, 1. - 0.5 * (share - 0.4).abs()),
                     &edge,
                 )?;
                 poly.and_then(|g| self.domain.clip(&g).ok().flatten())
@@ -942,6 +946,7 @@ mod tests {
             outline: rectangle(bounds),
             spacing,
             adaptive: 1,
+            scale: crate::scale::ScaleContext::from_lengths(bounds, spacing, 1, false, true),
             lineage: Lineage::of_world(19),
             detail: Detail::Region,
             wrap: None,
@@ -1032,6 +1037,28 @@ mod tests {
             !decomposed.is_empty(),
             "finer scale must decompose valley glaciers into PartOf headwall cirques and terminal moraines"
         );
+        // A valley glacier is a body of ice along its valley, not a line.
+        let drawn: Vec<_> = child
+            .set
+            .all()
+            .unwrap()
+            .into_iter()
+            .filter(|s| {
+                s.domain.form == GlacierForm::ValleyGlacier
+                    && !matches!(s.geometry, Geometry::Point { .. })
+            })
+            .collect();
+        assert!(!drawn.is_empty(), "a fine map draws its valley glaciers");
+        for s in drawn {
+            let line_m = k.length(&trace(&s.domain.spine)).unwrap();
+            let least_m2 = line_m * s.domain.half_width_m;
+            let area_m2 = k.area(&s.geometry).unwrap();
+            assert!(
+                area_m2 > least_m2,
+                "glacier {line_m:.0} m long covers {:.2} km2",
+                area_m2 / 1e6
+            );
+        }
         assert!(
             child.ground.iter().any(|g| !g.earthworks.is_empty()),
             "articulated glacial landforms must emit physical trough/cirque/moraine earthworks"

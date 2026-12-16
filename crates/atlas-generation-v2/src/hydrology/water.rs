@@ -67,7 +67,8 @@ struct Drainage<'d, 'a> {
     m: Mesh,
     f: Watershed,
     bed: Box<dyn Fn(Point) -> Result<f64, String> + 'd>,
-    dry_land: Option<Geometry>,
+    /// The land rivers spread over, read once for every plain cut to it.
+    dry_land: Option<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
     scoured: BitSet,
 }
 impl<'d, 'a> Drainage<'d, 'a> {
@@ -165,7 +166,9 @@ impl<'d, 'a> Drainage<'d, 'a> {
             refine_parent_lakes(d, &m, &*bed, &mut water.lakes)?;
         }
         let f = Watershed::route(d, &m, seed, &water.reaches, &water.lakes)?;
-        let dry_land = dry_land_outline(d, &m)?;
+        let dry_land = dry_land_outline(d, &m)?
+            .map(|land| d.kernel.prepare_area(&land))
+            .transpose()?;
         Ok(Self {
             d,
             m,
@@ -348,7 +351,7 @@ impl WaterNetwork {
         water.resolve_waterfalls_and_rapids(d, ice, c, seed)?;
         for i in 0..water.reaches.len() {
             if i >= inherited || d.detail == Detail::Metric {
-                water.reach_forms(d, c, i, dry_land.as_ref())?;
+                water.reach_forms(d, c, i, dry_land.as_deref())?;
             }
         }
         water.resolve_mouths_lakes_and_karst(d, ice, c, seed, parent)?;

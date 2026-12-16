@@ -10,7 +10,7 @@
 use super::{point, trace, Domain, Earthwork, HydroFeature, OutletKind, Reach};
 use crate::{
     chance::Chance,
-    forming::{corridor, halo, Edge},
+    forming::{corridor_by_share, halo, Edge},
     resolution::{
         draw_weighed, organize_on_network, resolve, Articulation, Body, BodyZone, CarrierAnchor,
         Distribution, DistributionSpec, EarthworkPiece, Effect, Family, FamilyKey,
@@ -334,8 +334,10 @@ impl<'a, 'd> RiverMouths<'a, 'd> {
             ctx.scale.frame.3 + pad,
         );
         for r in ctx.reaches {
+            // A river that leaves the map ends at its edge, and has its mouth elsewhere.
             if r.downstream.is_some()
                 || !matches!(r.outlet.kind, OutletKind::Ocean | OutletKind::InlandSea)
+                || !crate::spatial::contains(search_box, r.outlet.position)
             {
                 continue;
             }
@@ -480,7 +482,7 @@ impl Family for RiverMouths<'_, '_> {
                 continue;
             }
             let (_, hw) = mouth_axes(budget_km2, 1.4);
-            let support_r = (hw * 0.75).max(scale.resolve_m * 0.5).max(25.);
+            let support_r = hw * 0.75;
             let Some(support) = self.kernel().buffer(&point(t.outlet_pt), support_r)? else {
                 continue;
             };
@@ -495,7 +497,7 @@ impl Family for RiverMouths<'_, '_> {
                 id: Id::v5(t.reach_id, b"mouth-zone"),
                 kind: MOUTH_ZONE_KIND.into(),
                 distribution: Distribution::new(support, budget_km2 * 1.65, spacing_m)
-                    .with_uncertainty((support_r * 1.85).max(scale.resolve_m * 1.2))
+                    .with_uncertainty(support_r * 1.85)
                     .with_character(0.88, 0.25),
                 anchor: CarrierAnchor::Free,
                 domain: RiverMouthDomain {
@@ -584,8 +586,12 @@ impl Family for RiverMouths<'_, '_> {
         let center = subject.locus_point();
         let d = &subject.domain;
         let facts = d.form.item();
-        let mesh_m = self.scale.detail_m.min(0.28 * d.half_width_m).max(2.);
-        let edge = Edge::of_map(self.seed ^ 0xd317_a5e0, "river mouth", mesh_m);
+        let edge = Edge::of_body(
+            self.seed ^ 0xd317_a5e0,
+            "river mouth",
+            d.half_width_m,
+            self.scale.grain_m(d.half_width_m),
+        );
         let (sin, cos) = d.seaward_rad.sin_cos();
         let mut earthworks = Vec::new();
 
@@ -621,14 +627,14 @@ impl Family for RiverMouths<'_, '_> {
                     center[1] + sin * d.half_length_m * 0.65,
                 ],
             ]);
-            let funnel = corridor(
+            let funnel = corridor_by_share(
                 self.kernel(),
                 &axis,
-                &|_, frac| {
+                &|share| {
                     mix(
                         d.river_width_m.max(0.22 * d.half_width_m),
                         d.half_width_m,
-                        frac,
+                        share,
                     )
                 },
                 &edge,
@@ -846,16 +852,17 @@ mod tests {
     use atlas_publication::identity::Lineage;
     use atlas_spatial::geometry::NativeGeos;
 
-    #[test]
-    fn terminal_reaches_articulate_deltas_and_estuaries_and_decompose_lobes() {
-        let k = NativeGeos::new(0.01).unwrap();
-        let bounds = Bounds(0., 0., 24_000., 24_000.);
-        let make_domain = |spacing: f64, exposure: f64| Domain {
-            kernel: &k,
+    const BOUNDS: Bounds = Bounds(0., 0., 24_000., 24_000.);
+    /// A lowland coast facing south, its sea as exposed as `exposure`.
+    fn lowland_coast(k: &NativeGeos, spacing: f64, exposure: f64) -> Domain<'_> {
+        let bounds = BOUNDS;
+        Domain {
+            kernel: k,
             bounds,
             outline: rectangle(bounds),
             spacing,
             adaptive: 1,
+            scale: crate::scale::ScaleContext::from_lengths(bounds, spacing, 1, false, true),
             lineage: Lineage::of_world(29),
             detail: Detail::Region,
             wrap: None,
@@ -882,9 +889,11 @@ mod tests {
                     ..Default::default()
                 })
             }),
-        };
+        }
+    }
+    fn great_trunk() -> Reach {
         let reach_id = Id::from_name("great-trunk");
-        let reach = Reach {
+        Reach {
             id: reach_id,
             pinned: false,
             downstream: None,
@@ -902,7 +911,73 @@ mod tests {
             stages_m: [18., 0.],
             slope: 0.0008,
             metric: false,
-        };
+        }
+    }
+
+    /// A river that crosses the map and reaches the sea beyond it has no mouth where the map cuts
+    /// it, however near the coast that is.
+    #[test]
+    fn a_river_has_no_mouth_where_the_map_cuts_it() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let coast = lowland_coast(&k, 120., 0.9);
+        let mut crossing = great_trunk();
+        crossing.geometry = trace(&[[12_000., 9_000.], [0., 8_050.]]);
+        crossing.outlet.position = [-450_000., 8_000.];
+        let mouths = resolve_river_mouths(RiverMouthContext {
+            domain: &coast,
+            scale: coast.scale,
+            seed: 61,
+            deltas_control: 0.1,
+            reaches: &[crossing],
+            parent: None,
+        })
+        .unwrap();
+        assert!(mouths.set.all().unwrap().is_empty());
+        assert!(mouths.ground.is_empty());
+    }
+
+    /// An estuary is a funnel as long and wide as its river opens it, not the sea about it.
+    #[test]
+    fn an_estuary_keeps_to_its_own_length_and_width() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let mut drawn = 0;
+        for seed in 60..68 {
+            let coast = lowland_coast(&k, 120., 0.9);
+            let mouths = resolve_river_mouths(RiverMouthContext {
+                domain: &coast,
+                scale: coast.scale,
+                seed,
+                deltas_control: 0.1,
+                reaches: &[great_trunk()],
+                parent: None,
+            })
+            .unwrap();
+            for s in mouths.set.all().unwrap() {
+                let d = &s.domain;
+                if s.kind != "estuary" || matches!(s.geometry, Geometry::Point { .. }) {
+                    continue;
+                }
+                let funnel_m2 = 4. * d.half_length_m * d.half_width_m;
+                let area_m2 = k.area(&s.geometry).unwrap();
+                assert!(
+                    (0.25..1.6).contains(&(area_m2 / funnel_m2)),
+                    "estuary {:.0} by {:.0} m covers {:.1} km2",
+                    2. * d.half_length_m,
+                    2. * d.half_width_m,
+                    area_m2 / 1e6
+                );
+                drawn += 1;
+            }
+        }
+        assert!(drawn > 0, "an exposed river mouth opens as an estuary");
+    }
+
+    #[test]
+    fn terminal_reaches_articulate_deltas_and_estuaries_and_decompose_lobes() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let bounds = BOUNDS;
+        let make_domain = |spacing, exposure| lowland_coast(&k, spacing, exposure);
+        let reach = great_trunk();
 
         let coarse_dom = make_domain(450., 0.12);
         let parent = resolve_river_mouths(RiverMouthContext {

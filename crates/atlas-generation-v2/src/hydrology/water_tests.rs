@@ -15,6 +15,7 @@ fn domain<'a>(k: &'a NativeGeos, site: impl Fn(Point) -> Site + 'a) -> Domain<'a
         outline: rectangle(bounds),
         spacing: SPACING,
         adaptive: 1,
+        scale: crate::scale::ScaleContext::from_lengths(bounds, SPACING, 1, false, false),
         lineage: Lineage::of_world(11),
         detail: Detail::World,
         wrap: None,
@@ -757,6 +758,7 @@ fn regional_and_local_hydrology_hug_valleys_preserve_parent_reshaping_and_genera
         outline: rectangle(child_bounds),
         spacing: 4_000.,
         adaptive: 1,
+        scale: crate::scale::ScaleContext::from_lengths(child_bounds, 4_000., 1, false, true),
         lineage: Lineage::of_world(42),
         detail: Detail::Region,
         wrap: None,
@@ -820,6 +822,7 @@ fn regional_and_local_hydrology_hug_valleys_preserve_parent_reshaping_and_genera
         outline: rectangle(city_bounds),
         spacing: 400.,
         adaptive: 1,
+        scale: crate::scale::ScaleContext::from_lengths(city_bounds, 400., 1, true, true),
         lineage: Lineage::of_world(42),
         detail: Detail::Metric,
         wrap: None,
@@ -959,6 +962,7 @@ fn features_publish_scale_aware_river_and_lake_hierarchy_and_metric_creeks() {
         outline: rectangle(city_bounds),
         spacing: 400.,
         adaptive: 1,
+        scale: crate::scale::ScaleContext::from_lengths(city_bounds, 400., 1, true, true),
         lineage: Lineage::of_world(42),
         detail: Detail::Metric,
         wrap: None,
@@ -1034,6 +1038,7 @@ fn parallel_inherited_rivers_never_cross_or_zigzag_on_refinement() {
         outline: rectangle(child_bounds),
         spacing: 5_000.,
         adaptive: 4,
+        scale: crate::scale::ScaleContext::from_lengths(child_bounds, 5_000., 4, false, true),
         lineage: Lineage::of_world(42),
         detail: Detail::Region,
         wrap: None,
@@ -1075,4 +1080,91 @@ fn parallel_inherited_rivers_never_cross_or_zigzag_on_refinement() {
         len_small < 125_000. && len_trunk < 125_000.,
         "refined inherited rivers must stay smooth without zigzag length blowup ({len_small:.0} m, {len_trunk:.0} m)"
     );
+}
+
+/// A 60 km child map over a valley that bows up to 3.2 km east of the straight river its parent
+/// drew along x = 50 km.
+fn bowed_valley(k: &NativeGeos) -> Domain<'_> {
+    let bounds = Bounds(20_000., 20_000., 80_000., 80_000.);
+    let valley_x =
+        |y: f64| 50_000. + 3_200. * ((y - 20_000.) / 60_000. * std::f64::consts::PI).sin();
+    Domain {
+        kernel: k,
+        bounds,
+        outline: rectangle(bounds),
+        spacing: 4_000.,
+        adaptive: 1,
+        scale: crate::scale::ScaleContext::from_lengths(bounds, 4_000., 1, false, true),
+        lineage: Lineage::of_world(42),
+        detail: Detail::Region,
+        wrap: None,
+        protected: vec![],
+        coast_distance: None,
+        bed_height: None,
+        fine_height: None,
+        presences: Default::default(),
+        sample: Box::new(move |p| {
+            let dx = (p[0] - valley_x(p[1])).abs();
+            let trough = 180. * (1. - (-((dx / 4_500.).powi(2))).exp());
+            let height = 120. + (p[1] - 20_000.) * 0.002 + trough;
+            let mut s = ground(p, height, 1_400., 12.);
+            s.coast = 100_000.;
+            Ok(s)
+        }),
+    }
+}
+fn parent_river(id: Id) -> WaterNetwork {
+    WaterNetwork {
+        reaches: vec![Reach {
+            id,
+            pinned: false,
+            downstream: None,
+            outlet: Outlet {
+                id: Id::from_name("south-sea"),
+                kind: OutletKind::Ocean,
+                position: [50_000., 0.],
+            },
+            geometry: trace(&[[50_000., 80_000.], [50_000., 20_000.]]),
+            contributing_area_m2: 12_000_000_000.,
+            runoff_m3_s: 420.,
+            perennial: true,
+            width_m: 85.,
+            depth_m: 4.5,
+            stages_m: [240., 120.],
+            slope: 0.002,
+            metric: false,
+        }],
+        ..WaterNetwork::default()
+    }
+}
+fn refined_under(d: &Domain<'_>, parent: &WaterNetwork) -> WaterNetwork {
+    let ice = IceGeography::default();
+    let up = Upstream::of(WaterNetwork::ID).with(&ice);
+    WaterNetwork::generate(d, &up, 11, &WaterControls::default(), Some(parent)).unwrap()
+}
+
+#[test]
+fn a_childs_trunk_carries_its_parents_flow_and_gains_tributaries_of_its_own() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let river = Id::from_name("parent-trunk");
+    let parent = parent_river(river);
+    let child = refined_under(&bowed_valley(&k), &parent);
+    let trunk = child.reaches.iter().find(|r| r.id == river).unwrap();
+    assert_eq!(trunk.runoff_m3_s, parent.reaches[0].runoff_m3_s);
+    let joining: Vec<_> = child
+        .reaches
+        .iter()
+        .filter(|r| r.downstream == Some(river))
+        .collect();
+    assert!(!joining.is_empty(), "the valley sides drain into the trunk");
+    assert!(joining
+        .iter()
+        .all(|r| r.runoff_m3_s > 0. && r.runoff_m3_s < trunk.runoff_m3_s));
+    // The grandchild knows only its own parent, and reads the same river from it.
+    let grandchild = refined_under(&bowed_valley(&k), &child);
+    let again = grandchild.reaches.iter().find(|r| r.id == river).unwrap();
+    assert_eq!(again.runoff_m3_s, trunk.runoff_m3_s);
+    for r in &joining {
+        assert!(grandchild.reaches.iter().any(|g| g.id == r.id));
+    }
 }

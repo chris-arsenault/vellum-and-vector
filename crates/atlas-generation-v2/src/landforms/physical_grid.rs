@@ -974,7 +974,7 @@ pub(crate) struct PhysicalPatch {
     pub heights: Vec<f32>,
     /// Optional `[0, 1]` platform occupancy weight (`Some` for `Escarpments` / `Platform`).
     pub weights: Option<Vec<f32>>,
-    /// Optional low-pass smoothed heights at `parent_resolved_m` for local-map band-pass handoff.
+    /// The heights as far as the parent map already shows them, so a child adds only the rest.
     pub coarse_heights: Option<Vec<f32>>,
 }
 

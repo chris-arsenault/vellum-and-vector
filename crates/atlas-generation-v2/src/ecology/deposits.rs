@@ -440,14 +440,13 @@ impl Deposits<'_> {
         let b = self.kernel().bounds(&s.geometry)?;
         let dx = (b.2 - b.0).abs().max(1.);
         let dy = (b.3 - b.1).abs().max(1.);
-        let floor_m = self.scale.detail_m.max(3.);
-        let half_length_m = (0.5 * dx.max(dy)).max(floor_m * 1.5);
+        let half_length_m = 0.5 * dx.max(dy);
         let half_width_m = match &s.geometry {
             Geometry::Polygon { .. } | Geometry::MultiPolygon { .. } => {
                 let area = self.kernel().area(&s.geometry)?.max(1.);
-                (area / (PI * half_length_m)).clamp(floor_m, half_length_m)
+                (area / (PI * half_length_m)).min(half_length_m)
             }
-            _ => (half_length_m / facts.elongation).max(floor_m),
+            _ => half_length_m / facts.elongation,
         };
         let at = xy(self.kernel().interior_position(&s.geometry)?);
         let (place_id, place_km2) = self.places_index.at(at)?.map_or((s.source, 100.), |p| {
@@ -551,7 +550,7 @@ impl Family for Deposits<'_> {
                 .lineage
                 .own("deposit-tract", &format!("{place_id}:deposits"));
             let distribution = Distribution::new(poly, total_km2, spacing_m)
-                .with_uncertainty((0.18 * span_m).max(scale.resolve_m * 1.2))
+                .with_uncertainty(0.18 * span_m)
                 .with_character(
                     DEPOSIT_CONCENTRATION,
                     (DEPOSIT_CLUSTERING * (0.5 + 0.7 * self.controls.clustering)).clamp(0.1, 0.9),
@@ -598,10 +597,7 @@ impl Family for Deposits<'_> {
             return Ok(Vec::new());
         };
         let place_opt = self.place_by_id(subj.domain.place_id);
-        let spread = search
-            .within_m
-            .min(self.scale.span_m * 0.45)
-            .max(self.scale.detail_m * 3.);
+        let spread = search.within_m.min(self.scale.span_m * 0.45);
         let scatter = Chance::for_seed(self.seed ^ 0x4445_504f, "deposit.sites")
             .about(&search.at[0].to_bits().to_le_bytes())
             .about(&search.at[1].to_bits().to_le_bytes());
@@ -729,7 +725,7 @@ impl Family for Deposits<'_> {
     fn settle(&self, subject: &mut Subject<Self::Domain>, site: &Site) -> Result<(), String> {
         subject.domain.bearing_rad = site.bearing_rad;
         if subject.domain.form == DepositForm::PlacerBar {
-            let reach = (subject.domain.half_length_m * 2.).max(self.scale.detail_m * 3.);
+            let reach = subject.domain.half_length_m * 2.;
             if let Some((_, _, bearing)) = self.nearest_river(site.point, reach) {
                 subject.domain.bearing_rad = bearing;
             }
@@ -754,15 +750,12 @@ impl Family for Deposits<'_> {
         let k = self.kernel();
         let facts = dom.form.item();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self.scale.detail_m.max(0.08 * dom.half_width_m).max(3.0);
-        let mut edge = self.d.edge(seed, "deposit-edge");
-        edge.mesh_m = edge.mesh_m.max(mesh_m);
-        edge.pull_m = edge.pull_m.max(0.12 * dom.half_width_m);
-        edge.scale_m = edge.scale_m.max(0.55 * dom.half_width_m);
+        let grain_m = self.scale.grain_m(dom.half_width_m);
+        let edge = crate::forming::Edge::of_body(seed, "deposit-edge", dom.half_width_m, grain_m);
         let draw = Chance::for_seed(seed, "deposit-body");
         let lobe_noise = Noise::new(
             Chance::for_seed(seed, "deposit-lobe"),
-            (0.85 * dom.half_width_m).max(mesh_m * 4.),
+            0.85 * dom.half_width_m,
             3,
         );
 
@@ -780,8 +773,7 @@ impl Family for Deposits<'_> {
                 &|pt, along| {
                     let t = (along / total).clamp(0., 1.);
                     let pinch = 0.85 + 0.35 * lobe_noise.signed(pt);
-                    (dom.half_width_m * pinch * (t * PI).sin().powf(0.45).max(0.2))
-                        .max(mesh_m * 0.6)
+                    dom.half_width_m * pinch * (t * PI).sin().powf(0.45).max(0.2)
                 },
                 &edge,
             )?
@@ -800,7 +792,7 @@ impl Family for Deposits<'_> {
                     let base = 1. / denom;
                     let probe = [center[0] + base * dir[0], center[1] + base * dir[1]];
                     let lobe = 1.0 + 0.22 * lobe_noise.signed(probe);
-                    (base * lobe).max(mesh_m)
+                    base * lobe
                 },
                 &edge,
             )?
@@ -1053,16 +1045,19 @@ pub(super) fn deposit_features(set: &SubjectSet<DepositDomain>) -> Vec<ProcessFe
         if subj.is_distribution() || subj.domain.is_tract {
             continue;
         }
-        let Some(ref body) = subj.roles.body else {
-            continue;
-        };
+        // A deposit too small for this map to outline is still shown where it lies.
+        let geometry = subj
+            .roles
+            .body
+            .as_ref()
+            .map_or_else(|| subj.geometry.clone(), |b| b.geometry.clone());
         let dom = &subj.domain;
         let facts = dom.form.item();
         out.push(ProcessFeature {
             id: subj.place_id,
             layer: "resources",
             kind: facts.published_kind.into(),
-            geometry: body.geometry.clone(),
+            geometry,
             attributes: json!({
                 "source": dom.source_id,
                 "depositForm": class_name(dom.form),

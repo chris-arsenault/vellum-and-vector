@@ -65,6 +65,9 @@ pub struct Edge<'a> {
 /// little enough that it stays on the feature that made it.
 const MAP_EDGE_PULL: f64 = 1.5;
 const MAP_EDGE_SCALE: f64 = 6.;
+/// The same for one body, as shares of its half-width.
+const BODY_EDGE_PULL: f64 = 0.14;
+const BODY_EDGE_SCALE: f64 = 0.6;
 impl<'a> Edge<'a> {
     /// The world's edge noise for `purpose` on a map whose terrain reading is `mesh_m`.
     pub fn of_map(seed: u64, purpose: &'a str, mesh_m: f64) -> Self {
@@ -74,6 +77,18 @@ impl<'a> Edge<'a> {
             pull_m: MAP_EDGE_PULL * mesh_m,
             scale_m: MAP_EDGE_SCALE * mesh_m,
             mesh_m,
+            detail: None,
+        }
+    }
+    /// The world's edge noise for one body `half_width_m` to each side, drawn every `grain_m`:
+    /// its swells belong to the body, so it keeps its outline whichever map first shapes it.
+    pub fn of_body(seed: u64, purpose: &'a str, half_width_m: f64, grain_m: f64) -> Self {
+        Self {
+            seed,
+            purpose,
+            pull_m: BODY_EDGE_PULL * half_width_m,
+            scale_m: BODY_EDGE_SCALE * half_width_m,
+            mesh_m: grain_m,
             detail: None,
         }
     }
@@ -349,6 +364,23 @@ pub fn corridor(
         .map(|ring| warp_ring(ring, edge, edge.mesh_m))
         .collect();
     valid(k, rings)
+}
+
+/// The ground about the one path `line`, its width told by the share of the path passed —
+/// nought where it starts, one where it ends — rather than by the metres along it.
+pub fn corridor_by_share(
+    k: &dyn SpatialKernel,
+    line: &Geometry,
+    width: &dyn Fn(f64) -> f64,
+    edge: &Edge<'_>,
+) -> Result<Option<Geometry>, String> {
+    let length_m = k.length(line)?;
+    corridor(
+        k,
+        line,
+        &|_, along_m| width((along_m / length_m).min(1.)),
+        edge,
+    )
 }
 
 /// Every ring of a polygon or multipolygon without its closing point, each outer ring
@@ -919,6 +951,32 @@ mod tests {
             (perim - expected_perim).abs() < 0.04 * expected_perim,
             "perimeter {perim:.0} m should match watertight ribbon {expected_perim:.0} m (no V-slits)"
         );
+    }
+
+    /// A funnel told to widen from 1 km to 5 km along its path covers the ground between those
+    /// widths, however long the path is.
+    #[test]
+    fn a_width_told_by_share_runs_from_the_start_of_the_path_to_its_end() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let still = Edge::still(7, "funnel test", 200.);
+        for length in [60_000., 240_000.] {
+            let line = Geometry::LineString {
+                coordinates: vec![Position::xy(0., 0.), Position::xy(length, 0.)],
+            };
+            let funnel = corridor_by_share(&k, &line, &|share| 1_000. + 4_000. * share, &still)
+                .unwrap()
+                .expect("funnel");
+            let b = k.bounds(&funnel).unwrap();
+            assert!((b.3 - 5_000.).abs() < 500., "widest {:.0} m", b.3);
+            let body = 2. * 3_000. * length;
+            let ends = 0.5 * std::f64::consts::PI * (1_000_f64.powi(2) + 5_000_f64.powi(2));
+            let area = k.area(&funnel).unwrap();
+            assert!(
+                (area / (body + ends) - 1.).abs() < 0.1,
+                "funnel covers {:.0} km2",
+                area / 1e6
+            );
+        }
     }
 
     /// A fire fracture at city scale: 12 km walked in 3 m steps that each turn sharply.

@@ -56,6 +56,8 @@ export interface GeologyPreview {
   latitudeBounds?: [number, number] | null;
   scale?: { quality: Quality; level: number; adaptive?: AdaptiveMultiplier | null };
   instructions?: { instruction: GeographicIntent; inherited: boolean; status: string }[];
+  /** What the parent map has changed or made since this map was drawn from it. */
+  parentChanges?: { owner: string; name: string }[];
   candidate: string;
   /** The map revision that shows this geology, once it has been published. */
   published: MapRef | null;
@@ -91,6 +93,8 @@ export type GeologyChange =
   | { kind: "reroll"; owner: string }
   | { kind: "rerollStage"; stage: string }
   | { kind: "advance" }
+  /** Redraws what depends on the parent's changes, keeping this map's pins and settings. */
+  | { kind: "refreshParent" }
   | { kind: "processControls"; owner: string; controls: Record<string, unknown> }
   | ({ kind: "controls" } & GeologyControls)
   | { kind: "pin"; feature: string }

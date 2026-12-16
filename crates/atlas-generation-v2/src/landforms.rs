@@ -1210,9 +1210,7 @@ impl Landforms {
                 if f.pinned || !(matches!(f.kind, Shape::Range | Shape::Valley | Shape::Ledge)) {
                     return Ok(f.clone());
                 }
-                let spur_width = (f.width * 0.35)
-                    .min(ctx.span_m * 0.12)
-                    .max(ctx.resolve_m * 2.);
+                let spur_width = (f.width * 0.35).min(ctx.span_m * 0.12);
                 let spur_len = (f.length * 0.30)
                     .min(ctx.span_m * 0.24)
                     .max(spur_width * 1.5);

@@ -22,7 +22,7 @@ const PINNED: usize = FREE - 2;
 fn mesh_dimensions(width: f64, height: f64, scale: Scale) -> Result<(usize, usize), String> {
     let spacing = scale
         .measures(Bounds(0., 0., width, height), None)
-        .resolve_m
+        .step_m
         .min(width.min(height) / 20.);
     // Keep the existing minimum partition on worlds narrower than three cells.
     let cols = (width / spacing).ceil().max(3.) as usize;
@@ -38,7 +38,7 @@ fn mesh_dimensions(width: f64, height: f64, scale: Scale) -> Result<(usize, usiz
 }
 
 #[test]
-fn world_growth_uses_the_selected_cell_spacing() {
+fn world_growth_mesh_follows_the_selected_quality() {
     use crate::scale::Quality;
     for (width, height) in [(1e6, 750_000.), (6e6, 3e6), (12e6, 6e6)] {
         for quality in [Quality::Draft, Quality::Standard, Quality::Fine] {
@@ -47,9 +47,7 @@ fn world_growth_uses_the_selected_cell_spacing() {
                 level: 0,
                 adaptive: None,
             };
-            let expected = scale
-                .measures(Bounds(0., 0., width, height), None)
-                .resolve_m;
+            let expected = scale.measures(Bounds(0., 0., width, height), None).step_m;
             let (cols, rows) = mesh_dimensions(width, height, scale).unwrap();
             assert_eq!(
                 (cols, rows),

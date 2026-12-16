@@ -10,7 +10,7 @@
 use super::{point, Domain, Earthwork, HydroFeature, Lake, Outlet, OutletKind, Reach};
 use crate::{
     chance::Chance,
-    forming::{corridor, halo, Edge},
+    forming::{corridor_by_share, halo, Edge},
     resolution::{
         draw_weighed, organize_on_network, project_onto_line, resolve, sample_line_fraction,
         Articulation, Authority, Body, BodyZone, CarrierAnchor, Distribution, DistributionSpec,
@@ -475,7 +475,7 @@ impl<'a, 'd> Lakes<'a, 'd> {
         zone_glaciated: f64,
     ) -> Result<SampledLakeSite, String> {
         let site = (self.domain.sample)(p)?;
-        let probe = (self.scale.resolve_m * 0.5).max(24.);
+        let probe = 0.5 * (ground_km2 * 1e6).sqrt();
         let h_xp = self
             .domain
             .height_at([p[0] + probe, p[1]], self.scale.detail_m)?;
@@ -802,8 +802,12 @@ impl Family for Lakes<'_, '_> {
         }
         let d = &subject.domain;
         let facts = d.form.item();
-        let mesh_m = self.scale.detail_m.min(0.30 * d.half_width_m).max(1.5);
-        let edge = Edge::of_map(self.seed ^ 0x1a4e_5b0d, "lake and spring ground", mesh_m);
+        let edge = Edge::of_body(
+            self.seed ^ 0x1a4e_5b0d,
+            "lake and spring ground",
+            d.half_width_m,
+            self.scale.grain_m(d.half_width_m),
+        );
 
         if matches!(d.form, LakeForm::HeadwaterSpring | LakeForm::ThermalSpring) {
             let geom = point(center);
@@ -841,10 +845,10 @@ impl Family for Lakes<'_, '_> {
             let roll = Chance::for_seed(self.seed, "oxbow.bow").about(&subject.place_id.to_bytes());
             let sign = if roll.unit([0., 0.]) < 0.5 { 1. } else { -1. };
             let arc = oxbow_arc(center, d.bearing_rad, d.half_length_m, sign);
-            corridor(
+            corridor_by_share(
                 self.kernel(),
                 &arc,
-                &|_, frac| d.half_width_m * (0.45 + 0.55 * (PI * frac).sin()),
+                &|share| d.half_width_m * (0.45 + 0.55 * (PI * share).sin()),
                 &edge,
             )?
             .and_then(|g| self.domain.clip(&g).ok().flatten())
@@ -1110,6 +1114,7 @@ mod tests {
             outline: rectangle(bounds),
             spacing: 80.,
             adaptive: 1,
+            scale: crate::scale::ScaleContext::from_lengths(bounds, 80., 1, false, true),
             lineage: Lineage::of_world(23),
             detail: Detail::Region,
             wrap: None,

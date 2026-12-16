@@ -51,6 +51,7 @@ fn rect_region(
 ) -> NaturalRegion {
     NaturalRegion {
         id: Id::from_name(name),
+        within: None,
         geometry: rectangle(b),
         area_km2: (b.2 - b.0) * (b.3 - b.1) / 1e6,
         character: Character {

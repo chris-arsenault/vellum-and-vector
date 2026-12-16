@@ -283,7 +283,6 @@ pub static FLOW_SPLITS: Catalogue<FlowSplitFacts> = Catalogue {
                 "One or two resistant caprock remnants dividing a broad waterfall brink into separate channels.",
             ),
             op: SplitOp::MidObstacle {
-                min_detail_spans: 4.5,
                 length_per_width: 0.74,
                 width_share: 0.28,
                 max_islands: 2,
@@ -868,7 +867,7 @@ const BODY_HALF_PER_DROP: f64 = 0.22;
 const ARM_BODY_HALF_WIDTHS: f64 = 0.55;
 const ARM_BODY_HALF_PER_DROP: f64 = 0.15;
 const ARM_CREST_BOW_SHARE: f64 = 0.12;
-const ARM_MIN_GAP_FINEST_SHARE: f64 = 0.25;
+const ARM_LEAST_WIDTH_SHARE: f64 = 0.04;
 /// Stepped-cataract longitudinal incision earthwork width, drop extension, and depth share.
 const STEPPED_EARTHWORK_WIDTHS: f64 = 0.85;
 const STEPPED_EARTHWORK_PER_DROP: f64 = 0.25;
@@ -884,7 +883,6 @@ const AUTHORED_RESISTANCE: f64 = 0.75;
 /// Rock competence, vertical aspect, and planform proportions for standing bedrock gorges.
 const GORGE_HOLDING_RESISTANCE: f64 = 0.34;
 const MIN_GORGE_DROP_OVER_WIDTH: f64 = 0.28;
-const GORGE_MIN_MESH_HALF_WIDTH: f64 = 0.90;
 const GORGE_MAX_LENGTH_HALF_WIDTH: f64 = 0.24;
 const GORGE_MIN_ASPECT_RATIO: f64 = 2.2;
 const GORGE_PUBLISHED_DEPTH_SHARE: f64 = 0.85;
@@ -963,7 +961,6 @@ fn cascade_corridor_locus<'a>(
         relief_m: subject.domain.drop_m,
         base_incision_m,
         rim_competence: subject.domain.resistance,
-        detail_m: d.scale_context().detail_m,
         shape_corridor: true,
         assembly: assembly.to_locus_assembly(),
     })
@@ -1234,10 +1231,11 @@ impl<'a, 'd> Cascades<'a, 'd> {
             return Ok(None);
         };
         let half_m = BODY_HALF_WIDTHS * width_m + BODY_HALF_PER_DROP * drop_m;
-        let edge = Edge::of_map(
+        let edge = Edge::of_body(
             self.seed ^ 0xca5c_ade0,
             "cascade ground",
-            self.scale.detail_m.min(half_m),
+            half_m,
+            self.scale.grain_m(half_m),
         );
         let Some(raw) = corridor(self.d.kernel, &axis, &|_, _| half_m, &edge)? else {
             return Ok(None);
@@ -1253,15 +1251,13 @@ impl<'a, 'd> Cascades<'a, 'd> {
         &self,
         subject: &mut Subject<CascadeDomain>,
     ) -> Result<Articulation<CascadeGround>, String> {
-        let width_m = subject.domain.width_m.max(self.scale.detail_m);
-        subject.domain.width_m = width_m;
-        let half_m = (ARM_BODY_HALF_WIDTHS * width_m
-            + ARM_BODY_HALF_PER_DROP * subject.domain.drop_m)
-            .max(self.scale.detail_m);
-        let edge = Edge::of_map(
+        let half_m = ARM_BODY_HALF_WIDTHS * subject.domain.width_m
+            + ARM_BODY_HALF_PER_DROP * subject.domain.drop_m;
+        let edge = Edge::of_body(
             self.seed ^ 0xca5c_a711,
             "cascade arm ground",
-            self.scale.detail_m.min(half_m),
+            half_m,
+            self.scale.grain_m(half_m),
         );
         let body = halo(self.d.kernel, subject.locus_point(), &|_| half_m, &edge)?
             .map(|raw| self.d.clip(&raw))
@@ -1402,9 +1398,8 @@ impl<'a, 'd> Cascades<'a, 'd> {
             let base_incision_m = metric_valley_profile(self.d, self.c, reach)?.incision_depth_m;
             earthworks.push(EarthworkPiece {
                 axis: axis.clone(),
-                radius_m: (STEPPED_EARTHWORK_WIDTHS * reach.width_m
-                    + STEPPED_EARTHWORK_PER_DROP * drop_m)
-                    .max(self.scale.detail_m),
+                radius_m: STEPPED_EARTHWORK_WIDTHS * reach.width_m
+                    + STEPPED_EARTHWORK_PER_DROP * drop_m,
                 displacement_m: -(base_incision_m + STEPPED_INCISION_DROP_SHARE * drop_m),
             });
             if subject.domain.resistance >= GORGE_HOLDING_RESISTANCE
@@ -1456,7 +1451,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
                 end_frac: to,
                 total_drop_m: whole.domain.drop_m,
                 corridor_width_m: carrier.reach.width_m,
-                detail_m: self.scale.detail_m,
+                part_m: whole.radii.constituent_m.unwrap_or(whole.radii.extent_m),
             },
             &|pt, _| self.reading(carrier, pt),
         )?;
@@ -1485,7 +1480,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
         let (center, flow_dir) = sample_line_fraction(&carrier.reach.geometry, from)
             .unwrap_or((whole.locus_point(), [1., 0.]));
         let normal = [-flow_dir[1], flow_dir[0]];
-        let half_w = 0.5 * carrier.reach.width_m.max(self.scale.detail_m);
+        let half_w = 0.5 * carrier.reach.width_m;
         let mut edges: Vec<(f64, f64)> = islands
             .iter()
             .map(|isl| {
@@ -1500,7 +1495,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
             .collect();
         edges.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        let min_gap_m = ARM_MIN_GAP_FINEST_SHARE * self.scale.detail_m;
+        let min_gap_m = ARM_LEAST_WIDTH_SHARE * carrier.reach.width_m;
         let mut gaps: Vec<(f64, f64)> = Vec::with_capacity(edges.len() + 1);
         let mut cursor = -half_w;
         for (lo, hi) in edges {
@@ -1515,7 +1510,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
 
         let mut arms = Vec::with_capacity(gaps.len());
         for (lo, hi) in gaps {
-            let arm_w = (hi - lo).max(self.scale.detail_m);
+            let arm_w = hi - lo;
             let mid = 0.5 * (lo + hi);
             let arm_pt = [center[0] + normal[0] * mid, center[1] + normal[1] * mid];
             let bow = ARM_CREST_BOW_SHARE * arm_w;
@@ -1653,7 +1648,6 @@ impl Family for Cascades<'_, '_> {
                         seg.total_change,
                         CASCADE_SPACING_WIDTHS * reach.width_m,
                     )
-                    .with_uncertainty(scale.resolve_m)
                     .with_character(concentration, clustering),
                     anchor: CarrierAnchor::course_stretch(reach.id, from, to),
                     domain: CascadeDomain {
@@ -1864,10 +1858,11 @@ impl Family for Cascades<'_, '_> {
             let downstream = (dir[0] * down[0] + dir[1] * down[1]).max(0.);
             effect.reach_m * (SPRAY_UPSTREAM_SHARE + (1. - SPRAY_UPSTREAM_SHARE) * downstream)
         };
-        let edge = Edge::of_map(
+        let edge = Edge::of_body(
             self.seed ^ 0x5b7a_11ed,
             "cascade spray",
-            self.scale.detail_m,
+            effect.reach_m,
+            self.scale.grain_m(effect.reach_m),
         );
         halo(self.d.kernel, effect.origin, &reach, &edge)
     }
@@ -1980,19 +1975,14 @@ fn build_gorge_feature(
     gorge_axis: &Geometry,
     (width_m, drop_m): (f64, f64),
 ) -> Result<Option<HydroFeature>, String> {
-    let mesh_m = scale.detail_m.max(1.);
     let axis_len_m = d.kernel.length(gorge_axis)?.max(1.);
     let gorge_half_w = (BODY_HALF_WIDTHS * width_m + BODY_HALF_PER_DROP * drop_m)
-        .max(mesh_m * GORGE_MIN_MESH_HALF_WIDTH)
         .min(GORGE_MAX_LENGTH_HALF_WIDTH * axis_len_m);
+    let grain_m = scale.grain_m(gorge_half_w);
     if axis_len_m < gorge_half_w * GORGE_MIN_ASPECT_RATIO {
         return Ok(None);
     }
-    let edge = Edge::of_map(
-        seed ^ 0x6076_e5ca,
-        "waterfall gorge",
-        mesh_m.min(gorge_half_w),
-    );
+    let edge = Edge::of_body(seed ^ 0x6076_e5ca, "waterfall gorge", gorge_half_w, grain_m);
     let Some(mut raw) = corridor(d.kernel, gorge_axis, &|_, _| gorge_half_w, &edge)? else {
         return Ok(None);
     };
@@ -2007,7 +1997,7 @@ fn build_gorge_feature(
                 form,
                 place_id: cascade_place_id,
                 seed,
-                finest_m: mesh_m,
+                finest_m: grain_m,
             };
             let along = [b[0] - a[0], b[1] - a[1]];
             if let Some(shaped) = shape_gorge(&raw, along, 2. * gorge_half_w, shaping) {
@@ -2091,7 +2081,7 @@ impl WaterNetwork {
         self.landforms
             .retain(|f| !matches!(f.kind.as_str(), "waterfall" | "cataract" | "rapids"));
 
-        let scale = d.scale_context();
+        let scale = d.scale;
         let parent = (!self.cascades.is_empty() || self.cascades.has_known_ids())
             .then(|| self.cascades.clone());
         let resolved = {
@@ -2223,6 +2213,13 @@ mod tests {
             outline: rectangle(bounds),
             spacing,
             adaptive: u8::from(detail == Detail::Metric),
+            scale: crate::scale::ScaleContext::from_lengths(
+                bounds,
+                spacing,
+                u8::from(detail == Detail::Metric),
+                detail == Detail::Metric,
+                detail != Detail::World,
+            ),
             lineage: Lineage::of_world(31).refined(b"cascade-ground"),
             detail,
             wrap: None,
@@ -2402,6 +2399,7 @@ mod tests {
             outline: rectangle(bounds),
             spacing: 24.,
             adaptive: 1,
+            scale: crate::scale::ScaleContext::from_lengths(bounds, 24., 1, true, true),
             lineage: Lineage::of_world(41).refined(b"water-gap"),
             detail: Detail::Metric,
             wrap: None,

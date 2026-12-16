@@ -26,6 +26,7 @@ fn rect_region(
     let area_km2 = (b.2 - b.0) * (b.3 - b.1) / 1e6;
     NaturalRegion {
         id: Id::from_name(name),
+        within: None,
         geometry: rectangle(b),
         area_km2,
         character: Character {

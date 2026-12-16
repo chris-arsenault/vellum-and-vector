@@ -443,13 +443,26 @@ fn join(k: &dyn SpatialKernel, joining: Vec<(Class, Offer)>) -> Result<Vec<Offer
             let mut ids: Vec<Id> = group.iter().map(|&i| members[i].id).collect();
             ids.sort();
             let (layer, kind) = class.published_as();
-            let place_id = Id::v5(ids[0], format!("{} place", class.name()).as_bytes());
+            // A joined place is known by its largest record, so it stays the same place, under
+            // the same name, on a map that finds smaller records beside it.
+            let mut largest = (group[0], [f64::NEG_INFINITY; 2]);
+            for &i in &group {
+                let size = [
+                    k.area(&members[i].geometry)?,
+                    k.length(&members[i].geometry)?,
+                ];
+                if size > largest.1 {
+                    largest = (i, size);
+                }
+            }
+            let known = members[largest.0];
+            let place_id = known.subject.place_id.unwrap_or(known.id);
             let mut place = Offer {
-                id: place_id,
+                id: Id::v5(place_id, format!("{} place", class.name()).as_bytes()),
                 layer: layer.into(),
                 kind: kind.into(),
                 geometry,
-                owner: members[group[0]].owner.clone(),
+                owner: known.owner.clone(),
                 attributes: json!({}),
                 subject: crate::resolution::SubjectMeta::default().with_place_id(place_id),
             };

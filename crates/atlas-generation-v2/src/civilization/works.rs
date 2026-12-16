@@ -98,7 +98,7 @@ impl RegionalPlaces {
         if built.sites.len() > prev_sites {
             let (cw_set, cw_ground) = super::crossings_works::resolve_crossings_and_works(
                 d,
-                d.scale(),
+                d.scale,
                 water,
                 towns,
                 ways,

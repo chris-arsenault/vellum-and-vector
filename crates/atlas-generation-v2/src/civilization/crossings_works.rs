@@ -331,7 +331,7 @@ impl Family for CrossingWorks<'_, '_> {
 
     fn distributions(
         &self,
-        scale: ScaleContext,
+        _: ScaleContext,
     ) -> Result<Vec<DistributionSpec<Self::Domain>>, String> {
         let k = self.kernel();
         let mut out = Vec::new();
@@ -364,8 +364,8 @@ impl Family for CrossingWorks<'_, '_> {
                 coastal_access: 0.0,
             };
             let id = child(reach.id, &format!("river-crossing-dist:{octave}:{idx}"));
-            let distribution = Distribution::new(clipped, budget, spacing_m)
-                .with_uncertainty((0.18 * len_m).max(scale.resolve_m * 1.1));
+            let distribution =
+                Distribution::new(clipped, budget, spacing_m).with_uncertainty(0.18 * len_m);
             out.push(DistributionSpec {
                 id,
                 kind: format!("river-crossings-{octave}"),
@@ -383,8 +383,7 @@ impl Family for CrossingWorks<'_, '_> {
     }
 
     fn radii(&self, distribution: &Subject<Self::Domain>, magnitude: f64) -> Radii {
-        let floor_m = self.scale.detail_m.max(4.);
-        let hw = (8.0 + 35.0 * distribution.domain.setting.channel_span).max(floor_m);
+        let hw = 8.0 + 35.0 * distribution.domain.setting.channel_span;
         let hl = hw * 2.5;
         let spacing_m = distribution
             .roles
@@ -513,11 +512,10 @@ impl Family for CrossingWorks<'_, '_> {
             };
         }
         let facts = form.item();
-        let floor_m = self.scale.detail_m.max(4.);
         let half_width_m = if form == CrossingWorkForm::WetlandCauseway {
-            (7.0 + 9.0 * setting.route_load).max(floor_m)
+            7.0 + 9.0 * setting.route_load
         } else {
-            (0.5 * width_m).max(floor_m)
+            0.5 * width_m
         };
         let half_length_m = (half_width_m * facts.elongation).max(half_width_m);
         let mut radii = self.radii(distribution, magnitude);
@@ -593,12 +591,12 @@ impl Family for CrossingWorks<'_, '_> {
         let k = self.kernel();
         let facts = dom.form.item();
         let seed = id_seed(subject.place_id);
-        let mesh_m = self.scale.detail_m.max(0.10 * dom.half_width_m).max(2.5);
-        let edge = FormEdge::of_map(seed, "crossing-work-edge", mesh_m);
+        let grain_m = self.scale.grain_m(dom.half_width_m);
+        let edge = FormEdge::of_body(seed, "crossing-work-edge", dom.half_width_m, grain_m);
 
         if facts.point_locus {
             let pt_geom = point(center);
-            let pad = dom.half_width_m.max(mesh_m);
+            let pad = dom.half_width_m;
             let body_geom = halo(k, center, &|_| pad, &edge)?.unwrap_or_else(|| pt_geom.clone());
             subject.geometry = pt_geom;
             return Ok(Articulation {
@@ -627,13 +625,8 @@ impl Family for CrossingWorks<'_, '_> {
             let Some(clipped_axis) = k.clip_trace(&axis, self.d.outline())? else {
                 return Ok(Articulation::default());
             };
-            let embankment = corridor(
-                k,
-                &clipped_axis,
-                &|_, _| dom.half_width_m.max(mesh_m * 0.6),
-                &edge,
-            )?
-            .and_then(polygon);
+            let embankment =
+                corridor(k, &clipped_axis, &|_, _| dom.half_width_m, &edge)?.and_then(polygon);
             subject.geometry = clipped_axis.clone();
             let mut ground = Vec::new();
             if let Some(ref support) = embankment {
@@ -655,7 +648,7 @@ impl Family for CrossingWorks<'_, '_> {
 
         let lobe_noise = Noise::new(
             Chance::for_seed(seed, "work-lobe"),
-            (0.85 * dom.half_width_m).max(mesh_m * 4.),
+            0.85 * dom.half_width_m,
             3,
         );
         let raw = if matches!(
@@ -677,7 +670,7 @@ impl Family for CrossingWorks<'_, '_> {
                     .max(1e-6);
                     let base = 1. / denom;
                     let probe = [center[0] + base * dir[0], center[1] + base * dir[1]];
-                    (base * (1.0 + 0.16 * lobe_noise.signed(probe))).max(mesh_m)
+                    base * (1.0 + 0.16 * lobe_noise.signed(probe))
                 },
                 &edge,
             )?

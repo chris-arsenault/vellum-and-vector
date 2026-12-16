@@ -387,7 +387,7 @@ fn resolve_craft_families(
     };
     let d = ground.d;
     let k = d.kernel;
-    let scale = d.scale_context();
+    let scale = d.scale;
     let wind = declared::<crate::climate::Wind>(up)?;
     let water = declared::<crate::hydrology::WaterNetwork>(up)?;
     let ice = declared::<crate::hydrology::IceGeography>(up)?;
