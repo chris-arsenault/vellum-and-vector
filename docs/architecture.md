@@ -111,17 +111,26 @@ in disposable PostGIS.
 
 ## Catalogues
 
-Every authored set of kinds is a `Catalogue` from `atlas-catalogue`
-([ADR 0027](adr/0027-catalogue-contract.md)), declared in the crate that owns its
-domain: materials and crafts in `atlas-materials`; processes, climate bands, the
-bestiary, prominence, base voices and the civilization, urban and street catalogues in
-`atlas-generation-v2`; feature kinds, landmarks, layers, view presets, map profiles and
-hex sizes in `atlas-publication`; settlement sizes, street classes and building uses in
-`atlas-map`; naming cultures in `atlas-names`. A catalogue authored in Rust is a static
-table. One read from an embedded file (feature kinds and landmarks from
-`catalogue.json`, cultures from `vocabulary.json`) is a lazily loaded static of the
-same type. A closed key reads its item with `key.item()`; a text-keyed catalogue is
-read with `get` or `find`. Draws over a catalogue go through `atlas-chance`.
+The [process catalogue](../python/src/atlas/generation/processes.py) is authored
+in Python and [projected into Rust](development.md#process-catalogue).
+[ADR 0035](adr/0035-generation-domain-ownership.md) defines how to separate
+domain rules from the computations that consume them.
+
+Native catalogues currently use `Catalogue` from `atlas-catalogue`
+([ADR 0027](adr/0027-catalogue-contract.md)). The native tables live in five crates.
+
+- `atlas-materials` exposes materials and crafts.
+- `atlas-generation-v2` exposes processes, climate bands, the bestiary, prominence,
+  base voices and the civilization, urban and street catalogues.
+- `atlas-publication` exposes feature kinds, landmarks, layers, view presets,
+  map profiles and hex sizes.
+- `atlas-map` exposes settlement sizes, street classes and building uses.
+- `atlas-names` exposes naming cultures.
+
+Rust stores these tables as statics. It loads feature kinds and landmarks from
+the embedded `catalogue.json` and cultures from `vocabulary.json` on first use.
+A closed key reads its item with `key.item()`. Text keys use `get` or `find`.
+Draws over a catalogue go through `atlas-chance`.
 
 An item's facts are named fields described by its JSON schema, which `schemars` derives
 from the Rust declarations and their doc comments

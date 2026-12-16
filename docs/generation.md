@@ -38,8 +38,10 @@ loads the declared products, applies amendments and attaches any resulting
 notices. `atlas.generation.publication` hands the encoded assets, layers,
 feature batches and history to the same Python publisher used for authored maps.
 
-The table lists the native work retained for each Python plan. All source paths
-in the third column are relative to `crates/atlas-generation-v2/src/`.
+The table records what runs today. Python selects operations, but some of
+those operations still implement domain rules in Rust. The generation port
+remains incomplete under [ADR 0035](adr/0035-generation-domain-ownership.md).
+Paths in the third column are relative to `crates/atlas-generation-v2/src/`.
 
 | Stage              | Owners in execution order                                                                                                                         | Native operations                                                                                    | Inputs and consumers                                                                                                         |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |

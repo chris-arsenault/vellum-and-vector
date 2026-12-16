@@ -17,9 +17,10 @@ user. It cannot start a local generator.
 
 Both deployments use the same Python application and native Rust extension.
 Python owns transport, request validation, PostGIS queries and transactions,
-editing history, job coordination, process selection and publication. Rust
-supplies spatial and numerical algorithms, packed draft operations, naming,
-catalogues and raster codecs. PyO3 exposes these operations through
+editing history, job coordination, process selection and publication.
+[ADR 0035](0035-generation-domain-ownership.md) clarifies ownership of generation
+rules and catalogues. Rust supplies spatial and numerical algorithms, packed
+draft operations, naming and raster codecs. PyO3 exposes these operations through
 `atlas_native`. The [architecture guide](../architecture.md#native-boundary)
 describes the calls and the lifetime of a draft.
 

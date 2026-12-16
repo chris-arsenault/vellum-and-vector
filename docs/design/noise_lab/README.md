@@ -41,9 +41,14 @@ scripts/science conditioning --terrain .artifacts/local-atlas/maps/geo-world/ter
 # Standalone Rust tutorial on fixed input fields (requires Cargo)
 scripts/science dynamics
 
-# 3. 1D/2D ScaleCurve boundary profiles & Richardson descriptors (replaces Rust shape_forms / coast_descriptors)
+# 3. Preview six preset shorelines and their Richardson dimensions
 scripts/science curves --seed 7
 ```
+
+The [shape profile tools](../../shape-profiles.md#tools) still build synthetic
+reference shapes, measure full descriptors, fit catalogue profiles, compare
+island chains and time rerolls. The preset gallery covers only a subset of
+that workflow. The dynamics command still runs a Rust example through Cargo.
 
 The nine-case mountain gallery writes `types9_heights_s7.npz` for seed 7 alongside the sheets. Each key follows `r{row}c{column}_{plan}` with zero-based indices. For example, `r0c0_spine` holds the final height grid in the gallery's relative height units, before shading. The gallery evaluates ridge shape and hardness from the same weighted segments and summits used for the zoom views.
 
