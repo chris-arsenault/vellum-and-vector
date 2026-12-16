@@ -30,10 +30,10 @@ jobs:
             python/native/target/release
             python/native/target/x86_64-unknown-linux-gnu/release
           key: atlas-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/uv.lock', 'python/tools/build-wheel.sh', 'python/native/Cargo.*', 'python/native/src/**', 'crates/atlas-host/**', 'crates/atlas-generation-v2/**', 'crates/atlas-materials/**', 'crates/atlas-spatial/**', 'crates/atlas-names/**', 'crates/atlas-raster/**', 'crates/atlas-publication/**', 'crates/atlas-hpc/**', 'crates/atlas-chance/**', 'crates/atlas-map/**', 'crates/atlas-catalogue/**', 'Cargo.toml') }}
-      - run: make check-python
-      - run: bash python/tools/check-wheel.sh
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
+      - run: make check-python
+      - run: bash python/tools/check-wheel.sh
       - run: cd python && uv run --no-sync python -m tools.postgis
       - run: make test-python-hosts
       - run: cd python && uv run --no-sync python -m tools.stages && uv run --no-sync python -m tools.drafts

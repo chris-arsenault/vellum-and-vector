@@ -1,5 +1,6 @@
 //! Packed, native-endian f64 in row-major order. Borrowed buffers never cross detach.
 mod authoring;
+mod contracts;
 mod drafts;
 mod landforms;
 mod planning;
@@ -150,6 +151,7 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(vector::floor_shell, m)?)?;
     m.add_function(wrap_pyfunction!(vector::plan_edit, m)?)?;
     m.add_function(wrap_pyfunction!(vector::mark_edit, m)?)?;
+    m.add_function(wrap_pyfunction!(contracts::contract_types, m)?)?;
     m.add_function(wrap_pyfunction!(structure_vocabulary, m)?)?;
     m.add_function(wrap_pyfunction!(regions::check_regions, m)?)?;
     m.add_function(wrap_pyfunction!(regions::put_region, m)?)?;

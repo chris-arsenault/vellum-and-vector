@@ -298,15 +298,3 @@ pub fn in_locked_layer(feature: &MapFeature, real: &RealScale) -> bool {
         .iter()
         .any(|entry| Some(entry.id) == layer && entry.locked)
 }
-
-pub fn declarations(cfg: &ts_rs::Config) -> Vec<String> {
-    vec![
-        EditCommand::decl(cfg),
-        Transform::decl(cfg),
-        EditOutcome::decl(cfg),
-        EditHistory::decl(cfg),
-        EditStep::decl(cfg),
-        AuthoringChoices::decl(cfg),
-        HexClass::decl(cfg),
-    ]
-}

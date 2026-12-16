@@ -215,17 +215,5 @@ pub fn set_marks(hex: &mut MapFeature, marks: &BTreeMap<String, f64>) {
     hex.attributes.insert("marks".into(), json!(marks));
 }
 
-pub fn declarations(cfg: &ts_rs::Config) -> Vec<String> {
-    vec![
-        StructureSite::decl(cfg),
-        ConnectionTarget::decl(cfg),
-        ConnectionCandidate::decl(cfg),
-        SiteContext::decl(cfg),
-        MagicShare::decl(cfg),
-        NearbyFeature::decl(cfg),
-        PlaceRecord::decl(cfg),
-    ]
-}
-
 #[cfg(test)]
 mod tests;

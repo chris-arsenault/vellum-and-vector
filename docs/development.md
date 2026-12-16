@@ -37,19 +37,19 @@ make test-browser
 
 The production build writes the editor and assets to `frontend/dist/`.
 
-| Check                                                       | Covers                                                                       |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `make ci`                                                   | Python, lint, format, typecheck, unit tests, architecture, Rust and Terraform |
+| Check                                                       | Covers                                                                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `make ci`                                                   | Python, lint, format, typecheck, unit tests, architecture, Rust and Terraform         |
 | `make check-python`                                         | Native wheel, Ruff, Pyright, Basedpyright, boundaries, generated contracts and pytest |
-| `make test-postgis`                                         | Map transport, publication and authoring against disposable PostGIS |
-| `make test-python-hosts`                                    | LAN, hosted API, MCP, account isolation and job control |
-| `make test-python-stages`                                   | Hosted stage retries and refinement, LAN drafts and reopening |
-| `pnpm --dir frontend test <file>`                           | One Vitest file: functions, data structures, contracts and publication rules |
-| `cargo +stable test -p atlas-chance -p atlas-generation-v2` | Chance, noise and current-generator processes on explicit inputs             |
-| `make test-rust`                                            | Native explicit-input contracts and compile-fail architecture examples       |
-| `make test-architecture`                                    | Dependency boundaries, chance sources and numeric structures                 |
-| `make test-perf`                                            | Collection and geology benchmarks                                            |
-| `make test-browser`                                         | Browser scenarios on supplied maps                                           |
+| `make test-postgis`                                         | Map transport, publication and authoring against disposable PostGIS                   |
+| `make test-python-hosts`                                    | LAN, hosted API, MCP, account isolation and job control                               |
+| `make test-python-stages`                                   | Hosted stage retries and refinement, LAN drafts and reopening                         |
+| `pnpm --dir frontend test <file>`                           | One Vitest file: functions, data structures, contracts and publication rules          |
+| `cargo +stable test -p atlas-chance -p atlas-generation-v2` | Chance, noise and current-generator processes on explicit inputs                      |
+| `make test-rust`                                            | Native explicit-input contracts and compile-fail architecture examples                |
+| `make test-architecture`                                    | Dependency boundaries, chance sources and numeric structures                          |
+| `make test-perf`                                            | Collection and geology benchmarks                                                     |
+| `make test-browser`                                         | Browser scenarios on supplied maps                                                    |
 
 The unit suite generates no world. The unit test setup, ESLint restricted imports and
 `frontend/src/testPolicy.test.ts` keep generator workloads out of routine tests.
@@ -80,7 +80,8 @@ ignored `.artifacts/`.
 
 ## Python backend
 
-Use uv 0.13.9 and CPython 3.12. Run `make check-python` from the repository
+Use uv 0.13.9 and CPython 3.12. Run `pnpm install --frozen-lockfile` once
+for the contract formatter, then run `make check-python` from the repository
 root. It synchronizes the locked environment in `python/.venv`. The shared CI
 workflow waits for this check before building release artifacts.
 
@@ -91,15 +92,18 @@ workflow waits for this check before building release artifacts.
   inline checker overrides, bypassed validation and forbidden imports.
 - Pydantic validates incoming JSON and decoded CBOR separately. The tests
   include malformed messages and programs that must fail static checking.
-- `make contracts` regenerates the TypeScript contracts. For map reads, new maps
-  and terrain edits, change the Pydantic models and run the generator in
-  `python/tools/contracts.py` through that target. The generated reader types
-  check the shared Rust `MapRef` in both directions. `make check-python` rejects
-  stale Python-generated contracts and a stale Rust process catalogue.
-- The Rust exporter in `crates/atlas-host/src/bin/export_contracts.rs` generates
-  the map, vector editing, structure, geography and catalogue declarations.
-  Keep native binding signatures in `python/native/atlas_native.pyi` in sync
-  with the PyO3 functions.
+- `make contracts` runs [the Python generator](../python/tools/contracts.py)
+  for every TypeScript contract. Pydantic defines map reads, new maps and
+  terrain edits. The generated reader types check the shared Rust `MapRef`
+  in both directions.
+- Register native map, vector editing, structure, geography and catalogue
+  types in [the native binding](../python/native/src/contracts.rs). It returns
+  declarations and dependencies from `ts-rs` in one call. Python groups them
+  into modules, resolves type imports and includes the structure vocabulary.
+  Keep PyO3 signatures in sync with `python/native/atlas_native.pyi`.
+- Generation and checking both run the workspace Prettier on temporary files.
+  `make check-python` lists missing or outdated contracts without rewriting
+  them. It also checks the Rust process catalogue against the Python definitions.
 
 ### Native operations
 

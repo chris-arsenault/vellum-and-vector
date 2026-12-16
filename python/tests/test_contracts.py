@@ -6,7 +6,7 @@ import cbor2
 import pytest
 
 from atlas.contracts import READ, Layers, MapId, MapRef, Open, RevisionId, decode_cbor, decode_json
-from tools.contracts import check
+from tools.contracts import MAP, READS, modules, sources, update
 
 REFERENCE = MapRef(map_id=MapId(UUID(int=1)), revision=RevisionId(UUID(int=2)))
 WIRE = {"mapId": str(REFERENCE.map_id), "revision": str(REFERENCE.revision)}
@@ -50,8 +50,35 @@ def test_malformed_or_trailing_bytes() -> None:
         decode_cbor(cbor2.dumps({"method": "layers", "args": [WIRE]}) + b"trailing", READ)
 
 
+def test_native_imports_use_type_dependencies() -> None:
+    generated = modules(
+        {
+            "places": [
+                ("Town", 'type Town = { road: Road; name: "Bridge" };', ["Road"]),
+            ],
+            "routes": [
+                ("Road", "type Road = { end: Town };", ["Town"]),
+                ("Bridge", "type Bridge = string;", []),
+            ],
+        }
+    )
+    assert generated[MAP / "places.ts"].startswith('import type { Road } from "./routes";')
+    assert generated[MAP / "routes.ts"].startswith('import type { Town } from "./places";')
+    with pytest.raises(ValueError, match="Road"):
+        modules({"places": [("Town", "type Town = Road;", ["Road"])]})
+
+
 def test_stale_types(tmp_path: Path) -> None:
-    output = tmp_path / "contract.ts"
-    output.write_text("export type MapRef = number")
-    with pytest.raises(SystemExit, match="Outdated"):
-        check(output)
+    outputs = sources()
+    update(tmp_path, outputs, check=False)
+    update(tmp_path, outputs, check=True)
+    editing = MAP / "generatedEditing.ts"
+    (tmp_path / READS).write_text("export type MapRef = number")
+    (tmp_path / editing).unlink()
+    with pytest.raises(SystemExit, match="Outdated") as failure:
+        update(tmp_path, outputs, check=True)
+    assert str(READS) in str(failure.value) and str(editing) in str(failure.value)
+    assert (tmp_path / READS).read_text() == "export type MapRef = number"
+    assert not (tmp_path / editing).exists()
+    update(tmp_path, outputs, check=False)
+    update(tmp_path, outputs, check=True)

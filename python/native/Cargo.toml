@@ -20,6 +20,7 @@ uuid = { version = "1", features = ["v4"] }
 ciborium = "0.2"
 atlas-spatial = { path = "../../crates/atlas-spatial" }
 serde_json = "1"
+ts-rs = { version = "12", features = ["serde-json-impl"] }
 serde = { version = "1", features = ["derive"] }
 atlas-raster = { path = "../../crates/atlas-raster" }
 atlas-publication = { path = "../../crates/atlas-publication" }

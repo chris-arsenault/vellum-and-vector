@@ -57,10 +57,8 @@ check-python: native-wheel
 	cd python && uv run --no-sync python -m pytest
 
 contracts: native-wheel
-	cd python && uv run --locked --inexact python tools/contracts.py
+	cd python && uv run --no-sync python tools/contracts.py
 	cd python && uv run --no-sync python -m tools.processes
-	cargo +$(NATIVE_RUST_TOOLCHAIN) run -p atlas-host --bin export_contracts
-	pnpm exec prettier --write packages/map/src/generated.ts packages/map/src/generatedEditing.ts packages/map/src/generatedStructure.ts packages/map/src/generatedGeography.ts packages/map/src/generatedAuthoring.ts packages/map/src/generatedCatalogues.ts
 
 test-rust:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) test --workspace

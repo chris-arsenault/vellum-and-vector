@@ -87,6 +87,7 @@ def test_installed_signatures(tmp_path: Path) -> None:
         "cellular": atlas_native.cellular,
         "gabor": atlas_native.gabor,
         "branches": atlas_native.branches,
+        "contract_types": atlas_native.contract_types,
         "structure_vocabulary": atlas_native.structure_vocabulary,
         "profile_drops": atlas_native.profile_drops,
     }
