@@ -38,23 +38,28 @@ scripts/science volcanics --seed 7
 # 2. Spatial field, spectral, Worley, Gabor & pathwise GP conditioning sheets
 scripts/science fields --seed 42
 scripts/science conditioning --terrain .artifacts/local-atlas/maps/geo-world/terrain.tif
-# Standalone Rust tutorial on fixed input fields (requires Cargo)
+# Compare fixed input fields through the installed wheel
 scripts/science dynamics
 
-# 3. Preview six preset shorelines and their Richardson dimensions
+# 3. Preview six catalogue shorelines and their Richardson dimensions
 scripts/science curves --seed 7
+
+# 4. Generate a reference, measure its shape and fit a profile
+scripts/science profiles teach horseshoe-gorge
+scripts/science profiles describe .artifacts/coast-teachers
+scripts/science profiles fit horseshoe-gorge
+scripts/science profiles gallery horseshoe-gorge
 ```
 
-The [shape profile tools](../../shape-profiles.md#tools) still build synthetic
-reference shapes, measure full descriptors, fit catalogue profiles, compare
-island chains and time rerolls. The preset gallery covers only a subset of
-that workflow. The dynamics command still runs a Rust example through Cargo.
+See the [shape profile tools](../../shape-profiles.md#tools) for measured coastlines,
+island chains, plots and reroll timings. The lab uses the same native catalogue
+and shaper for previews, experiments and measurements.
 
 The nine-case mountain gallery writes `types9_heights_s7.npz` for seed 7 alongside the sheets. Each key follows `r{row}c{column}_{plan}` with zero-based indices. For example, `r0c0_spine` holds the final height grid in the gallery's relative height units, before shading. The gallery evaluates ridge shape and hardness from the same weighted segments and summits used for the zoom views.
 
 Use `scripts/science mountains --seed 7 --cube` to add the full style cube. Use `scripts/science mountains --seed 7 --stages 0 0` to render just one stage sheet. Shared fractal, cellular, Gabor and branching operations use atlas-chance. Branch spawn arrays contain weights. Native trees supply positions, junctions and hierarchy.
 
-For a computed local candidate, `native.heights(drafts, candidate, xy, fidelity_m)` accepts ordered coordinate pairs in metres and returns heights in metres in that order. This reads the held terrain without publishing, reloading or closing it.
+For a computed local candidate, `native.heights(draft, xy, fidelity_m)` accepts ordered coordinate pairs in metres and returns heights in metres in that order. This reads the held terrain without publishing, reloading or closing it.
 
 ## Local inspection
 
@@ -74,4 +79,4 @@ Run `scripts/science study --revision "$(git rev-parse --short HEAD)" --seeds 7 
 
 The JSON includes run settings, the mean and maximum height loss, relief, the strongest along-ridge wavelength and Spearman associations for each seed. Matched pairs vary hardness while holding incision and diffusion at their midpoints. The reported effect is mean loss on soft rock minus mean loss on hard rock. The first seed supplies a section and aligned loss panels. These are diagnostics for a constructed ridge.
 
-From Python, call `docs.design.noise_lab.study.products(drafts, candidate, xy, fidelity_m)` on a held candidate. Supply an ordered N by 2 array of metre coordinates and a fidelity in metres. The report includes the terrain profile, native temperature and annual rainfall samples, reach connectivity, and a profile along the longest continuous part of the original hydrology network. River elevations describe the effective ground under the path. An unavailable product returns `None`. A computed network with no lines reports zero reaches. The call neither invokes a generation step nor reads published assets.
+From Python, call `docs.design.noise_lab.study.products(draft, xy, fidelity_m)` on a held candidate. Supply an ordered N by 2 array of metre coordinates and a fidelity in metres. The report includes the terrain profile, native temperature and annual rainfall samples, reach connectivity, and a profile along the longest continuous part of the original hydrology network. River elevations describe the effective ground under the path. An unavailable product returns `None`. A computed network with no lines reports zero reaches. The call neither invokes a generation step nor reads published assets.

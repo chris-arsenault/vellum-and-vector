@@ -1,8 +1,6 @@
-"""Render the atlas-chance Rust examples on explicit fields. See docs/process-noise.md."""
+"""Compare atlas-chance samplers on explicit fields. See docs/process-noise.md."""
 
-import json
-import subprocess
-
+import atlas_native
 import matplotlib
 import rasterio
 from rasterio.windows import Window
@@ -232,23 +230,78 @@ def render(args):
     return [args.out / "conditioning.png"]
 
 
-def dynamics(out):
-    # This standalone Rust tutorial exercises its public API on fixed inputs.
-    data = subprocess.check_output(
-        [
-            "cargo",
-            "+stable",
-            "run",
-            "--locked",
-            "--quiet",
-            "--release",
-            "-p",
-            "atlas-chance",
-            "--example",
-            "dynamics",
+def dynamics_data(side=180, seed=42):
+    """Evaluate five input combinations against the same grid of complex coordinates."""
+    stream = "conditional gallery"
+    shape = (side, side)
+    y, x = np.indices(shape, dtype=float)
+    height = 24 * np.sin((x + 0.35 * y) / 24)
+    padded = np.pad(height, ((0, 0), (1, 1)), mode="edge")
+    slope = (padded[:, 2:] - padded[:, :-2]) / 2
+    temperature = (y - side / 2) / (side / 2)
+    moisture = np.cos((0.7 * x - y) / 39)
+    axis = 3.1 * ((np.arange(side) + 0.5) / side - 0.5)
+
+    def buf(values):
+        return memoryview(values.ravel())
+
+    def values(data):
+        return np.frombuffer(data, dtype=np.float64)
+
+    def cubic(t, m, s):
+        coefficients = [
+            buf(-0.32 + t * 0.36 * temperature),
+            buf(0.48 + m * 0.40 * moisture),
+            buf(-0.25 + s * 0.78 * slope),
+        ]
+        return values(
+            atlas_native.escape_grid(shape, buf(axis), buf(axis), 64, coefficients)
+        )
+
+    branches = [
+        (((0.0, 0.0), (0.0, 0.16)), (0.0, 0.0), 1.0),
+        (((0.85, 0.04), (-0.04, 0.85)), (0.0, 1.6), 85.0),
+        (((0.2, -0.26), (0.23, 0.22)), (0.0, 1.6), 7.0),
+        (((-0.15, 0.28), (0.26, 0.24)), (0.0, 0.44), 7.0),
+    ]
+    return {
+        "controls": [a.ravel() for a in (temperature, moisture, slope)],
+        "cubics": [
+            cubic(*mask)
+            for mask in ((0, 0, 0), (1, 1, 1), (0, 1, 1), (1, 0, 1), (1, 1, 0))
         ],
-        cwd=topo.REPO_ROOT,
-    )
+        "cascade": values(
+            atlas_native.cascade_grid(
+                seed,
+                stream,
+                shape,
+                (64, 7),
+                (
+                    buf(1 + 0.45 * moisture),
+                    buf(0.32 + 0.18 * temperature + 0.1 * slope),
+                ),
+            )
+        ),
+        "mandelbrot": values(
+            atlas_native.escape_grid(shape, buf(axis - 0.55), buf(axis), 80, [])
+        ),
+        "fern": values(
+            atlas_native.affine_orbit(seed, stream, branches, 40, 11000)
+        ).reshape(-1, 2),
+        "curve": values(
+            atlas_native.harmonic_curve(
+                (3.0, 4.0), (0.4, 0.0), buf(np.linspace(0, 1, 751))
+            )
+        ).reshape(-1, 2),
+        "spectra": [
+            values(atlas_native.spectrum(seed, side, beta, stream))
+            for beta in (0, 1, 2)
+        ],
+        "schedule": atlas_native.noise_schedule(seed, stream, 48, 12, 4),
+    }
+
+
+def dynamics(out):
     out.mkdir(parents=True, exist_ok=True)
-    dynamics_sheet(json.loads(data), out)
+    dynamics_sheet(dynamics_data(), out)
     return [out / "fractal-inputs.png", out / "noise-and-dynamics.png"]

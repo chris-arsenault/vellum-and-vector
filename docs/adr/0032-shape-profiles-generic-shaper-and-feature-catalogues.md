@@ -47,7 +47,7 @@ Take the third way, and split it between a generic library and the feature that 
 3. **Scale through physical length:** a world and a refined region read the same curves in
    their own bands. A region shapes only below its parent's finest length, so it keeps the
    parent's shape and adds finer detail.
-4. **Teachers set the figures:** the `shape_forms` example fits a form's inlet, cape,
+4. **Teachers set the figures.** `scripts/science profiles fit` fits a form's inlet, cape,
    roughness and island curves to its teachers' descriptors at regional and whole-coast extent.
    A form no earthly coast shows is fitted to a synthetic teacher, built from its cause with
    the spatial kernel rather than the shaper.

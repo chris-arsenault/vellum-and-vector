@@ -11,12 +11,14 @@ Examples:
   scripts/science impacts --seed 7
   scripts/science fields --seed 42
   scripts/science curves --seed 7
+  scripts/science profiles --help
+  scripts/science dynamics
 """
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import time
+from pathlib import Path
 
 from . import topo
 
@@ -24,7 +26,9 @@ DEFAULT_OUT = topo.REPO_ROOT / ".artifacts" / "noise-lab" / "out"
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        prog="scripts/science", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_mtn = sub.add_parser("mountains", help="Render 9-type Latin-square mountain sheets + stages + 1x/5x/25x zoom")
@@ -72,7 +76,7 @@ def main():
     p_fld.add_argument("--seed", type=int, default=42)
     p_fld.add_argument("--out", type=Path, default=DEFAULT_OUT)
 
-    p_crv = sub.add_parser("curves", help="Render pure-Python 1D/2D ScaleCurve shore/boundary shaper & descriptors")
+    p_crv = sub.add_parser("curves", help="Preview six catalogue shore profiles and descriptors")
     p_crv.add_argument("--seed", type=int, default=7)
     p_crv.add_argument("--out", type=Path, default=DEFAULT_OUT)
 
@@ -113,15 +117,28 @@ def main():
     compare.add_argument("--reference", type=int, nargs=2, default=(288,136))
     compare.add_argument("--exemplar", type=int, nargs=2, default=(152,136))
     compare.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    sub.add_parser("dynamics",help="Run the Rust dynamics example").add_argument("--out", type=Path,default=DEFAULT_OUT)
+    sub.add_parser("dynamics", help="Compare dynamics on fixed input fields").add_argument(
+        "--out", type=Path, default=DEFAULT_OUT
+    )
+
+    from .profiles import commands
+
+    commands.register(sub, DEFAULT_OUT / "profiles")
     args = parser.parse_args()
     t0 = time.time()
-    if args.cmd == "conditioning":
+    if args.cmd == "profiles":
+        try:
+            paths = commands.run(args)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(str(error))
+    elif args.cmd == "conditioning":
         from .comparisons import render
-        paths=render(args)
-    elif args.cmd=="dynamics":
+
+        paths = render(args)
+    elif args.cmd == "dynamics":
         from .comparisons import dynamics
-        paths=dynamics(args.out)
+
+        paths = dynamics(args.out)
     elif args.cmd == "study":
         from .study import study
         try:

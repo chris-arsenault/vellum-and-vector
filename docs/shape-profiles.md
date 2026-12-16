@@ -3,8 +3,8 @@
 A shape profile gives an edge, such as a coast or a plateau rim, the organisation its kind
 shows at every length: a fjord coast's long branching troughs, a canyon-cut scarp's
 narrowing canyons, a lava plateau's rounded lobes. [ADR 0032](adr/0032-shape-profiles-generic-shaper-and-feature-catalogues.md)
-records the decision. This document describes the workflow, the tools, and the two
-catalogues built so far.
+records the decision. This document describes the workflow, the tools and the form
+catalogues.
 
 ## The parts
 
@@ -25,51 +25,84 @@ catalogues built so far.
 1. **Taxonomy.** List the kinds of edge the feature has on Earth, and the kinds its causes
    could make that Earth does not show. For each, write its cause, its look over the whole
    feature and over one region, and the finer forms it holds.
-2. **Teachers.** For an earthly kind, take a real line at regional extent (about 50 km)
-   and at whole-feature extent. For any other kind, build a synthetic teacher from the
-   process its cause describes, with the spatial kernel and not the shaper.
-   `shape_forms teach` holds the synthetic constructions.
-3. **Descriptors.** Measure every teacher with `coast_descriptors` at the rulers of each
-   extent.
-4. **Figures.** Write each form's curves by hand from the taxonomy. Then fit the sizes and
-   tilts of its inlet, cape, roughness and body curves to its teachers with
-   `shape_forms fit`. Keep a fit only when it lowers the misfit and leaves curves a form of
-   that kind could have.
-5. **Catalogue.** Add the forms as an ADR 0027 catalogue in the owning process, each
-   implementing `Figured` and `Weighed` on the ground its causes are read from, and
-   register it with its input type in `python/native/src/catalogues.rs`.
+2. **Catalogue.** Give each form a stable key and initial curves from the taxonomy.
+   The lab reads the current forms from the shared catalogue. Follow
+   [ADR 0035](adr/0035-generation-domain-ownership.md) for ownership. For a new
+   profile family, connect its catalogue and native shape operation to the lab.
+3. **Teachers.** For an earthly kind, take a real line at regional extent (about 50 km)
+   and at whole-feature extent. For other kinds, model the physical cause with
+   independent spatial operations in [teachers.py](design/noise_lab/profiles/teachers.py).
+   Run `scripts/science profiles teach` to build the synthetic references.
+4. **Descriptors.** Measure the teachers with `scripts/science profiles describe`
+   at the rulers of each extent.
+5. **Figures.** Fit the levels and slopes of the inlet, cape, roughness and body
+   curves with `scripts/science profiles fit`. Keep a fit only when it lowers the
+   misfit and the curves remain plausible for that kind of edge.
 6. **Integration.** Where the process makes the edge, draw a form for each stretch with
    `Chance::item` and shape the edge with `shape`, between the map's finest length and the
    longest length the process leaves unorganised. A refined map shapes the band below its
    parent's finest length, and only near its frame.
-7. **Look.** `shape_forms gallery` draws each form across seeds, at half and one and a half
-   strength, with its grain turned, and blended into a neighbour, at both extents.
-   `scripts/coast-gallery.py shores` plots the panels into `.artifacts/coast-gallery/`.
+7. **Look.** `scripts/science profiles gallery` draws each form across seeds, at half
+   and one and a half strength, with its grain turned and blended into a neighbour
+   at each applicable extent.
    Then generate a world and a region on the local atlas and judge the result there.
 
 ## Tools
 
-The tools are examples, run with `cargo run --release`:
+Run `make science` once and after native changes. The Python lab manages references,
+experiments, scoring and plots. The installed wheel supplies catalogue curves, chance,
+polygon overlays, shaping, island placement and measurements. Each command has `--help`.
 
-| Command | Does |
+To build a synthetic gorge, measure it, fit it and inspect the current catalogue form,
+run these commands from the repository root.
+
+```bash
+refs=.artifacts/coast-teachers
+scripts/science profiles teach horseshoe-gorge
+scripts/science profiles describe "$refs"
+scripts/science profiles fit horseshoe-gorge
+scripts/science profiles gallery horseshoe-gorge
+scripts/science profiles plot "$refs/falls-descriptors.jsonl" --label falls
+```
+
+Omit the form names to build every synthetic reference or to fit all forms with complete
+inputs. Use `--out DIR` to choose where a command writes files, and `--references DIR`
+to point fitting or chain galleries at another reference directory.
+
+| Command after `scripts/science profiles` | Inputs and results |
 | --- | --- |
-| `-p atlas-chance --example coast_descriptors -- FINEST COARSEST SHORE.json…` | Measures shores, one JSON line per shore |
-| `-p atlas-generation-v2 --example shape_forms -- teach DIR [form…]` | Writes the synthetic teachers |
-| `-p atlas-generation-v2 --example shape_forms -- fit DIR [form…]` | Fits each form that has a teacher in `DIR` and prints the fitted knots |
-| `-p atlas-generation-v2 --example shape_forms -- gallery DIR [form…]` | Writes gallery panels |
-| `-p atlas-generation-v2 --example shape_forms -- reroll REACHES.json FINEST COARSEST` | Times shaping every published coast reach against re-shaping one |
-| `-p atlas-generation-v2 --example shape_forms -- chains fit DIR [form…]` | Fits each chain form to its teachers in `DIR` and prints the fitted figures |
-| `-p atlas-generation-v2 --example shape_forms -- chains gallery OUT DIR [form…]` | Writes chain gallery panels beside their teachers |
+| `teach [forms…]` | Build synthetic teachers from their causes in `.artifacts/coast-teachers/`. |
+| `earth [--only fjord ria]` | Cut real world and regional shores into the same directory. |
+| `earth --generated MAP.geojsonl world` | Import local Polygon or MultiPolygon geometries in metres, one per line. Use `region` to remove the map frame. |
+| `describe DIR` | Measure shore JSON files and write one descriptors JSONL file per extent beside them. Pass individual files to update only their profiles. |
+| `earth --chains [--only hotspot]` | Cut whole island chains into `.artifacts/chain-teachers/`. |
+| `fit [--chains] [forms…]` | Fit line profiles to descriptors or chain profiles to island rings. |
+| `gallery [--chains] [forms…]` | Write current catalogue panels as JSON and render a contact sheet for each form. Chain sheets include their teachers. |
+| `plot FILE.jsonl --label region` | Plot measured bands and tabulate detached bodies. Pass a list of shore JSON files instead to compare outlines. |
+| `reroll REACHES.json FINEST COARSEST` | Time the full set and then change the longest reach's form, seed and blend, keeping nearby reaches as fences. |
 
-`scripts/coast-teachers.py` cuts real teachers from Natural Earth and OpenStreetMap
-coastlines. Teachers and descriptors are kept in `.artifacts/coast-teachers/`,
-`.artifacts/rim-teachers/` and `.artifacts/falls-teachers/`. `scripts/chain-teachers.py`
-cuts whole island chains into `.artifacts/chain-teachers/`.
+Only `earth` without `--generated` fetches public data. It uses Natural Earth land
+polygons and OpenStreetMap coastlines and reefs via Overpass. Keep the local extracts
+under `.artifacts/`.
 
-Coasts and rims are measured at a region's and a world's extent. Cascade lines live below a
-river's width, so `shape_forms` measures them on one line of 4 km at rulers from 8 m to
-1 km, and their teachers are described with `coast_descriptors -- 8 1024` into
-`falls-descriptors.jsonl`.
+Measurements use doubling ruler lengths for each extent. Coasts and rims need both
+`region` and `world`. Cascade brinks and gorges use `falls`, a 4 km course measured
+from 8 m to 1 km. Use `--extent` for unlabelled files and `--rulers FINEST COARSEST`
+for a custom range in metres. Fitting requires all the default bands.
+
+Fits, galleries, plots and timing reports default to
+`.artifacts/noise-lab/out/profiles/`. Each fit writes
+`lines/FORM-fit.json` or `chains/FORM-fit.json` with the proposed knots, adjustments,
+trial scores and per-measure comparisons. Each trial uses two common seeds. The
+reported before and after scores use three seeds. The default is six sweeps for lines
+and twelve for chains. Use `--sweeps N` for a shorter study. Fitting leaves the
+production catalogue untouched.
+
+Reroll input is a JSON array of reaches such as
+`[{"form":"cliffed","course":[[0,0],[5000,0],[11000,550]]}]`.
+Use the published coast form ID and coordinates in metres. `reroll.json` records
+elapsed time including transfer through the wheel, point counts and fractions of
+the full run.
 
 ## Coast forms
 

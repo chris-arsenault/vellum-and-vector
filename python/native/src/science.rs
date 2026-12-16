@@ -270,19 +270,17 @@ pub(super) fn optional_vector(py: Python<'_>, data: PyBuffer<f64>) -> PyResult<V
 use atlas_chance::chance::{Field, LognormalCascade, PatchPyramid, PowerSpectrum};
 
 #[pyfunction]
+#[pyo3(signature=(seed,side,beta,stream="lab.spectrum"))]
 fn spectrum<'py>(
     py: Python<'py>,
     seed: i32,
     side: u16,
     beta: f64,
+    stream: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let tile = py
         .detach(|| {
-            PowerSpectrum(beta).tile(
-                Chance::named(seed, "lab.spectrum"),
-                [usize::from(side); 2],
-                [1.; 2],
-            )
+            PowerSpectrum(beta).tile(Chance::named(seed, stream), [usize::from(side); 2], [1.; 2])
         })
         .map_err(PyValueError::new_err)?;
     samples(py, &tile)

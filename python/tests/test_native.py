@@ -54,6 +54,18 @@ def test_invalid_buffers() -> None:
 def test_installed_signatures(tmp_path: Path) -> None:
     stub = Path("native/atlas_native.pyi").read_text()
     functions = {
+        "profile_figures": atlas_native.profile_figures,
+        "describe_shore": atlas_native.describe_shore,
+        "shape_profiles": atlas_native.shape_profiles,
+        "measure_chain": atlas_native.measure_chain,
+        "raise_chains": atlas_native.raise_chains,
+        "unit_draws": atlas_native.unit_draws,
+        "polygon_overlay": atlas_native.polygon_overlay,
+        "escape_grid": atlas_native.escape_grid,
+        "cascade_grid": atlas_native.cascade_grid,
+        "noise_schedule": atlas_native.noise_schedule,
+        "affine_orbit": atlas_native.affine_orbit,
+        "harmonic_curve": atlas_native.harmonic_curve,
         "geometry_wkb": atlas_native.geometry_wkb,
         "process_seeds": atlas_native.process_seeds,
         "catalogue_items": atlas_native.catalogue_items,
