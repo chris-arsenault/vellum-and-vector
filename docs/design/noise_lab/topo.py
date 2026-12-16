@@ -85,7 +85,7 @@ def load_map_bundle(name: str, stack: ExitStack, maps_dir: Path = DEFAULT_MAPS_D
     tif_path = folder / "terrain.tif"
     if not tif_path.exists():
         raise FileNotFoundError(
-            f"Missing {rel_path(tif_path)} — export it with `scripts/local-atlas.sh raster {name} terrain`"
+            f"Missing {rel_path(tif_path)} — export it with `scripts/local-atlas.sh --v2 raster {name} terrain`"
         )
     ds = stack.enter_context(rasterio.open(tif_path))
     t = ds.transform

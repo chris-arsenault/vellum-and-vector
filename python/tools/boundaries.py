@@ -3,6 +3,7 @@
 import ast
 import io
 import re
+import sys
 import tokenize
 from collections.abc import Iterator
 from pathlib import Path
@@ -45,12 +46,11 @@ def violations(path: Path, source: str) -> Iterator[str]:
 
 
 def main() -> None:
+    roots = sys.argv[1:] or ["src/atlas/generation/copperhead", "tests/copperhead"]
     errors = [
         error
-        for path in [
-            Path("native/atlas_native.pyi"),
-            *(p for root in ("src", "tests", "tools") for p in Path(root).rglob("*.py*")),
-        ]
+        for root in map(Path, roots)
+        for path in ([root] if root.is_file() else root.rglob("*.py*"))
         if path.suffix in {".py", ".pyi"}
         for error in violations(path, path.read_text())
     ]

@@ -56,7 +56,28 @@ fn conditioned<'py>(
     samples(py, &result)
 }
 
+#[pyfunction]
+fn unit_draws<'py>(
+    py: Python<'py>,
+    seed: i32,
+    stream: &str,
+    keys: Vec<String>,
+    start: u64,
+    count: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let chance = keys
+        .iter()
+        .fold(Chance::named(seed, stream), |c, k| c.about(k.as_bytes()));
+    let values = py.detach(|| {
+        (0..count)
+            .map(|i| chance.unit([start as f64 + i as f64, 0.]))
+            .collect::<Vec<_>>()
+    });
+    samples(py, &values)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(unit_draws, m)?)?;
     m.add_function(wrap_pyfunction!(conditioned, m)?)?;
     m.add_function(wrap_pyfunction!(fractal, m)?)?;
     m.add_function(wrap_pyfunction!(cellular, m)?)?;

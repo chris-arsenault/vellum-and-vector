@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/atlas-spatial", "crates/atlas-raster", "crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-publication", "crates/atlas-generation-v2", "crates/atlas-names", "crates/atlas-materials", "crates/atlas-catalogue"]
+default-members = ["crates/atlas-chance", "crates/atlas-hpc", "crates/atlas-map", "crates/atlas-catalogue"]
 resolver = "2"
 
 [workspace.package]

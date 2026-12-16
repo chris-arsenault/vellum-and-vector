@@ -1,4 +1,4 @@
-"""Run after make check-python. Compare with native/examples/grid.rs."""
+"""Run after make build. Compare with native/examples/grid.rs."""
 
 from array import array
 from time import perf_counter

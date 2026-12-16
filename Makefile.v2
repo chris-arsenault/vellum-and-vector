@@ -1,0 +1,136 @@
+# Explicit V2 host, integration and comparison commands.
+.PHONY: ci check-python native-wheel check-fast test-unit lint format format-check typecheck test test-architecture test-perf test-browser terraform-fmt-check build dev rust-check test-rust contracts build-lan test-postgis local-up local-down local-world local-region local-rerun local-profile
+
+export UV_PROJECT_ENVIRONMENT := $(CURDIR)/.artifacts/v2/.venv
+V2_CHECKS := src tests tools native/atlas_native.pyi
+V2_RUFF := --config 'include=["*.py","*.pyi"]'
+check: check-python
+
+ci: check-python lint format-check typecheck test test-architecture rust-check terraform-fmt-check
+
+check-fast:
+	cargo +$(NATIVE_RUST_TOOLCHAIN) test --lib -p atlas-generation-v2
+	pnpm exec vitest run -c vitest.architecture.config.ts
+
+test-unit:
+	cargo +$(NATIVE_RUST_TOOLCHAIN) test --lib -p atlas-hpc -p atlas-chance -p atlas-map -p atlas-publication -p atlas-generation-v2
+
+lint:
+	pnpm lint
+
+format:
+	pnpm format
+
+format-check:
+	pnpm exec prettier --check packages '*.json' '*.ts' '*.yaml'
+	cd frontend && pnpm exec prettier --check src '*.ts' '*.json' index.html
+
+typecheck:
+	pnpm typecheck
+
+test:
+	pnpm --dir frontend run test
+
+# Generation uses the typed-array structures and bands, not object, Map or comparator
+# substitutes; a finding names the site and its replacement.
+test-architecture:
+	pnpm exec vitest run -c vitest.architecture.config.ts
+	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --workspace --lib -- -D clippy::disallowed_types
+	cargo +$(NATIVE_RUST_TOOLCHAIN) test --workspace --doc
+
+.PHONY: science test-science
+science: native-wheel
+	cd python && uv sync --locked --group v2 --inexact --group science
+
+test-science: science
+	$(UV_PROJECT_ENVIRONMENT)/bin/python -m pytest -q docs/design/noise_lab $(PYTEST_ARGS)
+
+native-wheel:
+	bash python/tools/build-wheel.sh --v2
+
+check-python: native-wheel
+	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --manifest-path python/native/Cargo.toml --check
+	cd python && uv run --no-sync ruff check $(V2_RUFF) $(V2_CHECKS)
+	cd python && uv run --no-sync ruff format --check $(V2_RUFF) $(V2_CHECKS)
+	cd python && uv run --no-sync pyright --venvpath "$(CURDIR)/.artifacts/v2" $(V2_CHECKS)
+	cd python && uv run --no-sync basedpyright -p any.json --venvpath "$(CURDIR)/.artifacts/v2" $(V2_CHECKS)
+	cd python && uv run --no-sync python tools/boundaries.py $(V2_CHECKS)
+	cd python && uv run --no-sync python tools/contracts.py --check
+	cd python && uv run --no-sync python -m tools.processes --check
+	cd python && uv run --no-sync python -m pytest tests
+
+contracts:
+	cd python && uv sync --locked --group v2 && uv run --no-sync python -m tools.materials
+	bash python/tools/build-wheel.sh --v2
+	cd python && uv run --no-sync python tools/contracts.py
+	cd python && uv run --no-sync python -m tools.processes
+
+test-rust:
+	cargo +$(NATIVE_RUST_TOOLCHAIN) test --workspace
+
+rust-check:
+	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --all --check
+	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --workspace --all-targets -- -D warnings
+	cargo +$(NATIVE_RUST_TOOLCHAIN) test --workspace
+
+# Native collection and V2 workload measurements, printed by the release benchmark.
+test-perf:
+	cargo +$(NATIVE_RUST_TOOLCHAIN) bench --locked -p atlas-hpc --bench collections
+	cargo +$(NATIVE_RUST_TOOLCHAIN) bench --locked -p atlas-generation-v2 --bench geology
+
+test-browser: native-wheel
+	pnpm --dir frontend run test:browser
+
+build:
+	pnpm build
+
+.PHONY: build-hosts test-python-hosts
+build-hosts: native-wheel
+	bash python/tools/package.sh --v2
+
+build-lan: build-hosts
+	pnpm --dir frontend run build
+
+test-python-hosts: native-wheel
+	cd python && uv run --no-sync python -m tools.hosts
+
+.PHONY: test-python-stages
+test-python-stages: native-wheel
+	cd python && uv run --no-sync python -m tools.stages
+	cd python && uv run --no-sync python -m tools.drafts
+
+test-postgis: test-python-gis
+
+# Local atlas for verification (docs/local-atlas.md): database and native server on loopback,
+# one kept V2 world and regions selected in physical metres.
+# Run these targets directly. The launcher handles
+# the local database login. No with-cred, broker unlock, or external credentials are needed.
+local-up:
+	scripts/local-atlas.sh --v2 up
+
+local-down:
+	scripts/local-atlas.sh --v2 down
+
+.PHONY: local-sql
+local-sql:
+	@scripts/local-atlas.sh --v2 sql
+
+local-world:
+	scripts/local-atlas.sh --v2 world
+
+local-region:
+	@scripts/local-atlas.sh --v2 region --at "$(AT)" --width "$(WIDTH)" --name "$(NAME)" $(if $(PARENT),--parent "$(PARENT)")
+
+local-rerun:
+	@scripts/local-atlas.sh --v2 rerun "$(MAP)" --from "$(FROM)" $(if $(THROUGH),--through "$(THROUGH)") $(if $(PARENT),--parent "$(PARENT)")
+
+.PHONY: local-topo
+local-topo:
+	@scripts/local-atlas.sh --v2 topo $(if $(MAPS),--maps $(MAPS))
+
+local-profile:
+	scripts/local-atlas.sh --v2 profile $(or $(SECONDS),30)
+
+.PHONY: test-python-gis
+test-python-gis: native-wheel
+	cd python && uv run --no-sync python -m tools.postgis

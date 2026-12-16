@@ -2,4 +2,24 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-2} OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-2}
-exec uv run --project python --locked --inexact --group science python -m docs.design.noise_lab.cli "$@"
+if [[ ${1:-} == --v2 ]]; then
+    shift
+    export UV_PROJECT_ENVIRONMENT="$PWD/.artifacts/v2/.venv"
+    python="$UV_PROJECT_ENVIRONMENT/bin/python"
+    if ! "$python" -c 'from atlas_native import NativeDraft' 2>/dev/null; then
+        make -s ENGINE=v2 native-wheel
+    fi
+    uv sync --project python --locked --inexact --group v2 --group science --quiet
+    if [[ ${1:-} == test ]]; then
+        shift
+        exec "$python" -m pytest docs/design/noise_lab "$@"
+    fi
+    exec "$python" -m docs.design.noise_lab.cli --v2 "$@"
+fi
+
+make -s ENGINE=copperhead science
+if [[ ${1:-} == test ]]; then
+    shift
+    exec python/.venv/bin/python -m pytest "$@"
+fi
+exec python/.venv/bin/python -m docs.design.noise_lab.cli "$@"

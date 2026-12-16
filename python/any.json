@@ -1,5 +1,5 @@
 {
-  "include": ["src", "tests", "tools", "native/atlas_native.pyi"],
+  "include": ["src/atlas/generation/copperhead", "tests/copperhead"],
   "venvPath": ".",
   "venv": ".venv",
   "pythonVersion": "3.12",

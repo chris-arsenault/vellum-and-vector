@@ -1,11 +1,10 @@
 //! One overlay per batch of cuts or additions to a bounded surface.
-use atlas_chance::chance::Chance;
 use atlas_map::{
     spatial::{Overlay, SpatialKernel},
     Bounds, Geometry, Position,
 };
 use atlas_spatial::geometry::NativeGeos;
-use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
+use pyo3::{exceptions::PyValueError, prelude::*};
 
 type Point = [f64; 2];
 type Polygon = Vec<Vec<Point>>;
@@ -99,28 +98,7 @@ fn polygon_overlay(
     })
 }
 
-#[pyfunction]
-fn unit_draws<'py>(
-    py: Python<'py>,
-    seed: i32,
-    stream: &str,
-    keys: Vec<String>,
-    start: u64,
-    count: usize,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let chance = keys
-        .iter()
-        .fold(Chance::named(seed, stream), |c, k| c.about(k.as_bytes()));
-    let values = py.detach(|| {
-        (0..count)
-            .map(|i| chance.unit([start as f64 + i as f64, 0.]))
-            .collect::<Vec<_>>()
-    });
-    crate::science::samples(py, &values)
-}
-
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(polygon_overlay, m)?)?;
-    m.add_function(wrap_pyfunction!(unit_draws, m)?)?;
     Ok(())
 }

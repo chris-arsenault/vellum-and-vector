@@ -9,13 +9,13 @@ import atlas_native
 import numpy as np
 import pytest
 
-from . import cli, comparisons
+from . import cli
 from .profiles import coasts, fitting, islands, lines, teachers
 from .profiles.reference import ellipse
 
 
 def profiles(monkeypatch, *args):
-    monkeypatch.setattr(sys, "argv", ["scripts/science", "profiles", *map(str, args)])
+    monkeypatch.setattr(sys, "argv", ["scripts/science", "--v2", "profiles", *map(str, args)])
     cli.main()
 
 
@@ -145,16 +145,6 @@ def test_reject_invalid_inputs():
     axis = memoryview(np.arange(3, dtype=float))
     with pytest.raises(ValueError, match="Axis length"):
         atlas_native.escape_grid((2, 3), axis, axis, 4, [])
-
-
-def test_dynamics_uses_each_control():
-    data = comparisons.dynamics_data(side=32)
-    fixed, full, *omissions = data["cubics"]
-    assert full.shape == (32 * 32,)
-    assert all(np.isfinite(full))
-    for other in (fixed, *omissions):
-        assert not np.allclose(full, other)
-    assert np.std(data["cascade"]) > 0
 
 
 def test_describe_one_shore_keeps_other_measurements(monkeypatch, tmp_path):

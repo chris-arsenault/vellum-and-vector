@@ -10,6 +10,12 @@ The [Python backend](docs/architecture.md#native-boundary) handles map requests,
 editing and publication. It calls Rust libraries for computation through PyO3.
 Earlier browser-only saves [stay in their original browser profile](docs/using-the-atlas.md#saving-the-library-and-jobs).
 
+## Generator development
+
+Run `make` to build and check Copperhead. Use `make test` for the tests alone.
+The [development guide](docs/development.md) covers the science harness and
+explicit V2 host commands.
+
 ## Quickstart
 
 Use the Node version in `.node-version` and the pnpm version pinned in
@@ -19,16 +25,16 @@ Run the following from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
-ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44138 make local-up
+ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44138 make ENGINE=v2 local-up
 pnpm dev
 ```
 
 Vite prints the local URL and proxies `/api` to `127.0.0.1:44138`. If you
-already have a running LAN backend, skip `make local-up` and set
-`ATLAS_DEV_SERVER` to its URL before starting Vite. To check a change, run
+already have a running LAN backend, skip `make ENGINE=v2 local-up` and set
+`ATLAS_DEV_SERVER` to its URL before starting Vite. To check the full V2 host and editor, run
 
 ```sh
-make ci
+make ENGINE=v2 ci
 ```
 
 Toolchains, focused tests and browser scenarios are in the

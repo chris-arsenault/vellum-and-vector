@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ ${1:-} != --v2 ]]; then
+    echo "Copperhead has no deployable host. Use $0 --v2 for the V2 host." >&2
+    exit 2
+fi
 cd "$(dirname "$0")/../.."
 stage=$(mktemp -d "$PWD/target/check-XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT

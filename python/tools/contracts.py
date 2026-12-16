@@ -294,7 +294,7 @@ def update(root: Path, outputs: dict[Path, str], *, check: bool) -> None:
             target.write_text(expected)
     if outdated:
         raise SystemExit(
-            "Outdated TypeScript contracts. Run make contracts.\n" + "\n".join(outdated)
+            "Outdated TypeScript contracts. Run make ENGINE=v2 contracts.\n" + "\n".join(outdated)
         )
 
 

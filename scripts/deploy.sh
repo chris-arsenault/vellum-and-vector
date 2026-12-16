@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Local developer deploy pipeline (INTEGRATION.md Step 3). CI does not call this script.
 set -euo pipefail
+if [[ ${1:-} != --v2 ]]; then
+    echo "Copperhead has no deployable host. Use $0 --v2 for the V2 host." >&2
+    exit 2
+fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TF_DIR="${ROOT_DIR}/infrastructure/terraform"
@@ -11,7 +15,7 @@ STATE_REGION="${STATE_REGION:-us-east-1}"
 cd "${ROOT_DIR}"
 
 # Build Lambda artifacts (Python API and generation worker)
-make build-hosts
+make ENGINE=v2 build-hosts
 
 # Build SPA frontend
 pnpm --dir frontend run build

@@ -13,7 +13,9 @@ the CloudFront site, Cognito sign-in and API behind the shared ALB. The client
 reads runtime settings from `/config.js`. Map operations go to the API and
 generation jobs run on Lambda through Step Functions. Published data uses PostGIS
 and private S3 assets. Retained generation resources are stored separately.
-Deploy through CI on main. See [ADR 0033](adr/0033-server-execution.md).
+Pushes and pull requests on main run Copperhead checks. To build and deploy
+the V2 site and server through CI, run **CI/CD** manually on main with
+`engine` set to `v2`. The default Copperhead run produces no release artifacts. See [ADR 0033](adr/0033-server-execution.md).
 
 ## LAN backend
 

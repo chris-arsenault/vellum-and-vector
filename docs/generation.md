@@ -993,8 +993,8 @@ previous mesh took 8.92 s and 7.53 s respectively. Run the
 [local atlas harness](local-atlas.md) against the build being measured:
 
 ```sh
-make local-up
-time scripts/local-atlas.sh world --name Timing-42 --seed 42 --width 6000000 --height 3000000
+make ENGINE=v2 local-up
+time scripts/local-atlas.sh --v2 world --name Timing-42 --seed 42 --width 6000000 --height 3000000
 ```
 
 ## Features across map scales
@@ -1095,5 +1095,5 @@ structure built once rather than by the geometry engine per point:
 | Features that persist across scales | [`resolution`](../crates/atlas-generation-v2/src/resolution/mod.rs) |
 | Packed collections and work buffers | [`crates/atlas-hpc/src/lib.rs`](../crates/atlas-hpc/src/lib.rs)     |
 | Fast tests on explicit inputs       | `cargo +stable test -p atlas-chance -p atlas-generation-v2`         |
-| Benchmarks                          | `make test-perf`                                                    |
+| Benchmarks                          | `make ENGINE=v2 test-perf`                                                    |
 | A generated map to look at          | [Local atlas](local-atlas.md)                                       |

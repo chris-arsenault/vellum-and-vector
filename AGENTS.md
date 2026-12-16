@@ -100,7 +100,7 @@ TypeScript owns the UI, drawing and HTTP clients.
   See [ADR 0033](docs/adr/0033-server-execution.md) for the execution boundary.
 - Read and write the current map and configuration formats only. A format change
   replaces the old format.
-- Python and Rust contracts generate the TypeScript types. Run `make contracts` after changing one.
+- Python and Rust contracts generate the TypeScript types. Run `make ENGINE=v2 contracts` after changing one.
 
 ### Tests
 
@@ -163,17 +163,18 @@ TypeScript owns the UI, drawing and HTTP clients.
 | Command                                                     | Purpose                                                           |
 | ----------------------------------------------------------- | ----------------------------------------------------------------- |
 | `pnpm dev`                                                  | Frontend dev server                                               |
-| `make ci`                                                   | Lint, format, typecheck, unit tests, architecture and Rust checks |
-| `make check-python`                                         | Native wheel, Python static checks, contracts and pytest         |
-| `make test-postgis`                                         | Published map and editing checks on disposable PostGIS           |
-| `make build`                                                | Production frontend build                                         |
-| `make test-unit`                                            | Fast `--lib` Rust unit tests (skips slow integration tests)       |
-| `cargo +stable test -p atlas-chance -p atlas-generation-v2` | Fast generation tests on explicit inputs                          |
-| `pnpm --dir frontend test <file>`                           | One frontend unit test file                                       |
-| `make test-architecture`                                    | Boundary, chance and numeric-structure checks                     |
-| `make test-browser`                                         | Browser scenarios                                                 |
-| `make contracts`                                            | Regenerate TypeScript contracts from Python and Rust              |
-| `make test-perf`                                            | Collection and geology benchmarks                                 |
-| `make local-up`, `make local-world`, `make local-region`    | Native host, kept world and a refined selection                   |
-| `make local-rerun`                                          | Re-run a stage in place (auto-refreshes updated parent)           |
-| `make local-sql`                                            | Query the local map database                                      |
+| `make`, `make ci`, `make check-python`                       | Copperhead lint, boundaries, format, strict types and tests      |
+| `make build`, `make science`                                 | Copperhead environment and shared numerical bindings             |
+| `make test`, `scripts/science test -k <name>`                | Copperhead and shared science tests                              |
+| `make ENGINE=v2 check-python`                               | Full host wheel, static checks, contracts and tests              |
+| `make ENGINE=v2 test-postgis`                               | Published maps and edits on disposable PostGIS                   |
+| `pnpm build`                                                 | Production frontend build                                        |
+| `make ENGINE=v2 test-unit`                                  | Rust unit tests including V2                                     |
+| `pnpm --dir frontend test <file>`                           | One frontend unit test file                                      |
+| `make ENGINE=v2 test-architecture`                          | Application, chance and numeric structure checks                 |
+| `make ENGINE=v2 test-browser`                               | Browser scenarios                                                |
+| `make ENGINE=v2 contracts`                                  | Regenerate TypeScript contracts from Python and Rust             |
+| `make ENGINE=v2 test-perf`                                  | Collection and geology benchmarks                                |
+| `make ENGINE=v2 local-up`, `make ENGINE=v2 local-world`      | Native host and kept world                                       |
+| `make ENGINE=v2 local-region`, `make ENGINE=v2 local-rerun`  | Refine a selection or rerun a stage                              |
+| `make ENGINE=v2 local-sql`                                  | Query the local map database                                     |

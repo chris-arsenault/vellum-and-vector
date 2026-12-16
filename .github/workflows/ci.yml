@@ -5,6 +5,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      engine:
+        description: "Run Copperhead checks or explicitly build and release the V2 host"
+        type: choice
+        options: [copperhead, v2]
+        default: copperhead
 permissions:
   id-token: write
   contents: read
@@ -12,6 +18,8 @@ permissions:
   packages: write
 jobs:
   python:
+    env:
+      ENGINE: ${{ inputs.engine || 'copperhead' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -20,31 +28,51 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version-file: python/.python-version
+      - uses: actions/cache@v5
+        if: env.ENGINE == 'copperhead'
+        with:
+          path: .artifacts/copperhead/target/release
+          key: copperhead-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/native/Cargo.lock', 'python/native/Cargo.toml', 'Cargo.toml') }}
+      - name: Copperhead
+        if: env.ENGINE == 'copperhead'
+        run: |
+          python -m pip install uv==0.13.9
+          make ci
       - uses: actions/setup-node@v6
+        if: env.ENGINE == 'v2'
         with:
           node-version-file: .node-version
-      - run: python -m pip install uv==0.13.9
       - uses: actions/cache@v5
+        if: env.ENGINE == 'v2'
         with:
           path: |
             python/native/target/release
             python/native/target/x86_64-unknown-linux-gnu/release
           key: atlas-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/uv.lock', 'python/tools/build-wheel.sh', 'python/native/Cargo.*', 'python/native/src/**', 'crates/atlas-generation-v2/**', 'crates/atlas-materials/**', 'crates/atlas-spatial/**', 'crates/atlas-names/**', 'crates/atlas-raster/**', 'crates/atlas-publication/**', 'crates/atlas-hpc/**', 'crates/atlas-chance/**', 'crates/atlas-map/**', 'crates/atlas-catalogue/**', 'Cargo.toml') }}
       - uses: pnpm/action-setup@v4
-      - run: pnpm install --frozen-lockfile
-      - run: make check-python
-      - run: bash python/tools/check-wheel.sh
-      - run: cd python && uv run --no-sync python -m tools.postgis
-      - run: make test-python-hosts
-      - run: cd python && uv run --no-sync python -m tools.stages && uv run --no-sync python -m tools.drafts
+        if: env.ENGINE == 'v2'
+      - name: V2 host checks
+        if: env.ENGINE == 'v2'
+        run: |
+          python -m pip install uv==0.13.9
+          pnpm install --frozen-lockfile
+          make check-python
+          bash python/tools/check-wheel.sh --v2
+          export UV_PROJECT_ENVIRONMENT="$PWD/.artifacts/v2/.venv"
+          cd python
+          uv run --no-sync python -m tools.postgis
+          uv run --no-sync python -m tools.hosts
+          uv run --no-sync python -m tools.stages
+          uv run --no-sync python -m tools.drafts
   ci:
+    if: github.event_name == 'workflow_dispatch' && inputs.engine == 'v2'
     needs: python
     uses: chris-arsenault/ahara/.github/workflows/ci.yml@main
     with:
       rust_extra_ci_commands: |
         python3 -m pip install uv==0.13.9
-        make build-hosts
-        bash python/tools/check-package.sh
+        make ENGINE=v2 build-hosts
+        bash python/tools/check-package.sh --v2
       rust_extra_ci_artifacts: |
         target/lambda/atlas_api.zip
         target/lambda/atlas_worker.zip
@@ -54,6 +82,7 @@ jobs:
         Cargo.lock
         Cargo.toml
         Makefile
+        Makefile.v2
         clippy.toml
         crates
         db

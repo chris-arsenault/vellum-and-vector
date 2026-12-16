@@ -172,7 +172,7 @@ class Atlas(MapReader):
                     conn.request("POST", path, body, {"Content-Type": "application/cbor"})
             except ConnectionError as exc:
                 raise OSError(
-                    f"No local atlas at http://{self.host}:{self.port}, run make local-up"
+                    f"No local atlas at http://{self.host}:{self.port}, run make ENGINE=v2 local-up"
                 ) from exc
             with conn.getresponse() as response:
                 reply = response.read()

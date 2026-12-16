@@ -1,17 +1,29 @@
 //! Packed, native-endian f64 in row-major order. Borrowed buffers never cross detach.
+#[cfg(feature = "v2")]
 mod authoring;
+#[cfg(feature = "v2")]
 mod catalogues;
+#[cfg(feature = "v2")]
 mod contracts;
+#[cfg(feature = "v2")]
 mod drafts;
 mod dynamics;
+#[cfg(feature = "v2")]
 mod landforms;
+#[cfg(feature = "v2")]
 mod overlays;
+#[cfg(feature = "v2")]
 mod planning;
+#[cfg(feature = "v2")]
 mod profiles;
+#[cfg(feature = "v2")]
 mod publication;
+#[cfg(feature = "v2")]
 mod raster;
+#[cfg(feature = "v2")]
 mod regions;
 mod science;
+#[cfg(feature = "v2")]
 mod vector;
 use atlas_chance::chance::Chance;
 use atlas_hpc::PrefixProfile;
@@ -127,6 +139,7 @@ fn profile_drops<'py>(
     Ok(PyBytes::new(py, bytemuck::cast_slice(&values)))
 }
 
+#[cfg(feature = "v2")]
 #[pyfunction]
 fn structure_vocabulary() -> &'static str {
     atlas_map::structure::VOCABULARY
@@ -135,8 +148,18 @@ fn structure_vocabulary() -> &'static str {
 #[pymodule]
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     science::register(m)?;
-    profiles::register(m)?;
     dynamics::register(m)?;
+    m.add_function(wrap_pyfunction!(process_seeds, m)?)?;
+    m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
+    m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
+    #[cfg(feature = "v2")]
+    register_host(m)?;
+    Ok(())
+}
+
+#[cfg(feature = "v2")]
+fn register_host(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    profiles::register(m)?;
     overlays::register(m)?;
     landforms::register(m)?;
     m.add_class::<drafts::NativeDraft>()?;
@@ -144,9 +167,6 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(catalogues::catalogue_items, m)?)?;
     m.add_function(wrap_pyfunction!(catalogues::catalogue_weights, m)?)?;
     m.add("EditRejected", m.py().get_type::<vector::EditRejected>())?;
-    m.add_function(wrap_pyfunction!(process_seeds, m)?)?;
-    m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
-    m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
     m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
     m.add_function(wrap_pyfunction!(raster::terrain_raster, m)?)?;
     m.add_function(wrap_pyfunction!(raster::field_raster, m)?)?;

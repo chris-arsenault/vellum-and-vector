@@ -121,6 +121,10 @@ availability. Generation stays disabled for Copperhead until it can produce
 a complete continental geology checkpoint. Each engine owns its execution
 and private working state. Never finish a Copperhead run with V2.
 
+Use the [default development commands](../development.md#copperhead) for
+each slice. Only request V2 explicitly for a baseline, a host operation or
+a check of V2 itself.
+
 Build one process at a time. Use the relevant V2
 implementation, [design rows](../generation.md#design-catalogues), fitted
 data and behavioral tests for that process. Other V2 refactors can remain

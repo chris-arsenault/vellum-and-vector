@@ -32,24 +32,24 @@ catalogues.
 3. **Teachers.** For an earthly kind, take a real line at regional extent (about 50 km)
    and at whole-feature extent. For other kinds, model the physical cause with
    independent spatial operations in [teachers.py](design/noise_lab/profiles/teachers.py).
-   Run `scripts/science profiles teach` to build the synthetic references.
-4. **Descriptors.** Measure the teachers with `scripts/science profiles describe`
+   Run `scripts/science --v2 profiles teach` to build the synthetic references.
+4. **Descriptors.** Measure the teachers with `scripts/science --v2 profiles describe`
    at the rulers of each extent.
 5. **Figures.** Fit the levels and slopes of the inlet, cape, roughness and body
-   curves with `scripts/science profiles fit`. Keep a fit only when it lowers the
+   curves with `scripts/science --v2 profiles fit`. Keep a fit only when it lowers the
    misfit and the curves remain plausible for that kind of edge.
 6. **Integration.** Where the process makes the edge, draw a form for each stretch with
    `Chance::item` and shape the edge with `shape`, between the map's finest length and the
    longest length the process leaves unorganised. A refined map shapes the band below its
    parent's finest length, and only near its frame.
-7. **Look.** `scripts/science profiles gallery` draws each form across seeds, at half
+7. **Look.** `scripts/science --v2 profiles gallery` draws each form across seeds, at half
    and one and a half strength, with its grain turned and blended into a neighbour
    at each applicable extent.
    Then generate a world and a region on the local atlas and judge the result there.
 
 ## Tools
 
-Run `make science` once and after native changes. The Python lab manages references,
+Run `make ENGINE=v2 science` once and after native changes. The Python lab manages references,
 experiments, scoring and plots. The installed wheel supplies catalogue curves, chance,
 polygon overlays, shaping, island placement and measurements. Each command has `--help`.
 
@@ -58,18 +58,18 @@ run these commands from the repository root.
 
 ```bash
 refs=.artifacts/coast-teachers
-scripts/science profiles teach horseshoe-gorge
-scripts/science profiles describe "$refs"
-scripts/science profiles fit horseshoe-gorge
-scripts/science profiles gallery horseshoe-gorge
-scripts/science profiles plot "$refs/falls-descriptors.jsonl" --label falls
+scripts/science --v2 profiles teach horseshoe-gorge
+scripts/science --v2 profiles describe "$refs"
+scripts/science --v2 profiles fit horseshoe-gorge
+scripts/science --v2 profiles gallery horseshoe-gorge
+scripts/science --v2 profiles plot "$refs/falls-descriptors.jsonl" --label falls
 ```
 
 Omit the form names to build every synthetic reference or to fit all forms with complete
 inputs. Use `--out DIR` to choose where a command writes files, and `--references DIR`
 to point fitting or chain galleries at another reference directory.
 
-| Command after `scripts/science profiles` | Inputs and results |
+| Command after `scripts/science --v2 profiles` | Inputs and results |
 | --- | --- |
 | `teach [forms…]` | Build synthetic teachers from their causes in `.artifacts/coast-teachers/`. |
 | `earth [--only fjord ria]` | Cut real world and regional shores into the same directory. |

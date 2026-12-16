@@ -1,6 +1,14 @@
 # Python Noise & Feature Prototyping Lab (`docs/design/noise_lab/`)
 
-Run `make science` from the repository root to install the locked science group and build the shared native wheel. Repeat after Rust changes. Use `scripts/science` for subsequent runs and `make test-science` for lab tests. The science group is separate from server packages.
+Run `make science` to prepare Copperhead. The launcher also prepares it on
+first use. `scripts/science test` runs the production Copperhead tests and
+shared field and image checks. Pass `-k` to select a subset.
+`scripts/science --help` lists available commands. Python changes do not rebuild the wheel.
+
+V2 profile tools, landform studies and draft inspection require an explicit
+`scripts/science --v2` command. That environment lives in `.artifacts/v2`.
+Use `make ENGINE=v2 science` after native V2 changes and `scripts/science --v2 test`
+for the full lab suite.
 
 The field gallery uses atlas-chance for Gaussian conditioning. Its random streams change seeded draws relative to the original prototype. Zero uncertainty now means an exact constraint. The native solver combines observation weights once before evaluating points.
 
@@ -31,9 +39,9 @@ make local-topo
 # or: scripts/local-atlas.sh topo --maps geo-world geo-country geo-province geo-city
 
 # 1. Mountains, Plateaus & Volcanics (9-type Latin squares + 6-stage breakdown + multi-scale zoom)
-scripts/science mountains --seed 7
-scripts/science plateaus --seed 7
-scripts/science volcanics --seed 7
+scripts/science --v2 mountains --seed 7
+scripts/science --v2 plateaus --seed 7
+scripts/science --v2 volcanics --seed 7
 
 # 2. Spatial field, spectral, Worley, Gabor & pathwise GP conditioning sheets
 scripts/science fields --seed 42
@@ -42,13 +50,13 @@ scripts/science conditioning --terrain .artifacts/local-atlas/maps/geo-world/ter
 scripts/science dynamics
 
 # 3. Preview six catalogue shorelines and their Richardson dimensions
-scripts/science curves --seed 7
+scripts/science --v2 curves --seed 7
 
 # 4. Generate a reference, measure its shape and fit a profile
-scripts/science profiles teach horseshoe-gorge
-scripts/science profiles describe .artifacts/coast-teachers
-scripts/science profiles fit horseshoe-gorge
-scripts/science profiles gallery horseshoe-gorge
+scripts/science --v2 profiles teach horseshoe-gorge
+scripts/science --v2 profiles describe .artifacts/coast-teachers
+scripts/science --v2 profiles fit horseshoe-gorge
+scripts/science --v2 profiles gallery horseshoe-gorge
 ```
 
 See the [shape profile tools](../../shape-profiles.md#tools) for measured coastlines,
@@ -57,7 +65,7 @@ and shaper for previews, experiments and measurements.
 
 The nine-case mountain gallery writes `types9_heights_s7.npz` for seed 7 alongside the sheets. Each key follows `r{row}c{column}_{plan}` with zero-based indices. For example, `r0c0_spine` holds the final height grid in the gallery's relative height units, before shading. The gallery evaluates ridge shape and hardness from the same weighted segments and summits used for the zoom views.
 
-Use `scripts/science mountains --seed 7 --cube` to add the full style cube. Use `scripts/science mountains --seed 7 --stages 0 0` to render just one stage sheet. Shared fractal, cellular, Gabor and branching operations use atlas-chance. Branch spawn arrays contain weights. Native trees supply positions, junctions and hierarchy.
+Use `scripts/science --v2 mountains --seed 7 --cube` to add the full style cube. Use `scripts/science --v2 mountains --seed 7 --stages 0 0` to render just one stage sheet. Shared fractal, cellular, Gabor and branching operations use atlas-chance. Branch spawn arrays contain weights. Native trees supply positions, junctions and hierarchy.
 
 For a computed local candidate, `native.heights(draft, xy, fidelity_m)` accepts ordered coordinate pairs in metres and returns heights in metres in that order. This reads the held terrain without publishing, reloading or closing it.
 
@@ -75,7 +83,7 @@ Stream power now uses the native sampled percentile over active cells and native
 
 ## Controlled studies
 
-Run `scripts/science study --revision "$(git rev-parse --short HEAD)" --seeds 7 42 73 --samples 12 --out .artifacts/science/study`. The design seed controls Latin hypercube sampling only. Each formation uses the same design points. Adjust the intervals with `--hardness 0 1 --diffusion 0 .08 --incision-m 1 8`. Use a separate output directory and revision label for each comparison.
+Run `scripts/science --v2 study --revision "$(git rev-parse --short HEAD)" --seeds 7 42 73 --samples 12 --out .artifacts/science/study`. The design seed controls Latin hypercube sampling only. Each formation uses the same design points. Adjust the intervals with `--hardness 0 1 --diffusion 0 .08 --incision-m 1 8`. Use a separate output directory and revision label for each comparison.
 
 The JSON includes run settings, the mean and maximum height loss, relief, the strongest along-ridge wavelength and Spearman associations for each seed. Matched pairs vary hardness while holding incision and diffusion at their midpoints. The reported effect is mean loss on soft rock minus mean loss on hard rock. The first seed supplies a section and aligned loss panels. These are diagnostics for a constructed ridge.
 

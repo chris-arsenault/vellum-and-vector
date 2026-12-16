@@ -1,139 +1,83 @@
-.PHONY: ci check-python native-wheel check-fast test-unit lint format format-check typecheck test test-architecture test-perf test-browser terraform-fmt-check build dev rust-check test-rust contracts build-lan test-postgis local-up local-down local-world local-region local-rerun local-profile
-
+.DEFAULT_GOAL := ci
 NATIVE_RUST_TOOLCHAIN := stable
+ENGINE ?= copperhead
 
-ci: check-python lint format-check typecheck test test-architecture rust-check terraform-fmt-check
-
-check-fast:
-	cargo +$(NATIVE_RUST_TOOLCHAIN) test --lib -p atlas-generation-v2
-	pnpm exec vitest run -c vitest.architecture.config.ts
-
-test-unit:
-	cargo +$(NATIVE_RUST_TOOLCHAIN) test --lib -p atlas-hpc -p atlas-chance -p atlas-map -p atlas-publication -p atlas-generation-v2
-
-lint:
-	pnpm lint
-
-format:
-	pnpm format
-
-format-check:
-	pnpm exec prettier --check packages '*.json' '*.ts' '*.yaml'
-	cd frontend && pnpm exec prettier --check src '*.ts' '*.json' index.html
-
-typecheck:
-	pnpm typecheck
-
-test:
-	pnpm --dir frontend run test
-
-# Generation uses the typed-array structures and bands, not object, Map or comparator
-# substitutes; a finding names the site and its replacement.
-test-architecture:
-	pnpm exec vitest run -c vitest.architecture.config.ts
-	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --workspace --lib -- -D clippy::disallowed_types
-	cargo +$(NATIVE_RUST_TOOLCHAIN) test --workspace --doc
-
-.PHONY: science test-science
-science: native-wheel
-	cd python && uv sync --locked --inexact --group science
-
-test-science:
-	uv run --project python --locked --inexact --group science python -m pytest -q docs/design/noise_lab
-
-native-wheel:
-	cd python && uv sync --locked
-	bash python/tools/build-wheel.sh
-
-check-python: native-wheel
-	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --manifest-path python/native/Cargo.toml --check
-	cd python && uv run --no-sync ruff check src tests tools native/atlas_native.pyi
-	cd python && uv run --no-sync ruff format --check src tests tools native/atlas_native.pyi
-	cd python && uv run --no-sync pyright
-	cd python && uv run --no-sync basedpyright -p any.json
-	cd python && uv run --no-sync python tools/boundaries.py
-	cd python && uv run --no-sync python tools/contracts.py --check
-	cd python && uv run --no-sync python -m tools.processes --check
-	cd python && uv run --no-sync python -m pytest
-
-contracts:
-	cd python && uv sync --locked && uv run --no-sync python -m tools.materials
-	bash python/tools/build-wheel.sh
-	cd python && uv run --no-sync python tools/contracts.py
-	cd python && uv run --no-sync python -m tools.processes
-
-test-rust:
-	cargo +$(NATIVE_RUST_TOOLCHAIN) test --workspace
-
-rust-check:
-	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --all --check
-	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --workspace --all-targets -- -D warnings
-	cargo +$(NATIVE_RUST_TOOLCHAIN) test --workspace
-
-# Native collection and V2 workload measurements, printed by the release benchmark.
-test-perf:
-	cargo +$(NATIVE_RUST_TOOLCHAIN) bench --locked -p atlas-hpc --bench collections
-	cargo +$(NATIVE_RUST_TOOLCHAIN) bench --locked -p atlas-generation-v2 --bench geology
-
-test-browser: native-wheel
-	pnpm --dir frontend run test:browser
+.PHONY: dev terraform-fmt-check
+dev:
+	pnpm dev
 
 terraform-fmt-check:
 	terraform fmt -check -recursive infrastructure/terraform/
 
-build:
-	pnpm build
+ifeq ($(ENGINE),v2)
+include Makefile.v2
+else ifeq ($(ENGINE),copperhead)
+export UV_PROJECT_ENVIRONMENT := $(CURDIR)/python/.venv
 
-.PHONY: build-hosts test-python-hosts
-build-hosts: native-wheel
-	bash python/tools/package.sh
+.PHONY: ci check check-python check-fast build native-wheel science test test-unit test-science
+.PHONY: lint format format-check typecheck test-architecture test-rust rust-check test-perf local-topo
+ci check check-python check-fast: lint format-check typecheck test
+build native-wheel science: python/.venv/.kernels
 
-build-lan: build-hosts
-	pnpm --dir frontend run build
+# Python is installed editable. Only shared native sources can invalidate the wheel.
+KERNEL_INPUTS = $(shell find crates/atlas-chance crates/atlas-hpc crates/atlas-map crates/atlas-catalogue -type f)
+# An exact uv sync may remove packages installed outside the lockfile.
+ifeq ($(wildcard python/.venv/lib/python*/site-packages/atlas_native/__init__.py),)
+.PHONY: python/.venv/.kernels
+endif
+ifeq ($(wildcard python/.venv/lib/python*/site-packages/rasterio/__init__.py),)
+.PHONY: python/.venv/.dependencies
+endif
 
-test-python-hosts: native-wheel
-	cd python && uv run --no-sync python -m tools.hosts
+python/.venv/.dependencies: python/pyproject.toml python/uv.lock python/.python-version
+	cd python && uv sync --locked --group science
+	@touch "$@"
 
-.PHONY: test-python-stages
-test-python-stages: native-wheel
-	cd python && uv run --no-sync python -m tools.stages
-	cd python && uv run --no-sync python -m tools.drafts
+python/.venv/.kernels: python/.venv/.dependencies python/tools/build-wheel.sh Cargo.toml \
+	python/native/Cargo.toml python/native/Cargo.lock python/native/pyproject.toml python/native/atlas_native.pyi \
+	python/native/src/lib.rs python/native/src/science.rs python/native/src/dynamics.rs $(KERNEL_INPUTS)
+	bash python/tools/build-wheel.sh
+	@python/.venv/bin/python -c 'import atlas_native as n; assert not hasattr(n, "NativeDraft")'
+	@touch "$@"
 
-test-postgis: test-python-gis
+lint: test-architecture
+	cd python && .venv/bin/ruff check
 
-dev:
-	pnpm dev
+test-architecture: python/.venv/.dependencies
+	cd python && .venv/bin/python tools/boundaries.py
 
-# Local atlas for verification (docs/local-atlas.md): database and native server on loopback,
-# one kept V2 world and regions selected in physical metres.
-# Run these targets directly. The launcher handles
-# the local database login. No with-cred, broker unlock, or external credentials are needed.
-local-up:
-	scripts/local-atlas.sh up
+format: python/.venv/.dependencies
+	cd python && .venv/bin/ruff format
 
-local-down:
-	scripts/local-atlas.sh down
+format-check: python/.venv/.dependencies
+	cd python && .venv/bin/ruff format --check
 
-.PHONY: local-sql
-local-sql:
-	@scripts/local-atlas.sh sql
+typecheck: build
+	cd python && .venv/bin/pyright
+	cd python && .venv/bin/basedpyright -p any.json
 
-local-world:
-	scripts/local-atlas.sh world
+test test-unit test-science: build
+	scripts/science test $(PYTEST_ARGS)
 
-local-region:
-	@scripts/local-atlas.sh region --at "$(AT)" --width "$(WIDTH)" --name "$(NAME)" $(if $(PARENT),--parent "$(PARENT)")
+test-rust:
+	cargo +$(NATIVE_RUST_TOOLCHAIN) test --locked
 
-local-rerun:
-	@scripts/local-atlas.sh rerun "$(MAP)" --from "$(FROM)" $(if $(THROUGH),--through "$(THROUGH)") $(if $(PARENT),--parent "$(PARENT)")
+rust-check: test-rust
+	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --check
+	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --locked --all-targets -- -D warnings
 
-.PHONY: local-topo
+test-perf:
+	cargo +$(NATIVE_RUST_TOOLCHAIN) bench --locked -p atlas-hpc --bench collections
+
 local-topo:
 	@scripts/local-atlas.sh topo $(if $(MAPS),--maps $(MAPS))
 
-local-profile:
-	scripts/local-atlas.sh profile $(or $(SECONDS),30)
+# These operations require a complete map generator.
+.PHONY: contracts build-lan build-hosts test-postgis test-browser test-python-hosts test-python-stages test-python-gis local-up local-down local-sql local-world local-region local-rerun local-profile
+contracts build-lan build-hosts test-postgis test-browser test-python-hosts test-python-stages test-python-gis local-up local-down local-sql local-world local-region local-rerun local-profile:
+	@echo "Copperhead cannot run $@ yet. For the V2 host use make ENGINE=v2 $@." >&2
+	@exit 2
 
-.PHONY: test-python-gis
-test-python-gis: native-wheel
-	cd python && uv run --no-sync python -m tools.postgis
+else
+$(error Choose ENGINE=copperhead or ENGINE=v2)
+endif

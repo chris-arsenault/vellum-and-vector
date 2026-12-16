@@ -11,26 +11,46 @@ license-file = "LICENSE.atlas-names"
 name = "atlas_native"
 crate-type = ["cdylib"]
 
+# The deployable wheel includes the V2 generator and GIS host. The development
+# harness builds only the shared numerical bindings from this same crate.
+[features]
+v2 = [
+    "dep:atlas-generation-v2",
+    "dep:atlas-materials",
+    "dep:schemars",
+    "dep:atlas-names",
+    "dep:atlas-catalogue",
+    "dep:uuid",
+    "dep:ciborium",
+    "dep:atlas-spatial",
+    "dep:serde_json",
+    "dep:ts-rs",
+    "dep:serde",
+    "dep:atlas-raster",
+    "dep:atlas-publication",
+    "dep:pythonize",
+]
+
 [dependencies]
-atlas-generation-v2 = { path = "../../crates/atlas-generation-v2" }
-atlas-materials = { path = "../../crates/atlas-materials" }
-schemars = "1.2"
-atlas-names = { path = "../../crates/atlas-names" }
-atlas-catalogue = { path = "../../crates/atlas-catalogue" }
-uuid = { version = "1", features = ["v4"] }
-ciborium = "0.2"
-atlas-spatial = { path = "../../crates/atlas-spatial" }
-serde_json = "1"
-ts-rs = { version = "12", features = ["serde-json-impl"] }
-serde = { version = "1", features = ["derive"] }
-atlas-raster = { path = "../../crates/atlas-raster" }
-atlas-publication = { path = "../../crates/atlas-publication" }
+atlas-generation-v2 = { path = "../../crates/atlas-generation-v2", optional = true }
+atlas-materials = { path = "../../crates/atlas-materials", optional = true }
+schemars = { version = "1.2", optional = true }
+atlas-names = { path = "../../crates/atlas-names", optional = true }
+atlas-catalogue = { path = "../../crates/atlas-catalogue", optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }
+ciborium = { version = "0.2", optional = true }
+atlas-spatial = { path = "../../crates/atlas-spatial", optional = true }
+serde_json = { version = "1", optional = true }
+ts-rs = { version = "12", features = ["serde-json-impl"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+atlas-raster = { path = "../../crates/atlas-raster", optional = true }
+atlas-publication = { path = "../../crates/atlas-publication", optional = true }
 atlas-map = { path = "../../crates/atlas-map" }
 atlas-hpc = { path = "../../crates/atlas-hpc" }
 atlas-chance = { path = "../../crates/atlas-chance" }
 pyo3 = "0.30.1"
 bytemuck = "1"
-pythonize = "0.30.0"
+pythonize = { version = "0.30.0", optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"

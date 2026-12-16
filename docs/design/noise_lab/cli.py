@@ -1,22 +1,12 @@
-"""CLI entry point for Vellum & Vector's Python noise and feature prototyping lab.
+"""Copperhead science harness.
 
-Examples:
-  scripts/science topo
-  scripts/science topo --maps geo-world geo-country geo-province geo-city
-  scripts/science mountains --seed 7
-  scripts/science plateaus --seed 7
-  scripts/science volcanics --seed 7
-  scripts/science islands --seed 7
-  scripts/science coasts --seed 7
-  scripts/science impacts --seed 7
-  scripts/science fields --seed 42
-  scripts/science curves --seed 7
-  scripts/science profiles --help
-  scripts/science dynamics
+Run scripts/science test to check Copperhead and shared operations.
+Use scripts/science --v2 for the V2 galleries, studies and profile tools.
 """
 from __future__ import annotations
 
 import argparse
+import sys
 import time
 from pathlib import Path
 
@@ -25,12 +15,7 @@ from . import topo
 DEFAULT_OUT = topo.REPO_ROOT / ".artifacts" / "noise-lab" / "out"
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        prog="scripts/science", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    sub = parser.add_subparsers(dest="cmd", required=True)
-
+def register_v2(sub):
     p_mtn = sub.add_parser("mountains", help="Render 9-type Latin-square mountain sheets + stages + 1x/5x/25x zoom")
     p_mtn.add_argument("--seed", type=int, default=7)
     p_mtn.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -72,13 +57,35 @@ def main():
     p_sys.add_argument("--out", type=Path, default=DEFAULT_OUT)
     p_sys.add_argument("--no-scales", action="store_true")
 
-    p_fld = sub.add_parser("fields", help="Render native and experimental spatial field, spectral, and GP conditioning sheets")
-    p_fld.add_argument("--seed", type=int, default=42)
-    p_fld.add_argument("--out", type=Path, default=DEFAULT_OUT)
-
     p_crv = sub.add_parser("curves", help="Preview six catalogue shore profiles and descriptors")
     p_crv.add_argument("--seed", type=int, default=7)
     p_crv.add_argument("--out", type=Path, default=DEFAULT_OUT)
+
+    sweep = sub.add_parser("study", help="Measure incision on matched ridges across seeds")
+    sweep.add_argument("--out", type=Path, default=DEFAULT_OUT / "study")
+    sweep.add_argument("--revision", required=True)
+    sweep.add_argument("--seeds", nargs="+", type=int, default=[7, 42, 73])
+    sweep.add_argument("--samples", type=int, default=12)
+    sweep.add_argument("--design-seed", type=int, default=1)
+    sweep.add_argument("--hardness", type=float, nargs=2, default=[0., 1.])
+    sweep.add_argument("--diffusion", type=float, nargs=2, default=[0., .08])
+    sweep.add_argument("--incision-m", type=float, nargs=2, default=[1., 8.])
+
+    from .profiles import commands
+
+    commands.register(sub, DEFAULT_OUT / "profiles")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="scripts/science", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--v2", action="store_true", help="Use the V2 lab and host bindings")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_fld = sub.add_parser("fields", help="Render native and experimental spatial field, spectral, and GP conditioning sheets")
+    p_fld.add_argument("--seed", type=int, default=42)
+    p_fld.add_argument("--out", type=Path, default=DEFAULT_OUT)
 
     p_top = sub.add_parser(
         "topo",
@@ -102,16 +109,6 @@ def main():
     image.add_argument("--threshold", type=float, default=0.5)
     image.add_argument("--out", type=Path, default=DEFAULT_OUT)
 
-    sweep = sub.add_parser("study", help="Measure incision on matched ridges across seeds")
-    sweep.add_argument("--out", type=Path, default=DEFAULT_OUT / "study")
-    sweep.add_argument("--revision", required=True)
-    sweep.add_argument("--seeds", nargs="+", type=int, default=[7, 42, 73])
-    sweep.add_argument("--samples", type=int, default=12)
-    sweep.add_argument("--design-seed", type=int, default=1)
-    sweep.add_argument("--hardness", type=float, nargs=2, default=[0., 1.])
-    sweep.add_argument("--diffusion", type=float, nargs=2, default=[0., .08])
-    sweep.add_argument("--incision-m", type=float, nargs=2, default=[1., 8.])
-
     compare = sub.add_parser("conditioning", help="Compare sparse points and patch conditioning")
     compare.add_argument("--terrain", type=Path)
     compare.add_argument("--reference", type=int, nargs=2, default=(288,136))
@@ -121,12 +118,13 @@ def main():
         "--out", type=Path, default=DEFAULT_OUT
     )
 
-    from .profiles import commands
-
-    commands.register(sub, DEFAULT_OUT / "profiles")
+    if sys.argv[1:2] == ["--v2"]:
+        register_v2(sub)
     args = parser.parse_args()
     t0 = time.time()
     if args.cmd == "profiles":
+        from .profiles import commands
+
         try:
             paths = commands.run(args)
         except (OSError, ValueError, KeyError, TypeError) as error:

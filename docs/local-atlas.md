@@ -17,9 +17,9 @@ With Docker running, build the native wheel after checkout or native changes.
 Run the harness against the same four linked maps used in browser and GIS tests.
 
 ```sh
-make native-wheel
-scripts/local-atlas.sh supplied
-scripts/local-atlas.sh supplied glen village
+make ENGINE=v2 native-wheel
+scripts/local-atlas.sh --v2 supplied
+scripts/local-atlas.sh --v2 supplied glen village
 ```
 
 The command publishes the island, its unsaved coastal reach and two saved
@@ -37,24 +37,24 @@ reports share [one installer](../python/tools/local_atlas/supplied.py).
 ## Generate and inspect maps
 
 ```sh
-make local-up
-make local-world
-scripts/local-atlas.sh world --name Continental --quality standard --seed 713 --width 6000000 --height 3000000
-make local-region AT=3000000,1500000 WIDTH=600000 NAME=Interior PARENT=Continental
-make local-rerun MAP=Interior FROM=climate THROUGH=climate
-scripts/local-atlas.sh summary Interior
-scripts/local-atlas.sh compare Continental Interior
+make ENGINE=v2 local-up
+make ENGINE=v2 local-world
+scripts/local-atlas.sh --v2 world --name Continental --quality standard --seed 713 --width 6000000 --height 3000000
+make ENGINE=v2 local-region AT=3000000,1500000 WIDTH=600000 NAME=Interior PARENT=Continental
+make ENGINE=v2 local-rerun MAP=Interior FROM=climate THROUGH=climate
+scripts/local-atlas.sh --v2 summary Interior
+scripts/local-atlas.sh --v2 compare Continental Interior
 ```
 
-During `up` the launcher runs `make native-wheel` to install the development
-dependencies and the server’s `atlas_native` extension in `python/.venv`.
+During `up` the launcher runs `make ENGINE=v2 native-wheel` to install the development
+dependencies and the server’s `atlas_native` extension in `.artifacts/v2/.venv`.
 It starts `atlas.hosts.lan` with the local PostGIS database. The client runs
 directly from Python source. It reads published GeoTIFFs with tifffile,
 shades terrain with NumPy and draws the vector layers with resvg and Pillow.
 Subsequent commands use that client and server. The default `world` reopens the kept map. To check changed generation code
 on an existing map without regenerating earlier stages (such as Geology), run
-`scripts/local-atlas.sh rerun NAME --from <stage-or-process> [--through <stage>]` (or
-`make local-rerun`). Stage names are case- and separator-insensitive, and rerunning a child
+`scripts/local-atlas.sh --v2 rerun NAME --from <stage-or-process> [--through <stage>]` (or
+`make ENGINE=v2 local-rerun`). Stage names are case- and separator-insensitive, and rerunning a child
 map automatically refreshes to its parent map's latest saved revision. `region --name NAME`
 refuses to overwrite an existing map name unless `--fresh` is passed, preventing accidental
 full regeneration or duplicate library entries. Use `world --fresh` to replace the default
@@ -68,9 +68,9 @@ polygon selection.
 To inspect a product without publishing a whole map, use the candidate API.
 
 ```sh
-scripts/local-atlas.sh geology '{"action":"start","seed":42}' | jq '{candidate, lineage, materialization}'
-scripts/local-atlas.sh geology '{"action":"vary","candidate":"<candidate-id>","change":{"kind":"reroll","owner":"elevation"}}' | jq '{candidate, lineage, materialization}'
-scripts/local-atlas.sh geology '{"action":"discard","candidates":["<candidate-id>","<reroll-id>"]}'
+scripts/local-atlas.sh --v2 geology '{"action":"start","seed":42}' | jq '{candidate, lineage, materialization}'
+scripts/local-atlas.sh --v2 geology '{"action":"vary","candidate":"<candidate-id>","change":{"kind":"reroll","owner":"elevation"}}' | jq '{candidate, lineage, materialization}'
+scripts/local-atlas.sh --v2 geology '{"action":"discard","candidates":["<candidate-id>","<reroll-id>"]}'
 ```
 
 Accept a candidate with `{"action":"accept","candidate":"<candidate-id>","name":"Geology trial"}`.
@@ -101,15 +101,15 @@ settlement and farm geography directly.
 
 The harness connects to the Python LAN service. The default is loopback
 port 44138, or the development node's LAN address and port 26010 in a managed Sulion
-terminal. Run `make local-down` to stop the listener. An additional listener can use
-`ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44139 scripts/local-atlas.sh up --built`.
+terminal. Run `make ENGINE=v2 local-down` to stop the listener. An additional listener can use
+`ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44139 scripts/local-atlas.sh --v2 up --built`.
 Use the same environment for its commands and for `down`. The listeners share the
 database and stored maps. Local database passwords are created on first start.
-Use `make local-sql` or `scripts/local-atlas.sh sql -c '…'` for read-only GIS queries.
+Use `make ENGINE=v2 local-sql` or `scripts/local-atlas.sh --v2 sql -c '…'` for read-only GIS queries.
 
 ## Profiling
 
-`make local-profile SECONDS=30` samples the running server with perf for that many
+`make ENGINE=v2 local-profile SECONDS=30` samples the running server with perf for that many
 seconds while a job runs. The host's `perf_event_paranoid` stays restrictive; perf runs
 in a container built from `scripts/profile/` with `CAP_PERFMON` in the host PID
 namespace, and finds the server by name. Each profile is written to
@@ -122,4 +122,4 @@ To attribute time to a stage, start a candidate with `{"action":"start","seed":4
 which runs geology only, and send `{"action":"vary","candidate":"<id>","change":{"kind":"advance"}}`
 once per stage. Each reply's wall time is that stage, plus the fixed cost of a candidate
 reply (an advance with no stage left). Profile a single stage by starting
-`make local-profile` just before its advance.
+`make ENGINE=v2 local-profile` just before its advance.

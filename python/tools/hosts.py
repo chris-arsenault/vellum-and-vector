@@ -230,7 +230,7 @@ def harness(gen: Generation, root: Path) -> None:
             assert reply and len(rows(RECORD.validate_python(reply["result"]), "tools")) == 11
             assert RECORD.validate_python(tools.run("list_maps", {}))["maps"]
             result = check_output(
-                [ROOT / "scripts/local-atlas.sh", "geology", '{"action":"defaults"}'],
+                [ROOT / "scripts/local-atlas.sh", "--v2", "geology", '{"action":"defaults"}'],
                 env={
                     **os.environ,
                     "ATLAS_LOCAL_PORT": str(http.server_port),

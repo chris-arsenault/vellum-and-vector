@@ -892,10 +892,7 @@ dev = [
     { name = "pillow" },
     { name = "pyright" },
     { name = "pytest" },
-    { name = "resvg-py" },
     { name = "ruff" },
-    { name = "tifffile" },
-    { name = "ziglang", marker = "sys_platform == 'linux'" },
 ]
 science = [
     { name = "matplotlib" },
@@ -904,6 +901,11 @@ science = [
     { name = "rasterio" },
     { name = "scikit-image" },
     { name = "scipy" },
+]
+v2 = [
+    { name = "resvg-py" },
+    { name = "tifffile" },
+    { name = "ziglang", marker = "sys_platform == 'linux'" },
 ]
 
 [package.metadata]
@@ -924,10 +926,7 @@ dev = [
     { name = "pillow", specifier = ">=13" },
     { name = "pyright", specifier = ">=1.1.400" },
     { name = "pytest", specifier = ">=8" },
-    { name = "resvg-py", specifier = ">=0.5,<0.6" },
     { name = "ruff", specifier = ">=0.12" },
-    { name = "tifffile", specifier = ">=2026.12.12" },
-    { name = "ziglang", marker = "sys_platform == 'linux'", specifier = "==0.15.2" },
 ]
 science = [
     { name = "matplotlib", specifier = ">=3.11.2" },
@@ -936,6 +935,11 @@ science = [
     { name = "rasterio", specifier = ">=1.5.2" },
     { name = "scikit-image", specifier = ">=0.26.0" },
     { name = "scipy", specifier = ">=1.18.1" },
+]
+v2 = [
+    { name = "resvg-py", specifier = ">=0.5,<0.6" },
+    { name = "tifffile", specifier = ">=2026.12.12" },
+    { name = "ziglang", marker = "sys_platform == 'linux'", specifier = "==0.15.2" },
 ]
 
 [[package]]

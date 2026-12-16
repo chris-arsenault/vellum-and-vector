@@ -73,7 +73,7 @@ Map listings and descriptors expose this information as `generatorVersion`.
 private checkpoints. The viewer reads published GIS layers independently of
 the engine that produced them.
 
-`make contracts` regenerates TypeScript from the owning schemas. Python supplies
+`make ENGINE=v2 contracts` regenerates TypeScript from the owning schemas. Python supplies
 catalogue requests and results, map read arguments, new-map requests and terrain
 edits. Rust supplies published map values, vector editing types and geography.
 See [development](development.md#python-backend) for the checks.
@@ -157,7 +157,7 @@ item schemas, example inputs and access to the catalogue's weight function.
 and result types. It lists rock and crust directly, appends the native listings
 and caches the combined definitions. It delegates odds requests to the native
 weight functions. Both backends serve `POST /api/catalogues`. The frontend
-reads it as `ContextServices.catalogues` on the Catalogues page. `make contracts` exports
+reads it as `ContextServices.catalogues` on the Catalogues page. `make ENGINE=v2 contracts` exports
 the listing types to `packages/map`. The registry tests check every catalogue's contract,
 that no two catalogues share an id or a key type name, and that every weighing takes
 named inputs and gives odds.

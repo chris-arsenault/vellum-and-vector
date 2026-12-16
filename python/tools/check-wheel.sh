@@ -2,9 +2,14 @@
 # Exercise the wheel offline inside the target Python images.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ $# == 0 ]]; then
+    make -s -C .. native-wheel
+    exec .venv/bin/python -c 'import atlas_native as n; assert hasattr(n, "noise_grid") and not hasattr(n, "NativeDraft")'
+fi
+[[ "$1" == --v2 ]] || { echo "Usage: $0 [--v2]" >&2; exit 2; }
 for image in python:3.12-slim public.ecr.aws/lambda/python:3.12; do
     docker run --rm --network none --entrypoint python -i \
-        -v "$PWD/native/target/wheels:/wheels:ro" "$image" - <<'PY'
+        -v "$PWD/../.artifacts/v2/wheels:/wheels:ro" "$image" - <<'PY'
 from array import array
 import pathlib
 import sys
