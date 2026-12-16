@@ -96,7 +96,7 @@ The [generation ownership table](generation.md#process-ownership) lists the
 retained domain algorithms. `atlas-spatial` provides GEOS geometry and
 `atlas-raster` decodes tiled rasters. The Rust `browser_fixture` example exports
 supplied maps and assets. The [browser scenarios](../frontend/tests/README.md)
-run the Python application against disposable PostGIS. The Rust local atlas
+run the Python application against disposable PostGIS. The Python local atlas
 client also reads published maps through HTTP to produce its reports and images.
 
 ## Catalogues

@@ -25,7 +25,7 @@
 | [Catalogue census](design/catalogue-census.md)                                   | Role, readers, dead facts and overlaps of every catalogue; deferred restructuring |
 | [Development](development.md)                                                    | Setup, toolchains, checks and browser scenarios                                   |
 | [Browser scenarios](../frontend/tests/README.md)                                 | Fixture maps, tags and rules for browser tests                                    |
-| [Local atlas](local-atlas.md)                                                    | Python LAN service, Rust client, PostGIS and the kept world       |
+| [Local atlas](local-atlas.md)                                                    | Python LAN service and client, PostGIS and the kept world       |
 | [Deployment](deployment.md)                                                      | CI, hosted API and worker, frontend hosting and the LAN package                                   |
 | [LAN backend](lan-backend.md)                                                    | Build, database roles, private HTTPS and persistent storage                       |
 | [Architecture canvas](architecture/subsystems.arconis)                           | Source-linked Arconis diagrams on layers                                          |

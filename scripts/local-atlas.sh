@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
-# Local atlas for verification: the production database image and the native server, on
+# Local atlas for verification: the production database image and the Python server, on
 # loopback only. One atlas and kept world serve every worktree: its state lives in the main
 # checkout's git-ignored `.artifacts/local-atlas/`. See docs/local-atlas.md.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-main="$(cd "$(git -C "$root" rev-parse --git-common-dir)/.." && pwd)"
+main="$(dirname "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)")"
 home="${ATLAS_LOCAL_HOME:-$main/.artifacts/local-atlas}"
 mkdir -p "$home"
 database=vellum-local-atlas-db
 volume=vellum-local-atlas
 database_port="${ATLAS_LOCAL_DATABASE_PORT:-54338}"
-build_profile="${ATLAS_LOCAL_PROFILE:-local}"
-rust_toolchain="${ATLAS_RUST_TOOLCHAIN:-stable}"
-bin_dir="$root/target/$build_profile"
+client=("$root/python/.venv/bin/python" -m tools.local_atlas)
 # On a Sulion development node only ports 26000-26010 on the node's LAN address reach a
 # browser on the LAN; elsewhere the atlas stays on loopback.
 if [[ -n "${SULION_PTY_ID:-}" ]]; then
@@ -156,15 +154,14 @@ supervise() {
 
 server_up() {
   if [[ "${1:-}" == --built ]]; then
-    if [[ ! -x "$root/python/.venv/bin/python" || ! -x "$bin_dir/local_atlas" ]]; then
-      echo "Run make local-up to build the native server and harness first." >&2
+    if [[ ! -x "$root/python/.venv/bin/python" ]]; then
+      echo "Run make local-up to install the Python server and harness first." >&2
       return 1
     fi
   else
-    command -v cmake >/dev/null || { echo "Put CMake on PATH to build the native server" >&2; exit 1; }
-    (cd "$root" && cargo +"$rust_toolchain" build --profile "$build_profile" -p atlas-host --bin local_atlas && make native-wheel)
+    command -v cmake >/dev/null || { echo "Put CMake on PATH to build the native extension" >&2; exit 1; }
+    (cd "$root" && make native-wheel)
   fi
-  require_v2_harness
   local pid
   if [[ -s "$runtime/server.pid" ]] && read -r pid < "$runtime/server.pid" &&
       [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == atlas_server ]]; then
@@ -245,12 +242,13 @@ profile() {
   head -25 "$out/report.txt"
 }
 
-require_v2_harness() {
-  local binary="$bin_dir/local_atlas"
-  if [[ ! -x "$binary" ]] || [[ "$("$binary" --version 2>/dev/null)" != "local_atlas V2" ]]; then
-    echo "Build the V2 server and harness with make local-up." >&2
+# Run the tools package from this checkout, even when invoked from elsewhere.
+harness() {
+  if [[ ! -x "${client[0]}" ]]; then
+    echo "Run make local-up to install the Python harness first." >&2
     return 1
   fi
+  PYTHONPATH="$root/python${PYTHONPATH:+:$PYTHONPATH}" "${client[@]}" "$@"
 }
 
 if [[ "${1:-}" == --built ]]; then shift; fi
@@ -264,8 +262,7 @@ case "${1:-}" in
     ;;
   view)
     shift
-    require_v2_harness
-    "$bin_dir/local_atlas" check-map "${1:-}"
+    harness check-map "${1:-}"
     reports="$root/.artifacts/local-atlas/maps"
     if [[ ! -f "$reports/${1:-}/map.json" ]]; then reports="$home/maps"; fi
     exec node "$root/scripts/local-atlas-view.mjs" "$reports" "http://$host:$port" "$@"
@@ -298,13 +295,12 @@ case "${1:-}" in
     rm -rf "$home"
     ;;
   world|region|rerun|geology|summary|compare|history|raster)
-    require_v2_harness
-    exec "$bin_dir/local_atlas" "$@"
+    harness "$@"
     ;;
   ""|-h|--help|help)
     echo "Local atlas V2: up, down, world, region, rerun, geology, summary, compare, history, raster, topo, view, profile, sql, reset."
-    if [[ -x "$bin_dir/local_atlas" ]] && require_v2_harness; then
-      exec "$bin_dir/local_atlas" --help
+    if [[ -x "${client[0]}" ]]; then
+      harness --help
     fi
     ;;
   *)

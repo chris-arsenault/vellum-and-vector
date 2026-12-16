@@ -69,7 +69,7 @@ Every settlement sits on one of two paths — never a degenerate middle state:
   settlement and town-center close-up) with roofs color-coded by function (residential,
   economic, civic). Inspecting a hamlet or small town as a single purple
   `settlement-footprint` polygon on `layer-settlements.png` is a harness bug
-  ([report.rs](../../../crates/atlas-host/src/bin/local_atlas/report.rs#L336-L368)).
+  ([report.py](../../../python/tools/local_atlas/report.py)).
 
 ---
 
@@ -449,7 +449,7 @@ Follow [directions.md](directions.md)'s one-process-per-phase workflow, starting
 visibility and scale routing so every subsequent phase can be judged honestly on real
 maps:
 
-1. **Harness & threshold gate first:** Fix `local_atlas/report.rs` to render full
+1. **Harness & threshold gate first:** Use `local_atlas/report.py` to check full
    function-colored street/plot/building maps (`town.png`, `town-centre.png`) for v2
    standalone street maps as well as city districts, and establish the explicit
    city-vs-street threshold gate (updating `processes.dataset.json` /

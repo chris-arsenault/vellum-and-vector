@@ -92,7 +92,6 @@ build-lan: build-hosts
 	pnpm --dir frontend run build
 
 test-python-hosts: native-wheel
-	cargo +$(NATIVE_RUST_TOOLCHAIN) build -p atlas-host --bin local_atlas
 	cd python && uv run --no-sync python -m tools.hosts
 
 .PHONY: test-python-stages

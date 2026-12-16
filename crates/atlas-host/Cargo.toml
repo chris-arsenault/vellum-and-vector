@@ -7,10 +7,6 @@ publish.workspace = true
 [lib]
 crate-type = ["rlib"]
 
-[[bin]]
-name = "local_atlas"
-path = "src/bin/local_atlas/main.rs"
-
 [dependencies]
 serde.workspace = true
 schemars.workspace = true
@@ -18,20 +14,13 @@ atlas-catalogue.workspace = true
 atlas-map.workspace = true
 atlas-hpc.workspace = true
 atlas-spatial.workspace = true
-atlas-raster.workspace = true
 atlas-generation-v2.workspace = true
 atlas-materials.workspace = true
 atlas-publication.workspace = true
 atlas-names.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
-ciborium = "0.2"
 uuid = { version = "1", features = ["v4"] }
 
-# The local atlas harness draws its map and town pictures.
-tiny-skia = "0.11"
 [lints]
 workspace = true
-
-[dev-dependencies]
-tiny_http = "0.12"

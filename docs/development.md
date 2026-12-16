@@ -19,8 +19,8 @@ Set `ATLAS_DEV_SERVER` to use an existing LAN backend instead.
 ## Toolchains
 
 For a local server, use CPython 3.12, uv 0.13.9, stable Rust, a C/C++ compiler,
-CMake for bundled GEOS and Docker for PostGIS. `make local-up` builds the
-Rust command-line client and the Python wheel, then starts the Python LAN
+CMake for bundled GEOS and Docker for PostGIS. `make local-up` installs the Python
+client dependencies and builds the native wheel, then starts the Python LAN
 service. See [local atlas](local-atlas.md#local-services) for ports and storage.
 
 The frontend build needs Node and pnpm. It produces the server-backed editor

@@ -1,6 +1,6 @@
 # Local atlas
 
-The Rust `local_atlas` command sends requests to the Python LAN service over
+The Python harness in [tools/local_atlas](../python/tools/local_atlas/) sends requests to the Python LAN service over
 HTTP. It can create candidates and accept one for publication. **Generate**
 in the LAN editor publishes the initial map directly. Both clients use the
 same Python process selection, Rust computation and PostGIS publication path.
@@ -23,9 +23,11 @@ scripts/local-atlas.sh summary Interior
 scripts/local-atlas.sh compare Continental Interior
 ```
 
-During `up` the launcher builds the Rust client with `ATLAS_RUST_TOOLCHAIN`
-(default `stable`) and runs `make native-wheel` to install `atlas_native`
-in `python/.venv`. It starts `atlas.hosts.lan` with the local PostGIS database.
+During `up` the launcher runs `make native-wheel` to install the development
+dependencies and the server’s `atlas_native` extension in `python/.venv`.
+It starts `atlas.hosts.lan` with the local PostGIS database. The client runs
+directly from Python source. It reads published GeoTIFFs with tifffile,
+shades terrain with NumPy and draws the vector layers with resvg and Pillow.
 Subsequent commands use that client and server. The default `world` reopens the kept map. To check changed generation code
 on an existing map without regenerating earlier stages (such as Geology), run
 `scripts/local-atlas.sh rerun NAME --from <stage-or-process> [--through <stage>]` (or
