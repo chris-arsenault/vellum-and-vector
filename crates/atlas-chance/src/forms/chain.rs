@@ -8,11 +8,9 @@
 //! generic shaper below its own length, then islands are laid along it by the form's
 //! figures. The islands' coasts are shaped later by the coast forms.
 use crate::chance::Chance;
-use crate::spatial::Point;
+type Point = [f64; 2];
+use crate::profile::{lay, shape, Chain, Character, Course, Laid, Realization, Setting, Stretch};
 use atlas_catalogue::Span;
-use atlas_chance::profile::{
-    lay, shape, Chain, Character, Course, Laid, Realization, Setting, Stretch,
-};
 use std::f64::consts::TAU;
 
 /// Where a cause raises a chain.
@@ -229,8 +227,8 @@ pub fn rim(island: &Laid) -> [Point; 8] {
 mod tests {
     use super::super::chain_form::ChainForm;
     use super::*;
+    use crate::profile::{describe_chain, outline, ChainDescription};
     use atlas_catalogue::Closed;
-    use atlas_chance::profile::{describe_chain, outline, ChainDescription};
 
     const KM: f64 = 1_000.;
 

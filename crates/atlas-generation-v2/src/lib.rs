@@ -9,7 +9,7 @@ pub mod detail;
 pub mod draft;
 pub mod ecology;
 pub mod elevation;
-pub mod figures;
+pub use atlas_chance::figures;
 pub mod forming;
 pub mod gazetteer;
 pub mod geography;

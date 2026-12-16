@@ -2,19 +2,27 @@ use crate::chance::{sampled_band, Chance, Fractal, FractalShape};
 use crate::past::GreatCold;
 use crate::scale::{Scale, ScaleContext, WorldFrame};
 use crate::spatial::{at, span, xy, LineIndex, Point};
+use atlas_chance::forms::body;
 use atlas_map::{
     spatial::{AreaMask, Overlay, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::TAU, rc::Rc, sync::Arc};
-mod body;
-pub mod body_form;
+
+impl body::Surface for WorldFrame {
+    fn dx(&self, x: f64) -> f64 {
+        (*self).dx(x)
+    }
+    fn sample(&self, p: Point, f: impl Fn(Point) -> f64) -> f64 {
+        (*self).sample(p, f)
+    }
+}
+pub use atlas_chance::forms::{body_form, chain, chain_form, coast_form};
 mod breakup;
-pub mod chain;
-pub mod chain_form;
 mod coast;
-pub mod coast_form;
+#[cfg(test)]
+mod coast_form_tests;
 mod growth;
 mod islands;
 pub use coast::{

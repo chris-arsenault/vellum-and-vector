@@ -205,3 +205,45 @@ def affine_orbit(
     seed: int, stream: str, branches: list[_Branch], skip: int, count: int
 ) -> bytes: ...
 def harmonic_curve(frequencies: _Point, phases: _Point, times: _Field) -> bytes: ...
+def continental_forms() -> str: ...
+def continental_plans(seed: int, ground: memoryview[float]) -> list[int]: ...
+def island_forms(seed: int, ground: memoryview[float]) -> list[int]: ...
+def coast_forms(
+    seed: int,
+    causes: list[
+        tuple[
+            int,
+            float | None,
+            float | None,
+            float | None,
+            int,
+            int | None,
+            tuple[float, float, float],
+        ]
+    ],
+) -> list[int | None]: ...
+def shape_shores(
+    seed: int,
+    strength: float,
+    bands: list[tuple[int, float, float]],
+    lines: list[tuple[memoryview[float], bool, list[tuple[float, float, int, int, float | None]]]],
+    fixed: list[tuple[memoryview[float], bool]],
+) -> tuple[list[bytes], list[tuple[int, bytes]]]: ...
+def raise_chains_batch(
+    seed: int,
+    strength: float,
+    specs: list[
+        tuple[int, int, float | None, tuple[float, float, float], int | None, memoryview[float]]
+    ],
+) -> list[tuple[int, bytes, bytes, list[bytes]] | None]: ...
+def continental_body(
+    spec: tuple[int, int, tuple[float, float], float],
+    grid: tuple[tuple[float, float, float, float], int, bool],
+    sites: memoryview[float],
+    clearance: memoryview[float],
+) -> tuple[bytes, bytes, bytes]: ...
+def island_outlines(
+    specs: list[
+        tuple[int, int, tuple[float, float], tuple[float, float], float, tuple[float, float, float]]
+    ],
+) -> list[list[bytes]]: ...

@@ -42,7 +42,7 @@ Take the third way, and split it between a generic library and the feature that 
    [ADR 0027](0027-catalogue-contract.md) catalogue. Each item holds its figures as named knots
    (ADR 0028), the forms its finer parts take, the causes that favour it, and its teachers.
    The process draws a kind for each stretch from its causes and hands the character to
-   `shape`. For coasts this is `continents/coast_form.rs`, with reaches drawn in
+   `shape`. For coasts this is `atlas-chance/src/forms/coast_form.rs`, with reaches drawn in
    `continents/coast.rs`.
 3. **Scale through physical length:** a world and a refined region read the same curves in
    their own bands. A region shapes only below its parent's finest length, so it keeps the

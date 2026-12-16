@@ -10,6 +10,30 @@ V2 profile tools, landform studies and draft inspection require an explicit
 Use `make ENGINE=v2 science` after native V2 changes and `scripts/science --v2 test`
 for the full lab suite.
 
+## Continental formation
+
+```sh
+scripts/science continents
+scripts/science continents --seed 7 --compare-v2
+scripts/science continents --seed 11 --quality draft --land-fraction 0.35 --fragmentation 0.6
+```
+
+The PNG and JSON go under `.artifacts/noise-lab/out/continents/`. Use
+`--out` to keep separate runs with the same seed and quality. The sheet shows
+the continental skeletons and growth fronts, rifts and offshore tracks,
+island subjects, a refined coast and the final topology. The default sheet
+distinguishes open from enclosed water. `--compare-v2` uses that last panel
+for V2 at the same extent.
+
+Only `--compare-v2` builds and invokes the release-mode [V2 reference](../../../crates/atlas-generation-v2/examples/continents.rs).
+Both paths use the same process seed, frame, projection, quality and coast
+controls. Each timer covers one world landmass process. Build time, process
+startup, reference serialization, measurement, child refinement and plotting
+are outside the timers. The report includes Copperhead stage timings, form
+counts, connected areas in square kilometres and coast length in kilometres.
+Both measurements join longitude neighbours and exclude chart edges. The
+coastline simplification tolerance is the shared physical detail in metres.
+
 The field gallery uses atlas-chance for Gaussian conditioning. Its random streams change seeded draws relative to the original prototype. Zero uncertainty now means an exact constraint. The native solver combines observation weights once before evaluating points.
 
 ## Core Design Rule: Physically Motivated Compositions Over 3-Axis Style Spaces

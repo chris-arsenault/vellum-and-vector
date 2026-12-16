@@ -83,6 +83,9 @@ def main():
     parser.add_argument("--v2", action="store_true", help="Use the V2 lab and host bindings")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    from . import continents
+    continents.register(sub, DEFAULT_OUT / "continents")
+
     p_fld = sub.add_parser("fields", help="Render native and experimental spatial field, spectral, and GP conditioning sheets")
     p_fld.add_argument("--seed", type=int, default=42)
     p_fld.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -129,6 +132,8 @@ def main():
             paths = commands.run(args)
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(str(error))
+    elif args.cmd == "continents":
+        paths = continents.run(args)
     elif args.cmd == "conditioning":
         from .comparisons import render
 

@@ -133,19 +133,41 @@ process works. Retiring V2 is a separate decision.
 
 ### First slice — continental formation
 
-Start with the real world landmass process, from coast controls to the
-landmass geometry, coast reaches and island subjects the next processes
-will consume. Exercise it directly in the [science harness](noise_lab/README.md).
-Use the same Copperhead implementation in the generator and the harness.
-For comparison, V2's [`Continents::at_scale`](../../crates/atlas-generation-v2/src/continents.rs)
-already runs independently of provinces, landforms and elevation.
+Run `scripts/science continents` to inspect the [production process](../../python/src/atlas/generation/copperhead/processes/continents/)
+and a finer child coast. The [harness guide](noise_lab/README.md#continental-formation)
+covers the matching V2 reference. Neither run needs provinces, landforms,
+elevation, publication or a database.
 
-Compare the same process with the same seed, world frame, quality and coast
-controls. Time just the equivalent process in each engine. Compare
-rough geographic complexity using land share, the size distribution of
-connected landmasses and coastline length measured at a common physical
-resolution. Inspect the two outputs at the same extent. Preserve meaningful
-responses to controls without requiring matching outlines.
+| Owner | Responsibility |
+| --- | --- |
+| Python process | Input controls, area shares, competitive growth, opening seas, rift selection and drift, placement of chains, thermal history and the causes of each reach |
+| Python scale and identity | Chart and globe coordinates, physical resolution, parent bands, stable feature identities and named draw keys |
+| Python families | Shelf distributions, inherited occurrences, sites awaiting finer resolution, clearance, articulation and satellite composition |
+| Rust libraries | Chance, noise, calibrated form catalogues and their realization, packed numerical kernels and buffers |
+| Python spatial adapter | Shapely and GEOS for triangulation, Voronoi cells, polygon operations and spatial queries |
+
+Keep the scientific equations in Python, including those evaluated over NumPy
+arrays. Move a spatial operation only when measured cost justifies a change.
+Python passes complete arrays, courses, physical bands and causes to Rust.
+For example, the continental form walks read an array of available ground
+prepared in Python. Rust never calls back into Python. Both engines use the
+[same Rust forms](../../crates/atlas-chance/src/forms/).
+
+`world` grows land over the globe, shapes the coasts, crops to the requested
+latitude band, restores pins and resolves the island family. `adopt` uses
+supplied outlines. `region` works from the parent product and the child
+footprint. It locates reaches on the parent course before clipping and
+accepts observations of inland relief, grain and coastal wonders. Each path
+checks pinned settings and applies island declarations. The [product](../../python/src/atlas/generation/copperhead/products/continents.py)
+exposes land geometry, origins, reaches, island subjects, connected waters
+and signed distance in metres, positive inland.
+
+The Python allocation, rift search, shelf site sampling and placement are
+independent implementations. Compare their response to controls, the size
+distribution of connected land and coast length at a common resolution.
+Matching a seed does not imply matching outlines. Regional observations
+currently come from supplied inputs. Later processes will supply them
+from the parent products.
 
 ### First editor milestone
 

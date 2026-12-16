@@ -8,6 +8,7 @@ mod contracts;
 #[cfg(feature = "v2")]
 mod drafts;
 mod dynamics;
+mod forms;
 #[cfg(feature = "v2")]
 mod landforms;
 #[cfg(feature = "v2")]
@@ -149,6 +150,7 @@ fn structure_vocabulary() -> &'static str {
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     science::register(m)?;
     dynamics::register(m)?;
+    forms::register(m)?;
     m.add_function(wrap_pyfunction!(process_seeds, m)?)?;
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;

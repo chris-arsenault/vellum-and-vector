@@ -1,0 +1,343 @@
+"""Connected, area-budgeted competition on a jittered Voronoi mesh."""
+
+from dataclasses import dataclass, field
+from heapq import heappop, heappush
+from math import ceil, inf, sqrt
+from uuid import UUID
+
+import numpy as np
+import shapely as geo
+from shapely import LineString, MultiPoint
+
+from atlas.generation.copperhead.arrays import Field, draws, identity, key, noise
+from atlas.generation.copperhead.catalogues import forms
+from atlas.generation.copperhead.products.continents import Landmass, Origin
+from atlas.generation.copperhead.scale import Scale
+from atlas.generation.copperhead.spatial import Geometry, area, coords, union
+
+from .controls import Controls
+
+
+@dataclass
+class Mesh:
+    scale: Scale
+    sites: Field
+    columns: int
+    dx: float
+    dy: float
+    links: list[list[int]]
+    points: MultiPoint
+    room: Field
+    owners: list[int]
+
+    @property
+    def cell(self) -> float:
+        return sqrt(self.dx * self.dy)
+
+    def distance(self, a: int, b: int) -> float:
+        x = self.sites.item(a, 0) - self.sites.item(b, 0)
+        y = self.sites.item(a, 1) - self.sites.item(b, 1)
+        if self.scale.cylindrical:
+            x = min(abs(x), self.scale.width - abs(x))
+        return sqrt(x * x + y * y)
+
+
+FREE = -1
+SEA = -2
+PIN = -3
+
+
+def mesh(seed: int, s: Scale, c: Controls, protected: Geometry) -> Mesh:
+    left, bottom, right, top = s.bounds
+    cols, rows = ceil(s.width / s.step), ceil(s.height / s.step)
+    dx, dy = s.width / cols, s.height / rows
+    n = cols * rows
+    offsets = draws(seed, "growth mesh", n, 2) * 0.88 + 0.06
+    grid = np.indices((rows, cols))[::-1].reshape(2, -1).T
+    sites: Field = (grid + offsets) * [dx, dy] + [left, bottom]
+    x, y = sites[:, 0], sites[:, 1]
+    cloud = sites
+    if s.cylindrical:
+        cloud = np.vstack(
+            (
+                sites,
+                sites[x < left + 3 * dx] + [s.width, 0],
+                sites[x > right - 3 * dx] - [s.width, 0],
+            )
+        )
+    points = MultiPoint(cloud)
+    edges = coords(geo.delaunay_triangles(points, only_edges=True)).reshape(-1, 2, 2)
+    indices = np.floor((edges - [left, bottom]) / [dx, dy]).astype(np.int64)
+    ids = indices[:, :, 1] * cols + indices[:, :, 0] % cols
+    links: list[list[int]] = [[] for _ in range(n)]
+    lengths: Field = np.linalg.norm(np.diff(edges, axis=1)[:, 0, :], axis=1)
+    for k in range(len(ids)):
+        i, j, length = ids.item(k, 0), ids.item(k, 1), lengths.item(k)
+        if length < 3 * max(dx, dy) and j not in links[i]:
+            links[i].append(j)
+            links[j].append(i)
+    span = min(s.width, s.height)
+    margin = np.full(n, s.span)
+    if not s.cylindrical:
+        margin = np.minimum(x - left, right - x)
+    if s.latitudes is None:
+        margin = np.minimum(margin, np.minimum(y - bottom, top - y))
+    inset = (
+        span
+        * (0.06 + 0.065 * noise(seed, "ocean margin", sites, span * 0.31, s.step))
+        * (1 - c.land_fraction)
+    )
+    inset += abs(noise(seed, "inlets", sites, 180000.0, s.step)) * 30000 / 0.08
+    owners: np.typing.NDArray[np.int64] = np.where(margin < 0.3 * inset, SEA, FREE)
+    if not protected.is_empty:
+        owners[geo.intersects_xy(protected.buffer(s.step), x, y)] = PIN
+    return Mesh(
+        s, sites, cols, dx, dy, links, points, margin - inset, [owners.item(i) for i in range(n)]
+    )
+
+
+@dataclass
+class Front:
+    id: UUID
+    core: int
+    target: float
+    radius: float
+    body: forms.Body
+    score: Field
+    cells: list[int] = field(default_factory=list[int])
+    queue: list[tuple[float, int]] = field(default_factory=list[tuple[float, int]])
+
+
+def components(m: Mesh, water: bool = False) -> list[list[int]]:
+    free = {i for i, v in enumerate(m.owners) if v == FREE or (water and v == SEA)}
+    groups: list[list[int]] = []
+    while free:
+        group = [free.pop()]
+        for i in group:
+            for j in m.links[i]:
+                if j in free:
+                    free.remove(j)
+                    group.append(j)
+        groups.append(group)
+    return groups
+
+
+def plan(seed: int, m: Mesh, c: Controls, budget: float, pins: tuple[Landmass, ...]) -> list[Front]:
+    s = m.scale
+    left, bottom, _, _ = s.bounds
+    shares = draws(seed, "continental allocation", c.count + 1).ravel()
+    weights: Field = np.exp(shares[1:] * (2.4 + 3.4 * shares.item(0)) * c.size_variation)
+    ids = [identity(seed, f"mainland/{i}") for i in range(c.count)]
+    pinned = {p.id for p in pins}
+    choices = [i for i in range(c.count) if ids[i] not in pinned]
+    total = sum(weights.item(i) for i in choices)
+    groups = components(m)
+    capacities = np.array([len(g) for g in groups], dtype=np.float64)
+    assigned = np.zeros(len(groups))
+    group = np.zeros(len(m.sites), dtype=np.int64)
+    for i, g in enumerate(groups):
+        group[g] = i
+    clearance = np.full(len(m.sites), 1.5)
+    claimed = np.zeros(len(m.sites))
+    available: np.typing.NDArray[np.bool_] = np.equal(m.owners, FREE)
+    ground = available.copy()
+    fronts: list[Front] = []
+    ocean = 3 * (1 - c.land_fraction)
+    for i in sorted(choices, key=lambda i: -weights.item(i)):
+        if not available.any() or budget < 0.5:
+            break
+        share = weights.item(i) / total
+        target = budget * share
+        radius = sqrt(max(1.0, target)) * m.cell
+        roll = key(ids[i], "plan")
+        clearance.fill(1.5)
+        for f in fronts:
+            x = abs(m.sites[:, 0] - m.sites.item(f.core, 0))
+            y = abs(m.sites[:, 1] - m.sites.item(f.core, 1))
+            if s.cylindrical:
+                x = np.minimum(x, s.width - x)
+            clearance = np.minimum(clearance, np.hypot(x, y) / (radius + f.radius))
+        room = np.clip(m.room / (0.5 * radius), 0.0, 1.0)
+        committed = ((assigned + target) / capacities)[group]
+        score = (
+            clearance
+            + ocean * room
+            + noise(roll, "core", m.sites, radius * 0.64, m.cell)
+            - 4 * (claimed + committed**2)
+        )
+        core = int(np.argmax(np.where(available, score, -np.inf)))
+        assigned[group[core]] += target
+        x0, y0 = m.sites.item(core, 0), m.sites.item(core, 1)
+        lat = s.latitude(y0)
+        body = forms.body(
+            roll,
+            (share, c.fragmentation, 0.35 if lat is None else abs(lat) / 90),
+            (x0, y0),
+            target * m.cell**2,
+            ((left, bottom, m.dx, m.dy), m.columns, s.cylindrical),
+            m.sites,
+            np.where(ground, np.maximum(0, m.room), -1.0),
+        )
+        claimed += np.maximum(0, 2.5 - body.reach) ** 2
+        ground &= body.reach > 1.3
+        available[core] = False
+        available[m.links[core]] = False
+        value = body.score - ocean * (1 - np.clip(m.room / radius, 0.0, 1.0)) ** 2
+        fronts.append(Front(ids[i], core, target, radius, body, value, queue=[(-inf, core)]))
+    return fronts
+
+
+def near_other(m: Mesh, site: int, owner: int, gap: float) -> bool:
+    """An adjacent claim always blocks growth. Check physical separation on fine meshes."""
+    if any(m.owners[n] >= 0 and m.owners[n] != owner for n in m.links[site]):
+        return True
+    if gap <= min(m.dx, m.dy):
+        return False
+    seen = {site}
+    pending = [site]
+    for i in pending:
+        for j in m.links[i]:
+            if j in seen:
+                continue
+            seen.add(j)
+            if m.distance(site, j) <= gap:
+                if m.owners[j] >= 0 and m.owners[j] != owner:
+                    return True
+                pending.append(j)
+    return False
+
+
+def flood(m: Mesh, fronts: list[Front]) -> None:
+    gap = min(m.scale.width, m.scale.height) * 0.0045
+    floor = -1.5
+    remaining = sum(f.target for f in fronts)
+    while remaining > 0:
+        active: list[tuple[float, int]] = []
+        for i, f in enumerate(fronts):
+            if f.queue and len(f.cells) < f.target:
+                heappush(active, (len(f.cells) / f.target, i))
+        while active and remaining > 0:
+            _, i = heappop(active)
+            f = fronts[i]
+            while f.queue:
+                _, a = f.queue[0]
+                if m.owners[a] != FREE or near_other(m, a, i, gap):
+                    heappop(f.queue)
+                    continue
+                if f.body.score[a] < floor:
+                    break
+                heappop(f.queue)
+                m.owners[a] = i
+                f.cells.append(a)
+                remaining -= 1
+                for b in m.links[a]:
+                    if m.owners[b] == FREE:
+                        touch = sum(m.owners[j] == i for j in m.links[b])
+                        heappush(f.queue, (-f.score.item(b) - touch * m.cell / f.radius, b))
+                if len(f.cells) < f.target:
+                    heappush(active, (len(f.cells) / f.target, i))
+                break
+        open_fronts = [f for f in fronts if f.queue and f.body.score[f.queue[0][1]] >= floor]
+        if not open_fronts:
+            if not any(f.queue for f in fronts):
+                return
+            floor -= 0.5
+            continue
+        total = sum(f.target for f in open_fronts)
+        for f in open_fronts:
+            f.target = len(f.cells) + max(0.0, remaining) * f.target / total
+
+
+def passages(m: Mesh, seed: int) -> Geometry:
+    """Open substantial inland seas along the cheapest unprotected crossing."""
+    basins = sorted(components(m, True), key=len, reverse=True)
+    if len(basins) < 2:
+        return union([])
+
+    def border(i: int) -> bool:
+        x, y = m.sites.item(i, 0), m.sites.item(i, 1)
+        a, b, c, d = m.scale.bounds
+        return min(y - b, d - y) < 1.5 * m.cell or (
+            not m.scale.cylindrical and min(x - a, c - x) < 1.5 * m.cell
+        )
+
+    ocean = {i for basin in basins if any(map(border, basin)) for i in basin} or set(basins[0])
+    cost: Field = np.exp(1.2 * noise(seed, "passages", m.sites, 250000.0, m.cell))
+    width = max(min(m.scale.width, m.scale.height) * 0.0025, 1.05 * m.cell)
+    widen = noise(seed, "passage banks", m.sites, 60000.0, m.cell)
+    paths: list[Geometry] = []
+    for basin in basins:
+        if basin[0] in ocean:
+            continue
+        if len(basin) < 0.005 * len(m.sites):
+            break
+        frontier = [(0.0, i) for i in sorted(basin)]
+        distance = dict.fromkeys(basin, 0.0)
+        prev: dict[int, int] = {}
+        while frontier:
+            d, i = heappop(frontier)
+            if d > distance[i]:
+                continue
+            if i in ocean:
+                path = [i]
+                while i in prev:
+                    i = prev[i]
+                    path.append(i)
+                if len(path) > 1:
+                    line = unroll(m.sites[path], m.scale)
+                    paths.append(LineString(line).buffer(m.cell))
+                    for j in path:
+                        m.owners[j] = SEA
+                        for n in m.links[j]:
+                            if (
+                                m.owners[n] != PIN
+                                and m.distance(j, n) < width
+                                and widen.item(n) > 0.1
+                            ):
+                                m.owners[n] = SEA
+                ocean.update(path)
+                ocean.update(basin)
+                break
+            for j in m.links[i]:
+                if m.owners[j] == PIN:
+                    continue
+                proposal = d + (m.distance(i, j) * cost.item(j) if m.owners[j] >= 0 else 0.0)
+                if proposal < distance.get(j, inf):
+                    prev[j] = i
+                    distance[j] = proposal
+                    heappush(frontier, (proposal, j))
+    return union(paths)
+
+
+def unroll(points: Field, s: Scale) -> Field:
+    result = points.copy()
+    if s.cylindrical:
+        result[:, 0] = np.unwrap(result[:, 0], period=s.width)
+    return result
+
+
+def outlines(m: Mesh, fronts: list[Front]) -> list[Landmass]:
+    cells = geo.get_parts(geo.voronoi_polygons(m.points, extend_to=m.scale.frame, ordered=True))
+    result: list[Landmass] = []
+    for i, f in enumerate(fronts):
+        kept = [j for j in f.cells if m.owners[j] == i]
+        if not kept:
+            continue
+        pieces = cells[kept]
+        if m.scale.cylindrical:
+            width = m.scale.width
+            shift: Field = width * np.rint((m.sites.item(f.core, 0) - m.sites[:, 0][kept]) / width)
+            for move in (-width, width):
+                which: np.typing.NDArray[np.bool_] = np.equal(shift, move)
+                if which.any():
+                    pieces[which] = geo.transform(
+                        pieces[which], lambda a, move=move: np.add(a, (move, 0.0))
+                    )
+        left, bottom, right, top = m.scale.bounds
+        pad = m.scale.width if m.scale.cylindrical else 0.0
+        frame = geo.box(left - pad, bottom, right + pad, top)
+        shape = geo.union_all(pieces, grid_size=m.cell * 1e-8).intersection(frame)
+        r = m.cell * 0.5
+        shape = area(shape.buffer(r, quad_segs=3).buffer(-r, quad_segs=3).simplify(0.12 * r))
+        result.append(Landmass(f.id, shape, Origin(form=f.body.plan)))
+    return result

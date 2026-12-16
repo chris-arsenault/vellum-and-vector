@@ -38,6 +38,13 @@ It should never reproduce the rock catalogue as a series of tests for basalt,
 shale and limestone. Likewise, the rock library should not decide how a river
 responds to those properties.
 
+For [Copperhead](../copperhead.md#first-slice--continental-formation),
+Python owns scientific relationships, identity, scale and family resolution.
+Keep chance, noise, forms and packed computation in Rust. Pass arrays down to
+native functions and use their results in Python. A native operation must
+never call back into Python to evaluate a rule. Choose the spatial implementation
+from the workload and measured cost.
+
 ## How production executes a process
 
 At commit `1aae0e5e`, [Python's draft](../../../python/src/atlas/generation/drafts.py)

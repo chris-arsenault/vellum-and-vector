@@ -14,5 +14,7 @@
 //! # Ok::<(), &'static str>(())
 //! ```
 pub mod chance;
+pub mod figures;
+pub mod forms;
 pub mod noise;
 pub mod profile;

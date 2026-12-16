@@ -19,11 +19,9 @@ v2 = [
     "dep:atlas-materials",
     "dep:schemars",
     "dep:atlas-names",
-    "dep:atlas-catalogue",
     "dep:uuid",
     "dep:ciborium",
     "dep:atlas-spatial",
-    "dep:serde_json",
     "dep:ts-rs",
     "dep:serde",
     "dep:atlas-raster",
@@ -36,11 +34,11 @@ atlas-generation-v2 = { path = "../../crates/atlas-generation-v2", optional = tr
 atlas-materials = { path = "../../crates/atlas-materials", optional = true }
 schemars = { version = "1.2", optional = true }
 atlas-names = { path = "../../crates/atlas-names", optional = true }
-atlas-catalogue = { path = "../../crates/atlas-catalogue", optional = true }
+atlas-catalogue = { path = "../../crates/atlas-catalogue" }
 uuid = { version = "1", features = ["v4"], optional = true }
 ciborium = { version = "0.2", optional = true }
 atlas-spatial = { path = "../../crates/atlas-spatial", optional = true }
-serde_json = { version = "1", optional = true }
+serde_json = "1"
 ts-rs = { version = "12", features = ["serde-json-impl"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 atlas-raster = { path = "../../crates/atlas-raster", optional = true }

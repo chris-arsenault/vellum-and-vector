@@ -2,12 +2,12 @@
 //! arms that carry its peninsulas, the bridges that join separate blocks, and the
 //! noise that bends and roughens all of them. Growth floods the plan's field from the
 //! core; the flood alone decides how much land there is.
-use super::*;
-use crate::chance::{Noise, Stride, Walker, Warp, Whims};
+type Point = [f64; 2];
+use crate::chance::{Chance, Fractal, FractalShape, Noise, Stride, Walker, Warp, Whims};
 
 /// A tapered capsule about a segment, in metres from the continent's core.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Limb {
+pub struct Limb {
     pub a: Point,
     pub b: Point,
     pub wa: f64,
@@ -38,7 +38,7 @@ impl Limb {
     }
 }
 
-pub(super) struct Body {
+pub struct Body {
     pub limbs: Vec<Limb>,
     /// Bends every limb by up to `bend` metres so axes hook and blocks lean.
     pub warp: Warp,
@@ -49,11 +49,17 @@ pub(super) struct Body {
     pub form_amplitude: f64,
 }
 
+/// Local coordinates and seamless field sampling supplied by the caller.
+pub trait Surface {
+    fn dx(&self, x: f64) -> f64;
+    fn sample(&self, p: Point, f: impl Fn(Point) -> f64) -> f64;
+}
+
 impl Body {
     /// How favourable a point is for this continent: zero on the skeleton, about minus
     /// one at the nominal edge, shifted by the broad form. Its coast is shaped after
     /// growth by the forms of its reaches.
-    pub fn score(&self, world: WorldFrame, core: Point, p: Point) -> f64 {
+    pub fn score(&self, world: impl Surface, core: Point, p: Point) -> f64 {
         let east = world.sample(p, |x| self.warp.east.signed(x));
         let north = world.sample(p, |x| self.warp.north.signed(x));
         let q = [
@@ -70,7 +76,7 @@ impl Body {
     }
     /// The skeleton's reach at a point, unbent and unroughened: under one inside the
     /// body's nominal outline. Other continents keep their plans out of it.
-    pub fn reach(&self, world: WorldFrame, core: Point, p: Point) -> f64 {
+    pub fn reach(&self, world: impl Surface, core: Point, p: Point) -> f64 {
         let q = [world.dx(p[0] - core[0]), p[1] - core[1]];
         self.limbs
             .iter()
@@ -119,7 +125,7 @@ impl Block {
 /// Draw the plan of a continent of `area` square metres whose primary block centres on
 /// `core`, following `facts`. `ground` gives the room to open water in metres where a
 /// point is free.
-pub(super) fn plan_for(
+pub fn plan_for(
     facts: &super::body_form::ContinentPlanFacts,
     core: Point,
     area: f64,
@@ -149,7 +155,7 @@ pub(super) fn plan_for(
         let center = if i == 0 {
             Some([0., 0.])
         } else {
-            place(facts.apart, roll, i, natural, &blocks, absolute, &ground)
+            place(facts.apart, roll, i, natural, &blocks, near)
         };
         let Some(center) = center else { continue };
         // A block is no broader than the open ground about it. The rest of its area
@@ -263,13 +269,13 @@ pub(super) fn plan_for(
 
 /// A rough fractal from `length` down to 250 m. Sampling at the local detail drops
 /// the octaves finer than the cell.
-pub(super) fn detail(chance: Chance, length: f64) -> Fractal {
+pub fn detail(chance: Chance, length: f64) -> Fractal {
     let octaves = ((length / 250.).log2().ceil().max(0.) as usize + 1).min(16);
     Fractal::new(chance, length, octaves, 2., 0.5, FractalShape::Fbm)
         .expect("positive coast detail spectrum")
 }
 /// The typical spread of [`detail`] sampled at a growth cell, measured over many points.
-pub(super) const DETAIL_SPREAD: f64 = 0.08;
+pub const DETAIL_SPREAD: f64 = 0.08;
 
 /// The free ground inside the limbs' nominal outline, in square metres, counted on a
 /// lattice of about two growth cells over the limbs' extent.
@@ -337,7 +343,6 @@ fn place(
     i: usize,
     width: f64,
     blocks: &[Block],
-    absolute: impl Fn(Point) -> Point,
     ground: impl Fn(Point) -> Option<f64>,
 ) -> Option<Point> {
     let r = roll.nth(62 + i as i32);
@@ -351,7 +356,7 @@ fn place(
             parent.center[0] + reach * turn.cos(),
             parent.center[1] + reach * turn.sin(),
         ];
-        let room = ground(absolute(c))?;
+        let room = ground(c)?;
         let clear = blocks
             .iter()
             .all(|b| distance(b.center, c) >= 0.45 * (b.width + width));

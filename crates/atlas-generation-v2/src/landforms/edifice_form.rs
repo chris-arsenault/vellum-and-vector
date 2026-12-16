@@ -600,18 +600,7 @@ pub fn shaped(mut ring: Vec<Point>, form: EdificeForm, at: &Footing<'_>) -> Geom
 
 /// An oval `rx` by `ry` about `centre`, its `rx` axis along `bearing`, anticlockwise,
 /// with points about `spacing` apart.
-pub fn oval(centre: Point, (rx, ry): (f64, f64), bearing: f64, spacing: f64) -> Vec<Point> {
-    let around = std::f64::consts::TAU * (0.5 * (rx * rx + ry * ry)).sqrt();
-    let n = (around / spacing.max(f64::MIN_POSITIVE)).ceil().max(3.) as usize;
-    let (s, c) = bearing.sin_cos();
-    (0..n)
-        .map(|i| {
-            let a = std::f64::consts::TAU * i as f64 / n as f64;
-            let (lx, ly) = (rx * a.cos(), ry * a.sin());
-            [centre[0] + c * lx - s * ly, centre[1] + s * lx + c * ly]
-        })
-        .collect()
-}
+pub use atlas_chance::forms::island::oval;
 
 fn polygon(rings: Vec<Vec<Position>>) -> Geometry {
     Geometry::Polygon { coordinates: rings }

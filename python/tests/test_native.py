@@ -54,6 +54,14 @@ def test_invalid_buffers() -> None:
 def test_installed_signatures(tmp_path: Path) -> None:
     stub = Path("native/atlas_native.pyi").read_text()
     functions = {
+        "island_outlines": atlas_native.island_outlines,
+        "continental_body": atlas_native.continental_body,
+        "raise_chains_batch": atlas_native.raise_chains_batch,
+        "shape_shores": atlas_native.shape_shores,
+        "coast_forms": atlas_native.coast_forms,
+        "island_forms": atlas_native.island_forms,
+        "continental_plans": atlas_native.continental_plans,
+        "continental_forms": atlas_native.continental_forms,
         "profile_figures": atlas_native.profile_figures,
         "describe_shore": atlas_native.describe_shore,
         "shape_profiles": atlas_native.shape_profiles,

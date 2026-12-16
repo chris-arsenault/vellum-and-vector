@@ -197,7 +197,7 @@ const allowedDependencies: Record<string, string[]> = {
     "rayon",
   ],
   // Spatial power spectra on the execution host; draws of catalogue items.
-  "atlas-chance": ["atlas-catalogue", "atlas-map", "rustfft"],
+  "atlas-chance": ["atlas-catalogue", "atlas-map", "rustfft", "serde", "schemars"],
   "atlas-generation-v2": [
     "atlas-names",
     "ts-rs",

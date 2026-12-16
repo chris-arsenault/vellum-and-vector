@@ -4,8 +4,9 @@
 
 The LAN and hosted servers expose [the same engines](../python/src/atlas/generation/engines.py)
 through the geology `generators` action. A new world defaults to V2.
-[Copperhead (V3)](design/copperhead.md) is registered for setup. Its first
-process will run in the science harness before the editor can generate a map.
+[Copperhead (V3)](design/copperhead.md) is registered for setup. Run continental
+formation with `scripts/science continents`. The editor still requires the
+complete geology checkpoint.
 Requests for an unavailable engine return HTTP 501 before a job or draft starts.
 
 A hosted job records `generatorVersion` in its request. Existing maps use
@@ -843,7 +844,7 @@ Draft, Standard and Fine also set the mesh step solvers work at (`Measures::step
    ocean wider at one end between conjugate shores, where the map and other land
    leave room. Interior cuts can enclose a sea or open into a bay.
    Island chains rise off a mainland's shelf or over a plume in open water. Each
-   draws a chain form (`continents/chain_form.rs`) for its setting, the cold of its
+   draws a chain form (`atlas-chance/src/forms/chain_form.rs`) for its setting, the cold of its
    latitude and its size: a volcanic arc, a barrier chain or a drowned-coast
    archipelago off a shelf, a hotspot track or, in a warm sea, an atoll ring over a
    plume. The form runs the chain's course, shapes its wander and lays its islands
@@ -852,7 +853,7 @@ Draft, Standard and Fine also set the mesh step solvers work at (`Measures::step
    neighbours are checked.
 
    Each coastline is then cut into reaches from its first point, and each reach
-   draws a form from the coast-form catalogue (`continents/coast_form.rs`) for the
+   draws a form from the coast-form catalogue (`atlas-chance/src/forms/coast_form.rs`) for the
    cold its shore knew and its margin's origin. That cold is the sea-level air of the
    world's last great cold at the reach's latitude, from the authored past and
    temperature controls that ice's relict glaciation also reads: fjord coasts where

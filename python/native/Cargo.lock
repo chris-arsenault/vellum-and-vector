@@ -24,6 +24,8 @@ dependencies = [
  "atlas-catalogue",
  "atlas-map",
  "rustfft",
+ "schemars",
+ "serde",
 ]
 
 [[package]]

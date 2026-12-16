@@ -13,7 +13,7 @@ catalogues.
   `ScaleCurve` over physical length. `shape` shapes lines inside a band of lengths, and
   `describe` measures lines per ruler length. [The process sampling guide](process-noise.md#profiles-shaping-a-line-by-its-organisation-across-scales)
   describes each part.
-- **Figures** (`atlas-generation-v2/src/figures.rs`) are the named curves a catalogue item
+- **Figures** (`atlas-chance/src/figures.rs`) are the named curves a catalogue item
   writes its character in. An item implements `Figured`, which turns its figures into a
   `Character` at a given strength.
 - **A form catalogue** belongs to the process that owns the edge (ADR 0027). Each item holds
@@ -106,7 +106,7 @@ the full run.
 
 ## Coast forms
 
-`continents/coast_form.rs` holds the coast forms. Continents shapes every coast by them:
+`atlas-chance/src/forms/coast_form.rs` holds the coast forms. Continents shapes every coast by them:
 a world from its finest length up to two growth cells, and a refined region below its
 parent's finest length. Continents runs before structure, relief, ice and the crafts, so a
 world's reaches are weighed only from what it holds: the air of the last great cold at the
@@ -176,7 +176,7 @@ basalts and the Paris basin.
 
 ## Chain forms
 
-`continents/chain_form.rs` holds the arrangements of island chains. A chain is a course
+`atlas-chance/src/forms/chain_form.rs` holds the arrangements of island chains. A chain is a course
 with islands laid along it, not an edge, so it uses two generic parts beside the shaper:
 `atlas_chance::profile::lay` sets bodies along a course by a `Chain` (the form's island
 figures, how evenly they are spaced, how their sizes spread and how they shrink along
@@ -263,8 +263,8 @@ Krafla; and Parícutin, Sunset Crater and the Chaîne des Puys.
 ## Continent plans
 
 Before a coast form touches a continental shore, a continental body (`CONTINENT_PLANS` in
-`crates/atlas-generation-v2/src/continents/body_form.rs`) chooses a macro body plan weighed
-on plate share, fragmentation, and rift activity: compact craton, peninsular sea,
+`crates/atlas-chance/src/forms/body_form.rs`) chooses a macro body plan weighed
+on area share, fragmentation and latitude, including compact craton, peninsular sea,
 cordilleran ribbon, isthmus-linked blocks, or rifted archipelago. Both mainland coasts and
 articulated offshore islands (`Islands`) are then shaped by `COAST_FORMS` across scales,
 and satellite islets decompose by `CHAIN_FORMS`.

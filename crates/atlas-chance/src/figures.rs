@@ -2,9 +2,9 @@
 //!
 //! A form of coast, of plateau rim or of any other shaped edge holds its figures as named
 //! curves over physical length. [`Figured`] turns them into the character
-//! [`atlas_chance::profile::shape`] reads, so every catalogue of forms is written and read
+//! [`crate::profile::shape`] reads, so every catalogue of forms is written and read
 //! the same way.
-use atlas_chance::profile::{Character, Detached, Motif, Roughness, ScaleCurve, Variation};
+use crate::profile::{Character, Detached, Motif, Roughness, ScaleCurve, Variation};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -15,16 +15,16 @@ pub struct Knot {
     pub at: f64,
     pub value: f64,
 }
-pub(crate) const fn k(at: f64, value: f64) -> Knot {
+pub const fn k(at: f64, value: f64) -> Knot {
     Knot { at, value }
 }
 /// A curve that is nought at every length.
-pub(crate) const NONE: &[Knot] = &[k(1., 0.)];
+pub const NONE: &[Knot] = &[k(1., 0.)];
 /// A curve that is one at every length.
-pub(crate) const ONE: &[Knot] = &[k(1., 1.)];
+pub const ONE: &[Knot] = &[k(1., 1.)];
 
 /// The figures of a form's roughness, each by wavelength in metres. See
-/// [`atlas_chance::profile::Roughness`].
+/// [`crate::profile::Roughness`].
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RoughnessFigures {
     pub amplitude: &'static [Knot],
@@ -42,12 +42,12 @@ pub struct Facet {
     /// Radians from the grain, or from east where there is no grain.
     pub from_grain: f64,
 }
-pub(crate) const fn facet(from_grain: f64) -> Facet {
+pub const fn facet(from_grain: f64) -> Facet {
     Facet { from_grain }
 }
 
 /// The figures of a form's inlets or capes, each by mouth width in metres. See
-/// [`atlas_chance::profile::Motif`].
+/// [`crate::profile::Motif`].
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MotifFigures {
     pub rate: &'static [Knot],
@@ -60,7 +60,7 @@ pub struct MotifFigures {
 }
 
 /// The figures of the bodies a form sets apart, each by body length in metres. See
-/// [`atlas_chance::profile::Detached`].
+/// [`crate::profile::Detached`].
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IslandFigures {
     pub rate: &'static [Knot],
@@ -74,7 +74,7 @@ pub struct IslandFigures {
 
 /// A curve read linearly between its knots and held beyond them; one with no knots
 /// weighs everything alike.
-pub(crate) fn ramp(knots: &[Knot], x: f64) -> f64 {
+pub fn ramp(knots: &[Knot], x: f64) -> f64 {
     let Some(first) = knots.first() else {
         return 1.;
     };

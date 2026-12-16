@@ -9,10 +9,10 @@
 use super::chain::Plan;
 use crate::figures::{k, ramp, Figured, IslandFigures, Knot, MotifFigures, RoughnessFigures};
 use crate::figures::{NONE, ONE};
+use crate::profile::{Chain, Detached, ScaleCurve, Variation};
 use atlas_catalogue::{
     Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs, Span, Weighed,
 };
-use atlas_chance::profile::{Chain, Detached, ScaleCurve, Variation};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
