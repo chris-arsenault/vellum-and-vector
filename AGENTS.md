@@ -37,13 +37,6 @@ mechanisms live in the documents below.
 
 ### Choosing Python or Rust
 
-**Finish the science harness before resuming the production generation port.**
-Consolidate the [shape workflow](docs/shape-profiles.md#tools) and dynamics
-under `scripts/science`. Verify reference shapes, descriptors, fitting, galleries,
-island chains, rerolls and dynamics through the Python entry point. Finish by
-removing the `shape_forms`, `coast_descriptors` and `dynamics` Rust examples
-and their Cargo invocations. Leave naming alone.
-
 **Typed Python owns the domain model.** Decide by the work an operation does.
 An existing Rust caller alone never justifies keeping a rule in Rust.
 See [ADR 0035](docs/adr/0035-generation-domain-ownership.md).
@@ -58,10 +51,8 @@ TypeScript owns the UI, drawing and HTTP clients.
 
 - Keep catalogue facts, relationships and behavior together. Pass derived
   values to native code in batches. Use Pydantic and strict Pyright.
-- A Python scheduler or binding alone leaves the domain port open. Trace the
-  real callers, verify the replacement and delete the superseded path before
-  moving on. When speed motivates a native implementation, measure the
-  bottleneck and move just the expensive operation.
+- When speed motivates a native implementation, measure the bottleneck and
+  move just the expensive operation.
 - Keep native kernels in their crates and use `python/native` for bindings.
   Expose a whole operation or batch through PyO3,
   update `python/native/atlas_native.pyi` and test it through its Python caller.
@@ -106,7 +97,7 @@ TypeScript owns the UI, drawing and HTTP clients.
   Crate dependencies are an allow-list in
   `packages/atlas-context/src/rustFoundations.architecture.ts`.
 - A map runs on the LAN or hosted backend. The browser only uses server APIs.
-  See [ADR 0033](docs/adr/0033-server-execution.md) for the migration boundary.
+  See [ADR 0033](docs/adr/0033-server-execution.md) for the execution boundary.
 - Read and write the current map and configuration formats only. A format change
   replaces the old format.
 - Python and Rust contracts generate the TypeScript types. Run `make contracts` after changing one.
