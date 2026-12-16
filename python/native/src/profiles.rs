@@ -415,12 +415,12 @@ fn raise_chains<'py>(
                     .iter()
                     .all(|(p, n)| p.iter().chain(n).all(|x| x.is_finite())) =>
         {
-            Site::Offshore(points)
+            Site::Offset(points)
         }
         Placement::Plume { head, heading }
             if heading.is_finite() && head.iter().all(|x| x.is_finite()) =>
         {
-            Site::Plume { head, heading }
+            Site::Radial { head, heading }
         }
         _ => return Err(invalid("Invalid chain site")),
     };
@@ -462,14 +462,14 @@ fn raise_chains<'py>(
                     };
                 };
                 let step = r
-                    .islands
+                    .bodies
                     .iter()
                     .map(|b| b.wide * input.width_fraction)
                     .reduce(f64::min)
                     .unwrap_or_default()
                     .max(input.outline_step);
                 let rings = r
-                    .islands
+                    .bodies
                     .iter()
                     .map(|b| outline(b, step))
                     .collect::<Vec<_>>();

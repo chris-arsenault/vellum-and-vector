@@ -5,7 +5,7 @@ import pytest
 from shapely import Point, box
 
 from atlas.generation.copperhead.arrays import identity
-from atlas.generation.copperhead.families.resolution import Family, Subject
+from atlas.generation.copperhead.families.resolution import Family, Radii, Subject
 from atlas.generation.copperhead.processes.continents import (
     Conditions,
     Controls,
@@ -17,7 +17,7 @@ from atlas.generation.copperhead.processes.continents import (
     region,
     world,
 )
-from atlas.generation.copperhead.products.continents import Continents, Landmass
+from atlas.generation.copperhead.products.continents import Continents, IslandDomain, Landmass
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import union
 
@@ -72,11 +72,15 @@ def test_refinement_obeys_causes_and_preserves_parent_crossings() -> None:
 
 def test_finer_child_resolves_existing_subject_in_place() -> None:
     subject = Subject(
-        identity(MAIN, "isle"), MAIN, Point(275000, 200000), 600.0, "continentalIsle", True
+        identity(MAIN, "isle"),
+        Point(275000, 200000),
+        Radii(600, 600),
+        IslandDomain(MAIN, "continentalIsle", (600, 300), 0, 0.55),
+        landmark=True,
     )
-    family = Family(pending=(subject,))
+    family = Family(subjects=(subject,))
     parent = Continents(9, PLAIN, (PIN,), family)
-    assert not family.localize(PLAIN.detail)[0]
+    assert subject.radii.extent_m < PLAIN.detail and family.pending
     child = region(parent, (240000, 180000, 320000, 220000))
     assert any(m.id == subject.id and m.geometry.covers(subject.centre) for m in child.land)
     assert any(s.id == subject.id for s in child.islands.resolved)
@@ -122,3 +126,16 @@ def test_overlapping_children_share_the_same_parent_reach() -> None:
     assert shared
     assert all(a[k].form == b[k].form and a[k].centre == b[k].centre for k in shared)
     assert a.keys() - shared and b.keys() - shared
+
+
+def test_rift_moves_intact_blocks_only_where_they_have_room() -> None:
+    from atlas.generation.copperhead.processes.continents.breakup import rift
+
+    m = Landmass(MAIN, box(150000, 120000, 650000, 280000))
+    split = rift(m, union([]), 1.0, 1000.0, PLAIN)
+    assert split.origin.axis and split.origin.axis.length > 0
+    assert split.geometry.difference(m.geometry).area > 0.01 * m.geometry.area
+    assert split.geometry.geom_type == "MultiPolygon"
+    blocked = rift(m, PLAIN.frame, 1.0, 1000.0, PLAIN)
+    assert blocked.origin.kind == "continental"
+    assert blocked.geometry.equals(m.geometry)

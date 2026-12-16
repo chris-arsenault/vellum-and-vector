@@ -205,45 +205,66 @@ def affine_orbit(
     seed: int, stream: str, branches: list[_Branch], skip: int, count: int
 ) -> bytes: ...
 def harmonic_curve(frequencies: _Point, phases: _Point, times: _Field) -> bytes: ...
-def continental_forms() -> str: ...
-def continental_plans(seed: int, ground: memoryview[float]) -> list[int]: ...
-def island_forms(seed: int, ground: memoryview[float]) -> list[int]: ...
-def coast_forms(
+
+type _Curve = tuple[tuple[float, float], ...]
+type _Profile = tuple[
+    tuple[_Curve, ...],
+    tuple[float, ...],
+    tuple[_Curve, ...],
+    tuple[_Curve, ...],
+    tuple[_Curve, ...],
+    tuple[float, float],
+]
+type _Layout = tuple[
+    _Profile, bool, tuple[float, float], tuple[float, float, float, float], _Curve, _Curve, float
+]
+
+def keyed_draws(seed: int, stream: str, keys: list[int], count: int, normal: bool) -> bytes: ...
+def shape_courses(
     seed: int,
-    causes: list[
-        tuple[
-            int,
-            float | None,
-            float | None,
-            float | None,
-            int,
-            int | None,
-            tuple[float, float, float],
-        ]
-    ],
-) -> list[int | None]: ...
-def shape_shores(
-    seed: int,
-    strength: float,
+    streams: tuple[str, str],
+    profiles: list[_Profile],
     bands: list[tuple[int, float, float]],
     lines: list[tuple[memoryview[float], bool, list[tuple[float, float, int, int, float | None]]]],
     fixed: list[tuple[memoryview[float], bool]],
 ) -> tuple[list[bytes], list[tuple[int, bytes]]]: ...
-def raise_chains_batch(
+def grow_courses(
     seed: int,
-    strength: float,
-    specs: list[
-        tuple[int, int, float | None, tuple[float, float, float], int | None, memoryview[float]]
-    ],
-) -> list[tuple[int, bytes, bytes, list[bytes]] | None]: ...
-def continental_body(
-    spec: tuple[int, int, tuple[float, float], float],
+    stream: str,
+    plans: list[_Layout],
+    specs: list[tuple[int, int, tuple[float, float, float], memoryview[float]]],
+) -> list[tuple[bytes, bytes, list[bytes]] | None]: ...
+def lay_bodies(
+    seed: int,
+    stream: str,
+    plans: list[_Layout],
+    specs: list[tuple[int, int, bool, float, float, memoryview[float]]],
+) -> list[bytes]: ...
+def grow_skeleton(
+    spec: tuple[int, str, tuple[float, float], float],
+    plan: tuple[tuple[tuple[float, float], ...], tuple[float, float, float], int],
     grid: tuple[tuple[float, float, float, float], int, bool],
     sites: memoryview[float],
     clearance: memoryview[float],
 ) -> tuple[bytes, bytes, bytes]: ...
-def island_outlines(
+def planar_rings(
     specs: list[
-        tuple[int, int, tuple[float, float], tuple[float, float], float, tuple[float, float, float]]
+        tuple[
+            str, tuple[float, float], tuple[float, float], float, float, tuple[float, float, float]
+        ]
     ],
-) -> list[list[bytes]]: ...
+) -> list[bytes]: ...
+def noise_fields(
+    stream: str, keys: list[int], sites: memoryview[float], wavelength: float, octaves: int
+) -> bytes: ...
+def frequency_bands(
+    sites: memoryview[float], bands: list[tuple[int, float, float]], fidelity: float
+) -> bytes: ...
+def rough_ovals(
+    stream: str,
+    specs: list[tuple[int, tuple[float, float], tuple[float, float], float, float]],
+    spectrum: tuple[int, int, float],
+) -> list[bytes]: ...
+def weighted_ranks(
+    seed: int, stream: str, rows: list[tuple[int, list[tuple[int, float]]]]
+) -> list[list[int]]: ...

@@ -598,7 +598,7 @@ fn grow(
                 super::body_form::ContinentPlan::PeninsularSea.item()
             });
         let body = super::body::plan_for(
-            plan_facts,
+            &plan_facts.skeleton(),
             mesh.sites[core],
             target * mesh.cell_area,
             roll,

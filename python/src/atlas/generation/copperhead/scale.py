@@ -1,10 +1,16 @@
 """Physical frame, geographic projection and independent solver and feature scales."""
 
+from collections.abc import Callable
 from math import asin, degrees, radians, sin, sqrt
 from typing import Literal, Self
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, model_validator
 from shapely import Polygon, box
+
+from atlas.generation.copperhead.planet import Planet
+
+from .arrays import Field as Samples
 
 type Bounds = tuple[float, float, float, float]
 
@@ -17,6 +23,7 @@ class Scale(BaseModel):
     latitudes: tuple[float, float] | None = (-70.0, 70.0)
     equal_area: bool = True
     cylindrical: bool = True
+    planet: Planet = Planet()
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -49,8 +56,13 @@ class Scale(BaseModel):
         return {"draft": 2.0, "standard": 1.0, "fine": 0.5}[self.quality]
 
     @property
+    def resolve_m(self) -> float:
+        """Smallest independent occurrence. Solver refinement leaves this unchanged."""
+        return self.span * self.coarse / 300
+
+    @property
     def detail(self) -> float:
-        return self.span * self.coarse / (300 * (self.adaptive or 8 / self.coarse))
+        return self.resolve_m / (self.adaptive or 8 / self.coarse)
 
     @property
     def step(self) -> float:
@@ -59,6 +71,21 @@ class Scale(BaseModel):
             max(self.width, self.height) * self.coarse / 192,
             min(self.width, self.height) / 20,
         )
+
+    def sample(self, points: Samples, evaluate: Callable[[Samples], Samples]) -> Samples:
+        """Blend adjacent images of a field across the longitude seam."""
+        if not self.cylindrical:
+            return evaluate(points)
+        q = points.copy()
+        q[:, 0] = (q[:, 0] - self.bounds[0]) % self.width + self.bounds[0]
+        t = (q[:, 0] - self.bounds[0]) / self.width
+        a, b = np.split(evaluate(np.vstack((q, q - [self.width, 0.0]))), 2)
+        return a + (b - a) * t * t * (3 - 2 * t)
+
+    def margin(self, x: float, y: float) -> float:
+        west, south, east, north = self.bounds
+        vertical = min(y - south, north - y)
+        return vertical if self.cylindrical else min(vertical, x - west, east - x)
 
     def ordinate(self, lat: float) -> float:
         return sin(radians(lat)) if self.equal_area else lat / 90

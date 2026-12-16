@@ -6,9 +6,9 @@ import numpy as np
 import shapely as geo
 from shapely.affinity import translate
 
-from atlas.generation.copperhead.arrays import Field, identity
-from atlas.generation.copperhead.catalogues.forms import Margin, Reach
+from atlas.generation.copperhead.arrays import XY, Field, identity
 from atlas.generation.copperhead.families.resolution import Family
+from atlas.generation.copperhead.forms import Margin, Reach
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, copies, polygons, union
 
@@ -41,11 +41,20 @@ class Water:
 
 
 @dataclass(frozen=True)
+class IslandDomain:
+    mainland: UUID
+    form: str
+    radii: XY
+    bearing: float
+    roughness: float
+
+
+@dataclass(frozen=True)
 class Continents:
     seed: int
     scale: Scale
     land: tuple[Landmass, ...]
-    islands: Family = field(default_factory=Family)
+    islands: Family[IslandDomain] = field(default_factory=Family[IslandDomain])
     notices: tuple[str, ...] = ()
     footprint: Geometry | None = None
 

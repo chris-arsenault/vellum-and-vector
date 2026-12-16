@@ -1,19 +1,23 @@
 """Open embayments and rifts, then raise island chains on shelves and plume tracks."""
 
-from dataclasses import replace
-from math import ceil, cos, sin, sqrt, tau
+from dataclasses import dataclass, replace
+from math import atan2, ceil, cos, hypot, sin, sqrt, tau
 from uuid import UUID
 
 import numpy as np
 import shapely as geo
 from shapely import LineString, Point, Polygon
-from shapely.affinity import translate
+from shapely.affinity import rotate, translate
 from shapely.geometry.polygon import orient
 
-from atlas.generation.copperhead.arrays import Field, draws, identity, key, noise
-from atlas.generation.copperhead.catalogues import forms
+from atlas.generation.copperhead import forms
+from atlas.generation.copperhead.arrays import XY, Field, identity, key
+from atlas.generation.copperhead.catalogues import chains
+from atlas.generation.copperhead.catalogues.bays import BASINS, Gate
+from atlas.generation.copperhead.chance import draws, fields, keyed
 from atlas.generation.copperhead.products.continents import Landmass, Origin
 from atlas.generation.copperhead.scale import Scale
+from atlas.generation.copperhead.shapes import lobes
 from atlas.generation.copperhead.spatial import (
     Geometry,
     area,
@@ -26,86 +30,194 @@ from atlas.generation.copperhead.spatial import (
 from .controls import Controls
 
 
-def split(mass: Landmass, free_of: Geometry, fragmentation: float, step: float) -> Landmass:
-    """Rank irregular crossings by neck length and area retained on each side."""
+def embayment(mass: Landmass, fragmentation: float) -> Geometry:
+    seed = key(mass.id, "marine depression")
+    shape = mass.geometry
+    roll = draws(seed, "bay count", 2)
+    if roll.item(0) > 0.42 + 0.55 * fragmentation:
+        return shape
+    shore = max((p.exterior for p in polygons(shape)), key=lambda r: r.length)
+    if shore.length <= 200:
+        return shape
+    span = sqrt(shape.area)
+    gates: list[Point] = []
+    count = 2 if fragmentation > 0.45 and roll.item(1) < 0.55 else 1
+    settings = draws(seed, "basin", count, 46)
+    for i in range(count):
+        r = settings[i, :]
+        ridge = span * (0.042 + 0.03 * r.item(0))
+        width = ridge * (0.85 + 0.5 * r.item(1))
+        throat = max(width * (0.22 + 0.12 * r.item(2)), 0.011 * span)
+        # A narrow entrance requires ocean on one side, a deep basin and two intact flanks.
+        for j in range(18):
+            station = shore.length * ((r.item(3 + j) + 0.37 * i) % 1)
+            sample = offshore(shore, station, 0.5 * ridge, 0.25 * ridge)
+            x, y, u, v = (sample.item(1, k) for k in range(4))
+            point = Point(x, y)
+            if any(point.distance(other) < 0.38 * span for other in gates):
+                continue
+            plus = shape.covers(Point(x + u * 0.65 * ridge, y + v * 0.65 * ridge))
+            minus = shape.covers(Point(x - u * 0.65 * ridge, y - v * 0.65 * ridge))
+            if plus == minus:
+                continue
+            g = Gate((x, y), atan2(v, u) if plus else atan2(-v, -u), ridge, width, throat, span)
+            if not all(
+                shape.covers(Point(g.at(a, d)))
+                for a, d in (
+                    (0.0, 2.5 * ridge),
+                    (-1.4 * width, 0.85 * ridge),
+                    (1.4 * width, 0.85 * ridge),
+                )
+            ):
+                continue
+            gates.append(point)
+            break
+        else:
+            continue
+        basin = BASINS[int(r.item(21) * len(BASINS))](g, r[30:])
+        water = g.entrance(r[22:30]) + basin.water
+        specs = [
+            (key(seed, f"bay/{i}/{n}"), part) for n, part in enumerate([*water, *basin.islands])
+        ]
+        pieces = [Polygon(ring) for ring in lobes("coast.lobe", specs, (192, 5, 0.75))]
+        cut = union(pieces[: len(water)]).difference(union(pieces[len(water) :]))
+        carved = area(shape.difference(cut))
+        if not carved.is_empty:
+            shape = carved
+    return shape
+
+
+@dataclass(frozen=True)
+class Cut:
+    score: float
+    axis: Geometry
+    block: Geometry
+    normal: XY
+
+
+@dataclass(frozen=True)
+class Opening:
+    pole: Point
+    turn: float
+    normal: XY
+    distance: float
+
+    def apply(self, g: Geometry, share: float) -> Geometry:
+        rotated = rotate(g, self.turn * share, origin=self.pole, use_radians=True)
+        return translate(
+            rotated,
+            xoff=self.normal[0] * self.distance * share,
+            yoff=self.normal[1] * self.distance * share,
+        )
+
+
+def ranked_cuts(g: Geometry, seed: int, extent: float) -> list[Cut]:
+    """Rank intact crossings once so different cuts can free compatible blocks."""
+    count = 20
+    rolls = draws(seed, "rift station", count, 4)
+    u = np.arange(-360, 361) / 300.0
+    bends = fields(
+        "weakness",
+        [key(seed, f"cut/{i}") for i in range(count)],
+        np.column_stack((u, np.zeros_like(u))),
+        0.27,
+        9,
+    )
+    core = coords(g.representative_point())
+    result: list[Cut] = []
+    for i in range(count):
+        centre = core + extent * 0.29 * (2 * rolls[i, :2] - 1)
+        angle = rolls.item(i, 2) * tau
+        along = extent * np.array([cos(angle), sin(angle)])
+        normal = extent * np.array([-sin(angle), cos(angle)])
+        path = centre + u[:, None] * along + 0.16 * bends[i, :, None] * normal
+        axis = g.intersection(LineString(path))
+        if axis.length <= 0:
+            continue
+        mask = Polygon(
+            np.vstack((path, centre + 1.2 * along + 2 * normal, centre - 1.2 * along + 2 * normal))
+        )
+        left = area(g.intersection(mask))
+        share = left.area / g.area
+        balance = min(share, 1 - share)
+        if balance < 0.13:
+            continue
+        block = left if share < 0.5 else area(g.difference(mask))
+        if len(polygons(block)) != 1:
+            continue
+        sign = 1 if share < 0.5 else -1
+        score = balance * sqrt(g.area) / axis.length * (0.78 + 0.44 * rolls.item(i, 3))
+        result.append(Cut(score, axis, block, (-sign * sin(angle), sign * cos(angle))))
+    return sorted(result, key=lambda c: -c.score)
+
+
+def openings(
+    cut: Cut, r: Field, extent: float, narrow: float, fragmentation: float
+) -> list[Opening]:
+    pole = Point(coords(cut.axis)[0 if r.item(0) < 0.5 else -1, :])
+    result: list[Opening] = []
+    if r.item(1) < 0.15 + 0.6 * fragmentation:
+        wide = extent * (0.07 + 0.13 * r.item(2))
+        turn = (2 * r.item(3) - 1) * 0.25
+        result.extend(Opening(pole, turn * f, cut.normal, wide * f) for f in (1.0, 0.6, 0.35))
+    result.append(Opening(pole, 0.0, cut.normal, narrow * 2))
+    return result
+
+
+def rift(
+    mass: Landmass, free_of: Geometry, fragmentation: float, step: float, s: Scale
+) -> Landmass:
     seed = key(mass.id, "extension")
-    roll = draws(seed, "rift and bay", 1, 8).ravel()
+    r = draws(seed, "continental extension", 4)
+    limit = int(fragmentation * (1.4 + 2.2 * r.item(0)) + r.item(1))
+    if not limit:
+        return mass
     g = mass.geometry
-    length = sqrt(g.area)
-    if roll.item(0) < 0.42 + 0.55 * fragmentation:
-        shore = max(polygons(g), key=lambda p: p.area).exterior
-        mouth = shore.interpolate(roll.item(1), normalized=True)
-        towards = g.representative_point()
-        axis = LineString([mouth, towards])
-        radius = length * (0.055 + 0.06 * roll.item(2))
-        head = axis.interpolate(min(0.45 * axis.length, radius * 1.7))
-        bay = LineString([mouth, head]).buffer(radius * 0.55).union(head.buffer(radius))
-        carved = area(g.difference(bay))
-        if carved.area > 0.85 * g.area:
-            g = carved
-    limit = int(fragmentation * (1.4 + 2.2 * roll.item(3)) + roll.item(4))
-    resistance = (1 - fragmentation) * (0.95 + 1.2 * roll.item(5))
-    half = length * (0.016 + 0.036 * roll.item(6))
+    a, b, c, d = g.bounds
+    extent = hypot(c - a, d - b)
+    resistance = (1 - fragmentation) * (0.95 + 1.2 * r.item(2))
+    half = extent * (0.016 + 0.036 * r.item(3))
+    cuts = ranked_cuts(g, seed, extent)
+    if not cuts:
+        return mass
+    rolls = draws(seed, "opening", len(cuts), 4)
     guides: list[Geometry] = []
     fragments: list[Geometry] = []
-    for n in range(limit):
-        main = max(polygons(g), key=lambda p: p.area)
-        a, b, c, d = main.bounds
-        span = sqrt((a - c) ** 2 + (b - d) ** 2)
-        cuts = draws(seed, f"crossings/{n}", 24, 3)
-        best: tuple[float, Geometry, Geometry, Geometry] | None = None
-        for j in range(len(cuts)):
-            centre = Point(a + (c - a) * cuts.item(j, 0), b + (d - b) * cuts.item(j, 1))
-            if not main.contains(centre):
-                continue
-            angle = cuts.item(j, 2) * tau
-            u = np.array([cos(angle), sin(angle)])
-            v = np.array([-sin(angle), cos(angle)])
-            path: Field = coords(centre) + np.linspace(-span, span, 65)[:, None] * u
-            path += noise(seed, "rift walk", path, length * 0.35, step)[:, None] * v * length * 0.15
-            line = LineString(path)
-            cut = main.intersection(line)
-            sides = sorted(
-                polygons(main.difference(line.buffer(half))), key=lambda p: p.area, reverse=True
-            )
-            if len(sides) < 2 or sides[1].area < 0.055 * main.area:
-                continue
-            score = 2 * sqrt(sides[1].area) / cut.length
-            if score > resistance and (not best or score > best[0]):
-                best = (
-                    score,
-                    cut,
-                    sides[1],
-                    area(g.difference(line.buffer(half)).difference(sides[1])),
-                )
-        if not best:
+    for i, cut in enumerate(cuts):
+        if cut.score < resistance:
             break
-        _, guide, block, g = best
-        dx = block.centroid.x - g.centroid.x
-        dy = block.centroid.y - g.centroid.y
-        drift = (
-            length
-            * (0.15 + 0.6 * fragmentation)
-            * roll.item(7)
-            / max(step, sqrt(dx * dx + dy * dy))
-        )
-        for factor in (drift, drift * 0.5, drift * 0.25):
-            moved = translate(block, xoff=dx * factor, yoff=dy * factor)
-            if (
-                not moved.intersects(free_of)
-                and not moved.intersects(g)
-                and all(not moved.intersects(f) for f in fragments)
-            ):
-                block = moved
-                break
-        fragments.append(block)
-        guides.append(guide)
-    origin = (
-        replace(mass.origin, kind="rifted", axis=union(guides), half_opening=half)
-        if guides
-        else mass.origin
+        if cut.block.difference(g).area > 0:
+            continue
+        rest = area(g.difference(cut.block))
+        if rest.area < 0.24 * mass.geometry.area:
+            continue
+        for opening in openings(cut, rolls[i, :], extent, half, fragmentation):
+            moved = opening.apply(cut.block, 1.0)
+            west, south, east, north = moved.bounds
+            if min(s.margin(west, south), s.margin(east, north)) < 2 * step:
+                continue
+            if moved.intersects(rest) or any(moved.intersects(block) for block in fragments):
+                continue
+            if not free_of.is_empty and moved.distance(free_of) <= 2 * step:
+                continue
+            g = rest
+            fragments.append(moved)
+            guides.append(opening.apply(cut.axis, 0.5))
+            break
+        if len(fragments) >= limit:
+            break
+    if not fragments:
+        return mass
+    origin = Origin("rifted", axis=union(guides), half_opening=half, form=mass.origin.form)
+    return replace(mass, geometry=union([g, *fragments]), origin=origin)
+
+
+def split(
+    mass: Landmass, free_of: Geometry, fragmentation: float, step: float, s: Scale
+) -> Landmass:
+    return rift(
+        replace(mass, geometry=embayment(mass, fragmentation)), free_of, fragmentation, step, s
     )
-    return replace(mass, geometry=area(union([g, *fragments])), origin=origin)
 
 
 def offshore(line: LineString, start: float, length: float, spacing: float) -> Field:
@@ -122,7 +234,7 @@ def lay(chain: forms.Chain, obstacle: Geometry, s: Scale) -> Geometry:
     for i in range(len(chain.bodies)):
         row = chain.bodies[i, :]
         poly = Polygon(chain.outlines[i])
-        if poly.bounds[1] <= s.bounds[1] or poly.bounds[3] >= s.bounds[3]:
+        if s.margin(row.item(0), row.item(1)) <= row.item(2):
             continue
         if not s.cylindrical and not s.frame.contains(poly):
             continue
@@ -136,24 +248,32 @@ def archipelagos(
 ) -> list[Landmass]:
     if c.land_fraction == 0:
         return []
-    specs: list[forms.Site] = []
+    specs: list[chains.Site] = []
+    guides: list[tuple[LineString, float] | tuple[Point, float]] = []
     origins: list[tuple[UUID, Origin]] = []
     span = min(s.width, s.height)
-    for m in land:
-        draw = draws(key(m.id, "shelf"), "shelf chains", 1, 3)
+    draws_by_mass = keyed(seed, "shelf chains", [key(m.id, "shelf") for m in land], 3)
+    for i, m in enumerate(land):
+        draw = draws_by_mass[i, :]
         if draw.item(0) >= c.fragmentation * 1.65:
             continue
-        edge = orient(max(polygons(m.geometry), key=lambda p: p.area)).exterior
+        edge = orient(max(polygons(m.geometry), key=lambda p: p.exterior.length)).exterior
         spacing = min(sqrt(m.geometry.area) * 0.053, span * 0.033)
         length = (5 + int(draw.item(1) * 9)) * spacing * 1.8
-        sites = offshore(edge, edge.length * draw.item(2), length, spacing * 0.25)
+        start = edge.length * draw.item(2)
+        mid = edge.interpolate((start + 0.5 * length) % edge.length)
         uid = identity(m.id, "shelf fragments")
         setting = "rifted" if m.origin.kind == "rifted" else "continental"
         specs.append(
-            forms.Site(
-                key(uid, "chain"), setting, c.cold(s, sites.item(0, 1)), 2 * spacing, length, sites
+            chains.Site(
+                key(uid, "chain"),
+                setting,
+                s.planet.glacial_air(s.latitude(mid.y)),
+                2 * spacing,
+                length,
             )
         )
+        guides.append((edge, start))
         origins.append((uid, Origin("shelf", mainland=m.id)))
     heads: list[Point] = []
     plumes = draws(seed, "plume count", 1)
@@ -168,8 +288,13 @@ def archipelagos(
             point = Point(candidates[j, :])
             room = min(
                 point.distance(occupied),
-                point.distance(s.frame.boundary),
-                *(point.distance(h) for h in heads),
+                s.margin(point.x, point.y),
+                *(
+                    hypot(min(abs(point.x - h.x), s.width - abs(point.x - h.x)), point.y - h.y)
+                    if s.cylindrical
+                    else point.distance(h)
+                    for h in heads
+                ),
             )
             if room > 6 * radius and (not best or room > best[0]):
                 best = room, point
@@ -177,25 +302,48 @@ def archipelagos(
             head = best[1]
             heads.append(head)
             specs.append(
-                forms.Site(
+                chains.Site(
                     roll,
                     "oceanic",
-                    c.cold(s, head.y),
+                    s.planet.glacial_air(s.latitude(head.y)),
                     2 * radius,
                     8 * 2.8 * radius,
-                    np.array([head.x, head.y, params.item(1) * tau]),
                 )
             )
+            guides.append((head, params.item(1) * tau))
             origins.append((uid, Origin("oceanic", radius=radius)))
+    plans: list[forms.CoursePlan] = []
+    chosen: list[tuple[UUID, Origin]] = []
+    for (uid, origin), (guide, start), site, item in zip(
+        origins, guides, specs, chains.select(seed, s.detail, specs), strict=True
+    ):
+        if item is None:
+            continue
+        length = site.length
+        if isinstance(guide, Point):
+            points = np.array([guide.x, guide.y, start])
+            if item.closed:
+                end = (guide.x + site.size * cos(start), guide.y + site.size * sin(start))
+                origin = replace(origin, track=LineString([(guide.x, guide.y), end]))
+        else:
+            length *= item.reach
+            points = offshore(guide, start, length, min(site.size / 4, length / 32))
+            mid = points[len(points) // 2, :]
+            if occupied.covers(Point(mid[:2] + mid[2:] * site.size / 2)):
+                if occupied.covers(Point(mid[:2] - mid[2:] * site.size / 2)):
+                    continue
+                points[:, 2:] *= -1
+        plans.append(forms.CoursePlan(item, site.key, site.size, length, points))
+        chosen.append((uid, origin))
     groups: list[Landmass] = []
     for (uid, origin), chain in zip(
-        origins, forms.chains(seed, c.roughness / 0.55, s.detail, specs), strict=True
+        chosen, forms.chains(seed, c.roughness / 0.55, s.detail, plans), strict=True
     ):
         if chain is None:
             continue
         shape = lay(chain, occupied, s)
         if not shape.is_empty:
-            origin = replace(origin, form=chain.form, track=LineString(chain.track))
+            origin = replace(origin, form=chain.form, track=origin.track or LineString(chain.track))
             groups.append(Landmass(uid, shape, origin))
             occupied = union([occupied, *copies(shape, s)])
     return groups

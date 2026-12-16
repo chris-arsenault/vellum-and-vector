@@ -652,7 +652,7 @@ impl Islands<'_> {
     fn laid(&self, raised: &chain::Raised) -> Result<Vec<Geometry>, String> {
         let mut out = Vec::new();
         let step = (self.shown_m / 2.).max(50.);
-        for island in &raised.islands {
+        for island in &raised.bodies {
             if self.coord.margin(island.centre) <= island.long {
                 continue;
             }
@@ -742,7 +742,7 @@ impl Islands<'_> {
             };
             let chance = Chance::for_seed(seed, "continents.chain").about(&id.to_bytes());
             let Some(raised) = chain::raise(
-                &chain::Site::Offshore(shore),
+                &chain::Site::Offset(shore),
                 &form.plan(c.roughness / CoastControls::default().roughness),
                 measure,
                 chance,
@@ -808,7 +808,7 @@ impl Islands<'_> {
             };
             let heading = plume.angle([5., 0.]);
             let raised = chain::raise(
-                &chain::Site::Plume { head, heading },
+                &chain::Site::Radial { head, heading },
                 &form.plan(c.roughness / CoastControls::default().roughness),
                 chain::Measure {
                     size,

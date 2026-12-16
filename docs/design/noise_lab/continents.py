@@ -122,6 +122,23 @@ def panel(ax, scale, title, note):
     ax.set_xlabel(note, fontsize=9, color="#385461", labelpad=7)
 
 
+def family_summary(product, parent=None):
+    family = product.islands
+    prior = {s.id for s in parent.islands.subjects} if parent else set()
+    current = {s.id for s in family.subjects}
+    return dict(
+        resolve_m=product.scale.resolve_m,
+        detail_m=product.scale.detail,
+        distributions=len({d.id for d in family.distributions}),
+        inherited_subjects=len(current & prior),
+        new_subjects=len(current - prior),
+        bodies=len(family.resolved),
+        without_outline=len(family.pending),
+        decomposed=sum(s.decomposed for s in family.subjects),
+        parts=sum(s.parent is not None for s in family.subjects),
+    )
+
+
 def summary(metrics):
     return (
         f"{metrics['land_share']:.1%} land    /    {len(metrics['connected_km2']):,} connected bodies"
@@ -176,7 +193,7 @@ def render(path, w, trace, child, stats, baseline):
         axes[2],
         s,
         "03    Coast reaches and island sites",
-        f"{sum(stats['coast_forms'].values())} reaches    /    {len(w.islands.resolved)} resolved islands or chains    /    {len(w.islands.pending)} finer sites",
+        f"{stats['family']['distributions']} shelf distributions    /    {len(w.islands.resolved)} bodies    /    {len(w.islands.pending)} sites without outlines",
     )
     draw(axes[2], w.surface, "#a5c8b6")
     for sites, colour, size in [
@@ -197,12 +214,22 @@ def render(path, w, trace, child, stats, baseline):
         axes[3],
         child.scale if child else s,
         "04    Refined coast",
-        "White box at left enlarged tenfold. The child inherits parent land and island identities."
+        f"{stats['child']['family']['inherited_subjects']} inherited in gold    /    {stats['child']['family']['new_subjects']} new in blue"
         if child
         else "No coast intersects the frame.",
     )
     if child:
         draw(axes[3], child.surface)
+        inherited = {s.id for s in w.islands.subjects}
+        sites = child.islands.subjects
+        axes[3].scatter(
+            [s.centre.x for s in sites],
+            [s.centre.y for s in sites],
+            c=["#ffb340" if s.id in inherited else "#9adff0" for s in sites],
+            s=14,
+            zorder=3,
+            linewidths=0,
+        )
     panel(axes[4], s, "05    Copperhead", summary(stats["copperhead"]))
     draw(axes[4], w.surface)
     if baseline is not None:
@@ -243,8 +270,9 @@ def run(args):
         stages_s=trace.seconds,
         coast_forms=Counter(r.form for m in w.land for r in m.reaches),
         origins=Counter(m.origin.kind for m in w.land),
-        island_forms=Counter(s.form for s in w.islands.resolved),
+        island_forms=Counter(s.domain.form for s in w.islands.resolved),
         pending=len(w.islands.pending),
+        family=family_summary(w),
     )
     print("Copperhead", summary(stats["copperhead"]), flush=True)
     baseline = None
@@ -254,12 +282,21 @@ def run(args):
         print("V2", summary(stats["v2"]), flush=True)
     child = None
     if not w.coast.is_empty:
-        p = w.coast.interpolate(0.25, normalized=True)
+        # Prefer a site whose outline could emerge at the finer scale.
+        sites = w.islands.pending or w.islands.resolved
+        p = (
+            max(sites, key=lambda s: s.radii.extent_m).centre
+            if sites
+            else w.coast.interpolate(0.25, normalized=True)
+        )
         x = min(width * 0.9, max(0, p.x - width * 0.05))
         y = min(height * 0.9, max(0, p.y - height * 0.05))
         child = region(w, (x, y, x + width * 0.1, y + height * 0.1), controls)
         stats["child"] = dict(
-            bounds=child.scale.bounds, detail_m=child.scale.detail, landmasses=len(child.land)
+            bounds=child.scale.bounds,
+            detail_m=child.scale.detail,
+            landmasses=len(child.land),
+            family=family_summary(child, w),
         )
     args.out.mkdir(exist_ok=True, parents=True)
     path = (

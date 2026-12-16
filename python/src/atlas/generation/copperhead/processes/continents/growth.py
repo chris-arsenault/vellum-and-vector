@@ -9,8 +9,9 @@ import numpy as np
 import shapely as geo
 from shapely import LineString, MultiPoint
 
-from atlas.generation.copperhead.arrays import Field, draws, identity, key, noise
-from atlas.generation.copperhead.catalogues import forms
+from atlas.generation.copperhead import forms
+from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.chance import draws, fields, noise
 from atlas.generation.copperhead.products.continents import Landmass, Origin
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, area, coords, union
@@ -84,10 +85,18 @@ def mesh(seed: int, s: Scale, c: Controls, protected: Geometry) -> Mesh:
         margin = np.minimum(margin, np.minimum(y - bottom, top - y))
     inset = (
         span
-        * (0.06 + 0.065 * noise(seed, "ocean margin", sites, span * 0.31, s.step))
+        * (
+            0.06
+            + 0.065
+            * s.sample(sites, lambda q: fields("ocean margin", [seed], q, span * 0.31, 3).ravel())
+        )
         * (1 - c.land_fraction)
     )
-    inset += abs(noise(seed, "inlets", sites, 180000.0, s.step)) * 30000 / 0.08
+    inset += (
+        abs(s.sample(sites, lambda q: noise(seed, "inlets", q, 180000.0, s.step, octaves=11)))
+        * 30000
+        / 0.08
+    )
     owners: np.typing.NDArray[np.int64] = np.where(margin < 0.3 * inset, SEA, FREE)
     if not protected.is_empty:
         owners[geo.intersects_xy(protected.buffer(s.step), x, y)] = PIN
@@ -162,7 +171,12 @@ def plan(seed: int, m: Mesh, c: Controls, budget: float, pins: tuple[Landmass, .
         score = (
             clearance
             + ocean * room
-            + noise(roll, "core", m.sites, radius * 0.64, m.cell)
+            + s.sample(
+                m.sites,
+                lambda q, roll=roll, radius=radius: fields(
+                    "core", [roll], q, radius * 0.64, 3
+                ).ravel(),
+            )
             - 4 * (claimed + committed**2)
         )
         core = int(np.argmax(np.where(available, score, -np.inf)))
@@ -191,8 +205,6 @@ def near_other(m: Mesh, site: int, owner: int, gap: float) -> bool:
     """An adjacent claim always blocks growth. Check physical separation on fine meshes."""
     if any(m.owners[n] >= 0 and m.owners[n] != owner for n in m.links[site]):
         return True
-    if gap <= min(m.dx, m.dy):
-        return False
     seen = {site}
     pending = [site]
     for i in pending:
@@ -208,15 +220,15 @@ def near_other(m: Mesh, site: int, owner: int, gap: float) -> bool:
 
 
 def flood(m: Mesh, fronts: list[Front]) -> None:
-    gap = min(m.scale.width, m.scale.height) * 0.0045
+    gap = min(36000.0, max(4000.0, min(m.scale.width, m.scale.height) * 0.0045))
     floor = -1.5
-    remaining = sum(f.target for f in fronts)
-    while remaining > 0:
+    spent: set[int] = set()
+    while True:
         active: list[tuple[float, int]] = []
         for i, f in enumerate(fronts):
-            if f.queue and len(f.cells) < f.target:
+            if f.queue and i not in spent and len(f.cells) < f.target:
                 heappush(active, (len(f.cells) / f.target, i))
-        while active and remaining > 0:
+        while active:
             _, i = heappop(active)
             f = fronts[i]
             while f.queue:
@@ -224,12 +236,12 @@ def flood(m: Mesh, fronts: list[Front]) -> None:
                 if m.owners[a] != FREE or near_other(m, a, i, gap):
                     heappop(f.queue)
                     continue
-                if f.body.score[a] < floor:
+                if f.cells and f.body.score.item(a) < floor:
+                    spent.add(i)
                     break
                 heappop(f.queue)
                 m.owners[a] = i
                 f.cells.append(a)
-                remaining -= 1
                 for b in m.links[a]:
                     if m.owners[b] == FREE:
                         touch = sum(m.owners[j] == i for j in m.links[b])
@@ -237,40 +249,66 @@ def flood(m: Mesh, fronts: list[Front]) -> None:
                 if len(f.cells) < f.target:
                     heappush(active, (len(f.cells) / f.target, i))
                 break
-        open_fronts = [f for f in fronts if f.queue and f.body.score[f.queue[0][1]] >= floor]
-        if not open_fronts:
-            if not any(f.queue for f in fronts):
+        # Transfer only the unplaced share, in proportion to original physical area.
+        unplaced = 0.0
+        recipients: list[Front] = []
+        for i, f in enumerate(fronts):
+            if f.queue and i not in spent:
+                recipients.append(f)
+            else:
+                unplaced += max(0.0, f.target - len(f.cells))
+                f.target = min(f.target, len(f.cells))
+        if unplaced < 1:
+            return
+        if not recipients:
+            floor -= 0.25
+            if floor < -3.0:
                 return
-            floor -= 0.5
-            continue
-        total = sum(f.target for f in open_fronts)
-        for f in open_fronts:
-            f.target = len(f.cells) + max(0.0, remaining) * f.target / total
+            spent.clear()
+            recipients = [f for f in fronts if f.queue]
+        total = sum(f.radius**2 for f in recipients)
+        if total <= 0:
+            return
+        for f in recipients:
+            f.target += unplaced * f.radius**2 / total
 
 
 def passages(m: Mesh, seed: int) -> Geometry:
     """Open substantial inland seas along the cheapest unprotected crossing."""
-    basins = sorted(components(m, True), key=len, reverse=True)
-    if len(basins) < 2:
-        return union([])
-
-    def border(i: int) -> bool:
-        x, y = m.sites.item(i, 0), m.sites.item(i, 1)
-        a, b, c, d = m.scale.bounds
-        return min(y - b, d - y) < 1.5 * m.cell or (
-            not m.scale.cylindrical and min(x - a, c - x) < 1.5 * m.cell
-        )
-
-    ocean = {i for basin in basins if any(map(border, basin)) for i in basin} or set(basins[0])
-    cost: Field = np.exp(1.2 * noise(seed, "passages", m.sites, 250000.0, m.cell))
-    width = max(min(m.scale.width, m.scale.height) * 0.0025, 1.05 * m.cell)
-    widen = noise(seed, "passage banks", m.sites, 60000.0, m.cell)
+    s = m.scale
+    span = min(s.width, s.height)
+    width = max(min(24000.0, max(12000.0, span * 0.0025)), 1.05 * m.cell)
+    half = max(min(14000.0, max(4000.0, span * 0.0014)), 0.3 * m.cell)
     paths: list[Geometry] = []
-    for basin in basins:
-        if basin[0] in ocean:
-            continue
-        if len(basin) < 0.005 * len(m.sites):
+    costs: dict[tuple[int, int], float] = {}
+    widen: Field | None = None
+    # A cut may join several seas. Label the water again before spending another crossing.
+    while True:
+        basins = sorted(components(m, True), key=len, reverse=True)
+        if len(basins) < 2:
             break
+        ocean = {
+            i
+            for group in basins
+            if any(s.margin(m.sites.item(j, 0), m.sites.item(j, 1)) < 1.5 * m.cell for j in group)
+            for i in group
+        } or set(basins[0])
+        basin = next((group for group in basins if group[0] not in ocean), list[int]())
+        if len(basin) < 0.005 * len(m.owners):
+            break
+        if widen is None:
+            edges = [(i, j) for i, links in enumerate(m.links) for j in links if j > i]
+            start = m.sites[[i for i, _ in edges], :]
+            delta = m.sites[[j for _, j in edges], :] - start
+            if s.cylindrical:
+                delta[:, 0] -= s.width * np.rint(delta[:, 0] / s.width)
+            mid = start + 0.5 * delta
+            raw = s.sample(mid, lambda q: fields("passages", [seed], q, 250000.0, 5).ravel())
+            weights: Field = np.exp(1.2 * raw)
+            costs = {edge: weights.item(i) for i, edge in enumerate(edges)}
+            widen = s.sample(
+                m.sites, lambda q: fields("passage banks", [seed], q, 60000.0, 3).ravel()
+            )
         frontier = [(0.0, i) for i in sorted(basin)]
         distance = dict.fromkeys(basin, 0.0)
         prev: dict[int, int] = {}
@@ -285,27 +323,31 @@ def passages(m: Mesh, seed: int) -> Geometry:
                     path.append(i)
                 if len(path) > 1:
                     line = unroll(m.sites[path], m.scale)
-                    paths.append(LineString(line).buffer(m.cell))
+                    paths.append(LineString(line).buffer(half))
                     for j in path:
                         m.owners[j] = SEA
-                        for n in m.links[j]:
+                        neighbors = set(m.links[j])
+                        neighbors.update(v for k in m.links[j] for v in m.links[k])
+                        for n in neighbors:
                             if (
-                                m.owners[n] != PIN
+                                m.owners[n] >= 0
                                 and m.distance(j, n) < width
                                 and widen.item(n) > 0.1
                             ):
                                 m.owners[n] = SEA
-                ocean.update(path)
-                ocean.update(basin)
                 break
             for j in m.links[i]:
                 if m.owners[j] == PIN:
                     continue
-                proposal = d + (m.distance(i, j) * cost.item(j) if m.owners[j] >= 0 else 0.0)
+                proposal = d + m.distance(i, j) * (
+                    costs[min(i, j), max(i, j)] if m.owners[j] >= 0 else 0.05
+                )
                 if proposal < distance.get(j, inf):
                     prev[j] = i
                     distance[j] = proposal
                     heappush(frontier, (proposal, j))
+        else:
+            break
     return union(paths)
 
 
@@ -337,7 +379,9 @@ def outlines(m: Mesh, fronts: list[Front]) -> list[Landmass]:
         pad = m.scale.width if m.scale.cylindrical else 0.0
         frame = geo.box(left - pad, bottom, right + pad, top)
         shape = geo.union_all(pieces, grid_size=m.cell * 1e-8).intersection(frame)
-        r = m.cell * 0.5
-        shape = area(shape.buffer(r, quad_segs=3).buffer(-r, quad_segs=3).simplify(0.12 * r))
+        inset = m.cell * 0.09
+        shape = area(shape.buffer(-2 * inset).buffer(1.65 * inset))
+        if shape.is_empty:
+            continue
         result.append(Landmass(f.id, shape, Origin(form=f.body.plan)))
     return result

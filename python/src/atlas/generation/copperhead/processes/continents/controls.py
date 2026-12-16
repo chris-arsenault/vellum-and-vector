@@ -1,11 +1,8 @@
 from dataclasses import dataclass
-from math import radians, sin
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 from shapely import Point
-
-from atlas.generation.copperhead.scale import Scale
 
 type Fraction = Annotated[float, Field(ge=0, le=1)]
 
@@ -17,16 +14,6 @@ class Controls(BaseModel):
     land_fraction: Fraction = 0.46
     fragmentation: Fraction = 0.36
     roughness: Fraction = 0.55
-    warmth: float = 0.0
-    glaciation: Fraction = 0.35
-
-    def cold(self, scale: Scale, y: float) -> float | None:
-        lat = scale.latitude(y)
-        return (
-            None
-            if lat is None
-            else 28 + self.warmth - 52 * sin(radians(lat)) ** 2 - 60 * self.glaciation
-        )
 
 
 @dataclass(frozen=True)

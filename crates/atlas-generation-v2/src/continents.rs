@@ -2,13 +2,13 @@ use crate::chance::{sampled_band, Chance, Fractal, FractalShape};
 use crate::past::GreatCold;
 use crate::scale::{Scale, ScaleContext, WorldFrame};
 use crate::spatial::{at, span, xy, LineIndex, Point};
-use atlas_chance::forms::body;
+mod body;
 use atlas_map::{
     spatial::{AreaMask, Overlay, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
 use serde::{Deserialize, Serialize};
-use std::{f64::consts::TAU, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 impl body::Surface for WorldFrame {
     fn dx(&self, x: f64) -> f64 {
@@ -18,11 +18,12 @@ impl body::Surface for WorldFrame {
         (*self).sample(p, f)
     }
 }
-pub use atlas_chance::forms::{body_form, chain, chain_form, coast_form};
+pub mod body_form;
 mod breakup;
+pub mod chain;
+pub mod chain_form;
 mod coast;
-#[cfg(test)]
-mod coast_form_tests;
+pub mod coast_form;
 mod growth;
 mod islands;
 pub use coast::{
@@ -104,7 +105,6 @@ pub fn polygons(shape: &Geometry) -> Result<&[Vec<Vec<Position>>], String> {
     }
 }
 pub(crate) fn lobe(center: Point, radii: Point, angle: f64, seed: u64, roughness: f64) -> Geometry {
-    let (s, c) = angle.sin_cos();
     let samples = 192;
     let coast = Fractal::new(
         Chance::for_seed(seed, "coast.lobe"),
@@ -115,16 +115,11 @@ pub(crate) fn lobe(center: Point, radii: Point, angle: f64, seed: u64, roughness
         FractalShape::Fbm,
     )
     .expect("fixed positive coast spectrum");
-    let step = TAU / samples as f64;
-    let mut ring: Vec<_> = (0..samples)
-        .map(|i| {
-            let t = step * i as f64;
-            let q = [t.cos(), t.sin()];
-            let k = 1. + roughness * coast.sample(q, step);
-            let (x, y) = (k * radii[0] * q[0], k * radii[1] * q[1]);
-            Position::xy(center[0] + c * x - s * y, center[1] + s * x + c * y)
-        })
-        .collect();
+    let mut ring: Vec<Position> =
+        atlas_chance::forms::planar::rough_oval(center, radii, angle, roughness, samples, &coast)
+            .into_iter()
+            .map(Position::XY)
+            .collect();
     ring.push(ring[0]);
     Geometry::Polygon {
         coordinates: vec![ring],

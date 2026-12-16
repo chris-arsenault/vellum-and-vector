@@ -1,11 +1,26 @@
-//! The plan of one continent: the blocks it is assembled from, the spine and walked
-//! arms that carry its peninsulas, the bridges that join separate blocks, and the
-//! noise that bends and roughens all of them. Growth floods the plan's field from the
-//! core; the flood alone decides how much land there is.
-type Point = [f64; 2];
-use crate::chance::{Chance, Fractal, FractalShape, Noise, Stride, Walker, Warp, Whims};
+//! A warped field of connected, branching capsules, fitted into a clearance field.
+use atlas_catalogue::Span;
 
-/// A tapered capsule about a segment, in metres from the continent's core.
+pub struct Plan {
+    pub blocks: Span,
+    pub secondary_share: Span,
+    pub apart: Span,
+    pub spine: Span,
+    pub arms: Span,
+    pub arm_length: Span,
+    pub arm_root: Span,
+    pub arm_tip_share: Span,
+    pub neck_share: Span,
+    pub bend_share: f64,
+    pub form_wavelength_m: Span,
+    pub form_amplitude: f64,
+    pub target_held: f64,
+    pub max_extra: i32,
+}
+type Point = [f64; 2];
+use crate::chance::{Chance, Noise, Stride, Walker, Warp, Whims};
+
+/// A tapered capsule about a segment, in metres from the body's core.
 #[derive(Clone, Copy, Debug)]
 pub struct Limb {
     pub a: Point,
@@ -56,8 +71,8 @@ pub trait Surface {
 }
 
 impl Body {
-    /// How favourable a point is for this continent: zero on the skeleton, about minus
-    /// one at the nominal edge, shifted by the broad form. Its coast is shaped after
+    /// How favourable a point is for this body: zero on the skeleton, about minus
+    /// one at the nominal edge, shifted by the broad form. Its edge is shaped after
     /// growth by the forms of its reaches.
     pub fn score(&self, world: impl Surface, core: Point, p: Point) -> f64 {
         let east = world.sample(p, |x| self.warp.east.signed(x));
@@ -75,7 +90,7 @@ impl Body {
         -reach + self.form_amplitude * form
     }
     /// The skeleton's reach at a point, unbent and unroughened: under one inside the
-    /// body's nominal outline. Other continents keep their plans out of it.
+    /// body's nominal outline. Other bodies keep their plans out of it.
     pub fn reach(&self, world: impl Surface, core: Point, p: Point) -> f64 {
         let q = [world.dx(p[0] - core[0]), p[1] - core[1]];
         self.limbs
@@ -94,11 +109,7 @@ struct Block {
     arms: Vec<[f64; 3]>,
 }
 impl Block {
-    fn drawn(
-        facts: &super::body_form::ContinentPlanFacts,
-        roll: Chance,
-        i: usize,
-    ) -> ([f64; 2], Vec<[f64; 3]>) {
+    fn drawn(facts: &Plan, roll: Chance, i: usize) -> ([f64; 2], Vec<[f64; 3]>) {
         let key = i as f64;
         let spine = facts.spine.at(roll.unit([1., key]));
         let count = facts.arms.at(roll.unit([2., key])).round().max(0.) as usize;
@@ -122,11 +133,11 @@ impl Block {
     }
 }
 
-/// Draw the plan of a continent of `area` square metres whose primary block centres on
-/// `core`, following `facts`. `ground` gives the room to open water in metres where a
+/// Draw the plan of a body of `area` square metres whose primary block centres on
+/// `core`, following `facts`. `ground` gives the room to obstacles in metres where a
 /// point is free.
 pub fn plan_for(
-    facts: &super::body_form::ContinentPlanFacts,
+    facts: &Plan,
     core: Point,
     area: f64,
     roll: Chance,
@@ -218,7 +229,7 @@ pub fn plan_for(
                 + a as f64 * std::f64::consts::TAU / b.arms.len() as f64
                 + 0.6 * r.signed([0., 0.]);
             let start = course[r.one_of([1., 0.], course.len())];
-            let peninsula = Arm {
+            let branch = Arm {
                 start,
                 heading: turn,
                 width: b.width,
@@ -226,15 +237,15 @@ pub fn plan_for(
                 root,
                 tip,
             };
-            limbs.extend(peninsula.walk(r, a as f64, near));
+            limbs.extend(branch.walk(r, a as f64, near));
         }
         courses.push(course);
     }
     // Ground lost to blocks with no room and to arms cut short by water or by other
-    // continents becomes further arms on peninsular plans, while compact cratons keep
+    // bodies becomes further arms on branched plans, while compact bodies keep
     // their cohesive shield outline rather than sprouting long compensation limbs.
-    let max_extra = (facts.arms.high.round() as i32 * 2).clamp(0, 8);
-    let target_held = if facts.apart.high < 1.0 { 0.68 } else { 0.88 };
+    let max_extra = facts.max_extra;
+    let target_held = facts.target_held;
     for extra in 0..max_extra {
         if blocks.is_empty() || held(&limbs, cell, near) >= target_held * area {
             break;
@@ -258,24 +269,14 @@ pub fn plan_for(
         limbs,
         warp: Warp::new([roll.nth(30), roll.nth(31)], extent * 0.9, 3),
         bend: facts.bend_share * main,
-        // Regional embayments and promontories keep their physical reach as the
-        // continent's area and the number of growth sites change.
+        // Regional variations keep their physical reach as the
+        // body's area and the number of growth sites change.
         form: roll
             .nth(40)
             .noise(facts.form_wavelength_m.at(roll.unit([5., 8.])), 3),
         form_amplitude: facts.form_amplitude,
     }
 }
-
-/// A rough fractal from `length` down to 250 m. Sampling at the local detail drops
-/// the octaves finer than the cell.
-pub fn detail(chance: Chance, length: f64) -> Fractal {
-    let octaves = ((length / 250.).log2().ceil().max(0.) as usize + 1).min(16);
-    Fractal::new(chance, length, octaves, 2., 0.5, FractalShape::Fbm)
-        .expect("positive coast detail spectrum")
-}
-/// The typical spread of [`detail`] sampled at a growth cell, measured over many points.
-pub const DETAIL_SPREAD: f64 = 0.08;
 
 /// The free ground inside the limbs' nominal outline, in square metres, counted on a
 /// lattice of about two growth cells over the limbs' extent.
@@ -364,7 +365,7 @@ fn place(
     })
 }
 
-/// A narrow wandering land bridge between blocks that do not overlap.
+/// A narrow wandering bridge between blocks that do not overlap.
 fn bridge(
     neck_share: atlas_catalogue::Span,
     roll: Chance,
@@ -387,7 +388,7 @@ fn bridge(
         .collect()
 }
 
-/// A peninsula laid out from `start` along `heading`: `length` widths long, its breadth
+/// A branch laid out from `start` along `heading`: `length` widths long, its breadth
 /// tapering from `root` to `tip` times `width`.
 struct Arm {
     start: Point,
@@ -398,7 +399,7 @@ struct Arm {
     tip: f64,
 }
 impl Arm {
-    /// Walk the peninsula out, kept off open water and the map's edge; `key` names this
+    /// Walk the branch out, kept off obstacles and the map's edge; `key` names this
     /// walk among the others drawn from `roll`.
     fn walk(&self, roll: Chance, key: f64, ground: impl Fn(Point) -> Option<f64>) -> Vec<Limb> {
         let &Arm {
@@ -443,64 +444,5 @@ impl Arm {
                 }
             })
             .collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::body_form::ContinentPlan;
-    use super::*;
-    use atlas_catalogue::Closed;
-
-    fn radial_reach(plan: ContinentPlan) -> (f64, usize) {
-        let area = 1.2e12;
-        let cell = 25_000.;
-        let mut max_span = 0.;
-        let mut narrow_limbs = 0;
-        for seed in 1..=8 {
-            let body = plan_for(
-                plan.item(),
-                [0., 0.],
-                area,
-                Chance::for_seed(seed, "continent.plan.test"),
-                cell,
-                |_| Some(2_500_000.),
-            );
-            let span = body
-                .limbs
-                .iter()
-                .flat_map(|l| [l.a, l.b])
-                .map(|p| p[0].hypot(p[1]))
-                .fold(0., f64::max);
-            max_span += span;
-            let widest = body.limbs.iter().map(|l| l.wa.max(l.wb)).fold(1., f64::max);
-            narrow_limbs += body
-                .limbs
-                .iter()
-                .filter(|l| (l.wa - l.wb).abs() < 1e-6 && l.wa < 0.24 * widest && l.a != l.b)
-                .count();
-        }
-        (max_span / 8., narrow_limbs)
-    }
-
-    #[test]
-    fn continent_plans_produce_distinct_reach_and_isthmus_bridges() {
-        let (craton_reach, craton_bridges) = radial_reach(ContinentPlan::CompactCraton);
-        let (ribbon_reach, _) = radial_reach(ContinentPlan::CordilleranRibbon);
-        let (peninsular_reach, _) = radial_reach(ContinentPlan::PeninsularSea);
-        let (isthmus_reach, isthmus_bridges) = radial_reach(ContinentPlan::IsthmusLinked);
-
-        assert!(
-            ribbon_reach > 1.35 * craton_reach,
-            "cordilleran reach {ribbon_reach:.0} vs craton {craton_reach:.0}"
-        );
-        assert!(
-            peninsular_reach > 1.35 * craton_reach,
-            "peninsular reach {peninsular_reach:.0} vs craton {craton_reach:.0}"
-        );
-        assert!(
-            isthmus_reach > 1.45 * craton_reach && isthmus_bridges > craton_bridges + 8,
-            "isthmus reach {isthmus_reach:.0} (bridges {isthmus_bridges}) vs craton {craton_reach:.0} ({craton_bridges})"
-        );
     }
 }

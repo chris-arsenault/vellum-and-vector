@@ -39,8 +39,10 @@ shale and limestone. Likewise, the rock library should not decide how a river
 responds to those properties.
 
 For [Copperhead](../copperhead.md#first-slice--continental-formation),
-Python owns scientific relationships, identity, scale and family resolution.
-Keep chance, noise, forms and packed computation in Rust. Pass arrays down to
+Python owns scientific relationships, domain catalogues, identity, scale and
+family resolution. Rust supplies reusable chance, noise, shape growth and
+packed computation. Python catalogue items select and compose the shapes.
+Pass arrays and packed shape parameters down to
 native functions and use their results in Python. A native operation must
 never call back into Python to evaluate a rule. Choose the spatial implementation
 from the workload and measured cost.

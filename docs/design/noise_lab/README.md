@@ -25,6 +25,12 @@ island subjects, a refined coast and the final topology. The default sheet
 distinguishes open from enclosed water. `--compare-v2` uses that last panel
 for V2 at the same extent.
 
+The child view centres on the largest island site awaiting an outline,
+then falls back to an established body or a point along the coast. Gold
+marks inherited identities and blue marks new ones. The JSON `family` and
+`child.family` sections report the placement and outline scales in metres,
+shelf distributions, established subjects, bodies and satellite parts.
+
 Only `--compare-v2` builds and invokes the release-mode [V2 reference](../../../crates/atlas-generation-v2/examples/continents.rs).
 Both paths use the same process seed, frame, projection, quality and coast
 controls. Each timer covers one world landmass process. Build time, process

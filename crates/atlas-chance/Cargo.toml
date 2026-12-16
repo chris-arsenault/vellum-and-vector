@@ -9,6 +9,7 @@ atlas-catalogue.workspace = true
 atlas-map.workspace = true
 rustfft = { version = "6.4", default-features = false }
 
+[dev-dependencies]
 schemars.workspace = true
 serde.workspace = true
 

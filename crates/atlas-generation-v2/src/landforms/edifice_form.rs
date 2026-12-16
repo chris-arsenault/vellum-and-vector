@@ -600,7 +600,7 @@ pub fn shaped(mut ring: Vec<Point>, form: EdificeForm, at: &Footing<'_>) -> Geom
 
 /// An oval `rx` by `ry` about `centre`, its `rx` axis along `bearing`, anticlockwise,
 /// with points about `spacing` apart.
-pub use atlas_chance::forms::island::oval;
+pub use atlas_chance::forms::planar::oval;
 
 fn polygon(rings: Vec<Vec<Position>>) -> Geometry {
     Geometry::Polygon { coordinates: rings }

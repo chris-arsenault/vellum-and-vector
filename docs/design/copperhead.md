@@ -140,18 +140,40 @@ elevation, publication or a database.
 
 | Owner | Responsibility |
 | --- | --- |
-| Python process | Input controls, area shares, competitive growth, opening seas, rift selection and drift, placement of chains, thermal history and the causes of each reach |
+| Python process | Controls, area shares, competitive growth, opening seas, rift selection and drift, placement of chains and the causes of each reach |
+| Python catalogues | Body plans, bays, coasts, chains and islands, including fitted curves, eligibility, weights, orientation and composition |
 | Python scale and identity | Chart and globe coordinates, physical resolution, parent bands, stable feature identities and named draw keys |
-| Python families | Shelf distributions, inherited occurrences, sites awaiting finer resolution, clearance, articulation and satellite composition |
-| Rust libraries | Chance, noise, calibrated form catalogues and their realization, packed numerical kernels and buffers |
+| Python families | Shared population and resolution algorithms, with shelf habitat, placement, clearance, outlines and satellites supplied by the island family |
+| Rust libraries | Chance, noise, parameterized shape growth, packed numerical kernels and buffers |
 | Python spatial adapter | Shapely and GEOS for triangulation, Voronoi cells, polygon operations and spatial queries |
 
-Keep the scientific equations in Python, including those evaluated over NumPy
+Every Copperhead Rust operation must be reusable across processes. A switch
+on a process, family or catalogue item is a reason to revisit the boundary.
+Keep scientific equations in Python, including those evaluated over NumPy
 arrays. Move a spatial operation only when measured cost justifies a change.
-Python passes complete arrays, courses, physical bands and causes to Rust.
-For example, the continental form walks read an array of available ground
-prepared in Python. Rust never calls back into Python. Both engines use the
-[same Rust forms](../../crates/atlas-chance/src/forms/).
+Rust never calls back into Python.
+
+For example, a [Python island item](../../python/src/atlas/generation/copperhead/catalogues/islands.py)
+decides whether local conditions favour it and composes its outline from
+ovals, bowed shapes and arcs. The [shape adapter](../../python/src/atlas/generation/copperhead/shapes.py)
+packs the primitives for a single batch. Body plans and course profiles
+expose `to_packed()` for the [forms adapter](../../python/src/atlas/generation/copperhead/forms.py).
+The [Rust forms library](../../crates/atlas-chance/src/forms/) grows shapes
+from geometry, available space, curves and draw streams. V2 retains its
+own domain catalogues in the optional V2 crate.
+
+Continental formation runs first. [Planet](../../python/src/atlas/generation/copperhead/planet.py)
+estimates sea-level and glacial air temperatures from authored world
+conditions and latitude. Children inherit these inputs. No climate process
+or generated climate product is needed.
+
+The [shared resolver](../../python/src/atlas/generation/copperhead/families/resolution.py)
+retains whole shelf supports so a crop can resume the same ranked population.
+`Scale.resolve_m` governs independent placement and the appearance of parts.
+`Scale.detail` governs the outline of an established subject. A parent can
+therefore carry a distribution without sites, a site without an outline,
+or an island whose satellites first appear in a child. The resolver keeps
+positional uncertainty and the reach of effects separate from body size.
 
 `world` grows land over the globe, shapes the coasts, crops to the requested
 latitude band, restores pins and resolves the island family. `adopt` uses

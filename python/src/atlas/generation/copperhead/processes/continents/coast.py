@@ -1,15 +1,17 @@
 """Select causes and reach lengths here. The form library shapes all courses together."""
 
 from dataclasses import dataclass, replace
-from math import atan2, cos, sin
+from math import atan2, cos, exp, sin
 
 import numpy as np
 import shapely as geo
 from shapely import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
+from shapely.ops import substring
 
-from atlas.generation.copperhead.arrays import XY, Field, draws, key, noise
-from atlas.generation.copperhead.catalogues import forms
+from atlas.generation.copperhead import forms
+from atlas.generation.copperhead.arrays import XY, Field, key
+from atlas.generation.copperhead.chance import bands, keyed
 from atlas.generation.copperhead.products.continents import Landmass
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, area, coords, parts, polygons, union
@@ -17,7 +19,10 @@ from atlas.generation.copperhead.spatial import Geometry, area, coords, parts, p
 from .controls import Conditions, Controls
 
 
-def warp(seed: int, s: Scale, c: Controls, m: Landmass) -> Landmass:
+def warp(seed: int, s: Scale, c: Controls, land: list[Landmass]) -> list[Landmass]:
+    """Bend all shorelines and opening guides through the same displacement field."""
+    if not land:
+        return []
     length = min(min(s.width, s.height) * 0.07, 215000.0)
     step = min(length / 20, s.step / 2)
 
@@ -30,32 +35,42 @@ def warp(seed: int, s: Scale, c: Controls, m: Landmass) -> Landmass:
         cap = np.clip(margin, 0.0, length * 0.16) * c.roughness
 
         def bend(direction: str) -> Field:
-            if not s.cylindrical:
-                return noise(seed, direction, p, length, step)
-            q = p.copy()
-            q[:, 0] = (x - left) % s.width + left
-            t = (q[:, 0] - left) / s.width
-            a = noise(seed, direction, q, length, step)
-            b = noise(seed, direction, q - [s.width, 0.0], length, step)
-            return a + (b - a) * t * t * (3 - 2 * t)
+            draw = key(seed, direction)
+            spectrum = [
+                (draw, length, 1.0),
+                (draw ^ 39, length * 0.31, 0.28),
+                (draw ^ 71, length * 0.1, 0.07),
+            ]
+            return s.sample(p, lambda q: bands(q, spectrum, 1.0))
 
         return p + cap[:, None] * np.column_stack((bend("east"), bend("north")))
 
-    def moved(g: Geometry) -> Geometry:
-        dense = geo.segmentize(g, step)
-        return geo.set_coordinates(dense, displace(coords(dense)))
-
-    origin = m.origin
-    g = area(moved(m.geometry))
-    return replace(
-        m,
-        geometry=g,
-        origin=replace(
-            origin,
-            axis=moved(origin.axis) if origin.axis else None,
-            track=moved(origin.track) if origin.track else None,
-        ),
+    dense = [
+        geo.segmentize(g, step)
+        for m in land
+        for g in (m.geometry, m.origin.axis, m.origin.track)
+        if g is not None
+    ]
+    rows = [coords(g) for g in dense]
+    displaced = displace(np.vstack(rows))
+    cuts_at = np.cumsum([len(row) for row in rows[:-1]], dtype=np.int64)
+    images = (
+        geo.set_coordinates(g, points)
+        for g, points in zip(dense, np.split(displaced, cuts_at), strict=True)
     )
+    result: list[Landmass] = []
+    for m in land:
+        g = area(next(images))
+        origin = replace(
+            m.origin,
+            axis=next(images) if m.origin.axis is not None else None,
+            track=next(images) if m.origin.track is not None else None,
+        )
+        unchanged = [len(p.interiors) for p in polygons(g)] == [
+            len(p.interiors) for p in polygons(m.geometry)
+        ]
+        result.append(replace(m, geometry=g, origin=origin) if unchanged else m)
+    return result
 
 
 @dataclass(frozen=True)
@@ -70,22 +85,45 @@ def sample(line: LineString, d: float) -> Point:
     return line.interpolate(d)
 
 
+def cuts(lengths: list[tuple[int, float, float]]) -> list[list[float]]:
+    """Draw successive lognormal reaches. Absorb a short tail into its neighbour."""
+    ends: list[list[float]] = [[] for _ in lengths]
+    todo = list(range(len(lengths)))
+    chunk = 0
+    while todo:
+        normals = keyed(0, f"reach lengths/{chunk}", [lengths[i][0] for i in todo], 32, normal=True)
+        more: list[int] = []
+        for row, i in enumerate(todo):
+            _, total, mean = lengths[i]
+            start = ends[i][-1] if ends[i] else 0.0
+            for j in range(len(normals[row, :])):
+                end = start + mean * exp(0.4 * normals.item(row, j))
+                if end >= total:
+                    if ends[i] and total - start < mean / 2:
+                        ends[i].pop()
+                    ends[i].append(total)
+                    break
+                ends[i].append(end)
+                start = end
+            else:
+                more.append(i)
+        todo = more
+        chunk += 1
+    return ends
+
+
 def reaches(
     m: Landmass,
     j: int,
     line: LineString,
     s: Scale,
-    c: Controls,
+    ends: list[float],
     band: float,
     conditions: tuple[Conditions, ...],
 ) -> list[Arc]:
-    count = max(1, round(line.length / (24 * band)))
-    weights = 0.5 + draws(key(m.id, f"ring/{j}"), "reach lengths", count).ravel()
-    ends = np.cumsum(weights) * line.length / weights.sum()
     start = 0.0
     result: list[Arc] = []
-    for k in range(count):
-        end = ends.item(k)
+    for k, end in enumerate(ends):
         mid = (start + end) / 2
         p = sample(line, mid)
         uid = key(m.id, f"coast/{band}/{j}/{k}")
@@ -117,10 +155,10 @@ def reaches(
                 max(v[1] for v in values),
                 max(v[2] for v in values),
             )
-        parent = min(m.reaches, key=lambda r: p.distance(Point(r.centre)), default=None)
+        parent = min(m.reaches, key=lambda r: p.distance(r.line), default=None)
         cause = forms.Causes(
             uid,
-            c.cold(s, p.y),
+            s.planet.glacial_air(s.latitude(p.y)),
             m.origin.kind,
             parent.form if parent else None,
             relief,
@@ -170,7 +208,7 @@ def shape(
         fences.extend(coords(r) for r in (polygon.exterior, *polygon.interiors))
     # For complete rings we can rebuild the polygon directly, preserving holes.
     layouts: list[list[list[int]]] = [[] for _ in land]
-    arcs: list[list[Arc]] = []
+    requests: list[tuple[Landmass, int, LineString, float, list[LineString]]] = []
     bands: list[tuple[int, float, float]] = []
     for i, m in enumerate(land):
         j = 0
@@ -191,24 +229,38 @@ def shape(
                 )
                 if not runs:
                     continue
-                parent_arcs = reaches(m, j - 1, ring, s, c, broad, conditions)
+                lines: list[LineString] = []
+                requests.append((m, j - 1, ring, broad, lines))
                 for line in runs:
                     if not isinstance(line, LineString) or line.length <= 0:
                         continue
                     layout.append(len(rings))
                     rings.append((i, line))
-                    arcs.append(
-                        parent_arcs if domain is None else clipped_arcs(ring, line, parent_arcs)
-                    )
+                    lines.append(line)
         if coarsest is None and len(rings) > start:
             bands.append((len(rings) - start, fine, broad))
     if not rings:
         return land
+    endings = cuts(
+        [(key(m.id, f"ring/{j}"), ring.length, 24 * band) for m, j, ring, band, _ in requests]
+    )
+    arcs: list[list[Arc]] = []
+    for (m, j, ring, band, lines), ends in zip(requests, endings, strict=True):
+        parent_arcs = reaches(m, j, ring, s, ends, band, conditions)
+        arcs.extend(
+            parent_arcs if domain is None else clipped_arcs(ring, line, parent_arcs)
+            for line in lines
+        )
     choices = iter(forms.coasts(seed, [a.causes for row in arcs for a in row]))
     courses: list[forms.Course] = []
     for (_, line), row in zip(rings, arcs, strict=True):
+
+        def trace(a: Arc, line: LineString = line) -> LineString:
+            segment = substring(line, a.start, a.end)
+            return segment if isinstance(segment, LineString) else line
+
         stretches = tuple(
-            forms.Reach(a.start, a.end, form, a.causes, a.centre)
+            forms.Reach(a.start, a.end, form, a.causes, a.centre, trace(a))
             for a in row
             if (form := next(choices)) is not None
         )
