@@ -121,7 +121,7 @@ into the atlas. A Copperhead run stops at its last implemented process.
 Silently completing it with V2 would obscure missing work and invalidate
 performance comparisons.
 
-Move one process at a time through the whole system. Use the relevant V2
+Build one process at a time. Use the relevant V2
 implementation, [design rows](../generation.md#design-catalogues), fitted
 data and behavioral tests for that process. Other V2 refactors can remain
 unresolved. Keep V2 available as a comparison even after a Copperhead
@@ -129,19 +129,29 @@ process works. Retiring V2 is a separate decision.
 
 ### First slice — continental formation
 
-Exercise world landmass topology from the creation controls through
-generation, publication, viewing, saving, reopening and rerolling. Publish
-the land and coast geometry that exists. A successfully published map can
-be complete for this slice while provinces, landforms and elevation remain
-unavailable. Keep publication status separate from generation progress.
+Start with the real world landmass process, from coast controls to the
+landmass geometry, coast reaches and island subjects the next processes
+will consume. Exercise it directly in the [science harness](noise_lab/README.md).
+Use the same Copperhead implementation in the generator and the harness.
+For comparison, V2's [`Continents::at_scale`](../../crates/atlas-generation-v2/src/continents.rs)
+already runs independently of provinces, landforms and elevation.
 
 Compare the same process with the same seed, world frame, quality and coast
-controls. Time V2's landmass operation separately from the rest of its
-geology stage. Report publication and end-to-end time separately. Compare
+controls. Time just the equivalent process in each engine. Compare
 rough geographic complexity using land share, the size distribution of
 connected landmasses and coastline length measured at a common physical
-resolution. Inspect the two maps at the same extent. Preserve meaningful
+resolution. Inspect the two outputs at the same extent. Preserve meaningful
 responses to controls without requiring matching outlines.
+
+### First editor milestone
+
+Use the existing continental geology checkpoint for the first full editor
+workflow. Build provinces, landforms and elevation in separate process
+slices as needed to reach it. Then verify creation, publication, viewing,
+saving, reopening and rerolling through the shared editor with both engines.
+Measure publication and end-to-end time separately. Standalone publication
+of a landmass product is optional. Avoid adding a special preview, GIS
+format or intermediate checkpoint solely to display the first slice.
 
 ### Proposed map and job contract
 
