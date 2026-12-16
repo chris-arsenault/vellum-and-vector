@@ -235,10 +235,10 @@ mathematics intrinsic to its algorithm. Its caller chooses the model,
 parameters and place in the generation process. An existing Rust caller is
 an interface we can change.
 
-## What a complete migration looks like
+## Example of a later Copperhead process
 
-Lithology is a useful first example because the authored rock and crust
-models already exist in Python. Follow the capability through its production
+[Copperhead starts with continental formation](../copperhead.md#two-running-generators-one-editor).
+When it reaches lithology, follow the capability through its production
 readers, including callers nested inside native loops.
 
 - Use one Python implementation for the catalogue, science harness and
@@ -248,13 +248,13 @@ readers, including callers nested inside native loops.
 - Change a Python geological equation and observe the predicted change in
   a production consumer using the **unchanged native binary**. Restore the
   model afterwards. An updated catalogue listing alone proves only inspection.
-- Before retiring the old path, compare equivalent work at representative
+- Compare the two running generators on equivalent work at representative
   volume. For rock sampling, use a few common materials at drainage-station
   scale, include the real cost of preparing and passing data, and report
   total elapsed time. A full map is unnecessary for that question.
-- Remove the superseded Rust rules, generated catalogue tables and build
-  machinery once their consumers have moved. Identify the remaining native
-  operations and the workload each serves.
+- Keep V2's implementation operational for comparison. Copperhead should
+  have no dependency on V2's generated catalogue tables. Identify the
+  native operations Copperhead uses and the workload each serves.
 
 Passing property tables into a monolithic native draft can remove the need
 to recompile. Completing the process migration also requires Python to choose

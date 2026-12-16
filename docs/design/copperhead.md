@@ -112,34 +112,48 @@ established ground work is applied
 once, and downstream readers can still see its effects. Drawing a similar
 cliff in a terrain raster would prove none of those behaviors.
 
-## Moving a capability while V2 is changing
+## Two running generators, one editor
 
-Use one production path for each outcome. Python takes over execution and
-can invoke existing V2 implementations for products that have yet to move.
-Keep the product and revision contracts usable by downstream consumers
-throughout the transition. Change internal V2 interfaces when necessary.
+Keep V2 operational throughout the migration. Cut the editor over to a
+shared interface that can select V2 or Copperhead when creating a map.
+Each generator owns its execution and private working state. Both publish
+into the atlas. A Copperhead run stops at its last implemented process.
+Silently completing it with V2 would obscure missing work and invalidate
+performance comparisons.
 
-For each capability, answer these questions in its implementation work.
+Move one process at a time through the whole system. Use the relevant V2
+implementation, [design rows](../generation.md#design-catalogues), fitted
+data and behavioral tests for that process. Other V2 refactors can remain
+unresolved. Keep V2 available as a comparison even after a Copperhead
+process works. Retiring V2 is a separate decision.
 
-1. **What works today?** Identify the V2 reference revision, production
-   entry points, inputs, outputs, readers and representative tests. Include
-   authored data, prior science experiments and calibrated examples.
-2. **What was being changed?** Read the relevant process, strategy and
-   product [design rows](../generation.md#design-catalogues), decisions and
-   unfinished refactor work. Distinguish shipped behavior, intended design
-   and known gaps. Recheck changes made to V2 during the port.
-3. **What proves parity?** Exercise the old and new paths on the same small
-   inputs. Check causal responses and the affected authoring operation.
-   For scale-sensitive work, use a parent and child. For geographic quality,
-   inspect the kept atlas. Measure a representative workload including
-   transfers when choosing a computational boundary.
-4. **What can be retired?** Switch the production callers and verify the
-   downstream product. Remove the replaced implementation and any temporary
-   bridge with no remaining callers. Retain useful kernels, source data and
-   behavioral tests. Record any remaining difference explicitly.
+### First slice — continental formation
 
-For geology, this means reconciling the family conversion, shape fitting,
-terrain synthesis and parent capture together where they meet. For example,
-a newly resolved crater must be able to excavate the inherited surface while
-an inherited valley must avoid a second excavation. Establish how V2 handles
-each case before treating either as a demonstrated baseline.
+Exercise world landmass topology from the creation controls through
+generation, publication, viewing, saving, reopening and rerolling. Publish
+the land and coast geometry that exists. A successfully published map can
+be complete for this slice while provinces, landforms and elevation remain
+unavailable. Keep publication status separate from generation progress.
+
+Compare the same process with the same seed, world frame, quality and coast
+controls. Time V2's landmass operation separately from the rest of its
+geology stage. Report publication and end-to-end time separately. Compare
+rough geographic complexity using land share, the size distribution of
+connected landmasses and coastline length measured at a common physical
+resolution. Inspect the two maps at the same extent. Preserve meaningful
+responses to controls without requiring matching outlines.
+
+### Proposed map and job contract
+
+- Offer the engine choice at creation. Save it on the creation request so
+  a queued job or retry uses the same engine before any map exists.
+- Add a nullable `generator_version` to `map.revisions` and expose it in
+  the descriptor and map listings. Preserve the value for a map's lifetime.
+  Distinguish existing generated V2 maps from hand-authored maps. Keep
+  generator identity separate from the revision ID and saved-view version.
+- Reopen, advance, reroll and refresh through the stored engine. A child
+  inherits its parent's engine. Validate the engine before decoding private
+  checkpoints. A comparison creates two independent maps.
+- Let each engine advertise supported processes and actions. Keep the
+  common GIS layer, feature, raster and asset contracts. The viewer can
+  display the published layers without loading either generator.
