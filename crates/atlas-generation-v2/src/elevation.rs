@@ -170,6 +170,7 @@ struct LagoonShoal {
     ry_m: f64,
     bearing_rad: f64,
     depth_m: f64,
+    pedestal: bool,
     key_seed: u64,
 }
 
@@ -589,6 +590,7 @@ struct Seafloor {
     shelf: Option<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
     inland: Option<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
     shelf_break: LineIndex,
+    inland_break: LineIndex,
     /// Abyssal hills on the deep floor and the gullies that cut the slope, in metres.
     hills: Fractal,
     gullies: Fractal,
@@ -616,54 +618,73 @@ impl Seafloor {
             terrain.frame.2 + pad,
             terrain.frame.3 + pad,
         );
-        let collect = |crust| -> Result<Option<atlas_map::Geometry>, String> {
-            let mut shapes = Vec::new();
-            for p in terrain
-                .structure
-                .provinces
-                .iter()
-                .filter(|p| p.crust == crust)
-            {
-                let pb = k.bounds(&p.geometry)?;
-                if pb.2 < search.0 || search.2 < pb.0 || pb.3 < search.1 || search.3 < pb.1 {
-                    continue;
-                }
-                if let Some(clipped) = k
-                    .clip_by_rect(&p.geometry, search)?
-                    .and_then(atlas_map::regions::polygon)
-                {
-                    shapes.push(clipped);
-                }
-            }
-            if shapes.is_empty() {
-                Ok(None)
-            } else {
-                k.union_all(&shapes)
-            }
-        };
-        let shelf = collect(Crust::ShelfSediment)?;
-        let mut segments = vec![];
-        if let Some(area) = &shelf {
-            for ring in crate::continents::polygons(area)?.iter().flatten() {
-                for w in ring.windows(2) {
-                    let a = crate::spatial::xy(w[0]);
-                    let b = crate::spatial::xy(w[1]);
-                    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-                    if terrain.coordinates().margin(mid) > 0.
-                        && coast.distance(mid)? < -terrain.wavelength * 0.00005
+        let collect_where =
+            |pred: fn(Crust) -> bool| -> Result<Option<atlas_map::Geometry>, String> {
+                let mut shapes = Vec::new();
+                for p in terrain.structure.provinces.iter().filter(|p| pred(p.crust)) {
+                    let pb = k.bounds(&p.geometry)?;
+                    if pb.2 < search.0 || search.2 < pb.0 || pb.3 < search.1 || search.3 < pb.1 {
+                        continue;
+                    }
+                    if let Some(clipped) = k
+                        .clip_by_rect(&p.geometry, search)?
+                        .and_then(atlas_map::regions::polygon)
                     {
-                        segments.push((Id::NIL, a, b));
+                        shapes.push(clipped);
+                    }
+                }
+                if shapes.is_empty() {
+                    Ok(None)
+                } else {
+                    k.union_all(&shapes)
+                }
+            };
+        let break_step_m = (terrain.wavelength * 0.008).clamp(500., 12_000.);
+        let submarine_break = |area: &Option<atlas_map::Geometry>| -> Result<LineIndex, String> {
+            let mut segments = Vec::new();
+            if let Some(geom) = area {
+                for ring in crate::continents::polygons(geom)?.iter().flatten() {
+                    for w in ring.windows(2) {
+                        let a = crate::spatial::xy(w[0]);
+                        let b = crate::spatial::xy(w[1]);
+                        let seg_len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                        if seg_len <= 1e-6 {
+                            continue;
+                        }
+                        let n_sub = (seg_len / break_step_m).ceil().max(1.) as usize;
+                        for k_s in 0..n_sub {
+                            let t0 = k_s as f64 / n_sub as f64;
+                            let t1 = (k_s + 1) as f64 / n_sub as f64;
+                            let sa = [mix(a[0], b[0], t0), mix(a[1], b[1], t0)];
+                            let sb = [mix(a[0], b[0], t1), mix(a[1], b[1], t1)];
+                            let mid = [(sa[0] + sb[0]) * 0.5, (sa[1] + sb[1]) * 0.5];
+                            // Ignore artificial `clip_by_rect` edges along `search` so regional
+                            // frames never acquire a rectangular shelf break around the crop window.
+                            if edge_distance(search, mid) > 1.0
+                                && terrain.coordinates().margin(mid) > 0.
+                                && coast.distance(mid)? < -terrain.wavelength * 0.00005
+                            {
+                                segments.push((Id::NIL, sa, sb));
+                            }
+                        }
                     }
                 }
             }
-        }
+            Ok(LineIndex::new(segments))
+        };
+        // Drowned continental crust (embayments, bottleneck bays, sounds, fjords, refined inlets)
+        // and `ShelfSediment` together form the physical continental shelf block; its outer
+        // submarine perimeter is the true shelf break from which the continental slope descends.
+        let shelf = collect_where(|c| c == Crust::ShelfSediment || !c.item().marine)?;
+        let inland = collect_where(|c| c == Crust::MarineSediment)?;
+        let shelf_break = submarine_break(&shelf)?;
+        let inland_break = submarine_break(&inland)?;
         let draw = Chance::for_seed(terrain.seed, "seafloor relief");
         Ok(Some(Self {
             shelf: shelf.map(|g| k.prepare_area(&g)).transpose()?,
-            inland: collect(Crust::MarineSediment)?
-                .map(|g| k.prepare_area(&g))
-                .transpose()?,
-            shelf_break: LineIndex::new(segments),
+            inland: inland.map(|g| k.prepare_area(&g)).transpose()?,
+            shelf_break,
+            inland_break,
             hills: Fractal::new(draw.nth(1), 90_000., 8, 2., 0.7, FractalShape::Fbm)?,
             gullies: Fractal::new(draw.nth(2), 140_000., 5, 2., 0.6, FractalShape::Fbm)?,
             ridges: LineIndex::new(
@@ -681,21 +702,64 @@ impl Seafloor {
         &self,
         p: Point,
         offshore: f64,
-        crust_is_marine: bool,
         terrain: &Terrain,
         fidelity: f64,
     ) -> Result<f64, String> {
         let wiggle = terrain.band(terrain.seed, p, terrain.wavelength * 0.32, fidelity);
-        // Water drowned over continental crust (embayments, bottleneck bays, sounds, fjords, straits)
-        // rests on shallow continental shelf/bay floor rather than -3,600 m abyssal oceanic basalt.
-        if !crust_is_marine {
-            let bay_reach = (terrain.wavelength * 0.038).clamp(2_500., 65_000.);
-            return Ok(
-                -(72. + 52. * (0.5 + 0.5 * wiggle)) * smooth((offshore / bay_reach).clamp(0., 1.))
-            );
-        }
         let point = atlas_map::Geometry::Point {
             coordinates: Position::XY(p),
+        };
+        let narrow_shelf = (terrain.wavelength * 0.016).clamp(1_200., 24_000.);
+        let near_ramp = smooth((offshore / narrow_shelf).clamp(0., 1.));
+        let d = self
+            .shelf_break
+            .nearest(p)
+            .map_or(f64::INFINITY, |(_, d)| d);
+        let on_shelf = self
+            .shelf
+            .as_ref()
+            .map(|m| m.covers(&point))
+            .transpose()?
+            .unwrap_or(false);
+        // Both sides of `shelf_break` meet continuously at `-185 * near_ramp` as `d -> 0`,
+        // eliminating lateral cliff jumps near shore, 96x96 province-grid blocks, and outer
+        // shelf-edge steps while letting the continental slope grade over `reach` / `slope_span`.
+        let mut marine_depth = if on_shelf {
+            let across = if d.is_finite() {
+                smooth((offshore / (offshore + d).max(1.)).clamp(0., 1.))
+            } else {
+                smooth((offshore / (terrain.wavelength * 0.10)).clamp(0., 1.))
+            };
+            -(145. + 40. * (0.5 + 0.5 * wiggle)) * across.min(near_ramp)
+        } else {
+            // The slope is steep off active margins and runs out in a long rise off passive shelves,
+            // always grading smoothly from 0 m at the shoreline across a narrow nearshore shelf.
+            let world = terrain.coordinates();
+            let reach = span(terrain.world_frame())
+                * 0.088
+                * (1.1
+                    * terrain.band(
+                        terrain.seed ^ 0x5107,
+                        p,
+                        terrain.wavelength * 0.18,
+                        fidelity,
+                    ))
+                .exp();
+            let slope_span = (terrain.wavelength * 0.085).clamp(8_000., 135_000.);
+            let off_slope = smooth(((offshore - narrow_shelf * 0.45) / slope_span).clamp(0., 1.));
+            let slope = smooth(d / reach).min(off_slope);
+            // Gullies and canyons score the slope where the gully field crosses nought.
+            let z = world.sample(p, |q| self.gullies.sample(q, fidelity)) / 0.09;
+            let gully = (1. - z.abs() / 0.35).max(0.).powi(2) * 4. * slope * (1. - slope);
+            let young = self.ridges.nearest(p).map_or(0., |(_, d_r)| {
+                (-d_r / 350_000.).exp() * smooth(d_r / 40_000.)
+            });
+            let hills =
+                world.sample(p, |q| self.hills.sample(q, fidelity)) / 0.09 * (20. + 140. * young);
+            -(145. + 40. * (0.5 + 0.5 * wiggle)) * near_ramp
+                - slope * (3410. + 300. * wiggle)
+                - 650. * gully
+                + slope * slope * hills
         };
         if self
             .inland
@@ -704,64 +768,20 @@ impl Seafloor {
             .transpose()?
             .unwrap_or(false)
         {
-            return Ok(-(390. + 180. * wiggle) * smooth(offshore / (terrain.wavelength * 0.055)));
-        }
-        let d = self
-            .shelf_break
-            .nearest(p)
-            .map_or(f64::INFINITY, |(_, d)| d);
-        if self
-            .shelf
-            .as_ref()
-            .map(|m| m.covers(&point))
-            .transpose()?
-            .unwrap_or(false)
-        {
-            let fraction = if d.is_finite() {
-                offshore / (offshore + d).max(1.)
+            let inland_target = -(390. + 180. * wiggle)
+                * smooth((offshore / (terrain.wavelength * 0.055)).clamp(0., 1.));
+            let d_in = self
+                .inland_break
+                .nearest(p)
+                .map_or(f64::INFINITY, |(_, d_i)| d_i);
+            let w_in = if d_in.is_finite() {
+                smooth((d_in / narrow_shelf).clamp(0., 1.))
             } else {
-                smooth(offshore / (terrain.wavelength * 0.10))
+                1.0
             };
-            return Ok(-185. * smooth(fraction));
+            marine_depth = mix(marine_depth, inland_target, w_in);
         }
-        // The slope is steep off active margins and runs out in a long rise off passive shelves,
-        // always grading smoothly from 0 m at the shoreline across a narrow nearshore shelf.
-        let world = terrain.coordinates();
-        let reach = span(terrain.world_frame())
-            * 0.088
-            * (1.1
-                * terrain.band(
-                    terrain.seed ^ 0x5107,
-                    p,
-                    terrain.wavelength * 0.18,
-                    fidelity,
-                ))
-            .exp();
-        let narrow_shelf = (terrain.wavelength * 0.016).clamp(1_200., 24_000.);
-        let slope_span = (terrain.wavelength * 0.085).clamp(8_000., 135_000.);
-        let near_ramp = smooth((offshore / narrow_shelf).clamp(0., 1.));
-        let shelf_edge_blend = if d.is_finite() {
-            1. - smooth((d / narrow_shelf).clamp(0., 1.))
-        } else {
-            0.
-        };
-        let shelf_drop = near_ramp
-            .max(shelf_edge_blend * smooth((offshore / (narrow_shelf * 0.35)).clamp(0., 1.)));
-        let off_slope = smooth(((offshore - narrow_shelf * 0.45) / slope_span).clamp(0., 1.));
-        let slope = smooth(d / reach).min(off_slope);
-        // Gullies and canyons score the slope where the gully field crosses nought.
-        let z = world.sample(p, |q| self.gullies.sample(q, fidelity)) / 0.09;
-        let gully = (1. - z.abs() / 0.35).max(0.).powi(2) * 4. * slope * (1. - slope);
-        let young = self
-            .ridges
-            .nearest(p)
-            .map_or(0., |(_, d)| (-d / 350_000.).exp() * smooth(d / 40_000.));
-        let hills =
-            world.sample(p, |q| self.hills.sample(q, fidelity)) / 0.09 * (20. + 140. * young);
-        Ok(
-            -185. * shelf_drop - slope * (3410. + 300. * wiggle) - 650. * gully
-                + slope * slope * hills,
-        )
+        Ok(marine_depth)
     }
 }
 struct Platform {
@@ -1294,6 +1314,7 @@ impl Terrain {
                     ry_m: ry,
                     bearing_rad: s.domain.bearing_rad,
                     depth_m: -lroll.between([0., 0.], [5.5, 14.5]),
+                    pedestal: s.domain.form == crate::continents::IslandForm::CoralAtollIsle,
                     key_seed: lseed,
                 });
             }
@@ -1669,6 +1690,7 @@ impl Evaluator<'_> {
         Ok(pin.unwrap_or(height))
     }
     fn selected_relief(&self, p: Point, selected: &[bool], fidelity: f64) -> f64 {
+        let marine = self.coasts.distance(p).is_ok_and(|d| d < 0.);
         let mut nearby = self.nearby.borrow_mut();
         self.envelopes
             .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
@@ -1683,6 +1705,17 @@ impl Evaluator<'_> {
                 continue;
             }
             let f = &self.source.forms.forms[i];
+            let ocean = matches!(
+                f.kind,
+                Shape::SpreadingRidge
+                    | Shape::Trench
+                    | Shape::Seamount
+                    | Shape::Transform
+                    | Shape::RiftFloor
+            );
+            if marine != ocean && !matches!(f.kind, Shape::Seamount | Shape::Crater) {
+                continue;
+            }
             let h = if self.form_fields.has_platform(i, f) {
                 self.form_fields
                     .evaluate_platform(i, f, world, p, 0., fidelity)
@@ -1716,6 +1749,85 @@ impl Evaluator<'_> {
             crest = (crest - impact_smooth.min(crest * 0.55)).max(0.);
         }
         crest + parasitic_crest + excavation
+    }
+
+    fn added_child_forms(
+        &self,
+        parent_surface: &Surface,
+        p: Point,
+        base: f64,
+        fidelity: f64,
+    ) -> (f64, f64, Option<(f64, f64)>) {
+        let marine = base < 0.;
+        let mut nearby = self.nearby.borrow_mut();
+        self.envelopes
+            .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
+        let world = self.source.coordinates();
+        let mut crest: f64 = 0.;
+        let mut parasitic_crest: f64 = 0.;
+        let mut excavation: f64 = 0.;
+        let mut collapse_override: Option<(f64, f64)> = None;
+        let mut impact_smooth: f64 = 0.;
+        let mut cavity_plane: Option<(f64, f64)> = None;
+        for &i in nearby.iter() {
+            if !self.added_forms.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let f = &self.source.forms.forms[i];
+            let ocean = matches!(
+                f.kind,
+                Shape::SpreadingRidge
+                    | Shape::Trench
+                    | Shape::Seamount
+                    | Shape::Transform
+                    | Shape::RiftFloor
+            );
+            if marine != ocean && !matches!(f.kind, Shape::Seamount | Shape::Crater) {
+                continue;
+            }
+            let h = if self.form_fields.has_platform(i, f) {
+                self.form_fields
+                    .evaluate_platform(i, f, world, p, 0., fidelity)
+                    .ok()
+                    .flatten()
+                    .map_or(0., |pe| pe.level)
+            } else {
+                self.form_fields
+                    .evaluate_relief(i, f, &self.ridges[i], world, p, fidelity)
+                    .unwrap_or(0.)
+            };
+            let cw = self.form_fields.evaluate_collapse_weight(i, p);
+            if cw > 0.01 && cavity_plane.is_none_or(|(best_w, _)| cw > best_w) {
+                let sup = f.support();
+                let center = [0.5 * (sup.0 + sup.2), 0.5 * (sup.1 + sup.3)];
+                let center_base = parent_surface.sample_clamped(center).unwrap_or(base);
+                let ref_base = if !marine && base > center_base {
+                    mix(base, center_base.max(4.0), 0.85)
+                } else {
+                    base
+                };
+                cavity_plane = Some((cw, ref_base));
+            }
+            if matches!(f.kind, Shape::CinderCone | Shape::Outcrop | Shape::Crater) {
+                parasitic_crest = parasitic_crest.max(h);
+                if f.kind == Shape::Crater && cw > 0. {
+                    impact_smooth = impact_smooth.max(cw * f.height * 0.38);
+                }
+            } else {
+                crest = crest.max(h);
+                if cw > 0.01 && collapse_override.is_none_or(|(best_w, _)| cw > best_w) {
+                    collapse_override = Some((cw, h.max(0.)));
+                }
+            }
+            excavation = excavation.min(h);
+        }
+        if let Some((cw, cal_h)) = collapse_override {
+            crest = mix(crest, cal_h, cw);
+        }
+        if impact_smooth > 0. {
+            crest = (crest - impact_smooth.min(crest * 0.55)).max(0.);
+        }
+        (crest + parasitic_crest, excavation, cavity_plane)
     }
     fn inherited_local_residual(&self, p: Point, fidelity: f64, parent_ground_m: f64) -> f64 {
         let mut nearby = self.nearby.borrow_mut();
@@ -1759,16 +1871,18 @@ impl Evaluator<'_> {
             .max(self.source.reading_m() * 2.5)
             .max(24.);
         if d_child < 0. {
-            let u_sea = smooth((-d_child / adapt_m).clamp(0., 1.));
+            let offshore = -d_child;
+            let u_sea = smooth((offshore / adapt_m).clamp(0., 1.));
             if u_sea >= 1.0 && parent_h <= -2.0 {
-                return Ok(parent_h);
+                return Ok(self.island_shoal_bathymetry(p, offshore, parent_h, fidelity));
             }
             let child_sea = self
                 .surface_level(p, d_child, fidelity)?
-                .min(-0.1 * smooth((-d_child / 12.).clamp(0., 1.)));
+                .min(-0.1 * smooth((offshore / 12.).clamp(0., 1.)));
             if parent_h < 0. {
+                let adapted_parent = self.island_shoal_bathymetry(p, offshore, parent_h, fidelity);
                 let w = u_sea * smooth((-parent_h / 2.0).clamp(0., 1.));
-                Ok(mix(child_sea, parent_h, w))
+                Ok(mix(child_sea, adapted_parent, w))
             } else {
                 Ok(child_sea)
             }
@@ -1865,10 +1979,13 @@ impl Evaluator<'_> {
         } else {
             0.
         };
-        let delta = self.selected_relief(p, &self.added_forms, fidelity)
-            + self.inherited_local_residual(p, fidelity, cp.ground_resolved_m)
-            + band_pass
-            + grain;
+        let (pos_added, excavation, cavity_plane) =
+            self.added_child_forms(surface, p, base, fidelity);
+        let cavity_cw = cavity_plane.map_or(0.0, |(cw, _)| cw);
+        let ambient =
+            (self.inherited_local_residual(p, fidelity, cp.ground_resolved_m) + band_pass + grain)
+                * (1.0 - 0.75 * cavity_cw)
+                + pos_added;
 
         let radius_fraction = |a: &HeightAnchor| {
             terrain
@@ -1881,13 +1998,31 @@ impl Evaluator<'_> {
         let protected = terrain.anchors[..inherited_anchor_count]
             .iter()
             .fold(1.0_f64, |w, a| w.min(smooth(radius_fraction(a))));
-        let room_to_datum = base.abs();
-        let adjusted = if base * delta < 0. {
-            delta * room_to_datum / (room_to_datum + delta.abs())
-        } else {
-            delta
+        let eff_base = match cavity_plane {
+            Some((cw, ref_base)) => mix(base, ref_base, edge * protected * cw),
+            None => base,
         };
-        let mut height = base + edge * protected * smooth(room_to_datum) * adjusted;
+        let room_to_datum = eff_base.abs();
+        let adjusted = if eff_base * ambient < 0. {
+            ambient * room_to_datum / (room_to_datum + ambient.abs())
+        } else {
+            ambient
+        };
+        let mut height = eff_base + edge * protected * smooth(room_to_datum) * adjusted;
+        if excavation < 0. {
+            if eff_base <= 0. {
+                height += edge * protected * excavation;
+            } else {
+                let shore_gate = smooth((eff_base / 6.0).clamp(0., 1.));
+                let raw = height + edge * protected * shore_gate * excavation;
+                let floor_m = 4.0_f64.min(eff_base * 0.5);
+                height = if floor_m > 0.25 && raw < floor_m {
+                    floor_m * floor_m / (2.0 * floor_m - raw)
+                } else {
+                    raw.max(0.1 * shore_gate)
+                };
+            }
+        }
         height = self.grade(p, height, edge * protected, fidelity)?;
         for a in terrain.anchors.iter().skip(inherited_anchor_count) {
             if height.signum() == a.height.signum() || !cp.refined_coasts {
@@ -2031,15 +2166,18 @@ impl Evaluator<'_> {
         let mut best_w = 0.0_f64;
         let mut target_d = depth;
         let depth_gate = 1.0 - smooth(((-depth - 260.0) / 380.0).clamp(0., 1.));
-        if depth_gate <= 1e-4 {
-            return depth;
-        }
         if !self.lagoon_shoals.is_empty() {
             let mut hits = self.island_hits.borrow_mut();
             self.lagoon_envelopes
                 .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut hits);
             for &idx in hits.iter() {
                 let lag = &self.lagoon_shoals[idx];
+                // Coral atolls sit atop submerged volcanic pedestals in deep open ocean, whereas
+                // cape-tip key shoals gate against continental shelf depths.
+                let gate = if lag.pedestal { 1.0 } else { depth_gate };
+                if gate <= 1e-4 {
+                    continue;
+                }
                 let dx = terrain.coordinates().dx(p[0] - lag.center[0]);
                 let dy = p[1] - lag.center[1];
                 let (sb, cb) = lag.bearing_rad.sin_cos();
@@ -2049,7 +2187,7 @@ impl Evaluator<'_> {
                 if r_ell >= 1.0 {
                     continue;
                 }
-                let w = (1.0 - smooth(((r_ell - 0.72) / 0.28).clamp(0., 1.))) * depth_gate;
+                let w = (1.0 - smooth(((r_ell - 0.72) / 0.28).clamp(0., 1.))) * gate;
                 if w > best_w {
                     let b = terrain.band(
                         lag.key_seed ^ 0x55C3,
@@ -2063,7 +2201,7 @@ impl Evaluator<'_> {
                 }
             }
         }
-        if self.small_islands.is_empty() {
+        if depth_gate <= 1e-4 || self.small_islands.is_empty() {
             return if best_w > 0.0 {
                 mix(depth, depth.max(target_d), best_w)
             } else {
@@ -2165,9 +2303,8 @@ impl Evaluator<'_> {
             if !terrain.constructed {
                 return Ok(depth);
             }
-            let crust_is_marine = self.province_field.sample(p).1.item().marine;
             let mut depth = match &self.seafloor {
-                Some(floor) => floor.grade(p, offshore, crust_is_marine, terrain, fidelity)?,
+                Some(floor) => floor.grade(p, offshore, terrain, fidelity)?,
                 None => depth,
             };
 
@@ -3481,6 +3618,387 @@ mod tests {
         assert!(
             inland_diff < 35.,
             "deep inland ground should remain anchored to parent macro baseline, diff={inland_diff:.1} m"
+        );
+    }
+
+    #[test]
+    fn seafloor_shelf_break_and_continental_bay_grade_without_steps() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let mainland = rectangle(Bounds(0., 0., 70_000., 240_000.));
+        let continents = Arc::new(Continents {
+            land: vec![Arc::new(Landmass {
+                id: Id::from_name("mainland"),
+                origin: Default::default(),
+                geometry: mainland,
+                pinned: false,
+                reaches: Vec::new(),
+            })],
+            ..Default::default()
+        });
+        // Continental crust extends under a drowned bay [70..105 km, 60..140 km], ShelfSediment
+        // covers the northern shelf [70..140 km, 140..240 km], and Oceanic covers the rest.
+        let structure = Arc::new(Structure {
+            provinces: vec![
+                Arc::new(Province {
+                    id: Id::from_name("cont-bay"),
+                    parent: Id::from_name("mainland"),
+                    pinned: false,
+                    geometry: rectangle(Bounds(0., 0., 105_000., 140_000.)),
+                    center: [52_500., 70_000.],
+                    crust: Crust::Metamorphic,
+                    bearing: 0.0,
+                    length: 140_000.,
+                    corridors: Default::default(),
+                }),
+                Arc::new(Province {
+                    id: Id::from_name("north-shelf"),
+                    parent: Id::from_name("mainland"),
+                    pinned: false,
+                    geometry: rectangle(Bounds(70_000., 140_000., 140_000., 240_000.)),
+                    center: [105_000., 190_000.],
+                    crust: Crust::ShelfSediment,
+                    bearing: 0.0,
+                    length: 100_000.,
+                    corridors: Default::default(),
+                }),
+                Arc::new(Province {
+                    id: Id::from_name("ocean-crust"),
+                    parent: Id::NIL,
+                    pinned: false,
+                    geometry: rectangle(Bounds(105_000., 0., 240_000., 240_000.)),
+                    center: [172_500., 120_000.],
+                    crust: Crust::OceanBasalt,
+                    bearing: 0.0,
+                    length: 200_000.,
+                    corridors: Default::default(),
+                }),
+            ],
+            belts: vec![],
+        });
+        let terrain = Terrain {
+            sampling_metres: Some(800.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: Bounds(50_000., 40_000., 180_000., 200_000.),
+            world_frame: Some(Bounds(0., 0., 2_400_000., 2_400_000.)),
+            wavelength: 160_000.,
+            seed: 41,
+            roughness: 0.65,
+            continents,
+            structure,
+            forms: Arc::new(Landforms::default()),
+            ..Terrain::default()
+        };
+        let ev = terrain.evaluator(&k).unwrap();
+
+        // 1. Cross the lateral ShelfSediment boundary near shore (x = 74 km, y = 136..144 km in 200 m steps):
+        //    no 180 m cliff where ShelfSediment meets adjacent water near the coast.
+        let mut max_lateral_step = 0.0_f64;
+        let mut prev = ev.height([74_000., 136_000.], 120.).unwrap();
+        for step in 1..=40 {
+            let cur = ev
+                .height([74_000., 136_000. + step as f64 * 200.], 120.)
+                .unwrap();
+            max_lateral_step = max_lateral_step.max((cur - prev).abs());
+            prev = cur;
+        }
+        assert!(
+            max_lateral_step < 18.0,
+            "lateral shelf boundary near shore must not jump in a rectangular cliff, max step={max_lateral_step:.2} m"
+        );
+
+        // 2. Cross the drowned-continental bay interior (x = 80..104 km in 200 m steps) and the
+        //    exact x = 105 km Metamorphic -> OceanBasalt contact (x = 104.2..105.8 km in 100 m steps):
+        //    zero 96x96 grid blocks inside the bay and zero step across the province contact.
+        let mut max_bay_step = 0.0_f64;
+        let mut prev_b = ev.height([80_000., 100_000.], 120.).unwrap();
+        for step in 1..=120 {
+            let cur = ev
+                .height([80_000. + step as f64 * 200., 100_000.], 120.)
+                .unwrap();
+            max_bay_step = max_bay_step.max((cur - prev_b).abs());
+            prev_b = cur;
+        }
+        assert!(
+            max_bay_step < 10.0,
+            "drowned continental bay interior must not show 96x96 grid steps, max step={max_bay_step:.2} m"
+        );
+        let mut max_contact_step = 0.0_f64;
+        let mut prev_c = ev.height([104_200., 100_000.], 100.).unwrap();
+        for step in 1..=16 {
+            let cur = ev
+                .height([104_200. + step as f64 * 100., 100_000.], 100.)
+                .unwrap();
+            max_contact_step = max_contact_step.max((cur - prev_c).abs());
+            prev_c = cur;
+        }
+        assert!(
+            max_contact_step < 12.0,
+            "seaward edge of drowned continental crust must meet continental slope smoothly without a cliff, max step={max_contact_step:.2} m"
+        );
+    }
+
+    #[test]
+    fn child_capture_preserves_open_water_atoll_lagoon_and_shoals() {
+        use crate::continents::{IslandDomain, IslandForm};
+        use crate::resolution::{Subject, SubjectSet};
+        let k = NativeGeos::new(0.01).unwrap();
+        let world_frame = Bounds(0., 0., 300_000., 300_000.);
+        let mainland = rectangle(Bounds(0., 0., 50_000., 300_000.));
+        let structure = Arc::new(Structure {
+            provinces: vec![
+                Arc::new(Province {
+                    id: Id::from_name("main"),
+                    parent: Id::from_name("mainland"),
+                    pinned: false,
+                    geometry: mainland.clone(),
+                    center: [25_000., 150_000.],
+                    crust: Crust::Metamorphic,
+                    bearing: 0.0,
+                    length: 250_000.,
+                    corridors: Default::default(),
+                }),
+                Arc::new(Province {
+                    id: Id::from_name("abyss"),
+                    parent: Id::NIL,
+                    pinned: false,
+                    geometry: rectangle(Bounds(50_000., 0., 300_000., 300_000.)),
+                    center: [175_000., 150_000.],
+                    crust: Crust::OceanBasalt,
+                    bearing: 0.0,
+                    length: 280_000.,
+                    corridors: Default::default(),
+                }),
+            ],
+            belts: vec![],
+        });
+        let parent = Terrain {
+            sampling_metres: Some(4_000.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: world_frame,
+            wavelength: 220_000.,
+            seed: 53,
+            roughness: 0.65,
+            continents: Arc::new(Continents {
+                land: vec![Arc::new(Landmass {
+                    id: Id::from_name("mainland"),
+                    origin: Default::default(),
+                    geometry: mainland.clone(),
+                    pinned: false,
+                    reaches: Vec::new(),
+                })],
+                ..Default::default()
+            }),
+            structure: structure.clone(),
+            forms: Arc::new(Landforms::default()),
+            ..Terrain::default()
+        };
+        let child_frame = Bounds(150_000., 110_000., 230_000., 190_000.);
+        let captured =
+            Terrain::capture_parent(&k, &parent, child_frame, true, &Default::default()).unwrap();
+
+        // Newly localized child coral atoll at (190 km, 150 km) with 6 km radius:
+        // place two narrow motu reef cays on opposite rims so the center (190 km, 150 km) is
+        // 5.5 km from dry land (> adapt_m) over -2,000+ m deep ocean!
+        let atoll_id = Id::from_name("child-atoll");
+        let west_motu = rectangle(Bounds(183_600., 148_500., 184_400., 151_500.));
+        let east_motu = rectangle(Bounds(195_600., 148_500., 196_400., 151_500.));
+        let motu_geom = k.union_all(&[west_motu, east_motu]).unwrap().unwrap();
+        let atoll_subj = Subject::new(
+            atoll_id,
+            "island",
+            atlas_map::Geometry::Point {
+                coordinates: Position::XY([190_000., 150_000.]),
+            },
+            IslandDomain {
+                form: IslandForm::CoralAtollIsle,
+                mainland: Id::from_name("mainland"),
+                rx_m: 6_200.,
+                ry_m: 5_800.,
+                bearing_rad: 0.0,
+                roughness: 0.65,
+            },
+        )
+        .with_articulated(true);
+        let child = Terrain {
+            sampling_metres: Some(300.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: child_frame,
+            wavelength: 45_000.,
+            seed: 53,
+            roughness: 0.65,
+            continents: Arc::new(Continents {
+                land: vec![
+                    Arc::new(Landmass {
+                        id: Id::from_name("mainland"),
+                        origin: Default::default(),
+                        geometry: mainland,
+                        pinned: false,
+                        reaches: Vec::new(),
+                    }),
+                    Arc::new(Landmass {
+                        id: atoll_id,
+                        origin: crate::continents::LandOrigin::OceanicIsland {
+                            track: vec![[184_000., 150_000.], [196_000., 150_000.]],
+                            radius: 6_200.,
+                        },
+                        geometry: motu_geom,
+                        pinned: false,
+                        reaches: Vec::new(),
+                    }),
+                ],
+                islands: SubjectSet::from_subjects(vec![atoll_subj]),
+            }),
+            structure,
+            forms: Arc::new(Landforms::default()),
+            captured_parent: Some(captured),
+            ..Terrain::default()
+        };
+        let child_ev = child.evaluator(&k).unwrap();
+        let lagoon_center_d = child_ev.height([190_000., 150_000.], 80.).unwrap();
+        let outer_ocean_d = child_ev.height([172_000., 150_000.], 80.).unwrap();
+        let motu_h = child_ev.height([184_000., 150_000.], 40.).unwrap();
+        assert!(
+            outer_ocean_d < -1_200.,
+            "ambient open ocean outside atoll pedestal should remain deep, got {outer_ocean_d:.1} m"
+        );
+        assert!(
+            (-22.0..-1.5).contains(&lagoon_center_d),
+            "atoll central lagoon beyond adapt_m must stay shallow (-22..-1.5 m), got {lagoon_center_d:.2} m"
+        );
+        assert!(
+            motu_h > 1.0 && motu_h < 28.0,
+            "coral atoll motu cay should stand as a low carbonate island above 0 m, got {motu_h:.2} m"
+        );
+    }
+
+    #[test]
+    fn child_capture_excavates_newly_localized_crater_bowl_and_central_peak() {
+        use crate::landforms::{crater_form::CraterForm, Form};
+        let k = NativeGeos::new(0.01).unwrap();
+        let world_frame = Bounds(0., 0., 200_000., 200_000.);
+        let land_poly = rectangle(Bounds(10_000., 10_000., 190_000., 190_000.));
+        let continents = Arc::new(Continents {
+            land: vec![Arc::new(Landmass {
+                id: Id::from_name("craton"),
+                origin: Default::default(),
+                geometry: land_poly.clone(),
+                pinned: false,
+                reaches: Vec::new(),
+            })],
+            ..Default::default()
+        });
+        let structure = Arc::new(Structure {
+            provinces: vec![Arc::new(Province {
+                id: Id::from_name("shield"),
+                parent: Id::from_name("craton"),
+                pinned: false,
+                geometry: land_poly,
+                center: [100_000., 100_000.],
+                crust: Crust::Shield,
+                bearing: 0.0,
+                length: 180_000.,
+                corridors: Default::default(),
+            })],
+            belts: vec![],
+        });
+        let parent = Terrain {
+            sampling_metres: Some(3_000.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: world_frame,
+            wavelength: 180_000.,
+            seed: 89,
+            roughness: 0.55,
+            continents: continents.clone(),
+            structure: structure.clone(),
+            forms: Arc::new(Landforms::default()),
+            ..Terrain::default()
+        };
+        let child_frame = Bounds(60_000., 60_000., 140_000., 140_000.);
+        let captured =
+            Terrain::capture_parent(&k, &parent, child_frame, true, &Default::default()).unwrap();
+
+        // Newly localized 5 km radius simple bowl crater on the low shield plain at (100 km, 100 km)
+        let crater_bounds = Bounds(92_000., 92_000., 108_000., 108_000.);
+        let child_crater = Form {
+            id: Id::from_name("child-simple-crater"),
+            center: [100_000., 100_000.],
+            kind: Shape::Crater,
+            length: 5_000.,
+            width: 5_000.,
+            height: 240.,
+            bearing: 0.2,
+            asymmetry: 0.0,
+            pinned: false,
+            ridges: crate::spatial::Graph::default(),
+            framework: Some(Framework::Impact {
+                outline: Some(rectangle(crater_bounds)),
+                bounds: Some(crater_bounds),
+                crater_form: Some(CraterForm::FreshEjecta),
+                coarsest_m: 1_200.,
+                fill: 0.12,
+                complex: false,
+                preservation: 0.92,
+            }),
+        };
+        let plain_child = Terrain {
+            sampling_metres: Some(260.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame: child_frame,
+            wavelength: 45_000.,
+            seed: 89,
+            roughness: 0.55,
+            continents: continents.clone(),
+            structure: structure.clone(),
+            forms: Arc::new(Landforms::default()),
+            captured_parent: Some(captured.clone()),
+            ..Terrain::default()
+        };
+        let crater_child = Terrain {
+            forms: Arc::new(Landforms {
+                forms: vec![Arc::new(child_crater)],
+                ..Default::default()
+            }),
+            captured_parent: Some(captured),
+            ..plain_child.clone()
+        };
+        let plain_ev = plain_child.evaluator(&k).unwrap();
+        let crater_ev = crater_child.evaluator(&k).unwrap();
+
+        let plain_center = plain_ev.height([100_000., 100_000.], 60.).unwrap();
+        let bowl_center = crater_ev.height([100_000., 100_000.], 60.).unwrap();
+        let rim_max = (0..16)
+            .map(|k_i| {
+                let a = std::f64::consts::TAU * (k_i as f64 / 16.0);
+                crater_ev
+                    .height(
+                        [100_000. + 5_000. * a.cos(), 100_000. + 5_000. * a.sin()],
+                        60.,
+                    )
+                    .unwrap()
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        let excavated_drop = plain_center - bowl_center;
+        assert!(
+            bowl_center > 0.0,
+            "dry-land child crater floor must stay above 0 m sea datum, got {bowl_center:.2} m"
+        );
+        assert!(
+            excavated_drop > (plain_center - 8.0).min(110.0).max(25.0),
+            "newly localized child crater must excavate deep bowl below captured plain ({plain_center:.1} m -> {bowl_center:.1} m, drop={excavated_drop:.1} m)"
+        );
+        assert!(
+            rim_max > plain_center + 35.0,
+            "newly localized child crater must raise an overturned rim above captured plain ({rim_max:.1} m vs plain {plain_center:.1} m)"
         );
     }
 }
