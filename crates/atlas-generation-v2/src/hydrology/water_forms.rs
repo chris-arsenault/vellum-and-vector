@@ -530,7 +530,7 @@ impl WaterNetwork {
             ];
             if let Ok(s) = (d.sample)(center) {
                 if s.coast > 0.
-                    && (s.rock.item().solubility >= 0.45 || s.permeability > 0.75)
+                    && (s.rock.properties().solubility >= 0.45 || s.permeability > 0.75)
                     && s.climate.rainfall_mm_year >= 450.
                 {
                     karst_zones.push(super::karst::KarstZoneSpec {

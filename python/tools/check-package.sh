@@ -25,7 +25,7 @@ assert hosted.handler({"httpMethod":"GET","path":"/health","headers":{}}, None)[
 assert hosted.handler({"httpMethod":"GET","path":"/api/jobs","headers":{}}, None)["statusCode"]==401
 assert len(mcp.TOOLS)==14
 with closing(Generation(lan=False)) as gen:
-    assert any(entry["id"]=="process" for entry in gen.catalogue({"method":"list"}))
+    assert {"process", "rock", "crust"} <= {entry["id"] for entry in gen.catalogue({"method":"list"})}
 print("Atlas host package OK")
 PY
 done

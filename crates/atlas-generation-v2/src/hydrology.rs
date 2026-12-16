@@ -5,7 +5,6 @@ use crate::{
     landforms::Shape,
     spatial::{contains, xy, Point},
 };
-use atlas_catalogue::Closed;
 use atlas_map::{
     regions::{as_geometry, rectangle},
     spatial::{Overlay, Predicate, SpatialKernel},
@@ -79,8 +78,8 @@ impl Default for Site {
             coast: 1_000.,
             inland_sea: false,
             rock: Rock::Strata,
-            permeability: Rock::Strata.item().permeability(),
-            hardness: Rock::Strata.item().hardness(),
+            permeability: Rock::Strata.properties().permeability,
+            hardness: Rock::Strata.properties().hardness,
             crater: false,
             climate: HydroClimate::default(),
         }
@@ -195,8 +194,8 @@ impl<'a> Domain<'a> {
                 coast,
                 inland_sea,
                 rock,
-                permeability: rock.item().permeability(),
-                hardness: rock.item().hardness(),
+                permeability: rock.properties().permeability,
+                hardness: rock.properties().hardness,
                 crater: craters.iter().any(|&b| contains(b, p)),
                 climate: forcing(p, height)?,
             })

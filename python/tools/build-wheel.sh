@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+uv run --no-sync python -m tools.materials --check
 flags=()
 if [[ "$(uname -s)" == Linux ]]; then
     # Lambda's Python 3.12 runtime uses glibc 2.34. Compile GEOS for the same target.

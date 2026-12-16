@@ -287,7 +287,7 @@ fn fault_corridors(w: &Formations<'_>) -> Result<Vec<Found>, String> {
     let frame = w.d.frame;
     let mut out = vec![];
     for p in &w.d.terrain.structure.provinces {
-        if p.crust.item().marine || p.corridors.edges.is_empty() {
+        if p.crust.properties().marine || p.corridors.edges.is_empty() {
             continue;
         }
         let pb = k.bounds(&p.geometry)?;

@@ -383,7 +383,7 @@ impl<'a> Escarpments<'a> {
         let lithology = Lithology::new(ctx.kernel, ctx.structure, ctx.seed, ctx.world)?;
         let mut faults = Vec::new();
         for p in &ctx.structure.provinces {
-            if p.crust.item().marine {
+            if p.crust.properties().marine {
                 continue;
             }
             for edge in &p.corridors.edges {
@@ -450,15 +450,7 @@ impl<'a> Escarpments<'a> {
     }
 
     fn province_exposure(&self, p: &Province) -> f64 {
-        let raw = p.crust.item().exposure().unwrap_or(0.0);
-        let crust_scale = match p.crust {
-            crate::structure::Crust::Sedimentary => 1.15,
-            crate::structure::Crust::Shield => 0.95,
-            crate::structure::Crust::Metamorphic => 0.45,
-            crate::structure::Crust::Volcanic => 0.20,
-            _ => 0.50,
-        };
-        let base = raw * crust_scale;
+        let base = p.crust.properties().escarpment_exposure;
         let faulted = p
             .corridors
             .edges
@@ -475,11 +467,13 @@ impl<'a> Escarpments<'a> {
         let probe_m = (ground_km2 * 1e6).sqrt();
         let (bedding, competence, base_res, base_rock) = match self.lithology.at(p)? {
             Some((_, rock)) => {
-                let facts = rock.item();
-                let comp = (((facts.resistance - 400.) / 2_200.).clamp(0., 1.) * 0.6
-                    + facts.jointing * 0.4)
-                    .clamp(0.1, 1.);
-                (facts.bedding, comp, facts.resistance, Some(rock))
+                let facts = rock.properties();
+                (
+                    facts.bedding,
+                    facts.competence,
+                    facts.resistance,
+                    Some(rock),
+                )
             }
             None => (0.4, 0.55, 1_100., None),
         };
@@ -487,7 +481,7 @@ impl<'a> Escarpments<'a> {
         for off in [[probe_m, 0.], [-probe_m, 0.], [0., probe_m], [0., -probe_m]] {
             if let Some((_, other)) = self.lithology.at([p[0] + off[0], p[1] + off[1]])? {
                 if Some(other) != base_rock {
-                    max_diff = max_diff.max((other.item().resistance - base_res).abs());
+                    max_diff = max_diff.max((other.properties().resistance - base_res).abs());
                 }
             }
         }
@@ -673,7 +667,8 @@ impl Family for Escarpments<'_> {
         }
         let mut out = Vec::new();
         for p in &self.structure.provinces {
-            if p.crust.item().marine || !intersects(geometry_bounds(&p.geometry), scale.frame) {
+            if p.crust.properties().marine || !intersects(geometry_bounds(&p.geometry), scale.frame)
+            {
                 continue;
             }
             let exposure = self.province_exposure(p);

@@ -887,7 +887,7 @@ impl Stage<'_> {
                     let clip_box = Bounds(tx0, ty0, tx1, ty1);
                     let mut clipped_provs = Vec::new();
                     for p in &active_rock.provinces {
-                        if p.crust.item().marine {
+                        if p.crust.properties().marine {
                             clipped_provs.push(p.clone());
                             continue;
                         }

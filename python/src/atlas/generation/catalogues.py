@@ -1,6 +1,8 @@
 """Read the same authored data and weight functions as generation and naming."""
 
 import json
+from collections.abc import Mapping
+from enum import StrEnum
 from functools import cache
 from typing import Annotated, Literal
 
@@ -8,7 +10,9 @@ import atlas_native
 from pydantic import Field, JsonValue, TypeAdapter
 
 from atlas.contracts import Contract
-from atlas.gis.database import Record
+from atlas.gis.database import RECORD, Record
+
+from .materials import MaterialFacts
 
 
 class ListCatalogues(Contract):
@@ -57,7 +61,7 @@ class CatalogueListing(Contract):
     )
 
 
-class NativeCatalogue(CatalogueListing):
+class Catalogue(CatalogueListing):
     key_schema: Record = Field(exclude=True)
 
 
@@ -68,13 +72,42 @@ class ItemOdds(Contract):
 
 
 COMMAND = TypeAdapter(Annotated[ListCatalogues | Weigh, Field(discriminator="method")])
-CATALOGUES = TypeAdapter(list[NativeCatalogue])
+CATALOGUES = TypeAdapter(list[Catalogue])
+
+
+def ground_catalogue[K: StrEnum](
+    key: type[K],
+    model: type[MaterialFacts[K]],
+    name: str,
+    about: str,
+    rows: Mapping[K, MaterialFacts[K]],
+) -> Catalogue:
+    return Catalogue(
+        id=key.__name__.lower(),
+        name=name,
+        about=about,
+        group="ground",
+        key=key.__name__,
+        key_schema=RECORD.validate_python(TypeAdapter(key).json_schema()),
+        schema=RECORD.validate_python(model.model_json_schema(mode="serialization")),
+        items=[
+            ListedItem(id=k.value, facts=RECORD.validate_python(rows[k].model_dump(mode="json")))
+            for k in key
+        ],
+        weighed_by=[],
+    )
 
 
 @cache
-def catalogues() -> list[NativeCatalogue]:
-    """The compiled catalogue definitions are fixed for the life of the process."""
-    return CATALOGUES.validate_json(atlas_native.catalogue_items(), strict=True)
+def catalogues() -> list[Catalogue]:
+    """Preserve listing order and reference schemas across both languages."""
+    from .materials import crust, rock
+
+    return [
+        ground_catalogue(rock.Rock, rock.RockFacts, rock.NAME, rock.ABOUT, rock.ROCKS),
+        ground_catalogue(crust.Crust, crust.CrustFacts, crust.NAME, crust.ABOUT, crust.CRUSTS),
+        *CATALOGUES.validate_json(atlas_native.catalogue_items(), strict=True),
+    ]
 
 
 def query(payload: Record) -> JsonValue:

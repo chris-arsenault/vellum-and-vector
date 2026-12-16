@@ -294,7 +294,7 @@ impl<'a, 'd> Karst<'a, 'd> {
 
     fn setting_at(&self, p: Point, ground_km2: f64) -> Result<KarstSetting, String> {
         let site = (self.domain.sample)(p)?;
-        let soluble_rock = site.rock.item().solubility;
+        let soluble_rock = site.rock.properties().solubility;
         let solubility = soluble_rock.max(((site.permeability - 0.65) / 0.30).clamp(0., 1.));
         let moisture = ((site.climate.rainfall_mm_year - 400.) / 1_100.).clamp(0., 1.);
         let probe = 0.5 * (ground_km2 * 1e6).sqrt();
@@ -448,7 +448,7 @@ impl Family for Karst<'_, '_> {
             let site = (self.domain.sample)(pt)?;
             let soluble = site
                 .rock
-                .item()
+                .properties()
                 .solubility
                 .max(((site.permeability - 0.65) / 0.30).clamp(0., 1.));
             if soluble <= 0.05 || site.climate.rainfall_mm_year < 380. {

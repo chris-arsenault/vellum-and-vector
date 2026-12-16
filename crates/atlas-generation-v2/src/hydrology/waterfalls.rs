@@ -1904,8 +1904,9 @@ fn sample_cascade_context(
     let dn_site = (d.sample)(dn_pt)?;
 
     let mut ctx = SiteContext::from_rocks(up_site.rock, dn_site.rock);
-    if (up_site.hardness - up_site.rock.item().hardness()).abs() > SYNTHETIC_HARDNESS_TOLERANCE
-        || (dn_site.hardness - dn_site.rock.item().hardness()).abs() > SYNTHETIC_HARDNESS_TOLERANCE
+    if (up_site.hardness - up_site.rock.properties().hardness).abs() > SYNTHETIC_HARDNESS_TOLERANCE
+        || (dn_site.hardness - dn_site.rock.properties().hardness).abs()
+            > SYNTHETIC_HARDNESS_TOLERANCE
     {
         ctx.hardness = up_site.hardness.clamp(0., 1.);
         ctx.permeability = up_site.permeability.clamp(0., 1.);
@@ -2234,8 +2235,8 @@ mod tests {
                     coast: 8_000.,
                     inland_sea: false,
                     rock,
-                    permeability: rock.item().permeability(),
-                    hardness: rock.item().hardness(),
+                    permeability: rock.properties().permeability,
+                    hardness: rock.properties().hardness,
                     crater: false,
                     climate: HydroClimate {
                         temperature_c: 8.,
@@ -2419,8 +2420,8 @@ mod tests {
                     coast: 4_000.,
                     inland_sea: false,
                     rock,
-                    permeability: rock.item().permeability(),
-                    hardness: rock.item().hardness(),
+                    permeability: rock.properties().permeability,
+                    hardness: rock.properties().hardness,
                     crater: false,
                     climate: HydroClimate {
                         temperature_c: 13.,

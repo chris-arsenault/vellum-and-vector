@@ -56,10 +56,15 @@ Paths in the third column are relative to `crates/atlas-generation-v2/src/`.
 | Urban composition  | city-program, city-layout                                                                                                                         | `geography/local.rs`, `urban/` resolve districts and principal routes                                | Parent settlement context and worked terrain feed the city program. District intersections inform street strategy.           |
 | Street composition | street-layout, local-holdings, premises, local-works                                                                                              | `geography/local.rs`, `street/` trace access, holdings, buildings, service coverage and grading      | A street selection can capture a district. Ground uses standalone access. Buildings and works enter the final map.           |
 
-Material and naming catalogues remain beside the native code that evaluates
-their functions. The Python catalogue service validates listings and odds
-requests against those same definitions. The wheel carries the
-`atlas-names` PolyForm Noncommercial license.
+[Rock and crust](../python/src/atlas/generation/materials/) are Python catalogues.
+The catalogue service reads the authored models directly. Before the wheel is built,
+Python computes the fixed rock properties, ordered crust intervals and effects of
+one bed lying over another. Native lithology samples the intervals with spatial
+noise. Terrain, water, Fire and soil calculations look up properties by rock key
+without calling Python at each site. See [editing the catalogues](development.md#rock-and-crust).
+
+The other material catalogues and naming keep their definitions and functions in
+Rust. The wheel carries the `atlas-names` PolyForm Noncommercial license.
 
 ## Stages after geology
 
@@ -89,8 +94,8 @@ height, floor to crest, each with the air over it; the lithology gives its rock,
 water's and ice's fields its deposit, and exact overlays its lakes, floodplains, coast,
 closed hollows and craft landscapes. Regions are linked where they meet, each link
 with the lowest point of the shared edge, its pass. A question at a point finds the
-place holding it. Rock, deposit and soil facts come from the catalogues in
-`atlas-materials`.
+place holding it. Native code reads the derived rock properties and the deposit
+and soil catalogues through `atlas-materials`.
 
 - **Rock** is the lithology's (`structure::Lithology`): each province lays its crust's
   suite of rocks, each its share of the ground — bands repeating every 90 km across a

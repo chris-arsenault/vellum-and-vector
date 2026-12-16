@@ -40,7 +40,7 @@ impl<'a> Lithology<'a> {
             .iter()
             .map(|p| {
                 let draw = Chance::for_seed(seed, "lithology").about(&p.id.to_bytes());
-                let layout = match p.crust.item().arrangement {
+                let layout = match p.crust.properties().arrangement {
                     Arrangement::Bodies { scale_m } => {
                         Layout::Ranked(Patches::of(draw.noise(scale_m, OCTAVES)))
                     }
@@ -76,7 +76,9 @@ impl<'a> Lithology<'a> {
                     (d / repeat_m + BAND_WANDER * wander.signed(p)).rem_euclid(1.)
                 }
             };
-            (*crust, crust.item().rock(along))
+            let intervals = crust.properties().intervals;
+            let index = intervals.partition_point(|&(end, _)| along >= end);
+            (*crust, intervals[index.min(intervals.len() - 1)].1)
         }))
     }
 }
@@ -84,7 +86,6 @@ impl<'a> Lithology<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_catalogue::Share;
     use atlas_map::regions::rectangle;
     use atlas_spatial::geometry::NativeGeos;
 
@@ -136,7 +137,10 @@ mod tests {
         };
         let l = Lithology::new(&k, &structure, 7, world).unwrap();
         let basin = shares(&l, [0., 400_000.]);
-        for &Share { key: rock, share } in Crust::Sedimentary.item().suite {
+        let mut start = 0.;
+        for &(end, rock) in Crust::Sedimentary.properties().intervals {
+            let share = end - start;
+            start = end;
             let got = basin.get(&rock).copied().unwrap_or(0.);
             assert!(
                 (got - share).abs() < 0.15,
@@ -144,9 +148,11 @@ mod tests {
             );
         }
         let belt = shares(&l, [400_000., 800_000.]);
-        assert!(belt
-            .keys()
-            .all(|r| Crust::Metamorphic.item().suite.iter().any(|s| s.key == *r)));
+        assert!(belt.keys().all(|r| Crust::Metamorphic
+            .properties()
+            .intervals
+            .iter()
+            .any(|&(_, rock)| rock == *r)));
         // With a bearing of nought the strike runs east, so the bands change northward:
         // a line north across the belt crosses the whole sequence more than once.
         let mut changes = 0;

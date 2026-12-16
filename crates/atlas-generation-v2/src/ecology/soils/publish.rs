@@ -42,7 +42,7 @@ impl SoilRegion {
             geometry: self.geometry.clone(),
             attributes: json!({
                 "soil": self.kind.item().entry.name,
-                "rock": self.rock.item().entry.name,
+                "rock": self.rock.properties().name,
                 "deposit": self.deposit.map(|d| d.item().entry.name),
                 "areaKm2": self.area_km2.round(),
                 "productivity": (self.productivity * 100.).round() / 100.,

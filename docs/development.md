@@ -165,3 +165,12 @@ It reports opening, computation and publication times separately.
 Edit the ordered process catalogue in `python/src/atlas/generation/processes.py`.
 Run `cd python && uv run --no-sync python -m tools.processes` to regenerate
 the Rust projection used by native kernels. The Python check rejects drift.
+
+### Rock and crust
+
+Edit the facts and physical rules in `python/src/atlas/generation/materials/`.
+Keep the enum order and serialized keys stable because saved products use them.
+Run `make contracts` to regenerate `crates/atlas-materials/src/bedrock_data.rs`
+and rebuild the wheel. Commit the generated file with the Python change so
+standalone Rust builds use the same values. The wheel build checks for stale
+inputs. Run `make check-python` to check the catalogue service and references.

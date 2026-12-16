@@ -55,7 +55,7 @@ use atlas_generation_v2::{
     },
 };
 use atlas_map::town::{BUILDING_FUNCTIONS, SIZES, STREET_CLASSES, USES};
-use atlas_materials::{COMMODITIES, CRAFTS, CRUSTS, DEPOSITS, ROCKS, SETTINGS, SOIL_KINDS};
+use atlas_materials::{COMMODITIES, CRAFTS, DEPOSITS, SETTINGS, SOIL_KINDS};
 use atlas_publication::{
     catalogue::{FEATURE_KINDS, LANDMARKS},
     layers::{LAYERS, VIEW_PRESETS},
@@ -124,8 +124,6 @@ macro_rules! bind {
 
 fn registry() -> impl Iterator<Item = Binding> {
     [
-        bind!("ground", ROCKS),
-        bind!("ground", CRUSTS),
         bind!("ground", DEPOSITS),
         bind!("ground", SOIL_KINDS),
         bind!("ground", SETTINGS),

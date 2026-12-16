@@ -681,7 +681,7 @@ impl<'a> Orogens<'a> {
             }
         };
         for p in &ctx.structure.provinces {
-            if p.crust.item().marine || p.corridors.edges.is_empty() {
+            if p.crust.properties().marine || p.corridors.edges.is_empty() {
                 continue;
             }
             let setting = p.corridors.edges[0].attribute;
@@ -942,7 +942,7 @@ impl<'a> Orogens<'a> {
         let bedding = self
             .lithology
             .at(p)?
-            .map_or(0.35, |(_, rock)| rock.item().bedding);
+            .map_or(0.35, |(_, rock)| rock.properties().bedding);
         Ok(OrogenSetting {
             compression,
             extension,
@@ -1080,7 +1080,8 @@ impl Family for Orogens<'_> {
         }
         let mut out = Vec::new();
         for p in &self.structure.provinces {
-            if p.crust.item().marine || !intersects(geometry_bounds(&p.geometry), scale.frame) {
+            if p.crust.properties().marine || !intersects(geometry_bounds(&p.geometry), scale.frame)
+            {
                 continue;
             }
             let area_m2 = self.kernel.area(&p.geometry)?;
@@ -1586,7 +1587,7 @@ impl Family for Orogens<'_> {
             let bedding = self
                 .lithology
                 .at(site.point)?
-                .map_or(0.3, |(_, r)| r.item().bedding);
+                .map_or(0.3, |(_, r)| r.properties().bedding);
             let setting = self.setting_at(site.point, PI * spur_hl * spur_hw / 1e6, None)?;
             let mut occ = self.build_occurrence(
                 spur_facts,

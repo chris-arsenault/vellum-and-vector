@@ -6,7 +6,6 @@ use crate::{
     structure::{Corridor, Crust, Structure},
     surface::Surface,
 };
-use atlas_catalogue::Closed;
 use atlas_map::{
     spatial::{BoundsIndex, SpatialKernel},
     Bounds, Id, Position,
@@ -232,7 +231,7 @@ impl ProvinceField {
                 r.ridged as f32,
             ]
         };
-        let default_relief = pack_relief(Crust::Sedimentary.item().relief);
+        let default_relief = pack_relief(Crust::Sedimentary.properties().relief);
 
         for r in 0..rows {
             let v = r as f64 / (rows - 1) as f64;
@@ -248,7 +247,7 @@ impl ProvinceField {
                 if let Some(p_idx) = provinces.at([x, y])? {
                     let p = &structure.provinces[p_idx];
                     crust[idx] = p.crust;
-                    relief[idx] = pack_relief(p.crust.item().relief);
+                    relief[idx] = pack_relief(p.crust.properties().relief);
                     let (s, cs) = (2. * p.bearing).sin_cos();
                     strike[idx] = [cs as f32, s as f32];
                 } else {
@@ -607,7 +606,7 @@ impl Seafloor {
             .structure
             .provinces
             .iter()
-            .any(|p| p.crust.item().marine)
+            .any(|p| p.crust.properties().marine)
         {
             return Ok(None);
         }
@@ -675,7 +674,7 @@ impl Seafloor {
         // Drowned continental crust (embayments, bottleneck bays, sounds, fjords, refined inlets)
         // and `ShelfSediment` together form the physical continental shelf block; its outer
         // submarine perimeter is the true shelf break from which the continental slope descends.
-        let shelf = collect_where(|c| c == Crust::ShelfSediment || !c.item().marine)?;
+        let shelf = collect_where(|c| c == Crust::ShelfSediment || !c.properties().marine)?;
         let inland = collect_where(|c| c == Crust::MarineSediment)?;
         let shelf_break = submarine_break(&shelf)?;
         let inland_break = submarine_break(&inland)?;
@@ -1094,7 +1093,7 @@ impl Terrain {
             ));
         }
         for p in &self.structure.provinces {
-            if p.crust.item().marine {
+            if p.crust.properties().marine {
                 continue;
             }
             // Rock contacts are broad lithologic transitions: 2x (1 octave) keeps contacts
@@ -1951,12 +1950,12 @@ impl Evaluator<'_> {
 
         let (rock_relief, crust, strike) = self.province_field.sample(p);
         let grain_fade = smooth(((80. - fidelity) / 50.).clamp(0., 1.));
-        let grain = if grain_fade <= 0. || crust.item().marine {
+        let grain = if grain_fade <= 0. || crust.properties().marine {
             0.
         } else {
             let (s, c) = strike.sin_cos();
             let q = [(c * p[0] + s * p[1]) * 0.48, -s * p[0] + c * p[1]];
-            let scale = crust.item().grain;
+            let scale = crust.properties().grain;
             grain_fade
                 * terrain.roughness
                 * scale

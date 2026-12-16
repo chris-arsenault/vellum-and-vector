@@ -268,7 +268,7 @@ impl<'a> Impacts<'a> {
                 let (_, pres) = self.crust_survival(prov);
                 let marine = match self.coasts {
                     Some(c) => c.distance(p)? < 0.,
-                    None => prov.crust.item().marine,
+                    None => prov.crust.properties().marine,
                 };
                 return Ok((pres, marine));
             }
@@ -320,7 +320,8 @@ impl Family for Impacts<'_> {
         }
         let mut out = Vec::new();
         for p in &self.structure.provinces {
-            if p.crust.item().marine || !intersects(geometry_bounds(&p.geometry), scale.frame) {
+            if p.crust.properties().marine || !intersects(geometry_bounds(&p.geometry), scale.frame)
+            {
                 continue;
             }
             let (survival, _) = self.crust_survival(p);
@@ -344,7 +345,7 @@ impl Family for Impacts<'_> {
                     .with_uncertainty(IMPACT_SEARCH_SHARE * span_m)
                     .with_character(IMPACT_CONCENTRATION, IMPACT_CLUSTERING),
                 anchor: CarrierAnchor::Free,
-                domain: ImpactDomain::tract(p.bearing, p.crust.item().marine),
+                domain: ImpactDomain::tract(p.bearing, p.crust.properties().marine),
             });
         }
         Ok(out)

@@ -56,7 +56,9 @@ check-python: native-wheel
 	cd python && uv run --no-sync python -m tools.processes --check
 	cd python && uv run --no-sync python -m pytest
 
-contracts: native-wheel
+contracts:
+	cd python && uv sync --locked && uv run --no-sync python -m tools.materials
+	bash python/tools/build-wheel.sh
 	cd python && uv run --no-sync python tools/contracts.py
 	cd python && uv run --no-sync python -m tools.processes
 

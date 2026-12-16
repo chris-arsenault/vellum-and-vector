@@ -133,7 +133,7 @@ pub(super) fn apply(
             }
             province.center = points[0];
             if points.len() == 1 {
-                province.crust = if province.crust.item().marine {
+                province.crust = if province.crust.properties().marine {
                     crate::structure::Crust::OceanBasalt
                 } else {
                     crate::structure::Crust::Volcanic

@@ -3,7 +3,6 @@ use crate::{
     continents::Continents,
     spatial::{at, span, xy, Graph, Node, Point},
 };
-use atlas_catalogue::Closed;
 use atlas_map::{
     regions::polygon,
     spatial::{Overlay, SpatialKernel},
@@ -303,7 +302,11 @@ impl Structure {
                     .collect::<Vec<_>>(),
             )?
         };
-        for p in self.provinces.iter().filter(|p| p.crust.item().marine) {
+        for p in self
+            .provinces
+            .iter()
+            .filter(|p| p.crust.properties().marine)
+        {
             if !crate::spatial::intersects(kernel.bounds(&p.geometry)?, marine_box) {
                 continue;
             }
@@ -363,7 +366,11 @@ impl Structure {
         };
         let detail_m = if ctx.adaptive > 1 { ctx.detail_m } else { 0. };
 
-        for province in self.provinces.iter().filter(|p| !p.crust.item().marine) {
+        for province in self
+            .provinces
+            .iter()
+            .filter(|p| !p.crust.properties().marine)
+        {
             if province.pinned {
                 continental.push((**province).clone());
                 continue;
@@ -513,7 +520,7 @@ impl Structure {
             k.union_all(&shapes)?
         };
         for pin in pins {
-            let fits = match (&domain, pin.crust.item().marine) {
+            let fits = match (&domain, pin.crust.properties().marine) {
                 (None, marine) => marine,
                 (Some(land), true) => k
                     .overlay(&pin.geometry, land, Overlay::Intersection)?
@@ -766,12 +773,12 @@ mod regional_tests {
         let cont: Vec<_> = refined
             .provinces
             .iter()
-            .filter(|p| !p.crust.item().marine)
+            .filter(|p| !p.crust.properties().marine)
             .collect();
         let marine: Vec<_> = refined
             .provinces
             .iter()
-            .filter(|p| p.crust.item().marine)
+            .filter(|p| p.crust.properties().marine)
             .collect();
         assert!(
             cont.len() >= 3,
@@ -789,7 +796,7 @@ mod regional_tests {
         for pt in [[620_000., 440_000.], [745_000., 425_000.]] {
             let idx = locator.at(pt).unwrap().expect("point must be covered");
             assert!(
-                !refined.provinces[idx].crust.item().marine,
+                !refined.provinces[idx].crust.properties().marine,
                 "refined land point {pt:?} must have continental crust, got {:?}",
                 refined.provinces[idx].crust
             );

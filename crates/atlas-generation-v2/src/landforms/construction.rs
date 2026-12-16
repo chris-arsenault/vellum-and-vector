@@ -432,7 +432,7 @@ fn framework_on(
             let ground = CraterGround {
                 diameter_m: 2. * f.width,
                 preservation,
-                marine: p.crust.item().marine,
+                marine: p.crust.properties().marine,
             };
             let cf = Chance::for_seed(key, "landform.crater.form")
                 .about(&f.id.to_bytes())
@@ -676,7 +676,7 @@ fn platforms(
     for p in rock
         .provinces
         .iter()
-        .filter(|p| !p.crust.item().marine && p.corridors.edges.is_empty())
+        .filter(|p| !p.crust.properties().marine && p.corridors.edges.is_empty())
     {
         continents.entry(p.parent).or_default().push(p);
     }
@@ -784,7 +784,7 @@ fn discrete_sites(
     seed: u64,
     c: FormControls,
 ) -> Result<Vec<Form>, String> {
-    if p.crust.item().marine {
+    if p.crust.properties().marine {
         return Ok(vec![]);
     }
     let mut forms = vec![];

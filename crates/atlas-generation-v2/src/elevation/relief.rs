@@ -146,14 +146,14 @@ impl Relief {
                 [p[0] + BLEND * a.cos(), p[1] + BLEND * a.sin()]
             };
             if let Some(m) = rock(q)? {
-                sum = sum.plus(m.item().relief, w);
+                sum = sum.plus(m.properties().relief, w);
                 weight += w;
             }
         }
         Ok(if weight > 0. {
             SettingRelief::NONE.plus(sum, 1. / weight)
         } else {
-            Crust::Sedimentary.item().relief
+            Crust::Sedimentary.properties().relief
         })
     }
 
@@ -179,7 +179,7 @@ impl Relief {
             ridged,
             ..
         } = ctx.rock_relief;
-        if fidelity >= 10_000. || crust.item().marine {
+        if fidelity >= 10_000. || crust.properties().marine {
             return 0.;
         }
         // Smooth fade-in below 10 km so World macro scale is unaffected.
@@ -317,7 +317,7 @@ impl Relief {
         let Some(parent_cut) = ctx.band_max_m else {
             return 0.;
         };
-        if parent_cut <= ctx.fidelity * 1.05 || ctx.crust.item().marine {
+        if parent_cut <= ctx.fidelity * 1.05 || ctx.crust.properties().marine {
             return 0.;
         }
         let SettingRelief {
@@ -497,7 +497,7 @@ mod tests {
                         world(),
                         p,
                         ReliefSampleCtx {
-                            rock_relief: crust.item().relief,
+                            rock_relief: crust.properties().relief,
                             crust,
                             fidelity,
                             band_max_m: None,
@@ -533,7 +533,7 @@ mod tests {
                         world(),
                         p,
                         ReliefSampleCtx {
-                            rock_relief: Crust::Metamorphic.item().relief,
+                            rock_relief: Crust::Metamorphic.properties().relief,
                             crust: Crust::Metamorphic,
                             fidelity,
                             band_max_m: Some(parent_cut),

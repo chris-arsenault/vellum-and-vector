@@ -4,6 +4,8 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from atlas.generation.catalogues import CatalogueListing, ItemOdds, catalogues, query
+from atlas.generation.materials.crust import Crust
+from atlas.generation.materials.rock import Rock
 from atlas.generation.processes import PROCESSES
 from atlas.gis.database import RECORD
 
@@ -42,6 +44,18 @@ def test_catalogue_contracts() -> None:
         assert f"magic:{site.id}" in kinds
 
 
+def test_bedrock_catalogues_keep_public_keys_and_references() -> None:
+    rock, crust = catalogues()[:2]
+    assert (rock.id, crust.id) == ("rock", "crust")
+    assert rock.group == crust.group == "ground"
+    assert [item.id for item in rock.items] == list(Rock)
+    assert [item.id for item in crust.items] == list(Crust)
+    rocks = {item.id: item.facts for item in rock.items}
+    assert rocks["sandstone"]["underHeat"] == "quartzite"
+    ocean = next(item.facts for item in crust.items if item.id == "OceanBasalt")
+    assert ocean["marine"] and "escarpmentScale" not in ocean
+
+
 def test_catalogue_references() -> None:
     keys = {c.key: constants(c.key_schema) for c in catalogues()}
     assert len(keys) == len(catalogues())
@@ -63,11 +77,12 @@ def test_every_weighing_includes_excluded_items() -> None:
                 assert row.share == pytest.approx(row.weight / sum(item.weight for item in results))
 
 
-def test_unknown_weighing_is_rejected() -> None:
+@pytest.mark.parametrize("catalogue", ["process", "rock", "crust"])
+def test_unknown_weighing_is_rejected(catalogue: str) -> None:
     with pytest.raises(ValueError, match="not weighed by"):
         query(
             {
                 "method": "odds",
-                "request": {"catalogue": "process", "inputs": "unknown", "values": {}},
+                "request": {"catalogue": catalogue, "inputs": "unknown", "values": {}},
             }
         )

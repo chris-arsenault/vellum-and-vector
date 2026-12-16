@@ -536,7 +536,7 @@ impl<'a> Volcanics<'a> {
             }
         };
         for p in &ctx.structure.provinces {
-            if p.crust.item().marine {
+            if p.crust.properties().marine {
                 continue;
             }
             let volcanic = p.crust == Crust::Volcanic;
@@ -835,7 +835,8 @@ impl Family for Volcanics<'_> {
     ) -> Result<Vec<DistributionSpec<VolcanicDomain>>, String> {
         let mut found = Vec::new();
         for p in &self.structure.provinces {
-            if p.crust.item().marine || !intersects(geometry_bounds(&p.geometry), scale.frame) {
+            if p.crust.properties().marine || !intersects(geometry_bounds(&p.geometry), scale.frame)
+            {
                 continue;
             }
             let volcanic = p.crust == Crust::Volcanic;

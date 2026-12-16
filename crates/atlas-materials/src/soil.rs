@@ -1,9 +1,6 @@
 //! Soils: the properties of a rooting ground, the kinds those properties make and how
 //! each kind is told from them.
-use crate::{
-    deposit::Deposit,
-    rock::{Family, Rock},
-};
+use crate::{deposit::Deposit, Rock};
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -40,14 +37,14 @@ impl Parent {
     /// The texture of what the soil forms from, nought clay to one sand.
     pub fn texture(self, above_m: f64, flood_stage_m: f64) -> f64 {
         match self {
-            Self::Rock(r) => r.item().weathered_texture(),
+            Self::Rock(r) => r.properties().weathered_texture,
             Self::Deposit(d) => d.item().texture_above(above_m, flood_stage_m),
         }
     }
     /// The nutrients it brings, nought to one.
     pub fn bases(self) -> f64 {
         match self {
-            Self::Rock(r) => r.item().bases,
+            Self::Rock(r) => r.properties().bases,
             Self::Deposit(d) => d.item().bases,
         }
     }
@@ -94,11 +91,6 @@ const RENDZINA_M: f64 = 0.6;
 const STRIPPED: f64 = 0.5;
 /// Depth past which leached ground is the deep red earth of long warm weathering.
 const LATERITE_M: f64 = 2.5;
-/// Bases past which an igneous rock is mafic — basalt, tuff — and weathers to the dark,
-/// rich soil of volcanic country; granite falls well below.
-const MAFIC: f64 = 0.7;
-/// Solubility past which a rock is limestone or marble, whose thin soil is a rendzina.
-const CALCAREOUS: f64 = 0.5;
 /// Texture past which a leached soil is sand enough to wash grey (a podzol), and past
 /// which any soil is sand.
 const PODZOL_SAND: f64 = 0.6;
@@ -294,10 +286,10 @@ impl SoilKind {
     }
     /// The kind a rock's own character and its leaching make.
     fn on_rock(s: &Soil, rock: Rock) -> Self {
-        let rock = rock.item();
-        if rock.family == Family::Igneous && rock.bases >= MAFIC {
+        let rock = rock.properties();
+        if rock.mafic {
             Volcanic
-        } else if rock.solubility > CALCAREOUS && s.depth_m < RENDZINA_M {
+        } else if rock.calcareous && s.depth_m < RENDZINA_M {
             Rendzina
         } else if s.leached > STRIPPED && s.depth_m > LATERITE_M {
             Laterite

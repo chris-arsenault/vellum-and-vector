@@ -11,7 +11,7 @@ use super::{
     },
 };
 use crate::{chance::Chance, spatial::Point};
-use atlas_catalogue::{Catalogue, Closed, Inputs, Weighed};
+use atlas_catalogue::{Catalogue, Inputs, Weighed};
 use atlas_hpc::PrefixProfile;
 use atlas_map::{spatial::SpatialKernel, Geometry, Id, Position};
 use atlas_materials::Rock;
@@ -45,18 +45,18 @@ pub struct SiteContext {
 
 impl SiteContext {
     pub fn from_rocks(upper: Rock, lower: Rock) -> Self {
-        let up = upper.item();
-        let lo = lower.item();
+        let up = upper.properties();
+        let contact = upper.over(lower);
         Self {
-            hardness: up.hardness(),
-            bedding: up.bedding.clamp(0., 1.),
-            jointing: up.jointing.clamp(0., 1.),
-            solubility: up.solubility.clamp(0., 1.),
-            permeability: up.permeability(),
-            undercutting: up.caprock_undercutting(lo),
-            massive_cliff: up.massive_cliff_habit(),
-            fracture_slot: up.fracture_slot_habit(),
-            travertine: up.travertine_habit().max(0.7 * lo.travertine_habit()),
+            hardness: up.hardness,
+            bedding: up.bedding,
+            jointing: up.jointing,
+            solubility: up.solubility,
+            permeability: up.permeability,
+            undercutting: contact.undercutting,
+            massive_cliff: up.massive_cliff,
+            fracture_slot: up.fracture_slot,
+            travertine: contact.travertine,
             aspect_relief_over_width: 0.5,
             confinement: 0.45,
             flux_power: 0.5,

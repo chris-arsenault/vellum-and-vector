@@ -1,0 +1,52 @@
+"""Behavior of the physical libraries shared with native generation."""
+
+from atlas.generation.materials.crust import CRUSTS, Crust
+from atlas.generation.materials.rock import ROCKS, Craft, Rock
+
+
+def test_rock_identities_and_transformations() -> None:
+    assert list(ROCKS) == list(Rock)
+    assert list(CRUSTS) == list(Crust)
+    assert {r.made_by for r in ROCKS.values() if r.made_by} == set(Craft)
+    assert ROCKS[Rock.SANDSTONE].under_heat == Rock.QUARTZITE
+    assert ROCKS[Rock.LIMESTONE].under_heat == Rock.MARBLE
+
+
+def test_rock_ground_and_transport() -> None:
+    ordinary = ROCKS[Rock.STRATA]
+    basalt = ROCKS[Rock.BASALT]
+    shale = ROCKS[Rock.SHALE]
+    granite = ROCKS[Rock.GRANITE]
+    limestone = ROCKS[Rock.LIMESTONE]
+    sandstone = ROCKS[Rock.SANDSTONE]
+    assert ordinary.weathering == ordinary.carries_fire == 1
+    assert basalt.weathering > granite.weathering
+    assert basalt.carries_fire > ROCKS[Rock.GNEISS].carries_fire
+    assert basalt.mafic and not granite.mafic
+    assert sandstone.weathered_texture > shale.weathered_texture
+    assert limestone.permeability > shale.permeability
+    assert limestone.residue < sandstone.residue
+    assert limestone.calcareous and not granite.calcareous
+    assert ROCKS[Rock.QUARTZITE].exposure > shale.exposure
+
+
+def test_bed_order_controls_waterfall_contacts() -> None:
+    shale, sandstone = ROCKS[Rock.SHALE], ROCKS[Rock.SANDSTONE]
+    granite, limestone = ROCKS[Rock.GRANITE], ROCKS[Rock.LIMESTONE]
+    assert sandstone.caprock_undercutting(shale) > shale.caprock_undercutting(sandstone)
+    assert sandstone.caprock_undercutting(shale) > granite.caprock_undercutting(granite) + 0.35
+    assert granite.massive_cliff_habit > sandstone.massive_cliff_habit + 0.3
+    assert ROCKS[Rock.BASALT].fracture_slot_habit > shale.fracture_slot_habit + 0.35
+    assert limestone.contact_travertine(granite) > granite.contact_travertine(limestone) > 0
+    assert granite.travertine_habit == 0
+
+
+def test_crust_exposure_and_suite_order() -> None:
+    shield = CRUSTS[Crust.SHIELD]
+    basin = CRUSTS[Crust.SEDIMENTARY]
+    assert shield.exposure is not None and basin.exposure is not None
+    assert shield.exposure > basin.exposure + 0.25
+    assert CRUSTS[Crust.OCEAN_BASALT].exposure is None
+    assert basin.intervals[0][1] == Rock.SANDSTONE
+    assert basin.intervals[-1][1] == Rock.STRATA
+    assert shield.intervals[-1][1] == Rock.GRANITE
