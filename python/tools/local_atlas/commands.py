@@ -51,6 +51,10 @@ def parse(argv: list[str]) -> Options:
     parser = argparse.ArgumentParser(prog="local_atlas", allow_abbrev=False)
     parser.add_argument("--version", action="version", version="local_atlas V2")
     sub = parser.add_subparsers(dest="command", required=True)
+    supplied = sub.add_parser("supplied", help="Inspect published test maps in disposable PostGIS")
+    supplied.add_argument(
+        "args", nargs="*", metavar="SCENE", help="island, coast, glen, village (default all)"
+    )
     world = sub.add_parser("world", allow_abbrev=False, help="Create or open a kept world")
     region = sub.add_parser("region", allow_abbrev=False, help="Refine part of a parent map")
     rerun = sub.add_parser("rerun", allow_abbrev=False, help="Recompute from a stage or process")
@@ -296,6 +300,10 @@ def generate(atlas: Atlas, o: Options) -> None:
 
 def run(atlas: Atlas, o: Options) -> None:
     match o.command:
+        case "supplied":
+            from .supplied import reports
+
+            reports(atlas.reports / "supplied", o.args)
         case "world" | "region" | "rerun":
             generate(atlas, o)
         case "geology":

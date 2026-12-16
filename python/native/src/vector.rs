@@ -217,3 +217,57 @@ pub fn floor_shell(
     })
 }
 pyo3::create_exception!(atlas_native, EditRejected, PyValueError);
+
+/// Compute all variable-width footprints and marked hexes for one coordinate space.
+#[pyfunction]
+pub fn hex_coverage(py: Python<'_>, grid: &str, features: &str) -> PyResult<String> {
+    use atlas_map::{
+        hexes::{fill, mark_shape, marks, widened_footprint, HexGrid, MarkSource},
+        regions::as_region,
+        Bounds,
+    };
+    use serde_json::json;
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Grid {
+        bounds: Bounds,
+        origin: [f64; 2],
+        across_flats: f64,
+        owner: Id,
+        precision: f64,
+    }
+    py.detach(|| {
+        let spec: Grid = parse(grid)?;
+        spec.bounds.validate().map_err(invalid)?;
+        let mut records: Vec<MapFeature> = parse(features)?;
+        let spatial = NativeGeos::new(spec.precision).map_err(invalid)?;
+        for f in &mut records {
+            if let Some(shape) =
+                widened_footprint(&f.geometry, f.attributes.get("widths"), &spatial)
+                    .map_err(invalid)?
+            {
+                f.footprint = Some(as_region(shape).map_err(invalid)?);
+            }
+        }
+        let grid = HexGrid::from_across_flats(spec.across_flats, spec.origin).map_err(invalid)?;
+        let hexes = grid.covering(spec.bounds);
+        let shapes: Vec<_> = records.iter().filter_map(mark_shape).collect();
+        let sources: Vec<_> = shapes
+            .iter()
+            .map(|(geometry, mark)| MarkSource { geometry, mark })
+            .collect();
+        let coverage = marks(&grid, &hexes, &sources, &spatial).map_err(invalid)?;
+        let cells: Vec<_> = hexes
+            .into_iter()
+            .zip(coverage)
+            .map(|(h, m)| {
+                json!({
+                    "id": h.id(spec.owner), "q": h.q, "r": h.r,
+                    "geometry": grid.polygon(h), "marks": m, "fill": fill(&m)
+                })
+            })
+            .collect();
+        let footprints: Vec<_> = records.iter().map(|f| &f.footprint).collect();
+        dump(&json!({"footprints": footprints, "cells": cells}))
+    })
+}

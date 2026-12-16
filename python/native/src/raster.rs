@@ -93,3 +93,27 @@ pub fn terrain_raster<'py>(
         serde_json::to_string(&encoded.source).map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok((source, PyBytes::new(py, &encoded.bytes)))
 }
+
+/// Encode a contiguous scalar field with the viewer's logarithm and coverage bands.
+#[pyfunction]
+pub fn field_raster<'py>(
+    py: Python<'py>,
+    grid: &str,
+    band: &str,
+    values: pyo3::buffer::PyBuffer<f64>,
+) -> PyResult<(String, Bound<'py, PyBytes>)> {
+    use atlas_publication::{geotiff::Seam, heightmap, raster::RasterGrid};
+    use pyo3::exceptions::PyValueError;
+    let grid: RasterGrid =
+        serde_json::from_str(grid).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let band = serde_json::from_str(band).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let values = crate::vector(py, values)?;
+    if values.len() != grid.count()? {
+        return Err(PyValueError::new_err("Expected one value per grid cell"));
+    }
+    let encoded =
+        py.detach(|| heightmap::encode_field(grid, Seam::Open, band, |i| Some(values[i])))?;
+    let metadata =
+        serde_json::to_string(&encoded.source).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok((metadata, PyBytes::new(py, &encoded.bytes)))
+}

@@ -14,12 +14,13 @@ test("finds a named place in the registry", async ({ page }) => {
 ```
 
 Run `make test-browser` with Docker available. Playwright builds the client and
-starts the Python application on loopback. The Rust `browser_fixture` example
-exports supplied maps and assets. Python publishes them to disposable PostGIS.
+starts the Python application on loopback. The [local atlas harness](../../docs/local-atlas.md#inspect-supplied-maps)
+publishes the same maps used by GIS editing tests to disposable PostGIS.
 Each scenario rolls back the previous transaction and restores the workspace
 files from the fixture. One worker uses the ordinary HTTP facades.
-`openFixtureMap` returns the published map reference. Extend the supplied records
-when a UI assertion needs additional geography; do not generate a world for setup.
+`openFixtureMap` returns the published map reference. Extend the
+[supplied scenes](../../python/tools/local_atlas/scenarios.py) when a UI assertion
+needs additional geography. Keep generation out of setup.
 
 Playwright still gives each test an independent context, including WebKit. Reuse immutable map data, not live pages, writable
 contexts or another test's output. A retry or different test order must work.

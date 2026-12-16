@@ -94,10 +94,12 @@ job state. GIS-only requests can run without the private store.
 
 The [generation ownership table](generation.md#process-ownership) lists the
 retained domain algorithms. `atlas-spatial` provides GEOS geometry and
-`atlas-raster` decodes tiled rasters. The Rust `browser_fixture` example exports
-supplied maps and assets. The [browser scenarios](../frontend/tests/README.md)
-run the Python application against disposable PostGIS. The Python local atlas
-client also reads published maps through HTTP to produce its reports and images.
+`atlas-raster` decodes tiled rasters. The [Python atlas harness](local-atlas.md)
+publishes constructed maps through the GIS writer for editing tests and
+[browser scenarios](../frontend/tests/README.md). It uses the native layer
+catalogue, hex coverage and raster encoders in batches. The same reports read
+published maps through HTTP on the LAN or directly through the GIS service
+in disposable PostGIS.
 
 ## Catalogues
 

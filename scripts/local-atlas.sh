@@ -294,11 +294,11 @@ case "${1:-}" in
     docker volume rm "$volume" >/dev/null 2>&1 || true
     rm -rf "$home"
     ;;
-  world|region|rerun|geology|summary|compare|history|raster)
+  supplied|world|region|rerun|geology|summary|compare|history|raster)
     harness "$@"
     ;;
   ""|-h|--help|help)
-    echo "Local atlas V2: up, down, world, region, rerun, geology, summary, compare, history, raster, topo, view, profile, sql, reset."
+    echo "Local atlas V2: up, down, supplied, world, region, rerun, geology, summary, compare, history, raster, topo, view, profile, sql, reset."
     if [[ -x "${client[0]}" ]]; then
       harness --help
     fi

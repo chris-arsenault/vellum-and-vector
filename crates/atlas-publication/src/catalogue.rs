@@ -130,13 +130,13 @@ pub static LANDMARKS: LazyLock<Catalogue<LandmarkFacts>> = LazyLock::new(|| Cata
 });
 /// A system of magic a generator publishes, with the kinds of feature it makes. The fixed
 /// vocabulary names every other kind; these are the ones a map's own configuration adds.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct MagicSystem {
     pub id: String,
     pub name: String,
     pub kinds: Vec<MagicKind>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct MagicKind {
     pub id: String,
     pub name: String,

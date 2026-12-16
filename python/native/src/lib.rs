@@ -141,6 +141,9 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
     m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
     m.add_function(wrap_pyfunction!(raster::terrain_raster, m)?)?;
+    m.add_function(wrap_pyfunction!(raster::field_raster, m)?)?;
+    m.add_function(wrap_pyfunction!(authoring::vector_catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(vector::hex_coverage, m)?)?;
     m.add_function(wrap_pyfunction!(authoring::authoring_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(authoring::paint_terrain, m)?)?;
     m.add_function(wrap_pyfunction!(authoring::restore_terrain, m)?)?;

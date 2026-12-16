@@ -104,3 +104,59 @@ pub fn restore_terrain<'py>(
         PyBytes::new(py, &bytes),
     ))
 }
+
+/// Look up published styles, feature classifications and placement sizes in one call.
+#[pyfunction]
+pub fn vector_catalog(profile: &str, magic: &str, kinds: &str) -> PyResult<String> {
+    use atlas_catalogue::Closed;
+    use atlas_map::authoring::choices::{cover_classes, ground_classes};
+    use atlas_publication::HexSize;
+    use atlas_publication::{
+        catalogue::{presets, style, FeatureTypes, MagicSystem},
+        layers::{self, LayerId},
+    };
+    use serde_json::{json, Map, Value};
+    let profile: Profile = serde_json::from_value(json!(profile)).map_err(invalid)?;
+    let systems: Vec<MagicSystem> = parse(magic)?;
+    let requests: Vec<(String, String, Map<String, Value>)> = parse(kinds)?;
+    let mut all = layers::builtin();
+    all.retain(|_, l| l.profiles.contains(&profile) && l.vector());
+    let types = FeatureTypes {
+        layers: &all,
+        magic: &systems,
+    };
+    let layers: Vec<_> = all
+        .values()
+        .map(|layer| {
+            json!({
+                "id": layer.id, "name": layer.name,
+                "underground": LayerId::of(&layer.id).is_some_and(|id| id.item().underground),
+                "style": style(layer), "presets": presets(layer),
+                "types": types.available(&layer.id).into_values().collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let described: Vec<_> = requests
+        .iter()
+        .map(|(layer, kind, attrs)| types.describe(layer, kind, attrs))
+        .collect();
+    let sizes: Vec<_> = HexSize::KEYS
+        .iter()
+        .map(|key| {
+            let size = key.item();
+            json!({"id": key, "acrossFlats": size.across_flats, "feet": size.feet})
+        })
+        .collect();
+    Ok(json!({
+        "layers": layers,
+        "described": described,
+        "base": CreatorLayer::base(),
+        "hexSizes": sizes,
+        "authoring": {
+            "groundClasses": ground_classes(&[]),
+            "coverClasses": cover_classes(),
+            "latentLayers": []
+        }
+    })
+    .to_string())
+}

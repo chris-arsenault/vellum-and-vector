@@ -26,18 +26,31 @@ def publish_terrain(
     metadata, data = atlas_native.terrain_raster(
         grid, heights, frame.periodic_width is not None, coverage
     )
+    publish_raster(publisher, m, "terrain", "Elevation", ["Terrain"], metadata, data)
+
+
+def publish_raster(
+    publisher: Publisher,
+    m: Descriptor,
+    layer_id: str,
+    name: str,
+    path: list[str],
+    metadata: str,
+    data: bytes,
+) -> None:
+    """Attach an encoded raster and its band catalogue to an open publication."""
     raw = RECORD.validate_json(metadata, strict=True)
-    identity = f"{m.reference.map_id}:terrain"
+    identity = f"{m.reference.map_id}:{layer_id}"
     raw["assetId"] = identity
     source = Raster(kind="raster", data=RasterData.model_validate(raw))
     layer = Layer(
-        id="terrain",
-        name="Elevation",
+        id=layer_id,
+        name=name,
         space_id=m.primary_space_id,
         bounds=m.bounds,
         attribution=[],
         catalog=Catalog(
-            path=["Terrain"],
+            path=path,
             common=True,
             feature_types=[],
             default_style=None,

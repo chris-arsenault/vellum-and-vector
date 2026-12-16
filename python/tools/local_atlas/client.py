@@ -3,12 +3,14 @@
 import json
 import os
 import re
+from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from http.client import HTTPConnection
 from pathlib import Path
 from subprocess import check_output
+from typing import override
 
 import cbor2
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
@@ -96,8 +98,43 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_.-]+", "-", text)
 
 
+class MapReader(ABC):
+    """Published GIS protocol shared by the LAN and disposable atlas."""
+
+    @abstractmethod
+    def request(self, path: str, body: bytes | None = None) -> bytes: ...
+
+    def call(self, service: str, method: str, *args: object) -> JsonValue:
+        payload = cbor2.dumps({"method": method, "args": list(args)})
+        return decode_cbor(self.request(f"/api/maps/{service}", payload), VALUE)
+
+    def open(self, ref: MapRef) -> Record:
+        return RECORD.validate_python(self.call("read", "open", wire(ref)))
+
+    def asset(self, ref: MapRef, layer: Layer) -> bytes:
+        return self.request(f"/api/maps/{ref.map_id}/{ref.revision}/assets/{layer.data['assetId']}")
+
+    def pages(self, ref: MapRef, space: str | None = None) -> Iterator[Record]:
+        cursor: JsonValue = None
+        while True:
+            if space is None:
+                result = self.call("read", "history", wire(ref), cursor)
+            else:
+                result = self.call(
+                    "read",
+                    "features",
+                    wire(ref),
+                    {"spaceId": space, "layerIds": None, "cursor": cursor},
+                )
+            page = RECORD.validate_python(result)
+            yield from ROWS.validate_python(page["items"])
+            cursor = page.get("next")
+            if cursor is None:
+                return
+
+
 @dataclass(frozen=True)
-class Atlas:
+class Atlas(MapReader):
     home: Path
     reports: Path
     host: str
@@ -124,6 +161,7 @@ class Atlas:
             raise ValueError("Choose a map name within the atlas folder")
         return self.reports / "maps" / folder
 
+    @override
     def request(self, path: str, body: bytes | None = None) -> bytes:
         # Stage computation may run longer than the ordinary API timeout.
         with closing(HTTPConnection(self.host, self.port)) as conn:
@@ -142,36 +180,8 @@ class Atlas:
                     raise OSError(f"HTTP {response.status} {reply.decode(errors='replace')}")
                 return reply
 
-    def call(self, service: str, method: str, *args: object) -> JsonValue:
-        payload = cbor2.dumps({"method": method, "args": list(args)})
-        return decode_cbor(self.request(f"/api/maps/{service}", payload), VALUE)
-
     def geology(self, action: Record) -> JsonValue:
         return self.call("editing", "geology", action)
-
-    def open(self, ref: MapRef) -> Record:
-        return RECORD.validate_python(self.call("read", "open", wire(ref)))
-
-    def asset(self, ref: MapRef, layer: Layer) -> bytes:
-        return self.request(f"/api/maps/{ref.map_id}/{ref.revision}/assets/{layer.data['assetId']}")
-
-    def pages(self, ref: MapRef, space: str | None = None) -> Iterator[Record]:
-        cursor: JsonValue = None
-        while True:
-            if space is None:
-                result = self.call("read", "history", wire(ref), cursor)
-            else:
-                result = self.call(
-                    "read",
-                    "features",
-                    wire(ref),
-                    {"spaceId": space, "layerIds": None, "cursor": cursor},
-                )
-            page = RECORD.validate_python(result)
-            yield from ROWS.validate_python(page["items"])
-            cursor = page.get("next")
-            if cursor is None:
-                return
 
     def saved(self, ref: MapRef) -> Record:
         result = self.call("library", "find", str(ref.map_id))

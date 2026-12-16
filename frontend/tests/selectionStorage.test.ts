@@ -47,7 +47,11 @@ test("deleting the open saved map removes it from the library across reload", as
   await expect(page.getByRole("button", { name: /^Published island/ })).toHaveCount(0);
   await page.reload();
   await page.getByRole("button", { name: "Server maps", exact: true }).click();
-  await expect(page.getByText("No worlds yet.", { exact: false })).toBeVisible();
+  const library = page.getByRole("list", { name: "Worlds and regions" });
+  for (const child of ["Coastal reach", "Supplied glen", "Supplied village"]) {
+    await expect(library.getByRole("button", { name: child, exact: true })).toBeEnabled();
+  }
+  await expect(library.getByRole("button", { name: /^Published island/ })).toHaveCount(0);
   expect(await page.evaluate(() => window.generationCalls)).not.toContain("start");
 });
 

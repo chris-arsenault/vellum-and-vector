@@ -10,7 +10,7 @@ from pydantic import TypeAdapter
 from atlas.contracts import MapRef
 from atlas.gis.queries import Position
 
-from .client import ROWS, Atlas, Descriptor, Feature, Layer, compact, wire, write
+from .client import ROWS, Descriptor, Feature, Layer, MapReader, compact, wire, write
 from .layers import hydrology, overlay, theme
 from .picture import Box, Canvas, Frame, Surface, extent, union
 from .relief import surface
@@ -63,11 +63,13 @@ class Report:
         self.counts.setdefault((space, f.layer_id), Counter())[f.kind] += 1
         if space != self.descriptor.primary_space_id:
             return
-        if f.kind in ROOFS:
+        if f.kind in ROOFS or (f.kind == "building" and f.number("occupants") > 0):
             name = f.text("settlement", self.descriptor.name)
             town = self.towns.setdefault(name, Town())
             town.buildings.append(extent(f.geometry))
-            if f.attributes.get("route") is not None and f.attributes.get("entrance") is not None:
+            if f.text("address") or (
+                f.attributes.get("route") is not None and f.attributes.get("entrance") is not None
+            ):
                 town.addressed += 1
         if f.kind in ("cityBlock", "district"):
             self.city.append(extent(f.geometry))
@@ -108,7 +110,7 @@ class Report:
             lines.extend(["\nRealms and events:", *self.annals])
         return "\n".join(lines)
 
-    def pictures(self, atlas: Atlas, directory: Path) -> list[Path]:
+    def pictures(self, atlas: MapReader, directory: Path) -> list[Path]:
         m = self.descriptor
         w, s, e, n = m.bounds
         aspect = (e - w) / (n - s)
@@ -140,22 +142,22 @@ class Report:
             for a in item.attribution
         )
         terrain = next((item for item in m.layers if item.id == "terrain"), None)
-        base = None
-        if geology and terrain:
-            base = relief(terrain)
-            frame = Frame.around(m.bounds, aspect)
+        base = relief(terrain) if terrain else None
+        frame = Frame.around(m.bounds, aspect)
+        if geology and base:
             canvas = Canvas(frame)
             hydrology(canvas, self.layers.get("hydrology", []), True)
             for f in self.exposures:
                 canvas.outline(f.geometry, 0, 4.5, "#fff2db")
                 canvas.outline(f.geometry, 0, 2, "#743e24")
             save(canvas, "map", base)
+        else:
+            streets(Frame.around(m.bounds, margin=0.04 if self.real else 0), "map", base)
+        if base:
             for name, features in sorted(self.layers.items()):
                 canvas = Canvas(frame)
                 overlay(canvas, name, features)
                 save(canvas, f"layer-{name}", base)
-        else:
-            streets(Frame.around(m.bounds, margin=0.04 if self.real else 0), "map")
         if self.city:
             city = union(self.city)
             layer = next(
@@ -189,12 +191,18 @@ class Report:
             boxes = max(reversed(self.towns.values()), key=lambda t: len(t.buildings)).buildings
             x = fmean((b[0] + b[2]) / 2 for b in boxes)
             y = fmean((b[1] + b[3]) / 2 for b in boxes)
-            streets(Frame.around(union(boxes), margin=0.08, least=250), "town", base)
-            streets(Frame(x, y, 450), "town-centre", base)
+            # A street-scale sheet can be smaller than either standard town view.
+            whole = Frame.around(m.bounds)
+            town = Frame.around(union(boxes), margin=0.08, least=250)
+            streets(min(whole, town, key=lambda frame: frame.width), "town", base)
+            centre = (
+                Frame.around(union(boxes), margin=0.2) if whole.width < 450 else Frame(x, y, 450)
+            )
+            streets(centre, "town-centre", base)
         return written
 
 
-def report(atlas: Atlas, ref: MapRef, directory: Path) -> None:
+def report(atlas: MapReader, ref: MapRef, directory: Path) -> None:
     raw = atlas.open(ref)
     m = Descriptor.model_validate(raw)
     write(directory / "map.json", raw)

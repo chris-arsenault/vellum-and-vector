@@ -18,7 +18,7 @@ from atlas.gis.floors import feature, open_floors
 from atlas.gis.layout import Descriptor
 from atlas.gis.queries import FeatureQuery, Polygon, collect
 from atlas.gis.storage import Files
-from tests.supplied import export, install
+from tools.local_atlas.supplied import install
 
 
 def edit(maps: Maps, ref: MapRef, command: Record | str) -> Record:
@@ -186,13 +186,12 @@ def floors(maps: Maps, m: Descriptor) -> None:
             assert item and [link.target_id for link in item.relations] == [target]
 
 
-def authoring(db: Database, root: Path, directory: Path) -> None:
-    export(root, directory)
+def authoring(db: Database, directory: Path) -> None:
     maps = Maps(db, Lan(), Files(directory / "map-assets"))
     with db.transaction(force_rollback=True):
-        _, maps_by_name = install(maps, directory)
-        glen = maps_by_name["Supplied glen"]
-        town(maps, maps_by_name["Supplied village"])
+        supplied = install(maps)
+        glen = supplied["glen"]
+        town(maps, supplied["village"])
         for scenario in (placement, scatter, hexes, floors):
             with db.transaction(force_rollback=True):
                 scenario(maps, glen)

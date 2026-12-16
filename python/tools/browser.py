@@ -1,5 +1,6 @@
 """Exercise the built editor against supplied maps published to disposable PostGIS."""
 
+import json
 import os
 import shutil
 import signal
@@ -7,22 +8,22 @@ import sys
 from contextlib import suppress
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import override
 from urllib.parse import urlsplit
 
-from atlas.gis.database import Lan, Maps
+from atlas.gis.database import Maps
 from atlas.gis.service import Reply
-from atlas.gis.storage import Files
 from atlas.hosts.application import Application, Request
 from atlas.hosts.contexts import Contexts
 from atlas.hosts.generation import Generation
-from tests.supplied import export, install
-from tools.postgis import ROOT, database
+from tools.local_atlas.client import ROOT, wire
+from tools.local_atlas.supplied import sandbox
 
 
-def serve(maps: Maps, refs: bytes, root: Path, port: int) -> None:
-    workspace = root / "workspace"
+def serve(maps: Maps, refs: bytes, workspace: Path, port: int) -> None:
+    baseline = workspace.parent / "map-assets"
+    shutil.copytree(workspace / "assets", baseline)
+    maps.db.autocommit = False
     app = Application(maps, Generation(lan=False), contexts=Contexts(workspace))
 
     def reset() -> None:
@@ -30,7 +31,7 @@ def serve(maps: Maps, refs: bytes, root: Path, port: int) -> None:
         maps.db.execute("SELECT 1")
         if workspace.exists():
             shutil.rmtree(workspace)
-        shutil.copytree(root / "map-assets", workspace / "assets")
+        shutil.copytree(baseline, workspace / "assets")
 
     class Handler(SimpleHTTPRequestHandler):
         def do_POST(self) -> None:
@@ -84,13 +85,9 @@ def stop(*_: object) -> None:
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, stop)
     os.chdir(ROOT / "frontend" / ".artifacts" / f"test-{int(sys.argv[1])}")
-    with TemporaryDirectory() as temp:
-        directory = Path(temp)
-        export(ROOT, directory)
-        with database(with_fixture=False) as db:
-            shutil.copytree(directory / "map-assets", directory / "workspace/assets")
-            maps = Maps(db, Lan(), Files(directory / "workspace/assets"))
-            with db.transaction():
-                refs, _ = install(maps, directory)
-            db.autocommit = False
-            serve(maps, refs, directory, int(sys.argv[1]))
+    with sandbox() as (maps, supplied, workspace):
+        refs = {
+            "reference": wire(supplied["island"].reference),
+            "child": wire(supplied["coast"].reference),
+        }
+        serve(maps, json.dumps(refs).encode(), workspace, int(sys.argv[1]))

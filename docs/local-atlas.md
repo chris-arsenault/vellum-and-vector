@@ -11,6 +11,29 @@ and how to compare them on a saved terrain raster. Start with the focused tests.
 cargo +stable test --locked -p atlas-chance -p atlas-hpc -p atlas-generation-v2
 ```
 
+## Inspect supplied maps
+
+With Docker running, build the native wheel after checkout or native changes.
+Run the harness against the same four linked maps used in browser and GIS tests.
+
+```sh
+make native-wheel
+scripts/local-atlas.sh supplied
+scripts/local-atlas.sh supplied glen village
+```
+
+The command publishes the island, its unsaved coastal reach and two saved
+local maps to disposable PostGIS. It writes reports for all four maps or just
+the names you pass (`island`, `coast`, `glen`, `village`). Each folder under
+`.artifacts/local-atlas/supplied/` contains a map descriptor, a summary and PNGs.
+The database and assets disappear on exit. The kept atlas can stay offline.
+
+Define geography and relationships in [scenarios.py](../python/tools/local_atlas/scenarios.py).
+Use the glen for crossings, underground passages and floors, and the village
+for streets, plots and addresses. [publish.py](../python/tools/local_atlas/publish.py)
+turns a scene into GIS layers and features. The browser, editing checks and
+reports share [one installer](../python/tools/local_atlas/supplied.py).
+
 ## Generate and inspect maps
 
 ```sh
@@ -100,4 +123,3 @@ which runs geology only, and send `{"action":"vary","candidate":"<id>","change":
 once per stage. Each reply's wall time is that stage, plus the fixed cost of a candidate
 reply (an advance with no stage left). Profile a single stage by starting
 `make local-profile` just before its advance.
-

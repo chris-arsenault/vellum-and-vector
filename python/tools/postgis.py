@@ -17,9 +17,6 @@ from atlas.gis.library import delete_map, find
 from atlas.gis.service import Reply, get_asset, request
 from atlas.gis.storage import Files
 from atlas.hosts.schema import initialize
-from tests.authoring import authoring
-from tests.publication import publication
-from tests.raster import fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -79,6 +76,8 @@ def database(*, with_fixture: bool = True) -> Generator[Database]:
 
 
 def test_client(db: Database, root: Path) -> None:
+    from tests.raster import fixture
+
     (root / "dem.tif").write_bytes(fixture())
     (root / "sea.geojson").write_bytes(b'{"features":[]}')
     maps = Maps(db, Hosted("reader"), Files(root))
@@ -143,8 +142,11 @@ def check_removal(db: Database, root: Path) -> None:
 
 
 if __name__ == "__main__":
+    from tests.authoring import authoring
+    from tests.publication import publication
+
     with database() as connection, TemporaryDirectory() as directory:
         test_client(connection, Path(directory))
         check_removal(connection, Path(directory))
         publication(connection, Path(directory))
-        authoring(connection, ROOT, Path(directory) / "authoring")
+        authoring(connection, Path(directory) / "authoring")
