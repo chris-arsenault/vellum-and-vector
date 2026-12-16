@@ -1,7 +1,6 @@
 //! Type metadata for the Python contract generator. Each declaration and its
 //! dependencies come from the same ts-rs implementation as its wire type.
 use atlas_generation_v2::{geography, intent, processes, scale};
-use atlas_host::catalogues;
 use atlas_map::{self as map, authoring, structure};
 use pyo3::prelude::*;
 use std::collections::BTreeMap;
@@ -125,17 +124,6 @@ pub fn contract_types() -> BTreeMap<&'static str, Vec<Declaration>> {
                 processes::ProcessPanel,
                 geography::StageStatus,
                 intent::GeographicIntent,
-            ],
-        ),
-        (
-            "catalogues",
-            group![
-                catalogues::CatalogueGroup,
-                catalogues::CatalogueListing,
-                catalogues::ListedItem,
-                catalogues::CatalogueInputs,
-                catalogues::OddsRequest,
-                catalogues::ItemOdds,
             ],
         ),
     ])

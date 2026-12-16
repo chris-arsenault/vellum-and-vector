@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import atlas_native
 from pydantic import BaseModel, ConfigDict, Field
 
+from atlas.generation.catalogues import CatalogueListing, ItemOdds, OddsRequest
 from atlas.gis.authored import NewMapRequest
 from atlas.gis.painting import Edit, TerrainOutcome
 from atlas.gis.service import COMMAND
@@ -100,13 +101,20 @@ class Authoring(BaseModel):
     outcome: TerrainOutcome
 
 
-NAMES = {"Brush": "Stroke", "Line": "HeightLine", "Area": "HeightArea", "Peak": "HeightPeak"}
-ENUMS = {"profile": "AuthoredProfile", "mode": "BrushMode"}
+NAMES = {
+    "Record": "JsonValue",
+    "Brush": "Stroke",
+    "Line": "HeightLine",
+    "Area": "HeightArea",
+    "Peak": "HeightPeak",
+}
+ENUMS = {"group": "CatalogueGroup", "profile": "AuthoredProfile", "mode": "BrushMode"}
 
 
 class FieldSchema(BaseModel):
     reference: str | None = Field(default=None, alias="$ref")
     type: str | None = None
+    description: str | None = None
     const: str | None = None
     enum: list[str] | None = None
     items: "FieldSchema | None" = None
@@ -141,36 +149,62 @@ class FieldSchema(BaseModel):
         if self.type in {"string", "boolean", "null"}:
             return str(self.type)
         if self.properties:
-            fields = [
-                f"{key}: {ENUMS[key] if value.enum else value.render()}"
-                for key, value in self.properties.items()
-            ]
-            return "{ " + "; ".join(fields) + " }"
+            fields: list[str] = []
+            for key, value in self.properties.items():
+                note = f"/** {value.description} */\n" if value.description else ""
+                kind = ENUMS[key] if value.enum else value.render()
+                fields.append(f"{note}{key}: {kind}")
+            return (
+                "{ " + ";\n".join(fields) + " }"
+                if any(f.description for f in self.properties.values())
+                else "{ " + "; ".join(fields) + " }"
+            )
         raise ValueError("Unsupported authoring type")
 
 
-class AuthoringSchema(BaseModel):
+class CatalogueContracts(BaseModel):
+    listing: CatalogueListing
+    odds: OddsRequest
+    weight: ItemOdds
+
+
+class Definitions(BaseModel):
     definitions: dict[str, FieldSchema] = Field(alias="$defs")
 
 
+def declarations(models: dict[str, FieldSchema]) -> list[str]:
+    result: list[str] = []
+    for key, model in models.items():
+        for field, value in model.properties.items():
+            if value.enum:
+                result.append(f"export type {ENUMS[field]} = {value.render()};")
+        prefix = "export " if model.properties else ""
+        result.append(f"{prefix}type {NAMES.get(key, key)} = {model.render()};")
+    return result
+
+
+def catalogues() -> str:
+    schema = Definitions.model_validate(CatalogueContracts.model_json_schema())
+    models = {k: v for k, v in schema.definitions.items() if k not in ("Record", "JsonValue")}
+    return "\n".join(['import type { JsonValue } from "./generated";', "", *declarations(models)])
+
+
 def authoring() -> str:
-    schema = AuthoringSchema.model_validate(Authoring.model_json_schema())
+    schema = Definitions.model_validate(Authoring.model_json_schema())
     variants = schema.definitions["Edit"].oneOf
     if not variants:
         raise ValueError("Expected a discriminated terrain edit")
     inline = {variant.name() for variant in variants}
-    declarations: list[str] = []
-    for key, model in schema.definitions.items():
-        if key == "Edit" or key in inline:
-            continue
-        for field, value in model.properties.items():
-            if value.enum:
-                declarations.append(f"export type {ENUMS[field]} = {value.render()};")
-        prefix = "export " if model.properties else ""
-        declarations.append(f"{prefix}type {NAMES.get(key, key)} = {model.render()};")
+    output = declarations(
+        {
+            key: model
+            for key, model in schema.definitions.items()
+            if key != "Edit" and key not in inline
+        }
+    )
     members = [schema.definitions[item.name()].render() for item in variants]
-    declarations.append("export type TerrainEdit = " + " | ".join(members) + ";")
-    return "\n".join(declarations) + "\n"
+    output.append("export type TerrainEdit = " + " | ".join(members) + ";")
+    return "\n".join(output) + "\n"
 
 
 # A ts-rs identifier, its declaration and the type names it references.
@@ -205,7 +239,6 @@ def sources() -> dict[Path, str]:
             "generated": native["map"],
             "generatedEditing": native["authoring"] + native["structure"],
             "generatedGeography": native["geography"],
-            "generatedCatalogues": native["catalogues"],
         }
     )
     vocabulary = atlas_native.structure_vocabulary().strip()
@@ -213,6 +246,7 @@ def sources() -> dict[Path, str]:
         f"export const structureVocabulary = {vocabulary} as const;"
     )
     types[MAP / "generatedAuthoring.ts"] = authoring()
+    types[MAP / "generatedCatalogues.ts"] = catalogues()
     types[READS] = reads()
     return types
 

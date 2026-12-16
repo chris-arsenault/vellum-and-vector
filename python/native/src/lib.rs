@@ -1,5 +1,6 @@
 //! Packed, native-endian f64 in row-major order. Borrowed buffers never cross detach.
 mod authoring;
+mod catalogues;
 mod contracts;
 mod drafts;
 mod landforms;
@@ -134,8 +135,8 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     landforms::register(m)?;
     m.add_class::<drafts::Drafts>()?;
     m.add_function(wrap_pyfunction!(publication::geometry_wkb, m)?)?;
-    m.add_function(wrap_pyfunction!(drafts::catalogue_items, m)?)?;
-    m.add_function(wrap_pyfunction!(drafts::catalogue_odds, m)?)?;
+    m.add_function(wrap_pyfunction!(catalogues::catalogue_items, m)?)?;
+    m.add_function(wrap_pyfunction!(catalogues::catalogue_weights, m)?)?;
     m.add("EditRejected", m.py().get_type::<vector::EditRejected>())?;
     m.add_function(wrap_pyfunction!(process_seeds, m)?)?;
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;

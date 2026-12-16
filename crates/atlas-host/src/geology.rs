@@ -28,12 +28,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io, sync::Arc};
 
-#[derive(Deserialize)]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    pub next: Option<Id>,
-}
-
 /// The published facts needed to frame a selection or adopt authored outlines.
 /// Terrain and process products come exclusively from the private generation store.
 pub struct GenerationFrame {

@@ -90,7 +90,7 @@ editor and MCP clients. TypeScript owns the UI, drawing and HTTP clients.
 ### Boundaries
 
 - Keep HTTP, MCP, job coordination and storage adapters in `python/src/atlas`.
-  `atlas-host` supports native drafts, publication batches and catalogues.
+  `atlas-host` supports native drafts and publication batches.
 - Viewing, inspection and export read published GIS storage only and work with
   generation resources absent.
 - Python GIS, `atlas-map`, `atlas-spatial` and `atlas-raster` stay independent of generation and host code.
@@ -151,7 +151,7 @@ editor and MCP clients. TypeScript owns the UI, drawing and HTTP clients.
 | `crates/atlas-map`                       | Published-map values and spatial contracts                            |
 | `crates/atlas-spatial`                   | GEOS, spatial indexes and geometry for edits                          |
 | `crates/atlas-raster`                    | Published raster decoding and sampling                               |
-| `crates/atlas-host`                      | Draft handles, native publication batches and catalogues                  |
+| `crates/atlas-host`                      | Draft handles and native publication batches                             |
 | `python/src/atlas`                       | HTTP, MCP, jobs, process plans, editing, publication and GIS                         |
 | `python/native`                          | Typed Rust bindings for numerical and spatial kernels                 |
 | `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                      |

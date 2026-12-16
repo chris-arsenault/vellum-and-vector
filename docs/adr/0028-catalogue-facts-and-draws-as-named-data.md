@@ -3,7 +3,7 @@
 **Status:** Accepted  
 **Date:** 2026-12-12  
 **Governs:** `atlas-catalogue`, every catalogue-declaring crate, the catalogue registry in
-`atlas-host`, and the Catalogues page
+`python/native`, and the Catalogues page
 
 ## Context
 
@@ -38,11 +38,11 @@ should move onto the items, the owner answered "ok do the weights".
   deserializable type implementing `atlas_catalogue::Inputs`. It holds only the signals the
   weight reads, and `typical()` gives its starting case. Processes build it with `new(...)`
   from their runtime state. Lists a process lends are `Cow`.
-- **Registry and service.** `atlas-host::catalogues` lists every catalogue with its group,
-  key type name, schema, items and the inputs it is weighed by. `odds` returns each item's
-  weight and share for the values a reader sets. Both hosts answer the same `CatalogueCall`:
-  the browser worker through `BrowserWorkspace.catalogues`, and the LAN and hosted backends
-  at `POST /api/catalogues`. The frontend reaches it as `ContextServices.catalogues`.
+- **Registry and service.** The native binding lists each catalogue with its group,
+  key type name, schema, items and the inputs it is weighed by. The catalogue computes
+  each item's weight and share for the values a reader sets. The LAN and hosted backends
+  use the same Python contracts at `POST /api/catalogues`. The frontend reaches the
+  service as `ContextServices.catalogues`.
 - **References by type name.** A schema definition whose name equals a catalogue's key type
   holds ids of that catalogue's items. A registry test fails when two types share such a
   name. `#[schemars(rename)]` keeps them apart: `PolityForm`, `BodyForm`.

@@ -42,7 +42,7 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-hpc`            | Packed collections and reusable numerical work buffers                             |
 | `crates/atlas-materials`      | Craft, commodity, rock, crust, deposit and soil catalogues                         |
 | `crates/atlas-names`          | Naming                                                                             |
-| `crates/atlas-host`           | Packed draft operations, catalogue functions and batch encoding                    |
+| `crates/atlas-host`           | Packed draft operations and batch encoding                                         |
 | `python/src/atlas/generation` | Process catalogue, LAN candidates, private manifests, stage selection and worker   |
 | `python/src/atlas/hosts`      | LAN, hosted API, job submission and MCP transports                                 |
 | `python/src/atlas/gis`        | Published reads, authoring, PostGIS transactions and asset storage                 |
@@ -67,8 +67,8 @@ and terrain patches have separate histories. Both authored maps and generated
 maps use the same Python publisher.
 
 `make contracts` regenerates TypeScript from the owning schemas. Python supplies
-map read arguments, new-map requests and terrain editing types. Rust supplies
-published map values, vector editing types, geography and catalogue contracts.
+catalogue requests and results, map read arguments, new-map requests and terrain
+edits. Rust supplies published map values, vector editing types and geography.
 See [development](development.md#python-backend) for the checks.
 
 ## Native boundary
@@ -122,10 +122,12 @@ rejects any number held by position. A weighed catalogue's draw is item data, a 
 record per catalogue such as `RiteDraw`, which its `Weighed` implementation interprets.
 Its inputs are an owned `Inputs` value with a typical case.
 
-`atlas-host` holds the one registry of every catalogue: `catalogues::catalogues()`
-returns each as a `CatalogueListing` (id, name, about, group, key type name, item schema,
-items and the inputs it is weighed by), and `catalogues::odds` weighs a catalogue for
-inputs a reader sets. Both backends serve `POST /api/catalogues`. The frontend
+[The native registry](../python/native/src/catalogues.rs) binds each catalogue
+once with its group and the input types it accepts. The same registration provides
+item schemas, example inputs and access to the catalogue's weight function.
+[The Python service](../python/src/atlas/generation/catalogues.py) owns the request
+and result types. It caches the catalogue definitions and evaluates each odds
+request against the supplied inputs. Both backends serve `POST /api/catalogues`. The frontend
 reads it as `ContextServices.catalogues` on the Catalogues page. `make contracts` exports
 the listing types to `packages/map`. The registry tests check every catalogue's contract,
 that no two catalogues share an id or a key type name, and that every weighing takes

@@ -57,7 +57,7 @@ def test_installed_signatures(tmp_path: Path) -> None:
         "geometry_wkb": atlas_native.geometry_wkb,
         "process_seeds": atlas_native.process_seeds,
         "catalogue_items": atlas_native.catalogue_items,
-        "catalogue_odds": atlas_native.catalogue_odds,
+        "catalogue_weights": atlas_native.catalogue_weights,
         "floor_shell": atlas_native.floor_shell,
         "mark_edit": atlas_native.mark_edit,
         "plan_edit": atlas_native.plan_edit,

@@ -1,5 +1,5 @@
 //! Domain contract (`Family`) for progressive geographic resolution (Essay §§02–06), and the
-//! [`FAMILIES`] catalogue registered with `atlas-host`.
+//! [`FAMILIES`] catalogue exposed through the native catalogue binding.
 //!
 //! A `Family` defines *how* its geographic phenomenon behaves — what aggregate [`Distribution`]s
 //! exist, where occurrences [`Family::localize`], how an established subject [`Family::articulate`]s

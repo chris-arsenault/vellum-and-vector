@@ -65,14 +65,11 @@ dependencies = [
  "atlas-generation-v2",
  "atlas-hpc",
  "atlas-map",
- "atlas-materials",
  "atlas-names",
  "atlas-publication",
  "atlas-spatial",
- "schemars",
  "serde",
  "serde_json",
- "ts-rs",
  "uuid",
 ]
 

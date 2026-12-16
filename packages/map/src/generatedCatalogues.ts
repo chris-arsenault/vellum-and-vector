@@ -2,6 +2,14 @@
 
 import type { JsonValue } from "./generated";
 
+export type CatalogueInputs = {
+  /** The name of the input type, unique within this catalogue. */
+  id: string;
+  /** The inputs' JSON schema and field descriptions. */
+  schema: JsonValue;
+  /** A typical case for a reader to start with. */
+  typical: JsonValue;
+};
 export type CatalogueGroup =
   "ground" | "generation" | "life" | "peoples" | "cities" | "streets" | "towns" | "maps";
 export type CatalogueListing = {
@@ -9,55 +17,25 @@ export type CatalogueListing = {
   name: string;
   about: string;
   group: CatalogueGroup;
-  /**
-   * The name of its key type. A field of another item whose schema refers to the
-   * definition of this name holds ids of this catalogue's items.
-   */
+  /** A schema definition with this name refers to keys of this catalogue. */
   key: string;
-  /**
-   * The JSON schema of its items: each field's type and description, with the types
-   * they hold under `$defs`, each named by its type.
-   */
+  /** The items' JSON schema, including named definitions under $defs. */
   schema: JsonValue;
-  /**
-   * Its items in key order.
-   */
+  /** Items in key order. */
   items: Array<ListedItem>;
-  /**
-   * The inputs it is weighed against, where a process draws from it by weight.
-   */
+  /** Inputs that a reader can supply to explore the odds. */
   weighedBy: Array<CatalogueInputs>;
 };
-export type ListedItem = {
-  /**
-   * The item's id: its key in the one text form references to it use.
-   */
-  id: string;
-  /**
-   * The item as its schema describes it: its key, name and about, then its own facts.
-   */
-  facts: JsonValue;
-};
-export type CatalogueInputs = {
-  /**
-   * The name of the inputs' type, unique within the catalogue.
-   */
-  id: string;
-  /**
-   * The JSON schema of the inputs: each field's type and description.
-   */
-  schema: JsonValue;
-  /**
-   * A typical case, where a reader starts.
-   */
-  typical: JsonValue;
-};
-export type OddsRequest = { catalogue: string; inputs: string; values: JsonValue };
 export type ItemOdds = {
   id: string;
   weight: number;
-  /**
-   * Its weight over the catalogue's whole weight: how often a draw takes it.
-   */
+  /** The item's fraction of the total weight for these inputs. */
   share: number;
 };
+export type ListedItem = {
+  /** The item's id in the form used by references. */
+  id: string;
+  /** The item's key, name, description and authored facts. */
+  facts: JsonValue;
+};
+export type OddsRequest = { catalogue: string; inputs: string; values: JsonValue };

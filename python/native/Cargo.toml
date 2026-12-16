@@ -14,6 +14,8 @@ crate-type = ["cdylib"]
 [dependencies]
 atlas-host = { path = "../../crates/atlas-host" }
 atlas-generation-v2 = { path = "../../crates/atlas-generation-v2" }
+atlas-materials = { path = "../../crates/atlas-materials" }
+schemars = "1.2"
 atlas-names = { path = "../../crates/atlas-names" }
 atlas-catalogue = { path = "../../crates/atlas-catalogue" }
 uuid = { version = "1", features = ["v4"] }

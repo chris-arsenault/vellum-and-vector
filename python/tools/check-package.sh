@@ -8,6 +8,7 @@ for package in atlas_api atlas_worker; do
     test "$(stat -c %s "$archive")" -lt 52428800
     unzip -q "$archive" -d "$stage/$package"
     test "$(du -sb "$stage/$package" | cut -f1)" -lt 262144000
+    cmp python/certs/rds-global-bundle.pem "$stage/$package/rds-global-bundle.pem"
 done
 chmod -R a+rX "$stage"
 for image in python:3.12-slim public.ecr.aws/lambda/python:3.12; do

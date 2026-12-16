@@ -171,14 +171,41 @@ impl<I: CatalogueItem> Catalogue<I> {
     where
         I: Weighed<In>,
     {
-        let weighed: Vec<_> = self
-            .iter()
-            .map(|item| (item, item.weight(inputs)))
-            .filter(|(_, w)| w.is_finite() && *w > 0.)
-            .collect();
-        let total: f64 = weighed.iter().map(|(_, w)| w).sum();
-        weighed.into_iter().map(|(i, w)| (i, w / total)).collect()
+        self.distribution(inputs)
+            .filter(|(_, weight, _)| *weight > 0.)
+            .map(|(item, _, share)| (item, share))
+            .collect()
     }
+
+    /// One evaluation per item. The explorer also shows items excluded from the draw.
+    pub fn distribution<In: ?Sized>(
+        &self,
+        inputs: &In,
+    ) -> impl Iterator<Item = (&'static I, f64, f64)>
+    where
+        I: Weighed<In>,
+    {
+        let weights: Vec<_> = self
+            .iter()
+            .map(|item| {
+                let weight = item.weight(inputs);
+                (
+                    item,
+                    if weight.is_finite() {
+                        weight.max(0.)
+                    } else {
+                        0.
+                    },
+                )
+            })
+            .collect();
+        let total: f64 = weights.iter().map(|(_, w)| w).sum();
+        weights.into_iter().map(move |(item, weight)| {
+            let share = if total > 0. { weight / total } else { 0. };
+            (item, weight, share)
+        })
+    }
+
     /// Whether the catalogue keeps the contract: it has an id and a name, its items are
     /// in strict key order, every item has a name, and its items hold no number by
     /// position.

@@ -20,7 +20,7 @@ trap 'rm -rf "$stage"' EXIT
 )
 find "$stage/runtime" -type d -name __pycache__ -prune -exec rm -r {} +
 rm -rf "$stage/runtime/bin"
-cp crates/atlas-host/certs/rds-global-bundle.pem "$stage/runtime/"
+cp python/certs/rds-global-bundle.pem "$stage/runtime/"
 chmod -R a+rX "$stage/runtime"
 rm -f target/lambda/atlas_api.zip
 (cd "$stage/runtime" && zip -q -r "$root/target/lambda/atlas_api.zip" .)

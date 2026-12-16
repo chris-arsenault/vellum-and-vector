@@ -1,4 +1,3 @@
-//! Native generation, publication and catalogue support for the Python host.
-pub mod catalogues;
+//! Native draft and publication support for the Python host.
 pub mod geology;
 pub mod planning;

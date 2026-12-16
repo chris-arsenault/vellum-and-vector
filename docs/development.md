@@ -93,10 +93,10 @@ workflow waits for this check before building release artifacts.
 - Pydantic validates incoming JSON and decoded CBOR separately. The tests
   include malformed messages and programs that must fail static checking.
 - `make contracts` runs [the Python generator](../python/tools/contracts.py)
-  for every TypeScript contract. Pydantic defines map reads, new maps and
-  terrain edits. The generated reader types check the shared Rust `MapRef`
+  for every TypeScript contract. Pydantic defines catalogue queries and results,
+  map reads, new maps and terrain edits. The generated reader types check the shared Rust `MapRef`
   in both directions.
-- Register native map, vector editing, structure, geography and catalogue
+- Register native map, vector editing, structure and geography
   types in [the native binding](../python/native/src/contracts.rs). It returns
   declarations and dependencies from `ts-rs` in one call. Python groups them
   into modules, resolves type imports and includes the structure vocabulary.

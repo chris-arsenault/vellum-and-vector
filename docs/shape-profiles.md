@@ -37,7 +37,7 @@ catalogues built so far.
    that kind could have.
 5. **Catalogue.** Add the forms as an ADR 0027 catalogue in the owning process, each
    implementing `Figured` and `Weighed` on the ground its causes are read from, and
-   register it in `atlas-host/src/catalogues.rs`.
+   register it with its input type in `python/native/src/catalogues.rs`.
 6. **Integration.** Where the process makes the edge, draw a form for each stretch with
    `Chance::item` and shape the edge with `shape`, between the map's finest length and the
    longest length the process leaves unorganised. A refined map shapes the band below its

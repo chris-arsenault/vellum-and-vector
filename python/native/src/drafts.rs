@@ -2,10 +2,7 @@
 //! for the current call. Lazy products retain only their pack reader.
 use crate::planning::HOST;
 use atlas_generation_v2::store::ByteStore;
-use atlas_host::{
-    catalogues::{catalogues, odds},
-    geology::{AssetWriter, GenerationFrame, GenerationMaps, Workspace},
-};
+use atlas_host::geology::{AssetWriter, GenerationFrame, GenerationMaps, Workspace};
 use atlas_map::{
     Bounds, Geometry, Id, MapDescriptor, MapLayer, MapRef, PublicationBatch, PublishedAsset,
     Publisher,
@@ -255,15 +252,4 @@ impl Drafts {
 }
 fn invalid(err: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(err.to_string())
-}
-
-#[pyfunction]
-pub fn catalogue_items(py: Python<'_>) -> PyResult<String> {
-    py.detach(|| serde_json::to_string(&catalogues()).map_err(invalid))
-}
-
-#[pyfunction]
-pub fn catalogue_odds(py: Python<'_>, request: &str) -> PyResult<String> {
-    let value = serde_json::from_str(request).map_err(invalid)?;
-    py.detach(move || serde_json::to_string(&odds(value).map_err(invalid)?).map_err(invalid))
 }
