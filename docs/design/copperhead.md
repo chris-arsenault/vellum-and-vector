@@ -182,11 +182,14 @@ uncertainty, and its remaining search area must fit inside the old one.
 Pinned sites stay fixed. The family supplies only the operations it uses.
 An existing body can acquire parts without running a population model or
 creating land again. An effect can reach a crop from outside the frame,
-independently of the body's extent.
+independently of the body's extent. Each child honours its immediate
+parent's commitments. Siblings can generate different new detail.
 
 For a long, narrow island, length determines when `Scale.resolve_m` allows
 an independent site. Width determines when `Scale.detail` allows its banks
-to be drawn. Successful outline construction returns the updated subject
+to be drawn. If an established island extends into the child from outside,
+the family draws it at its inherited centre and clips its outline to the
+child's footprint. Successful outline construction returns the updated subject
 and its land together. Only an established body can reveal satellites, when
 their own span reaches the placement scale. Satellites and offshore chain
 members inherit their identities from their original layout slots before

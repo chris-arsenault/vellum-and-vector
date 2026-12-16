@@ -122,16 +122,14 @@ def test_passages_open_inland_seas_without_crossing_protected_land() -> None:
     assert growth.passages(mesh, 2).is_empty
 
 
-def test_overlapping_children_share_the_same_parent_reach() -> None:
-    parent = Continents(6, PLAIN, (PIN,))
-    south = region(parent, (210000, 140000, 290000, 210000))
-    north = region(parent, (210000, 190000, 290000, 260000))
-    a = {r.causes.key: r for r in south.land[0].reaches}
-    b = {r.causes.key: r for r in north.land[0].reaches}
-    shared = a.keys() & b.keys()
-    assert shared
-    assert all(a[k].form == b[k].form and a[k].centre == b[k].centre for k in shared)
-    assert a.keys() - shared and b.keys() - shared
+def test_child_coast_uses_the_parent_landmass_and_reach_forms() -> None:
+    root = Continents(6, PLAIN, (PIN,))
+    parent = region(root, (210000, 140000, 290000, 210000))
+    child = region(parent, (238000, 160000, 262000, 190000))
+    coast = next(m for m in parent.land if m.id == MAIN)
+    refined = next(m for m in child.land if m.id == coast.id)
+    forms = {r.form for r in coast.reaches}
+    assert refined.reaches and all(r.causes.parent in forms for r in refined.reaches)
 
 
 def test_rift_moves_intact_blocks_only_where_they_have_room() -> None:

@@ -10,7 +10,7 @@ from atlas.generation.copperhead.catalogues.coasts import Causes
 from atlas.generation.copperhead.catalogues.islands import BY_KEY, OUTLINE_DRAWS, Setting
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.families import resolution
-from atlas.generation.copperhead.families.islands import Islands, Shelf, occurrence
+from atlas.generation.copperhead.families.islands import Islands, Isle, Shelf, occurrence
 from atlas.generation.copperhead.families.population import members
 from atlas.generation.copperhead.families.resolution import Effect, Family, Occupied
 from atlas.generation.copperhead.planet import Planet
@@ -36,21 +36,25 @@ def test_shelf_population_survives_direct_and_nested_refinement() -> None:
     assert len(sequence) > len(root.islands.subjects)
     crop = (230000.0, 130000.0, 310000.0, 280000.0)
     direct = region(root, crop)
-    nested = region(region(root, (190000, 95000, 370000, 320000)), crop)
-    old = {s.id for s in root.islands.subjects}
-    new = {s.id for s in direct.islands.subjects} - old
-    assert new and new.intersection(s.id for s in nested.islands.subjects)
-    assert new.issubset(m.id for m in sequence)
-    assert new <= direct.islands.distributions[0].placed
+    intermediate = region(root, (190000, 95000, 370000, 320000))
+    nested = region(intermediate, crop)
+    for parent, child in ((root, direct), (root, intermediate), (intermediate, nested)):
+        prior = parent.islands.distributions[0]
+        current = child.islands.distributions[0]
+        assert current.id == prior.id and prior.placed <= current.placed
+        assert current.placed and current.placed.issubset(m.id for m in members(prior))
+        assert all(
+            s.radii.localize_m >= child.scale.resolve_m
+            for s in child.islands.subjects
+            if s.id in current.placed - prior.placed
+        )
+    inherited = {s.id for s in intermediate.islands.subjects if nested.domain.covers(s.centre)}
+    assert inherited and inherited.issubset(s.id for s in nested.islands.subjects)
     # A retained shelf cannot place one of its own members again after a crop
     # has removed the member's actual position from view.
     shelf_only = replace(direct.islands, subjects=())
     replay = resolve(replace(direct, land=(), islands=shelf_only), Controls())
-    assert new.isdisjoint(s.id for s in replay.islands.subjects)
-    assert all(w.islands.distributions[0].id == d.id for w in (direct, nested))
-    assert all(
-        s.radii.localize_m >= direct.scale.resolve_m for s in direct.islands.subjects if s.id in new
-    )
+    assert direct.islands.distributions[0].placed.isdisjoint(s.id for s in replay.islands.subjects)
 
 
 def test_detail_does_not_spend_satellites_until_constituents_can_be_placed() -> None:
@@ -173,35 +177,6 @@ def test_longer_shelf_supports_more_peers_at_the_same_physical_spacing() -> None
     assert len(list(members(long))) > len(list(members(short)))
 
 
-def test_overlapping_crops_keep_the_same_satellites_after_filtering() -> None:
-    whole = occurrence(
-        identity(6, "isle"),
-        MAIN,
-        Point(400000, 200000),
-        BY_KEY["continentalIsle"],
-        (27000.0, 9000.0),
-        0.0,
-        0.55,
-    )
-    parent = resolve(Continents(13, PLAIN, (), Family(subjects=(whole,))), Controls())
-    a = region(parent, (300000, 120000, 460000, 280000))
-    b = region(parent, (340000, 120000, 500000, 280000))
-    overlap = a.domain.intersection(b.domain)
-    left, right = [
-        {
-            s.id: s.centre
-            for s in w.islands.resolved
-            if s.parent == whole.id and overlap.covers(s.centre)
-        }
-        for w in (a, b)
-    ]
-    shared = left.keys() & right.keys()
-    assert shared and left.keys() == right.keys()
-    # The same slot must still be its own nearest neighbour in the other crop.
-    for uid in shared:
-        assert min(right, key=lambda k, uid=uid: left[uid].distance(right[k])) == uid
-
-
 def test_no_open_water_within_uncertainty_keeps_the_established_site_pending() -> None:
     s = occurrence(
         identity(6, "isle"),
@@ -235,8 +210,8 @@ def test_unbuilt_whole_cannot_spawn_an_orphan_satellite_group() -> None:
     assert not child.islands.resolved
 
 
-def test_established_narrow_island_gets_banks_when_detail_allows() -> None:
-    s = occurrence(
+def narrow_island() -> Isle:
+    return occurrence(
         identity(7, "sound"),
         MAIN,
         Point(400000, 200000),
@@ -245,11 +220,29 @@ def test_established_narrow_island_gets_banks_when_detail_allows() -> None:
         0.0,
         0.55,
     )
+
+
+def test_established_narrow_island_gets_banks_when_detail_allows() -> None:
+    s = narrow_island()
     assert s.radii.localize_m > PLAIN.resolve_m and s.radii.extent_m < PLAIN.detail
     root = resolve(Continents(13, PLAIN, (), Family(subjects=(s,))), Controls())
     assert root.islands.pending == (s,)
     child = region(root, (350000, 150000, 450000, 250000))
     assert child.islands.resolved[0].id == s.id and child.land[0].id == s.id
+
+
+def test_child_draws_the_visible_end_of_an_established_offscreen_island() -> None:
+    island = narrow_island()
+    parent = resolve(Continents(13, PLAIN, (), Family(subjects=(island,))), Controls())
+    assert parent.islands.pending == (island,) and not parent.land
+    child = region(parent, (400100, 197000, 405100, 203000))
+    assert not child.domain.covers(island.centre)
+    visible = next(s for s in child.islands.resolved if s.id == island.id)
+    assert visible.centre == island.centre
+    assert visible.body is not None and child.domain.covers(visible.body)
+    assert visible.body.intersects(child.domain.boundary)
+    assert visible.body.covers(Point(401000, 200000))
+    assert any(m.id == island.id and m.geometry == visible.body for m in child.land)
 
 
 def test_effect_can_be_resolved_without_population_or_body_work() -> None:
@@ -261,10 +254,14 @@ def test_effect_can_be_resolved_without_population_or_body_work() -> None:
     def footprint(s: resolution.Subject[str], e: Effect) -> Geometry:
         return s.centre.buffer(e.reach_m)
 
-    result: tuple[Family[str], list[object]] = resolution.resolve(
-        scale, scale.frame, Family(subjects=(emitter,)), footprint=footprint
+    def articulate(
+        subjects: list[resolution.Subject[str]],
+    ) -> list[resolution.Articulation[str, object]]:
+        raise AssertionError("Only the effect reaches this crop")
+
+    family, ground = resolution.resolve(
+        scale, scale.frame, Family(subjects=(emitter,)), articulate=articulate, footprint=footprint
     )
-    family, ground = result
     area = family.subjects[0].effects[0].footprint
     assert area and area.intersects(scale.frame) and not ground
     assert not family.within(box(800, 0, 850, 200)).subjects

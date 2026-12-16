@@ -44,16 +44,20 @@ class Subject[D]:
     decomposed: bool = False
     effects: tuple[Effect, ...] = ()
 
-    def reaches(self, frame: Geometry) -> bool:
-        distance = frame.distance(self.centre)
-        if any(
-            e.footprint.intersects(frame) if e.footprint is not None else distance <= e.reach_m
-            for e in self.effects
-        ):
-            return True
+    def body_reaches(self, frame: Geometry) -> bool:
         if self.body is not None:
             return self.body.intersects(frame) or frame.covers(self.centre)
-        return distance <= self.uncertainty_m + self.radii.localize_m / 2
+        # A narrow body can cross the frame along its long axis before it has an outline.
+        span = max(self.radii.extent_m, self.radii.localize_m)
+        return frame.distance(self.centre) <= self.uncertainty_m + span / 2
+
+    def reaches(self, frame: Geometry) -> bool:
+        return self.body_reaches(frame) or any(
+            e.footprint.intersects(frame)
+            if e.footprint is not None
+            else frame.distance(self.centre) <= e.reach_m
+            for e in self.effects
+        )
 
     def shifted(self, dx: float) -> "Subject[D]":
         if dx == 0:
@@ -303,11 +307,12 @@ def resolve[D, G](
     ground: list[G] = []
     work: list[UUID] = list(held)
     while work:
-        on_map = [uid for uid in work if frame.covers(held[uid].centre)]
         ready = [
-            held[uid]
-            for uid in on_map
-            if held[uid].body is None and held[uid].radii.extent_m >= scale.detail
+            s
+            for uid in work
+            if (s := held[uid]).body is None
+            and s.radii.extent_m >= scale.detail
+            and s.body_reaches(frame)
         ]
         if ready and articulate is not None:
             for made in articulate(ready):
@@ -329,11 +334,12 @@ def resolve[D, G](
             break
         wholes = [
             s
-            for uid in on_map
+            for uid in work
             if (s := held[uid]).body is not None
             and not s.decomposed
             and s.radii.constituent_m is not None
             and s.radii.constituent_m >= scale.resolve_m
+            and frame.covers(s.centre)
         ]
         if not wholes:
             break

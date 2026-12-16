@@ -153,7 +153,6 @@ class Islands:
         self.created: list[Geometry] = []
 
     def clear(self, p: Point, clearance: float) -> bool:
-        # A crop edge is not a coast. Clip the finished body to the footprint.
         return self.world.domain.covers(p) and self.ground.distance(p) > clearance
 
     def normal(self, p: Point, ry: float) -> XY | None:
@@ -292,10 +291,13 @@ class Islands:
         return replace(s, domain=replace(s.domain, bearing=site.bearing))
 
     def articulate(self, subjects: list[Isle]) -> list[Articulation[IslandDomain, Landmass]]:
+        # Established centres may be outside the crop. Check clearance at the
+        # original site and clip the finished land to the child below.
         eligible = [
             s
             for s in subjects
-            if self.clear(s.centre, habit(s.domain).clearance(s.domain.radii, self.scale.detail))
+            if self.ground.distance(s.centre)
+            > habit(s.domain).clearance(s.domain.radii, self.scale.detail)
         ]
         if not eligible:
             return []
