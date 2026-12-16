@@ -5,8 +5,7 @@
 //! language whose region holds them, a descendant of its family. Each language speaks
 //! with one of the atlas naming cultures. A name follows from the place's identity and its
 //! language, so the same map always names a place the same way.
-use atlas_catalogue::{id_of, Closed};
-use atlas_generation_v2::{
+use crate::{
     civilization::{CultureLookup, Cultures},
     ecology::{Biota, Climate, Epithet, Family, Fixed, Rank, Taxon, Wildlife},
     gazetteer::{treatment, Offer, Treatment},
@@ -14,6 +13,7 @@ use atlas_generation_v2::{
     geology::Geology,
     languages::{BaseVoice, LanguageFamilies, LanguageLookup, Voice, VoiceDrift},
 };
+use atlas_catalogue::{id_of, Closed};
 use atlas_map::{spatial::SpatialKernel, Id, Position};
 use atlas_names::{Culture, Drift, Names, Request, VoiceSpec};
 use serde_json::{json, Value};
@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 /// Draws of a name tried before compounding stems to avoid duplicate place labels.
 const RETRIES: usize = 32;
 
-pub(super) struct Namer<'a> {
+pub(crate) struct Namer<'a> {
     k: &'a dyn SpatialKernel,
     families: Option<&'a LanguageFamilies>,
     lang_lookup: Option<LanguageLookup<'a>>,
@@ -669,7 +669,7 @@ fn titled(kind: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_generation_v2::languages::{self, Family};
+    use crate::languages::{self, Family};
     use atlas_map::{regions::rectangle, Bounds, Id};
     use atlas_spatial::geometry::NativeGeos;
 
@@ -782,7 +782,7 @@ mod tests {
     /// Each record carries its chain, the lineage first.
     #[test]
     fn living_kinds_are_named_from_their_tree() {
-        use atlas_generation_v2::ecology::{Climate, Family as Ground, Kingdom};
+        use crate::ecology::{Climate, Family as Ground, Kingdom};
         let k = NativeGeos::new(0.01).unwrap();
         let taxon = |n: u8, parent: Option<u8>, rank, epithet, descriptor: &str| Taxon {
             id: Id::v5(Id::NIL, &[n]),
@@ -897,7 +897,7 @@ mod tests {
     /// kind's first herd ground is known by the kind on every map, its second unnamed.
     #[test]
     fn a_fixed_place_keeps_its_name_on_every_map() {
-        use atlas_generation_v2::ecology::Kingdom;
+        use crate::ecology::Kingdom;
         let k = NativeGeos::new(0.01).unwrap();
         let families = west_and_east(
             family(1, BaseVoice::Fjords, Bounds(0., 0., 1e4, 1e4)),

@@ -145,8 +145,8 @@ private workspace and job control with a disposable PostGIS instance. It does no
 `make build-hosts` uses uv, the locked Zig package and zip on Linux. Run
 `bash python/tools/check-package.sh` to exercise both Lambda handlers and
 the LAN imports in offline Python images. The Python worker and LAN server
-each use `atlas_native.Drafts` to hold packed products in process. They use the
-same Python publication and storage code. See [architecture](architecture.md#native-boundary).
+share `atlas.generation.drafts.Session` with the stage harness. Each draft
+holds its packed products in one `atlas_native.NativeDraft` handle. See [architecture](architecture.md#native-boundary).
 
 Run `make test-python-stages` for disposable PostGIS checks of publication,
 retry, refinement and the LAN workspace. From `python/`, run

@@ -6,6 +6,7 @@ pub mod climate;
 pub mod continents;
 pub mod crafts;
 pub mod detail;
+pub mod draft;
 pub mod ecology;
 pub mod elevation;
 pub mod figures;

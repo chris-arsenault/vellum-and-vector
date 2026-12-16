@@ -10,6 +10,7 @@ schemars.workspace = true
 atlas-hpc.workspace = true
 atlas-chance.workspace = true
 atlas-map.workspace = true
+atlas-names.workspace = true
 atlas-materials.workspace = true
 atlas-publication.workspace = true
 ciborium = "0.2"

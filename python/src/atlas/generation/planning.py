@@ -11,7 +11,5 @@ def dispatch(name: str, payload: str) -> str:
             return geography.select(geography.Inputs.model_validate_json(payload)).model_dump_json()
         case "child":
             return geography.inherit(geography.Child.model_validate_json(payload)).model_dump_json()
-        case "controls":
-            return geography.Edit.model_validate_json(payload).canonical().model_dump_json()
         case _:
             raise ValueError("Unknown planning request")

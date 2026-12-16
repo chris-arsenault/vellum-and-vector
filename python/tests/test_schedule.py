@@ -3,16 +3,17 @@ from struct import pack
 from uuid import uuid4
 from zlib import compress
 
+import atlas_native
 import cbor2
 import pytest
 
 from atlas.contracts import MapId, MapRef, RevisionId
+from atlas.generation.drafts import Draft
 from atlas.generation.manifest import live_head
 from atlas.generation.packs import Disk
 from atlas.generation.processes import PROCESSES, Owner
-from atlas.generation.requests import Coasts, Landforms, Structure
-from atlas.generation.schedule import BY_OWNER, Schedule
-from atlas.generation.workspace import Draft
+from atlas.generation.requests import Coasts, Landforms, Source, Structure
+from atlas.generation.schedule import BY_OWNER, STAGES, Schedule
 
 
 def test_dependencies_precede_consumers() -> None:
@@ -30,9 +31,49 @@ def test_run_all_stops_before_the_first_incomplete_parent_group() -> None:
     assert world.groups[1].name == "Climate"
     partial = Schedule.build(None, {"magic-sources", "wind"})
     assert partial.limit == 1
-    start = Draft(candidate=uuid4(), empty=True, through=0, limit=partial.limit)
-    assert start.target(all_stages=True) == 1
-    assert start.target(all_stages=False) == 0
+    stages = STAGES.validate_python(world.stages(0))
+    assert [stage.name for stage in stages[:4]] == [
+        "Continental geology",
+        "Magic foundations",
+        "Climate",
+        "Hydrology",
+    ]
+    assert stages[0].run and not any(stage.run for stage in stages[1:])
+    assert all(stage.name != "Street composition" for stage in stages)
+    assert world.reach(Owner.WIND, 4) == 2
+    assert world.reach(Owner.BIOMES, 1) == 1
+    assert world.reach(Owner.LANDMASS_TOPOLOGY, 3) == 0
+    assert (
+        Schedule.build(None, {str(o) for group in world.groups[:2] for o in group.owners}).limit
+        == 2
+    )
+
+
+def test_draft_respects_parent_limit_and_rerolls_from_selected_owner(tmp_path: Path) -> None:
+    handle = atlas_native.NativeDraft(
+        {"world": str(uuid4()), "space": str(uuid4())}, None, Disk(tmp_path)
+    )
+    draft = Draft(handle, Schedule.build(None, {"magic-sources"}))
+    assert draft.target(all_stages=False) == 0
+    assert draft.target(all_stages=True) == 1
+    with pytest.raises(ValueError, match="parent"):
+        draft.plan({"kind": "rerun", "from": "geology", "through": "Climate"})
+    plan = draft.plan(
+        {"kind": "rerun", "from": "landform-definitions", "through": "geology", "reroll": True}
+    )
+    assert plan.through == 0
+    assert plan.withdraw == Owner.LANDFORM_DEFINITIONS
+    assert plan.rolls == (Owner.LANDFORM_DEFINITIONS, Owner.ELEVATION)
+
+
+def test_stage_matching() -> None:
+    schedule = Schedule.build(None, None)
+    assert schedule.group("Magic_Foundations") == schedule.group("magic-foundations")
+    assert schedule.group("CLIMATE") == schedule.groups[1]
+    for name in ("geology", "continental-geology", "Local geology"):
+        assert schedule.group(name) == schedule.geology
+    with pytest.raises(ValueError, match="No stage"):
+        schedule.group("unknown")
 
 
 def test_local_stage_dependencies_and_inherited_coasts() -> None:
@@ -162,5 +203,6 @@ def test_schedule_resolves_living_parent_head_by_parent_map_id(
     )
 
     assert live_head(store, parent_id) == new_parent
-    resolved = Schedule.resolve(store, {"map": child_ref.model_dump(mode="json")})
+    resolved, parent = Schedule.resolve(store, Source(map=child_ref))
+    assert parent == new_parent
     assert resolved.limit == 1

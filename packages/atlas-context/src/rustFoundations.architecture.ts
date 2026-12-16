@@ -199,6 +199,7 @@ const allowedDependencies: Record<string, string[]> = {
   // Spatial power spectra on the execution host; draws of catalogue items.
   "atlas-chance": ["atlas-catalogue", "atlas-map", "rustfft"],
   "atlas-generation-v2": [
+    "atlas-names",
     "ts-rs",
     "atlas-catalogue",
     "atlas-hpc",
@@ -270,11 +271,11 @@ describe("Rust crate dependency boundary", () => {
     expect(kindMatch).not.toMatch(/\b_\s*=>/);
     expect(writeMatch).not.toMatch(/\b(?:_|other)\s*=>/);
 
-    const hostStorage = readFileSync(
-      join(root, "crates/atlas-host/src/geology/storage.rs"),
+    const checkpoint = readFileSync(
+      join(root, "crates/atlas-generation-v2/src/draft/checkpoint.rs"),
       "utf8"
     );
-    expect(hostStorage).not.toMatch(/\bciborium\b/);
-    expect(hostStorage).toContain("atlas_generation_v2");
+    expect(checkpoint).not.toMatch(/\bciborium\b/);
+    expect(checkpoint).toContain("ledger::write_geology_products");
   });
 });

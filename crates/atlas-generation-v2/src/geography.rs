@@ -48,14 +48,6 @@ mod society;
 mod upstream;
 pub use upstream::Upstream;
 
-/// A generation stage of a map, the owners it runs and whether it has been run.
-#[derive(Clone, Debug, Serialize, ts_rs::TS)]
-pub struct StageStatus {
-    pub name: String,
-    pub owners: Vec<String>,
-    pub run: bool,
-}
-
 fn ensure_effective_height(
     k: &dyn SpatialKernel,
     checkpoint: &mut Geology,
@@ -289,74 +281,6 @@ impl Outcome {
     }
 }
 impl Stage<'_> {
-    /// The stages after geology this map runs, in order, each with the owners it runs.
-    pub fn process_stages(&self) -> Vec<(&'static str, Vec<ProcessId>)> {
-        let mut stages: Vec<(&'static str, Vec<ProcessId>)> = vec![];
-        for spec in ProcessId::after_geology() {
-            if self.strategy(spec, false).is_none() && self.strategy(spec, true).is_none() {
-                continue;
-            }
-            let id = spec.entry.key;
-            match stages.last_mut() {
-                Some((name, owners)) if *name == spec.stage => owners.push(id),
-                _ => stages.push((spec.stage, vec![id])),
-            }
-        }
-        stages
-    }
-    /// Maximum number of post-geology stages eligible to run given the parent map's
-    /// completed products. Prevents refined children of an incomplete parent from silently
-    /// generating later stages without parent products.
-    pub fn parent_stage_limit(&self) -> usize {
-        let stages = self.process_stages();
-        let Some(parent) = self.parent else {
-            return stages.len();
-        };
-        let mut allowed = 0;
-        for (_, owners) in &stages {
-            let ready = owners
-                .iter()
-                .filter_map(|id| id.item().parent_read)
-                .all(|key| parent.has_product(key));
-            if !ready {
-                break;
-            }
-            allowed += 1;
-        }
-        allowed
-    }
-    /// Every stage of this map in the order it runs, and whether it has been run.
-    pub fn stages(&self) -> Vec<StageStatus> {
-        let geology = StageStatus {
-            name: if self.settings.local.is_some() {
-                "Local geology"
-            } else {
-                "Continental geology"
-            }
-            .into(),
-            owners: ProcessId::GEOLOGY.map(|p| p.owner().into()).into(),
-            run: true,
-        };
-        let later = self
-            .process_stages()
-            .into_iter()
-            .enumerate()
-            .map(|(i, (name, owners))| StageStatus {
-                name: name.into(),
-                owners: owners.into_iter().map(|p| p.owner().into()).collect(),
-                run: i < self.settings.through,
-            });
-        std::iter::once(geology).chain(later).collect()
-    }
-    /// The number of stages after geology that a change to `owner` leaves run: the stage
-    /// that owns it stays, every later one returns to pending. Geology leaves none.
-    pub fn reach_after_change(&self, owner: ProcessId) -> usize {
-        let index = self
-            .process_stages()
-            .iter()
-            .position(|(_, owners)| owners.contains(&owner));
-        index.map_or(0, |i| (i + 1).min(self.settings.through))
-    }
     fn strategy(&self, spec: &ProcessFacts, district: bool) -> Option<&'static str> {
         spec.strategy(
             self.settings.local,
@@ -476,54 +400,6 @@ impl Stage<'_> {
 #[cfg(test)]
 mod staging {
     use super::*;
-    use crate::geology::Settings;
-
-    fn stage(settings: &Settings) -> Stage<'_> {
-        Stage {
-            frame: atlas_map::Bounds(0., 0., 1e6, 5e5),
-            footprint: None,
-            parent: None,
-            settings,
-        }
-    }
-
-    #[test]
-    fn a_world_lists_geology_then_its_later_stages_in_order_and_pauses_after_geology() {
-        let settings = Settings::default();
-        let stages = stage(&settings).stages();
-        let names: Vec<_> = stages.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(
-            names[..4],
-            [
-                "Continental geology",
-                "Magic foundations",
-                "Climate",
-                "Hydrology"
-            ]
-        );
-        assert!(!names.contains(&"Street composition"), "{names:?}");
-        assert!(stages[0].run);
-        assert!(stages[1..].iter().all(|s| !s.run));
-    }
-
-    #[test]
-    fn a_change_keeps_its_own_stage_and_returns_later_stages_to_pending() {
-        let settings = Settings {
-            through: 5,
-            ..Default::default()
-        };
-        let s = stage(&settings);
-        // Climate is the second stage after geology.
-        assert_eq!(s.reach_after_change(Wind::ID), 2);
-        assert_eq!(s.reach_after_change(ProcessId::LandmassTopology), 0);
-        // A stage not yet run leaves the reach as it was.
-        let early = Settings {
-            through: 1,
-            ..Default::default()
-        };
-        assert_eq!(stage(&early).reach_after_change(Biomes::ID), 1);
-    }
-
     #[test]
     fn geology_products_precede_all_post_geology_processes() {
         let first_later = ProcessId::after_geology().next().unwrap().entry.key;
@@ -563,79 +439,5 @@ mod staging {
         // Cover has not run yet (geology-only stage): must return empty, not panic.
         let revisions = g.geographic_amendments(&k, None).unwrap();
         assert!(revisions.is_empty());
-    }
-
-    #[test]
-    fn parent_stage_limit_caps_child_progression_to_completed_parent_stages() {
-        let dummy_rev = |owner: ProcessId| {
-            std::sync::Arc::new(
-                crate::stage::Revision::create(
-                    crate::stage::Origin {
-                        notices: Default::default(),
-                        owner: owner.owner().into(),
-                        producer: owner.owner().into(),
-                        strategy: "test".into(),
-                        seed: 1,
-                        instructions: atlas_map::Id::NIL,
-                        inputs: vec![],
-                        base: None,
-                        cause: None,
-                        change: crate::stage::Change::Whole,
-                    },
-                    crate::geology::Product::Geography(std::sync::Arc::new(Outcome::Past(
-                        WorldPast::default(),
-                    ))),
-                )
-                .unwrap(),
-            )
-        };
-        let settings = Settings::default();
-        // World (no parent): all stages eligible.
-        let world_stage = stage(&settings);
-        assert_eq!(
-            world_stage.parent_stage_limit(),
-            world_stage.process_stages().len()
-        );
-
-        // Geology-only parent: child cannot advance past Geology (limit == 0).
-        let mut parent = Geology::default();
-        let child = Stage {
-            frame: atlas_map::Bounds(0., 0., 200_000., 200_000.),
-            footprint: None,
-            parent: Some(&parent),
-            settings: &settings,
-        };
-        assert_eq!(child.parent_stage_limit(), 0);
-
-        // Parent completes Magic foundations: child limit advances to 1.
-        parent.products.insert(
-            ProcessId::MagicSources.owner().into(),
-            dummy_rev(ProcessId::MagicSources),
-        );
-        let child = Stage {
-            frame: atlas_map::Bounds(0., 0., 200_000., 200_000.),
-            footprint: None,
-            parent: Some(&parent),
-            settings: &settings,
-        };
-        assert_eq!(child.parent_stage_limit(), 1);
-
-        // Parent also completes Climate: child limit advances to 2.
-        for id in [
-            ProcessId::WorldPast,
-            ProcessId::Wind,
-            ProcessId::OceanCirculation,
-            ProcessId::Temperature,
-            ProcessId::Moisture,
-        ] {
-            parent.products.insert(id.owner().into(), dummy_rev(id));
-        }
-        let child = Stage {
-            frame: atlas_map::Bounds(0., 0., 200_000., 200_000.),
-            footprint: None,
-            parent: Some(&parent),
-            settings: &settings,
-        };
-        assert_eq!(child.parent_stage_limit(), 2);
     }
 }

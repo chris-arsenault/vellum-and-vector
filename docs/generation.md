@@ -29,8 +29,10 @@ inherit, withdraw or run for every later owner, using the models in
 `controls.py`. Both selectors use `atlas_native.process_seeds` with the existing
 `atlas-chance` streams. Storage identifiers never enter these draws.
 
-The old Rust stage selectors and per-host generation job runners have been
-removed. `atlas_native.Drafts` holds the working set between operations.
+The LAN workspace, hosted worker and stage harness use the same Python
+`Session` in `drafts.py`. It opens, branches and restores candidates, applies
+edit plans and publishes completed stages. Each draft holds its working set
+in an `atlas_native.NativeDraft` handle between operations.
 The native batch resolves changed upstream revisions before deciding reuse,
 loads the declared products, applies amendments and attaches any resulting
 notices. `atlas.generation.publication` hands the encoded assets, layers,
@@ -707,7 +709,7 @@ two names settles the same way on every map.
 
 ### Urban and street composition
 
-Settlements below the city/district threshold (hamlets, villages and small towns) skip Urban composition unless pinned and refine directly in Street view; cities above threshold refine in two levels (`City -> Street`) with hole-free child framing (`atlas-host/src/framing.rs`) that retains countryside margins around cities and coasts/ocean when framing coastal selections.
+Settlements below the city/district threshold (hamlets, villages and small towns) skip Urban composition unless pinned and refine directly in Street view; cities above threshold refine in two levels (`City -> Street`) with hole-free child framing (`atlas-generation-v2/src/draft.rs`) that retains countryside margins around cities and coasts/ocean when framing coastal selections.
 
 - **City program** (`urban/character.rs`, `urban/program.rs`) derives an orthogonal `CivicOrder` and `OrderPosture` from cultural governance plus an optional practised `CityCraft` across all seven magic systems, sites distinct district centres by physical catchment rather than a fixed count, draws economic role, social character and evidenced `DistrictTrait`s, classifies regional and authored destinations into `MajorWork`, `Hotspot` and `Park` records, and composes spatial `Demand` responses without type-ID branching.
 - **City layout** (`urban/layout.rs`, `urban/ways.rs`, `urban/partition.rs`) forms an organic non-circular built body and outskirts via `forming::form`, walks multi-era enclosures and gates (unwalled, partial, single, or nested/ruined walls) against terrain/water barriers and fortification posture, routes two-stage curved, terrain-graded principal ways and interior collectors, sites non-circular interior parks and scaled major-work compounds, and partitions the built body into terrain-, ecology- and climate-responsive districts and tracts.

@@ -1,7 +1,6 @@
 //! Map-only publication values, independent of numerical generation storage.
-use crate::{HistoryEntry, MapDescriptor, MapEntity, MapFeature, MapLayer, MapRef, MapSample};
+use crate::{HistoryEntry, MapEntity, MapFeature, MapSample};
 use serde::{Deserialize, Serialize};
-use std::io;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -30,22 +29,4 @@ pub struct PublicationBatch {
     /// mark it numeric.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<crate::MapColumn>,
-}
-/// Owned by the selected execution host. Never made available to map presentation.
-pub trait Publisher {
-    fn begin(
-        &mut self,
-        map: &MapDescriptor,
-        expected: Option<&MapRef>,
-        progressive: bool,
-    ) -> io::Result<()>;
-    fn append(&mut self, reference: &MapRef, batch: PublicationBatch) -> io::Result<()>;
-    fn add_layers(
-        &mut self,
-        reference: &MapRef,
-        layers: &[MapLayer],
-        asset: PublishedAsset,
-    ) -> io::Result<()>;
-    fn finish(&mut self, reference: &MapRef) -> io::Result<()>;
-    fn discard(&mut self, reference: &MapRef) -> io::Result<()>;
 }

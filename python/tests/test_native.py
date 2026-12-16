@@ -96,11 +96,19 @@ def test_installed_signatures(tmp_path: Path) -> None:
             parameters = inspect.signature(functions.pop(node.name)).parameters
             assert list(parameters) == [arg.arg for arg in node.args.args]
     assert not functions
-    assert list(inspect.signature(atlas_native.Drafts().execute).parameters) == [
-        "request",
-        "maps",
-        "packs",
-    ]
+    native = next(
+        c for c in ast.parse(stub).body if isinstance(c, ast.ClassDef) and c.name == "NativeDraft"
+    )
+    methods: dict[str, object] = dict(inspect.getmembers(atlas_native.NativeDraft))
+    for method in native.body:
+        if isinstance(method, ast.FunctionDef):
+            expected = [arg.arg for arg in method.args.args]
+            if method.name == "__init__":
+                assert list(inspect.signature(atlas_native.NativeDraft).parameters) == expected[1:]
+            else:
+                operation = methods[method.name]
+                assert callable(operation)
+                assert list(inspect.signature(operation).parameters) == expected
     source = tmp_path / "wrong.py"
     source.write_text("from atlas_native import profile_drops\nprofile_drops('bad', [], 10)\n")
     check = run(["pyright", "-p", ".", str(source)], capture_output=True, text=True, check=False)

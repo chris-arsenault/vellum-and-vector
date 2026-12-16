@@ -12,7 +12,6 @@ name = "atlas_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-atlas-host = { path = "../../crates/atlas-host" }
 atlas-generation-v2 = { path = "../../crates/atlas-generation-v2" }
 atlas-materials = { path = "../../crates/atlas-materials" }
 schemars = "1.2"

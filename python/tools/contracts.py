@@ -10,6 +10,7 @@ import atlas_native
 from pydantic import BaseModel, ConfigDict, Field
 
 from atlas.generation.catalogues import CatalogueListing, ItemOdds, OddsRequest
+from atlas.generation.schedule import StageStatus
 from atlas.gis.authored import NewMapRequest
 from atlas.gis.painting import Edit, TerrainOutcome
 from atlas.gis.service import COMMAND
@@ -241,6 +242,8 @@ def sources() -> dict[Path, str]:
             "generatedGeography": native["geography"],
         }
     )
+    stage = FieldSchema.model_validate(StageStatus.model_json_schema())
+    types[MAP / "generatedGeography.ts"] += "\n" + declarations({"StageStatus": stage})[0]
     vocabulary = atlas_native.structure_vocabulary().strip()
     types[MAP / "generatedStructure.ts"] = (
         f"export const structureVocabulary = {vocabulary} as const;"

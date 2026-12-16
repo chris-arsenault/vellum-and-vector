@@ -146,12 +146,12 @@ def gabor2d(
 
 
 def heights(
-    drafts: atlas_native.Drafts, candidate: str, xy: np.ndarray, fidelity_m: float = 0.0
+    draft: atlas_native.NativeDraft, xy: np.ndarray, fidelity_m: float = 0.0
 ):
     """Sample an ordered transect on an existing computed candidate. All lengths in metres."""
     if xy.ndim != 2 or xy.shape[1] != 2:
         raise ValueError("Expected x,y pairs")
-    return np.frombuffer(drafts.heights(candidate, _buffer(xy), fidelity_m))
+    return np.frombuffer(draft.heights(_buffer(xy), fidelity_m))
 
 
 def _buffer(a: np.ndarray) -> memoryview:

@@ -72,8 +72,8 @@ frame r_job "Generation across both hosts" region z 43 jump in-layer job badge l
     node j_aws_store "PostGIS and S3" / "published revision" database store z 56 source "python/src/atlas/gis/service.py" anchor "dispatch" at 2440,620 size 260,100 edited "CLI (agent)" at 1794725392478
   }
   frame lane_core "Shared Python and Rust" lane z 57 at 2756,80 size 308,820 edited "CLI (agent)" at 1794725392478 {
-    card j_run "Native drafts" / "packed products and geometry" phys icon lucide:Cpu z 59 source "crates/atlas-host/src/geology.rs" anchor "Workspace" at 2780,380 size 260,70 edited "CLI (agent)" at 1794725392478
-    card j_publish "Publish the map" / "rasters, vectors, records" phys icon lucide:Layers z 60 source "python/src/atlas/generation/publication.py" anchor "Publication" at 2780,620 size 260,70 edited "CLI (agent)" at 1794725392478
+    card j_run "Native drafts" / "packed products and geometry" phys icon lucide:Cpu z 59 source "crates/atlas-generation-v2/src/draft.rs" anchor "Draft" at 2780,380 size 260,70 edited "CLI (agent)" at 1794725392478
+    card j_publish "Publish the map" / "rasters, vectors, records" phys icon lucide:Layers z 60 source "python/src/atlas/generation/publication.py" anchor "publish" at 2780,620 size 260,70 edited "CLI (agent)" at 1794725392478
   }
   frame lane_be "Backend host" lane z 62 at 3096,80 size 348,820 edited "CLI (agent)" at 1794725392478 {
     card j_be_http "HTTP endpoint" / "POST api/maps/editing, CBOR" host icon lucide:Server z 63 source "python/src/atlas/hosts/application.py" anchor "handle" at 3120,240 size 300,70 edited "CLI (agent)" at 1794725392478

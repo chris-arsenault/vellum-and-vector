@@ -1,135 +1,42 @@
-//! Native draft handles never hold a database connection. Python supplies the store
-//! for the current call. Lazy products retain only their pack reader.
-use crate::planning::HOST;
-use atlas_generation_v2::store::ByteStore;
-use atlas_host::geology::{AssetWriter, GenerationFrame, GenerationMaps, Workspace};
-use atlas_map::{
-    Bounds, Geometry, Id, MapDescriptor, MapLayer, MapRef, PublicationBatch, PublishedAsset,
-    Publisher,
+//! One opaque handle per Python draft. Only lazy pack readers survive a call.
+use crate::planning::{child, planner};
+use atlas_generation_v2::{
+    draft::{Draft, GenerationFrame, Source},
+    spatial::Sample,
+    store::{ledger, ByteStore},
 };
-use atlas_spatial::native_map_geometry::NativeMapGeometry;
-use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
-use pythonize::pythonize;
-use serde::Serialize;
-use std::{
-    io,
-    sync::{Arc, Mutex},
-};
-
-struct Port(Py<PyAny>);
+use atlas_map::{Bounds, Id};
+use atlas_publication::{geotiff::Seam, heightmap::Encoded, raster::RasterGrid, render};
+use atlas_spatial::{geometry::NativeGeos, native_map_geometry::NativeMapGeometry};
+use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes, IntoPyObjectExt};
+use pythonize::{depythonize, pythonize};
+use std::{io, sync::Arc};
+type Frame = (
+    [u8; 16],
+    f64,
+    Option<f64>,
+    [f64; 4],
+    [f64; 4],
+    Vec<u8>,
+    u32,
+    String,
+);
+fn decode_frame(frame: Frame) -> PyResult<GenerationFrame> {
+    let (space, precision, periodic_width, [w, s, e, n], [sw, ss, se, sn], shape, level, profile) =
+        frame;
+    Ok(GenerationFrame {
+        space_id: Id::from_bytes(space),
+        precision,
+        periodic_width,
+        bounds: Bounds(w, s, e, n),
+        space_bounds: Bounds(sw, ss, se, sn),
+        footprint: atlas_map::regions::as_region(NativeMapGeometry.decode_wkb(&shape)?)
+            .map_err(io::Error::other)?,
+        level,
+        profile,
+    })
+}
 struct Packs(Py<PyAny>);
-
-impl Port {
-    fn send(&self, name: &str, request: impl Serialize) -> io::Result<()> {
-        Python::attach(|py| -> PyResult<()> {
-            self.0.call_method1(py, name, (pythonize(py, &request)?,))?;
-            Ok(())
-        })
-        .map_err(io::Error::other)
-    }
-}
-impl AssetWriter for Port {
-    fn write(&self, location: &str, bytes: &[u8]) -> io::Result<()> {
-        Python::attach(|py| {
-            self.0
-                .call_method1(py, "asset", (location, PyBytes::new(py, bytes)))
-                .map(|_| ())
-        })
-        .map_err(io::Error::other)
-    }
-}
-impl GenerationMaps for Port {
-    fn frame(&self, reference: &MapRef) -> io::Result<GenerationFrame> {
-        type Frame = (
-            [u8; 16],
-            f64,
-            Option<f64>,
-            [f64; 4],
-            [f64; 4],
-            Vec<u8>,
-            u32,
-            String,
-            bool,
-            u32,
-        );
-        let (
-            space,
-            precision,
-            periodic_width,
-            [w, s, e, n],
-            [sw, ss, se, sn],
-            shape,
-            level,
-            profile,
-            authored,
-            edits,
-        ) = Python::attach(|py| -> PyResult<Frame> {
-            self.0
-                .call_method1(py, "frame", (pythonize(py, reference)?,))?
-                .extract(py)
-        })
-        .map_err(io::Error::other)?;
-        Ok(GenerationFrame {
-            space_id: Id::from_bytes(space),
-            precision,
-            periodic_width,
-            bounds: Bounds(w, s, e, n),
-            space_bounds: Bounds(sw, ss, se, sn),
-            footprint: atlas_map::regions::as_region(NativeMapGeometry.decode_wkb(&shape)?)
-                .map_err(io::Error::other)?,
-            level,
-            profile,
-            authored,
-            edits,
-        })
-    }
-    fn coasts(&self, reference: &MapRef, after: Option<Id>) -> io::Result<Vec<(Id, Geometry)>> {
-        let rows = Python::attach(|py| -> PyResult<Vec<([u8; 16], Vec<u8>)>> {
-            self.0
-                .call_method1(
-                    py,
-                    "coasts",
-                    (pythonize(py, reference)?, pythonize(py, &after)?),
-                )?
-                .extract(py)
-        })
-        .map_err(io::Error::other)?;
-        rows.into_iter()
-            .map(|(id, shape)| Ok((Id::from_bytes(id), NativeMapGeometry.decode_wkb(&shape)?)))
-            .collect()
-    }
-}
-impl Publisher for Port {
-    fn begin(
-        &mut self,
-        map: &MapDescriptor,
-        expected: Option<&MapRef>,
-        progressive: bool,
-    ) -> io::Result<()> {
-        self.send(
-            "begin",
-            (crate::publication::header(map)?, expected, progressive),
-        )
-    }
-    fn append(&mut self, r: &MapRef, batch: PublicationBatch) -> io::Result<()> {
-        self.send("append", (r, crate::publication::rows(&batch)?))
-    }
-    fn add_layers(
-        &mut self,
-        r: &MapRef,
-        layers: &[MapLayer],
-        asset: PublishedAsset,
-    ) -> io::Result<()> {
-        self.send("layers", (r, layers, asset))
-    }
-    fn finish(&mut self, r: &MapRef) -> io::Result<()> {
-        self.send("finish", r)
-    }
-    fn discard(&mut self, r: &MapRef) -> io::Result<()> {
-        self.send("discard", r)
-    }
-}
-
 impl ByteStore for Packs {
     fn put(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
         Python::attach(|py| {
@@ -168,28 +75,293 @@ impl ByteStore for Packs {
     }
 }
 
-#[pyclass(frozen)]
-pub struct Drafts(Mutex<Workspace>);
-#[pymethods]
-impl Drafts {
-    #[new]
-    fn new() -> Self {
-        Self(Mutex::new(Workspace::new(HOST)))
+#[pyclass]
+pub struct NativeDraft {
+    draft: Draft,
+    kernel: NativeGeos,
+    packs: Arc<dyn ByteStore>,
+}
+impl NativeDraft {
+    fn seam(&self) -> Seam {
+        if self.draft.wraps() {
+            Seam::Wraps
+        } else {
+            Seam::Open
+        }
     }
+    fn grid(&self, full: bool) -> RasterGrid {
+        let bounds = self.draft.frame();
+        let settings = self.draft.settings();
+        if !full || settings.geography.is_none() {
+            return render::grid(bounds, if full { 512 } else { 144 });
+        }
+        let measures = settings.scale.measures(bounds, settings.local);
+        render::output_grid(
+            bounds,
+            measures.raster_dimensions(),
+            measures.adaptive,
+            self.seam(),
+        )
+    }
+    fn prepare(&mut self, full: bool) -> io::Result<()> {
+        let fidelity = self
+            .grid(full)
+            .pixel_span()
+            .into_iter()
+            .fold(f64::INFINITY, f64::min);
+        self.draft
+            .prepare(self.packs.clone(), &self.kernel, full, fidelity)
+    }
+    fn heights_for(&self, grid: RasterGrid, full: bool) -> io::Result<Vec<f32>> {
+        let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
+        let surface = self.draft.surface(full)?;
+        (0..grid.count()?)
+            .map(|i| {
+                surface
+                    .sample(render::pixel(grid, i), fidelity)
+                    .map_err(io::Error::other)?
+                    .map(|v| v as f32)
+                    .ok_or_else(|| io::Error::other("Terrain window is missing"))
+            })
+            .collect()
+    }
+    fn encode(
+        &self,
+        mut emit: impl FnMut(&str, &str, &str, Encoded) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let grid = self.grid(true);
+        let coverage = render::coverage(self.draft.footprint(), grid, &self.kernel)?;
+        let coverage = coverage.as_deref();
+        let heights = self.heights_for(grid, true)?;
+        emit(
+            "terrain",
+            "Elevation",
+            "Terrain",
+            atlas_publication::heightmap::encode_with(grid, &heights, coverage, self.seam())?,
+        )?;
+        let g = self.draft.geology();
+        use atlas_generation_v2::{
+            climate::{Moisture, Ocean, Thermal, Wind, CLIMATE_BANDS},
+            geography::Owned,
+        };
+        // Climate rasters exist once the climate stage has run.
+        if let (Some(t), Some(o), Some(w), Some(m)) = (
+            Thermal::get(g),
+            Ocean::get(g),
+            Wind::get(g),
+            Moisture::get(g),
+        ) {
+            for facts in CLIMATE_BANDS.iter() {
+                let band = facts.entry.key;
+                let mut definition = facts.definition();
+                // Publish each map's actual sampled climate range so Province/City/Ground overlays
+                // automatically stretch across their real local microclimate spread instead of
+                // compressing a 15°C mountain city into a global -45..40°C color band.
+                definition.range = None;
+                let name = definition.name.clone();
+                let id = format!("climate:{}", definition.id);
+                let encoded = atlas_publication::heightmap::encode_field(
+                    grid,
+                    self.seam(),
+                    definition,
+                    |i| {
+                        if coverage.is_some_and(|mask| !mask[i]) {
+                            return None;
+                        }
 
+                        band.sample_products(t, o, w, m, render::pixel(grid, i))
+                    },
+                )?;
+                emit(&id, &name, "Climate", encoded)?;
+            }
+        }
+        render::magic(
+            grid,
+            self.seam(),
+            &self.kernel,
+            self.draft.footprint(),
+            self.draft.magic_marks(),
+            emit,
+        )
+    }
+}
+#[pymethods]
+impl NativeDraft {
+    #[new]
+    fn new(
+        py: Python<'_>,
+        source: &Bound<'_, PyAny>,
+        frame: Option<Frame>,
+        packs: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let source: Source = depythonize(source).map_err(invalid)?;
+        let frame = frame.map(decode_frame).transpose()?;
+        let packs: Arc<dyn ByteStore> = Arc::new(Packs(packs));
+        py.detach(move || {
+            let draft = source
+                .open(frame, packs.clone(), NativeGeos::new, child)
+                .map_err(invalid)?;
+            let kernel = NativeGeos::new(draft.precision()).map_err(invalid)?;
+            Ok(Self {
+                draft,
+                kernel,
+                packs,
+            })
+        })
+    }
+    #[staticmethod]
+    fn estimate<'py>(
+        py: Python<'py>,
+        source: &Bound<'py, PyAny>,
+        frame: Option<Frame>,
+        packs: Py<PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source: Source = depythonize(source).map_err(invalid)?;
+        let frame = frame.map(decode_frame).transpose()?;
+        let value = py
+            .detach(move || source.estimate(frame, Arc::new(Packs(packs)), NativeGeos::new))
+            .map_err(invalid)?;
+        pythonize(py, &value).map_err(invalid)
+    }
+    fn adopt(&mut self, py: Python<'_>, rows: Vec<([u8; 16], Vec<u8>)>) -> PyResult<()> {
+        py.detach(|| {
+            let coasts = rows
+                .into_iter()
+                .map(|(id, shape)| Ok((Id::from_bytes(id), NativeMapGeometry.decode_wkb(&shape)?)))
+                .collect::<io::Result<_>>()?;
+            self.draft.adopt(coasts).map_err(invalid)
+        })
+    }
+    fn fork(&self) -> PyResult<Self> {
+        Ok(Self {
+            draft: self.draft.clone(),
+            kernel: NativeGeos::new(self.draft.precision()).map_err(invalid)?,
+            packs: self.packs.clone(),
+        })
+    }
+    fn info<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        pythonize(py, &self.draft.info().map_err(invalid)?).map_err(invalid)
+    }
+    fn compute(&mut self, py: Python<'_>, through: usize) -> PyResult<()> {
+        py.detach(|| self.draft.compute(through, planner(&self.kernel)))
+            .map_err(invalid)
+    }
+    fn instruction_owners(&self, edit: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+        Ok(self
+            .draft
+            .instruction_owners(depythonize(edit).map_err(invalid)?)
+            .iter()
+            .map(|p| p.owner().to_owned())
+            .collect())
+    }
+    fn rebase(&mut self, py: Python<'_>, parent: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+        let r = depythonize(parent).map_err(invalid)?;
+        py.detach(|| self.draft.rebase(self.packs.clone(), r))
+            .map(|owner| owner.map(|p| p.owner().to_owned()))
+            .map_err(invalid)
+    }
+    fn change(&mut self, py: Python<'_>, plan: &Bound<'_, PyAny>) -> PyResult<()> {
+        let plan = depythonize(plan).map_err(invalid)?;
+        py.detach(|| self.draft.change(plan, planner(&self.kernel)))
+            .map_err(invalid)
+    }
+    fn restore(&mut self, py: Python<'_>, checkpoint: &str) -> PyResult<()> {
+        let id = checkpoint.parse::<Id>().map_err(invalid)?;
+        py.detach(|| {
+            self.draft
+                .restore_prior(id, self.packs.clone(), planner(&self.kernel))
+        })
+        .map_err(invalid)
+    }
+    fn preview<'py>(&mut self, py: Python<'py>, full: bool) -> PyResult<Bound<'py, PyAny>> {
+        let (value, heights, mask, grid) = py
+            .detach(|| -> io::Result<_> {
+                self.prepare(full)?;
+                let grid = self.grid(full);
+                Ok((
+                    self.draft.preview(&self.kernel, full)?,
+                    self.heights_for(grid, full)?,
+                    render::coverage(self.draft.footprint(), grid, &self.kernel)?,
+                    grid,
+                ))
+            })
+            .map_err(invalid)?;
+        let result = pythonize(py, &value).map_err(invalid)?;
+        result.set_item("heights", heights)?;
+        result.set_item("width", grid.width)?;
+        result.set_item("height", grid.height)?;
+        result.set_item("coverage", mask)?;
+        Ok(result)
+    }
+    fn vectors<'py>(
+        &mut self,
+        py: Python<'py>,
+        reference: &Bound<'py, PyAny>,
+        name: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let r = depythonize(reference).map_err(invalid)?;
+        let vectors = py
+            .detach(|| -> io::Result<_> {
+                self.prepare(true)?;
+                self.draft.vectors(&self.kernel, &r, name)
+            })
+            .map_err(invalid)?;
+        let header = crate::publication::header(&vectors.map)?;
+        let rows = crate::publication::rows(&vectors.batch)?;
+        (
+            pythonize(py, &header)?,
+            pythonize(py, &rows)?,
+            PyBytes::new(py, &vectors.illustration),
+        )
+            .into_bound_py_any(py)
+    }
+    fn rasters(&self, py: Python<'_>, emit: Py<PyAny>) -> PyResult<()> {
+        py.detach(|| {
+            self.encode(|id, name, group, encoded| {
+                Python::attach(|py| -> PyResult<()> {
+                    emit.call1(
+                        py,
+                        (
+                            id,
+                            name,
+                            group,
+                            pythonize(py, &encoded.source)?,
+                            PyBytes::new(py, &encoded.bytes),
+                        ),
+                    )?;
+                    Ok(())
+                })
+                .map_err(io::Error::other)
+            })
+        })
+        .map_err(invalid)
+    }
+    fn pack(&self, py: Python<'_>, reference: &Bound<'_, PyAny>) -> PyResult<()> {
+        let r = depythonize(reference).map_err(invalid)?;
+        py.detach(|| self.draft.pack(self.packs.as_ref(), &r))
+            .map_err(invalid)
+    }
+    fn commit(&mut self, py: Python<'_>, reference: &Bound<'_, PyAny>) -> PyResult<()> {
+        let r = depythonize(reference).map_err(invalid)?;
+        py.detach(|| {
+            ledger::write_head(self.packs.as_ref(), &r).map_err(invalid)?;
+            self.draft.published(r.clone());
+            ledger::gc_map_packs(self.packs.clone(), &r).map_err(invalid)?;
+            Ok(())
+        })
+    }
     fn heights<'py>(
         &self,
         py: Python<'py>,
-        candidate: &str,
         points: pyo3::buffer::PyBuffer<f64>,
         fidelity: f64,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let id = candidate.parse::<Id>().map_err(invalid)?;
         let points = crate::vector(py, points)?;
         let points = crate::science::records::<2>(&points)?;
         let values = py.detach(|| {
-            let workspace = self.0.lock().map_err(|_| invalid("Draft unavailable"))?;
-            workspace.heights(id, points, fidelity).map_err(invalid)
+            self.draft
+                .heights(&self.kernel, points, fidelity)
+                .map_err(invalid)
         })?;
         crate::science::samples(py, &values)
     }
@@ -197,13 +369,8 @@ impl Drafts {
     fn river_paths<'py>(
         &self,
         py: Python<'py>,
-        candidate: &str,
     ) -> PyResult<Option<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)>> {
-        let id = candidate.parse::<Id>().map_err(invalid)?;
-        let paths = py.detach(|| {
-            let workspace = self.0.lock().map_err(|_| invalid("Draft unavailable"))?;
-            workspace.river_paths(id).map_err(invalid)
-        })?;
+        let paths = py.detach(|| self.draft.river_paths().map_err(invalid))?;
         paths
             .map(|p| {
                 Ok((
@@ -217,37 +384,14 @@ impl Drafts {
     fn climate_at<'py>(
         &self,
         py: Python<'py>,
-        candidate: &str,
         points: pyo3::buffer::PyBuffer<f64>,
     ) -> PyResult<Option<Bound<'py, PyBytes>>> {
-        let id = candidate.parse::<Id>().map_err(invalid)?;
         let points = crate::vector(py, points)?;
         let points = crate::science::records::<2>(&points)?;
-        let values = py.detach(|| {
-            let workspace = self.0.lock().map_err(|_| invalid("Draft unavailable"))?;
-            workspace.climate_at(id, points).map_err(invalid)
-        })?;
+        let values = py.detach(|| self.draft.climate_at(points).map_err(invalid))?;
         values
             .map(|v| crate::science::samples(py, v.as_flattened()))
             .transpose()
-    }
-
-    fn execute<'py>(
-        &self,
-        py: Python<'py>,
-        request: &Bound<'py, PyAny>,
-        maps: Py<PyAny>,
-        packs: Py<PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let action = pythonize::depythonize(request).map_err(invalid)?;
-        let files = Port(maps.clone_ref(py));
-        let result = py.detach(move || {
-            let mut workspace = self.0.lock().map_err(|_| invalid("Draft unavailable"))?;
-            workspace
-                .execute(action, &mut Port(maps), &files, Arc::new(Packs(packs)))
-                .map_err(invalid)
-        })?;
-        pythonize(py, &result).map_err(invalid)
     }
 }
 fn invalid(err: impl std::fmt::Display) -> PyErr {

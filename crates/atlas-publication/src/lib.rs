@@ -13,6 +13,7 @@ pub mod identity;
 pub mod layers;
 pub mod profile;
 pub mod raster;
+pub mod render;
 pub mod storage;
 pub mod terrain;
 pub mod upload;

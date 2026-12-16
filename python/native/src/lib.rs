@@ -133,7 +133,7 @@ fn structure_vocabulary() -> &'static str {
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     science::register(m)?;
     landforms::register(m)?;
-    m.add_class::<drafts::Drafts>()?;
+    m.add_class::<drafts::NativeDraft>()?;
     m.add_function(wrap_pyfunction!(publication::geometry_wkb, m)?)?;
     m.add_function(wrap_pyfunction!(catalogues::catalogue_items, m)?)?;
     m.add_function(wrap_pyfunction!(catalogues::catalogue_weights, m)?)?;

@@ -1,13 +1,10 @@
-//! Interactive geology candidates are private to the execution host. Accept publishes the
-//! selected checkpoint through the ordinary GIS writer. Viewing only needs that publication.
-use crate::planning::Planner;
-use atlas_catalogue::Closed as _;
+//! A single packed generation draft. Python selects inputs, edit plans and publication boundaries.
+mod checkpoint;
 mod edits;
-mod naming;
-mod publication;
-mod storage;
-use atlas_generation_v2::store::ByteStore;
-use atlas_generation_v2::{
+mod features;
+use crate::store::ledger;
+use crate::store::ByteStore;
+use crate::{
     continents::CoastControls,
     elevation::HeightAnchor,
     geology::{amend_form, parent_reads_of, Geology, LocalScale, Settings, Stage},
@@ -19,11 +16,11 @@ use atlas_generation_v2::{
     structure::StructureControls,
     surface::Surface,
 };
+use atlas_catalogue::Closed as _;
 use atlas_map::{
-    spatial::SpatialKernel, Bounds, Geometry, Id, MapRef, Publisher, RegionGeometry,
-    RegionSelection,
+    spatial::SpatialKernel, Bounds, Geometry, Id, MapRef, RegionGeometry, RegionSelection,
 };
-use atlas_spatial::geometry::NativeGeos;
+pub use features::Vectors;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io, sync::Arc};
@@ -39,16 +36,6 @@ pub struct GenerationFrame {
     pub footprint: RegionGeometry,
     pub level: u32,
     pub profile: String,
-    pub authored: bool,
-    pub edits: u32,
-}
-
-pub trait GenerationMaps: Publisher {
-    fn frame(&self, reference: &MapRef) -> io::Result<GenerationFrame>;
-    fn coasts(&self, reference: &MapRef, after: Option<Id>) -> io::Result<Vec<(Id, Geometry)>>;
-}
-pub trait AssetWriter {
-    fn write(&self, location: &str, bytes: &[u8]) -> io::Result<()>;
 }
 
 fn error(e: impl std::fmt::Display) -> io::Error {
@@ -68,13 +55,17 @@ fn adaptive_surface_fidelity(frame: Bounds, settings: &Settings, pixel_fidelity:
         pixel_fidelity
     }
 }
-fn new_id() -> Id {
-    Id::from_bytes(*uuid::Uuid::new_v4().as_bytes())
+
+#[derive(Clone, Copy)]
+pub struct Planner<'a> {
+    pub kernel: &'a dyn SpatialKernel,
+    pub geology: crate::geology::Planner,
+    pub geography: crate::geography::batch::Planner,
 }
 #[derive(Clone)]
 pub(super) enum PriorEntry {
     InMemory(Arc<(Geology, Settings, BTreeMap<String, Id>)>),
-    Stored(atlas_generation_v2::store::PriorRef),
+    Stored(crate::store::PriorRef),
 }
 impl PriorEntry {
     pub(super) fn checkpoint(&self) -> Id {
@@ -85,8 +76,8 @@ impl PriorEntry {
     }
 }
 #[derive(Clone)]
-struct Draft {
-    viewer: bool,
+// Arconis: docs/architecture/subsystems.arconis#item=j_run
+pub struct Draft {
     frame: Bounds,
     space: Id,
     world: Id,
@@ -150,15 +141,6 @@ impl Draft {
             })
             .collect()
     }
-    fn reload_live_parent(&mut self, root: Arc<dyn ByteStore>) -> io::Result<()> {
-        let Some(parent) = self.parent.clone() else {
-            return Err(error("This map has no parent to refresh from"));
-        };
-        let (live_ref, anc) = storage::reload_ancestor(root, parent.map_id, self.frame)?;
-        self.parent = Some(live_ref);
-        self.ancestor = Some(anc);
-        Ok(())
-    }
     fn prepare_parent_for_geology(&mut self) -> io::Result<()> {
         let local = self.settings.local;
         if let Some(anc) = self.ancestor.as_mut() {
@@ -186,10 +168,10 @@ impl Draft {
         if self.settings.through == 0 {
             return Ok(());
         }
-        let kernel = self.kernel()?;
+        let kernel = planner.kernel;
         let dirty = self
             .stage()
-            .dirty_process_owners(&kernel, &self.geology, planner.geography)
+            .dirty_process_owners(kernel, &self.geology, planner.geography)
             .map_err(error)?;
         if let Some(anc) = self.ancestor.as_mut() {
             let anc = Arc::make_mut(anc);
@@ -201,17 +183,10 @@ impl Draft {
         }
         Ok(())
     }
-    fn prepare_preview(&mut self, root: Arc<dyn ByteStore>) -> io::Result<()> {
-        self.geology.ensure_all_loaded().map_err(error)?;
-        if self.viewer {
-            self.ensure_published_surface(root)?;
-        }
-        Ok(())
-    }
     fn prior_entry(&self) -> PriorEntry {
         match (&self.base, self.base_checkpoint) {
             (Some(reference), Some(saved)) if saved == self.geology.id => {
-                PriorEntry::Stored(atlas_generation_v2::store::PriorRef {
+                PriorEntry::Stored(crate::store::PriorRef {
                     checkpoint: self.geology.id,
                     reference: reference.clone(),
                 })
@@ -226,12 +201,13 @@ impl Draft {
     fn ensure_published_surface(&mut self, root: Arc<dyn ByteStore>) -> io::Result<()> {
         if self.published.is_none() {
             if let Some(key) = &self.surface_key {
-                self.published = Some(storage::load_surface_with(root, key)?);
+                self.published =
+                    Some(ledger::load_surface(root, key.clone(), None).map_err(error)?);
             }
         }
         Ok(())
     }
-    fn restore_prior(
+    pub fn restore_prior(
         &mut self,
         checkpoint: Id,
         root: Arc<dyn ByteStore>,
@@ -248,11 +224,11 @@ impl Draft {
                 self.surface_key = None;
             }
             PriorEntry::Stored(prior_ref) => {
-                let restored = storage::read_with(root, &prior_ref.reference)?;
-                self.geology = restored.geology;
-                self.settings = restored.settings;
-                self.parent_inputs = restored.parent_inputs;
-                self.surface_key = restored.surface_key;
+                let m = ledger::read_manifest(root.clone(), &prior_ref.reference).map_err(error)?;
+                self.geology = ledger::open_lazy_geology(root, &m, None);
+                self.settings = m.settings;
+                self.parent_inputs = m.parent_inputs;
+                self.surface_key = m.surface;
             }
         }
         self.prior.truncate(i);
@@ -274,14 +250,17 @@ impl Draft {
         let previous = self.geology.clone();
         let mut candidate = self.geology.branch();
         self.stage()
-            .generate_processes(&self.kernel()?, &mut candidate, planner.geography)
+            .generate_processes(planner.kernel, &mut candidate, planner.geography)
             .map_err(error)?;
         self.geology.accept(candidate).map_err(error)?;
         self.sync_parent_inputs(&previous);
-        self.invalidate_earthworks(&previous)
+        self.invalidate_earthworks(&previous, planner.kernel)
     }
-    fn invalidate_earthworks(&mut self, previous: &Geology) -> io::Result<()> {
-        let k = self.kernel()?;
+    fn invalidate_earthworks(
+        &mut self,
+        previous: &Geology,
+        k: &dyn SpatialKernel,
+    ) -> io::Result<()> {
         for (from, to) in [(previous, &self.geology), (&self.geology, previous)] {
             for (owner, operations) in from.changed_surfaces() {
                 if to
@@ -304,11 +283,8 @@ impl Draft {
         }
         Ok(())
     }
-    fn precision(&self) -> f64 {
+    pub fn precision(&self) -> f64 {
         precision(self.frame)
-    }
-    fn kernel(&self) -> io::Result<NativeGeos> {
-        NativeGeos::new(self.precision()).map_err(error)
     }
     fn regenerate(
         &mut self,
@@ -318,9 +294,9 @@ impl Draft {
         self.prepare_parent_for_geology()?;
         let previous = self.geology.clone();
         let stage = self.stage();
-        let kernel = self.kernel()?;
+        let kernel = planner.kernel;
         let mut next = stage
-            .generate(&kernel, &self.geology, previous_settings, planner.geology)
+            .generate(kernel, &self.geology, previous_settings, planner.geology)
             .map_err(error)?;
         if self.geology.revision_id(ProcessId::Elevation)
             != next.checkpoint.revision_id(ProcessId::Elevation)
@@ -331,11 +307,11 @@ impl Draft {
         }
         self.prepare_parent_for_processes(planner)?;
         self.stage()
-            .generate_processes(&kernel, &mut next, planner.geography)
+            .generate_processes(kernel, &mut next, planner.geography)
             .map_err(error)?;
         self.geology.accept(next).map_err(error)?;
         self.sync_parent_inputs(&previous);
-        self.invalidate_earthworks(&previous)
+        self.invalidate_earthworks(&previous, planner.kernel)
     }
 }
 /// How a refined child map frames the ground around its selected subject.
@@ -352,73 +328,6 @@ pub enum SelectionFraming {
     Outline,
 }
 
-#[derive(Deserialize)]
-#[serde(
-    tag = "action",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum Action {
-    Estimate {
-        adopt: Option<MapRef>,
-        quality: Option<Quality>,
-        adaptive: Option<u8>,
-        frame: Option<Bounds>,
-        selection: Option<Box<RegionSelection>>,
-        local: Option<LocalScale>,
-        centered_width: Option<f64>,
-        #[serde(default)]
-        framing: SelectionFraming,
-    },
-    Start {
-        controls: Option<Box<Controls>>,
-        #[serde(default)]
-        viewer: bool,
-        local: Option<LocalScale>,
-        centered_width: Option<f64>,
-        #[serde(default)]
-        framing: SelectionFraming,
-        quality: Option<Quality>,
-        adaptive: Option<u8>,
-        geography: Option<Geography>,
-        seed: Option<i32>,
-        adopt: Option<MapRef>,
-        frame: Option<Bounds>,
-        map: Option<MapRef>,
-        /// Optional newer revision of the same parent map to adopt when opening `map`
-        /// (for example, rerunning a child stage after updating its parent without
-        /// regenerating the child's geology).
-        #[serde(default)]
-        parent: Option<MapRef>,
-        /// Open `map` as an independent copy so accepting creates a new map ID without mutating `map`.
-        #[serde(default)]
-        copy: bool,
-        selection: Option<Box<RegionSelection>>,
-    },
-    Compute {
-        candidate: Id,
-        through: usize,
-    },
-    Preview {
-        candidate: Id,
-        published: Option<MapRef>,
-    },
-    Publish {
-        candidate: Id,
-        name: String,
-    },
-    Vary {
-        candidate: Id,
-        change: Box<Edit>,
-    },
-    Earlier {
-        candidate: Id,
-        checkpoint: Id,
-    },
-    Discard {
-        candidates: Vec<Id>,
-    },
-}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Controls {
     coasts: CoastControls,
@@ -455,30 +364,6 @@ pub enum Edit {
     Seed {
         seed: i32,
     },
-    Reroll {
-        owner: String,
-    },
-    RerollStage {
-        stage: String,
-    },
-    /// Re-run from a named stage or process onward, keeping all earlier containers untouched.
-    /// Keeps exact seeds by default (`reroll: false`) for apples-to-apples code verification.
-    Rerun {
-        from: String,
-        #[serde(default)]
-        reroll: bool,
-        #[serde(default)]
-        through: Option<String>,
-    },
-    /// Run the next stage that has not been run.
-    Advance,
-    /// Non-destructively refresh stale child stages against the living parent's latest products,
-    /// preserving child pins, declarations, height anchors, and process controls.
-    RefreshParent,
-    ProcessControls {
-        owner: String,
-        controls: Value,
-    },
     Controls(Controls),
     Pin {
         feature: Id,
@@ -492,6 +377,7 @@ pub enum Edit {
         points: Vec<Point>,
     },
     Height {
+        id: Id,
         point: Point,
         radius: f64,
         height: f64,
@@ -642,58 +528,59 @@ pub struct RiverPaths {
     pub points: Vec<Point>,
 }
 
-/// The ground an estimate is for: a selection of a parent map, a map adopted whole,
-/// or a new world of the given frame.
-enum EstimateGround<'a> {
-    Selection {
-        selection: &'a RegionSelection,
-        centered_width: Option<f64>,
-        framing: SelectionFraming,
-    },
-    Adopted(&'a MapRef),
-    World(Option<Bounds>),
-}
-impl<'a> EstimateGround<'a> {
-    /// A selection wins over an adopted map, which wins over a world frame.
-    fn of(
-        selection: Option<&'a RegionSelection>,
-        centered_width: Option<f64>,
-        framing: SelectionFraming,
-        adopt: Option<&'a MapRef>,
-        frame: Option<Bounds>,
-    ) -> Self {
-        match (selection, adopt) {
-            (Some(selection), _) => Self::Selection {
-                selection,
-                centered_width,
-                framing,
-            },
-            (None, Some(source)) => Self::Adopted(source),
-            (None, None) => Self::World(frame),
-        }
-    }
-}
-fn sampling_estimate(
-    store: &dyn GenerationMaps,
-    root: Arc<dyn ByteStore>,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    frame: Option<Bounds>,
+    local: Option<LocalScale>,
     quality: Option<Quality>,
     adaptive: Option<u8>,
-    ground: EstimateGround<'_>,
-    local: Option<LocalScale>,
-) -> io::Result<Value> {
-    let adaptive = Scale::validate_adaptive(adaptive).map_err(error)?;
-    let (scale, area, bounds, local) = match ground {
-        EstimateGround::Selection {
-            selection,
+    centered_width: Option<f64>,
+    #[serde(default)]
+    framing: SelectionFraming,
+    geography: Option<Geography>,
+    controls: Option<Controls>,
+    seed: Option<i32>,
+    selection: Option<RegionSelection>,
+    adopt: Option<MapRef>,
+    map: Option<MapRef>,
+    parent: Option<MapRef>,
+    #[serde(default)]
+    copy: bool,
+    world: Option<Id>,
+    space: Option<Id>,
+}
+impl Source {
+    pub fn estimate<K: SpatialKernel>(
+        self,
+        input: Option<GenerationFrame>,
+        root: Arc<dyn ByteStore>,
+        kernel: fn(f64) -> Result<K, String>,
+    ) -> io::Result<Value> {
+        let Self {
+            frame,
+            local,
+            quality,
+            adaptive,
             centered_width,
             framing,
-        } => {
-            let parent = store.frame(&selection.parent)?;
-            let kernel = NativeGeos::new(parent.precision).map_err(error)?;
-            let (prior, parent_local) = storage::sampling_with(root, &selection.parent)?;
+            selection,
+            adopt,
+            ..
+        } = self;
+        let adaptive = Scale::validate_adaptive(adaptive).map_err(error)?;
+        let (scale, area, bounds, local) = if let Some(selection) = selection.as_ref() {
+            let parent = input
+                .as_ref()
+                .ok_or_else(|| error("Missing parent frame"))?;
+            let kernel = kernel(parent.precision).map_err(error)?;
+            let (prior, parent_local) = {
+                let m = ledger::read_manifest(root, &selection.parent).map_err(error)?;
+                (m.settings.scale, m.settings.local)
+            };
             let local = child_local(parent_local, local);
             let shape =
-                selection_chart(selection, &parent, &kernel, centered_width, local, framing)?;
+                selection_chart(selection, parent, &kernel, centered_width, local, framing)?;
             let area = kernel.area(&shape).map_err(error)?;
             let scale = child_scale(
                 prior,
@@ -704,10 +591,9 @@ fn sampling_estimate(
                 local,
             );
             (scale, area, kernel.bounds(&shape).map_err(error)?, local)
-        }
-        EstimateGround::Adopted(source) => {
-            let map = store.frame(source)?;
-            let kernel = NativeGeos::new(map.precision).map_err(error)?;
+        } else if adopt.is_some() {
+            let map = input.ok_or_else(|| error("Missing adopted frame"))?;
+            let kernel = kernel(map.precision).map_err(error)?;
             let area = kernel
                 .area(&atlas_map::regions::as_geometry(&map.footprint))
                 .map_err(error)?;
@@ -721,8 +607,7 @@ fn sampling_estimate(
                 map.bounds,
                 local,
             )
-        }
-        EstimateGround::World(frame) => {
+        } else {
             let frame = frame.unwrap_or(Bounds(0., 0., 6e6, 3e6));
             if !valid(frame) {
                 return Err(error("Invalid world bounds"));
@@ -737,381 +622,321 @@ fn sampling_estimate(
                 frame,
                 local,
             )
-        }
-    };
-    let measure = scale.measures(bounds, local);
-    let spacing = measure.step_m;
-    let cell_area = spacing.powi(2);
-    Ok(json!({
-        "quality": scale.quality,
-        "level": scale.level,
-        "spacing": spacing,
-        "adaptive": measure.adaptive,
-        "finestSpacing": measure.finest_step_m(),
-        "cellArea": cell_area,
-        "cells": (area / cell_area).ceil(),
-    }))
-}
-// Arconis: docs/architecture/subsystems.arconis#item=j_run — native candidate handles.
-pub struct Workspace {
-    planner: Planner,
-    drafts: BTreeMap<Id, Draft>,
-    scratch: publication::Scratch,
-}
-impl Workspace {
-    pub fn new(planner: Planner) -> Self {
-        Self {
-            planner,
-            drafts: BTreeMap::new(),
-            scratch: Default::default(),
-        }
+        };
+        let measure = scale.measures(bounds, local);
+        let spacing = measure.step_m;
+        let cell_area = spacing.powi(2);
+        Ok(json!({
+            "quality": scale.quality,
+            "level": scale.level,
+            "spacing": spacing,
+            "adaptive": measure.adaptive,
+            "finestSpacing": measure.finest_step_m(),
+            "cellArea": cell_area,
+            "cells": (area / cell_area).ceil(),
+        }))
     }
-    pub fn execute(
-        &mut self,
-        action: Action,
-        store: &mut dyn GenerationMaps,
-        files: &dyn AssetWriter,
+
+    pub fn open<K: SpatialKernel>(
+        self,
+        input: Option<GenerationFrame>,
         root: Arc<dyn ByteStore>,
-    ) -> io::Result<Value> {
-        match action {
-            Action::Estimate {
-                adopt,
+        kernel: fn(f64) -> Result<K, String>,
+        child: fn(
+            &crate::geography::batch::Settings,
+        ) -> Result<crate::geography::batch::Settings, String>,
+    ) -> io::Result<Draft> {
+        let Self {
+            frame,
+            local,
+            quality,
+            adaptive,
+            centered_width,
+            framing,
+            selection,
+            adopt,
+            world,
+            space,
+            seed,
+            controls,
+            geography,
+            map,
+            parent,
+            copy,
+        } = self;
+        let adaptive = Scale::validate_adaptive(adaptive).map_err(error)?;
+        let mut draft = if let Some(r) = map {
+            let mut d = checkpoint::open(root, &r, parent.as_ref())?;
+            if copy {
+                d.base = None;
+                d.base_checkpoint = None;
+            }
+            d
+        } else if let Some(mut selection) = selection {
+            let parent = input
+                .as_ref()
+                .ok_or_else(|| error("Missing parent frame"))?;
+            // Read only the living parent's compact manifest; slices load lazily on Compute.
+            let ancestor_manifest =
+                ledger::read_manifest(root.clone(), &selection.parent).map_err(error)?;
+            let local = child_local(ancestor_manifest.settings.local, local);
+            let kernel = kernel(precision(ancestor_manifest.frame)).map_err(error)?;
+            let shape =
+                selection_chart(&selection, parent, &kernel, centered_width, local, framing)?;
+            let scale = child_scale(
+                ancestor_manifest.settings.scale,
+                kernel.area(&shape).map_err(error)?,
+                selection.region_path.len(),
                 quality,
                 adaptive,
-                frame,
-                selection,
                 local,
-                centered_width,
-                framing,
-            } => sampling_estimate(
-                store,
+            );
+            selection.geometry = atlas_map::regions::as_region(shape).map_err(error)?;
+            let frame = kernel
+                .bounds(&atlas_map::regions::as_geometry(&selection.geometry))
+                .map_err(error)?;
+
+            let ancestor_geology = ledger::open_lazy_geology(
                 root,
-                quality,
-                adaptive,
-                EstimateGround::of(
-                    selection.as_deref(),
-                    centered_width,
-                    framing,
-                    adopt.as_ref(),
-                    frame,
-                ),
-                local,
-            ),
-            Action::Start {
-                controls,
-                viewer,
-                local,
-                centered_width,
-                framing,
-                quality,
-                adaptive,
-                geography,
-                seed,
-                adopt,
+                &ancestor_manifest,
+                Some(ledger::refinement_slice_bounds(frame)),
+            );
+            Draft {
                 frame,
-                map,
-                parent,
-                copy,
-                selection,
-            } => {
-                let adaptive = Scale::validate_adaptive(adaptive).map_err(error)?;
-                if parent.is_some() && map.is_none() {
-                    return Err(error("Parent refresh requires opening an existing map"));
-                }
-                if local.is_some() && selection.is_none()
-                    || centered_width.is_some() && local.is_none()
-                {
-                    return Err(error("Choose a parent selection for local geology"));
-                }
-                if [map.is_some(), selection.is_some(), adopt.is_some()]
-                    .into_iter()
-                    .filter(|v| *v)
-                    .count()
-                    > 1
-                {
-                    return Err(error("Choose one geology source"));
-                }
-                let mut draft = if let Some(r) = map {
-                    let map = store.frame(&r)?;
-                    if map.edits > 0 {
-                        return Err(error("This local map has authored ground edits"));
-                    }
-                    let mut d = storage::read_with_store_and_parent(root, &r, parent.as_ref())?;
-                    if copy {
-                        d.base = None;
-                        d.base_checkpoint = None;
+                space: ancestor_manifest.space,
+                world: ancestor_manifest.world,
+                base: None,
+                base_checkpoint: None,
+                parent: Some(selection.parent),
+                footprint: Some(selection.geometry),
+                settings: Settings {
+                    processes: child(&ancestor_manifest.settings.processes).map_err(error)?,
+                    local,
+                    scale,
+                    geography: Some(ancestor_manifest.settings.geography.unwrap_or(Geography {
+                        cylindrical: false,
+                        ..Default::default()
+                    })),
+                    instructions: crate::geology::Instructions {
+                        inherited: ancestor_manifest
+                            .settings
+                            .instructions
+                            .inherited
+                            .into_iter()
+                            .chain(ancestor_manifest.settings.instructions.declarations)
+                            .collect(),
+                        ..Default::default()
+                    },
+                    landforms: if local.is_some() {
+                        FormControls {
+                            prominence: 4.,
+                            ..Settings::default().landforms
+                        }
                     } else {
-                        d.base = Some(r);
-                        d.base_checkpoint = Some(d.geology.id);
-                    }
-                    d
-                } else if let Some(mut selection) = selection {
-                    selection.parent = atlas_generation_v2::store::ledger::live_head(
-                        root.clone(),
-                        selection.parent.map_id,
-                    )
-                    .map_err(error)?;
-                    let parent = store.frame(&selection.parent)?;
-                    if selection.space_id != parent.space_id {
-                        return Err(error("Region belongs to another map space"));
-                    }
-                    // Read only the living parent's compact manifest; slices load lazily on Compute.
-                    let ancestor_manifest =
-                        storage::read_manifest_with(root.clone(), &selection.parent)?;
-                    let local = child_local(ancestor_manifest.settings.local, local);
-                    let kernel =
-                        NativeGeos::new(precision(ancestor_manifest.frame)).map_err(error)?;
-                    let shape = selection_chart(
-                        &selection,
-                        &parent,
-                        &kernel,
-                        centered_width,
-                        local,
-                        framing,
-                    )?;
-                    let scale = child_scale(
-                        ancestor_manifest.settings.scale,
-                        kernel.area(&shape).map_err(error)?,
-                        selection.region_path.len(),
-                        quality,
+                        Settings::default().landforms
+                    },
+                    seed: seed.unwrap_or(ancestor_manifest.settings.seed),
+                    ..Default::default()
+                },
+                ancestor: Some(Arc::new(ancestor_geology)),
+                geology: Default::default(),
+                parent_inputs: BTreeMap::new(),
+                prior: vec![],
+                surface: None,
+                published: None,
+                surface_key: None,
+            }
+        } else {
+            let frame = frame.unwrap_or(Bounds(0., 0., 6_000_000., 3_000_000.));
+            if !valid(frame) {
+                return Err(error("Invalid world bounds"));
+            }
+            let geography = geography.unwrap_or_default();
+            geography.validate().map_err(error)?;
+            Draft {
+                frame,
+                space: space.ok_or_else(|| error("Missing map space"))?,
+                world: world.ok_or_else(|| error("Missing world"))?,
+                base: None,
+                base_checkpoint: None,
+                parent: None,
+                footprint: None,
+                ancestor: None,
+                settings: Settings {
+                    seed: seed.unwrap_or(42),
+                    geography: Some(geography),
+                    scale: Scale {
+                        quality: quality.unwrap_or_default(),
+                        level: 0,
                         adaptive,
-                        local,
-                    );
-                    selection.geometry = atlas_map::regions::as_region(shape).map_err(error)?;
-                    let frame = kernel
-                        .bounds(&atlas_map::regions::as_geometry(&selection.geometry))
-                        .map_err(error)?;
-                    let ancestor_geology =
-                        storage::open_parent_lazy(root, &selection.parent, frame)?;
-                    Draft {
-                        viewer,
-                        frame,
-                        space: ancestor_manifest.space,
-                        world: ancestor_manifest.world,
-                        base: None,
-                        base_checkpoint: None,
-                        parent: Some(selection.parent),
-                        footprint: Some(selection.geometry),
-                        settings: Settings {
-                            processes: (self.planner.child)(&ancestor_manifest.settings.processes)
-                                .map_err(error)?,
-                            local,
-                            scale,
-                            geography: Some(ancestor_manifest.settings.geography.unwrap_or(
-                                Geography {
-                                    cylindrical: false,
-                                    ..Default::default()
-                                },
-                            )),
-                            instructions: atlas_generation_v2::geology::Instructions {
-                                inherited: ancestor_manifest
-                                    .settings
-                                    .instructions
-                                    .inherited
-                                    .into_iter()
-                                    .chain(ancestor_manifest.settings.instructions.declarations)
-                                    .collect(),
-                                ..Default::default()
-                            },
-                            landforms: if local.is_some() {
-                                FormControls {
-                                    prominence: 4.,
-                                    ..Settings::default().landforms
-                                }
-                            } else {
-                                Settings::default().landforms
-                            },
-                            seed: seed.unwrap_or(ancestor_manifest.settings.seed),
-                            ..Default::default()
-                        },
-                        ancestor: Some(Arc::new(ancestor_geology)),
-                        geology: Default::default(),
-                        parent_inputs: BTreeMap::new(),
-                        prior: vec![],
-                        surface: None,
-                        published: None,
-                        surface_key: None,
-                    }
-                } else {
-                    let frame = frame.unwrap_or(Bounds(0., 0., 6_000_000., 3_000_000.));
-                    if !valid(frame) {
-                        return Err(error("Invalid world bounds"));
-                    }
-                    let geography = geography.unwrap_or_default();
-                    geography.validate().map_err(error)?;
-                    Draft {
-                        viewer,
-                        frame,
-                        space: new_id(),
-                        world: new_id(),
-                        base: None,
-                        base_checkpoint: None,
-                        parent: None,
-                        footprint: None,
-                        ancestor: None,
-                        settings: Settings {
-                            seed: seed.unwrap_or(42),
-                            geography: Some(geography),
-                            scale: Scale {
-                                quality: quality.unwrap_or_default(),
-                                level: 0,
-                                adaptive,
-                            },
-                            ..Default::default()
-                        },
-                        geology: Default::default(),
-                        parent_inputs: BTreeMap::new(),
-                        prior: vec![],
-                        surface: None,
-                        published: None,
-                        surface_key: None,
-                    }
-                };
-                draft.viewer = viewer;
-                if let Some(controls) = controls {
-                    if !draft.geology.is_empty() {
-                        return Err(error("Use a stage change to edit an existing map"));
-                    }
-                    controls.install(&mut draft.settings);
-                }
-                if let Some(source) = adopt {
-                    adopt_coasts(&mut draft, store, source)?;
-                }
-                Ok(self.hold(draft))
+                    },
+                    ..Default::default()
+                },
+                geology: Default::default(),
+                parent_inputs: BTreeMap::new(),
+                prior: vec![],
+                surface: None,
+                published: None,
+                surface_key: None,
             }
-            Action::Compute { candidate, through } => {
-                let draft = self
-                    .drafts
-                    .get_mut(&candidate)
-                    .ok_or_else(|| error("This geology candidate has closed"))?;
-                if through > draft.stage().parent_stage_limit() {
-                    return Err(error("Run the requested stage on the parent first"));
-                }
-                let previous_through = draft.settings.through;
-                draft.settings.through = through;
-                if draft.geology.is_empty() {
-                    draft.regenerate(None, self.planner)?;
-                } else if through != previous_through {
-                    draft.update_processes(self.planner)?;
-                }
-                Ok(Value::Null)
+        };
+        if let Some(controls) = controls {
+            if !draft.geology.is_empty() {
+                return Err(error("Use a stage change to edit an existing map"));
             }
-            Action::Preview {
-                candidate,
-                published,
-            } => {
-                let draft = self.get(candidate)?.clone();
-                self.preview(draft, published, root)
+            controls.install(&mut draft.settings);
+        }
+        if let Some(source) = adopt {
+            let map = input.ok_or_else(|| error("Missing adopted frame"))?;
+            draft.frame = map.bounds;
+            if let Some(g) = &mut draft.settings.geography {
+                g.cylindrical = map.periodic_width.is_some();
             }
-            Action::Publish { candidate, name } => {
-                let mut draft = self.get(candidate)?.clone();
-                let reference = self.publish(&mut draft, &name, store, files, root)?;
-                draft.base = Some(reference.clone());
-                draft.base_checkpoint = Some(draft.geology.id);
-                self.drafts.insert(candidate, draft);
-                Ok(json!(reference))
-            }
-            Action::Vary { candidate, change } => {
-                let mut draft = self.get(candidate)?.clone();
-                let previous_settings = draft.settings.clone();
-                let previous_id = draft.geology.id;
-                let previous_entry = draft.prior_entry();
-                if matches!(*change, Edit::RefreshParent) {
-                    draft.reload_live_parent(root)?;
-                }
-                edits::apply(&mut draft, *change, &previous_settings, self.planner)?;
-                if previous_id != draft.geology.id {
-                    draft.prior.push(previous_entry);
-                }
-                Ok(self.hold(draft))
-            }
-            Action::Earlier {
-                candidate,
-                checkpoint,
-            } => {
-                let mut draft = self.get(candidate)?.clone();
-                draft.restore_prior(checkpoint, root, self.planner)?;
-                Ok(self.hold(draft))
-            }
-            Action::Discard { candidates } => {
-                for id in candidates {
-                    self.drafts.remove(&id);
-                }
-                Ok(Value::Null)
-            }
+            draft.settings.scale.level = map.level;
+            draft.settings.instructions.adopted_region = map.profile == "region";
+            draft.footprint = Some(map.footprint);
+            draft.settings.instructions.adopted_coasts = Some(source);
+        }
+
+        Ok(draft)
+    }
+}
+
+/// A resolved plan specifies the exact products to withdraw or reroll.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    through: usize,
+    withdraw: Option<ProcessId>,
+    rolls: Vec<ProcessId>,
+    controls: Option<(ProcessId, Value)>,
+    edit: Option<Edit>,
+    refresh: bool,
+}
+impl Draft {
+    /// Install one spatial-query page of pinned, authored coastlines.
+    pub fn adopt(&mut self, coasts: Vec<(Id, Geometry)>) -> io::Result<()> {
+        if self.settings.instructions.adopted_coasts.is_none() || !self.geology.is_empty() {
+            return Err(error("Expected a new draft with authored coasts"));
+        }
+        for (id, geometry) in coasts {
+            crate::continents::polygons(&geometry).map_err(error)?;
+            self.settings
+                .instructions
+                .land
+                .push(Arc::new(crate::continents::Landmass {
+                    origin: Default::default(),
+                    id,
+                    geometry,
+                    pinned: true,
+                    reaches: Vec::new(),
+                }));
+        }
+        Ok(())
+    }
+    pub fn frame(&self) -> Bounds {
+        self.frame
+    }
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+    pub fn geology(&self) -> &Geology {
+        &self.geology
+    }
+    pub fn footprint(&self) -> Option<&RegionGeometry> {
+        self.footprint.as_ref()
+    }
+    pub fn wraps(&self) -> bool {
+        self.parent.is_none()
+            && self.settings.local.is_none()
+            && !self.settings.instructions.adopted_region
+            && self.settings.geography.is_some_and(|g| g.cylindrical)
+    }
+    pub fn info(&self) -> io::Result<Value> {
+        let active: Vec<_> = self
+            .stage()
+            .panels(&self.geology)
+            .map_err(error)?
+            .into_iter()
+            .map(|p| p.owner)
+            .collect();
+        Ok(
+            json!({"empty":self.geology.is_empty(),"through":self.settings.through,"active":active,"base":self.base,"parent":self.parent}),
+        )
+    }
+    pub fn compute(&mut self, through: usize, planner: Planner) -> io::Result<()> {
+        let previous = self.settings.through;
+        self.settings.through = through;
+        if self.geology.is_empty() {
+            self.regenerate(None, planner)
+        } else if previous != through {
+            self.update_processes(planner)
+        } else {
+            Ok(())
         }
     }
-    // A temporary handle keeps large work buffers in-process while Python selects
-    // the eligible stage, publication target and lifetime of the visible candidate.
-    fn hold(&mut self, draft: Draft) -> Value {
-        let candidate = new_id();
-        let progress = json!({"candidate":candidate,"empty":draft.geology.is_empty(),
-            "through":draft.settings.through,"limit":draft.stage().parent_stage_limit()});
-        self.drafts.insert(candidate, draft);
-        progress
+    pub fn instruction_owners(&self, edit: Edit) -> Vec<ProcessId> {
+        match edit {
+            Edit::Declare { instructions } => {
+                instructions.iter().map(|i| i.outcome.owner()).collect()
+            }
+            Edit::Forget { instruction } => self
+                .settings
+                .instructions
+                .declarations
+                .iter()
+                .filter(|i| i.id == instruction)
+                .map(|i| i.outcome.owner())
+                .collect(),
+            _ => vec![],
+        }
     }
-    fn publish(
+    pub fn rebase(
         &mut self,
-        draft: &mut Draft,
-        name: &str,
-        store: &mut dyn GenerationMaps,
-        files: &dyn AssetWriter,
         root: Arc<dyn ByteStore>,
-    ) -> io::Result<MapRef> {
-        if name.trim().is_empty() {
-            return Err(error("Name this map"));
+        parent: MapRef,
+    ) -> io::Result<Option<ProcessId>> {
+        if self.parent.as_ref().map(|p| p.map_id) != Some(parent.map_id) {
+            return Err(error("Parent map mismatch"));
         }
-        draft.geology.ensure_all_loaded().map_err(error)?;
-        draft.ensure_published_surface(root.clone())?;
-        let kernel = draft.kernel()?;
-        let grid = publication::output_grid(draft.frame, &draft.settings, draft.parent.is_some());
-        let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
-        let surface_fidelity = adaptive_surface_fidelity(draft.frame, &draft.settings, fidelity);
-        if draft
-            .published
-            .as_ref()
-            .is_some_and(|s| (s.fidelity() - surface_fidelity).abs() > surface_fidelity * 0.01)
-        {
-            draft.published = None;
-        }
-        let high = draft.published.get_or_insert(
-            Surface::new(
-                draft.frame,
-                surface_fidelity,
-                publication::tolerance(&draft.settings, fidelity, 12.),
-            )
-            .map_err(error)?,
-        );
-        let terrain = draft.geology.effective_terrain(&kernel).map_err(error)?;
-        let evaluator = terrain.evaluator(&kernel).map_err(error)?;
-        evaluator.fill(high, draft.frame, fidelity).map_err(error)?;
-        let reference = MapRef {
-            map_id: draft.base.as_ref().map_or_else(new_id, |m| m.map_id),
-            revision: new_id(),
-        };
-        storage::write_with(root.as_ref(), &reference, draft)?;
-        let accepted = publication::Accepted {
-            draft,
-            kernel: &kernel,
-            evaluator,
-        };
-        let result =
-            publication::publish(store, files, accepted, &mut self.scratch, &reference, name);
-        if let Err(e) = result {
-            storage::remove_revision_with(root.as_ref(), &reference)?;
-            return Err(e);
-        }
-        storage::commit_head_and_gc(root, &reference)?;
-        let keep = atlas_generation_v2::store::ledger::MAX_PRIOR_REVISIONS;
-        if draft.prior.len() > keep {
-            let drop_count = draft.prior.len() - keep;
-            draft.prior.drain(..drop_count);
-        }
-        Ok(reference)
+        self.ancestor = Some(Arc::new(checkpoint::open_parent_lazy(
+            root, &parent, self.frame,
+        )?));
+        self.parent = Some(parent);
+        let stale = self.stale_parent_owners();
+        Ok(ProcessId::ALL.iter().copied().find(|&owner| {
+            self.geology.has_product(owner)
+                && parent_reads_of(owner, self.settings.local)
+                    .iter()
+                    .any(|dep| stale.contains(dep))
+        }))
     }
-    /// Ordered samples in map metres. The caller must hold a computed candidate.
-    pub fn heights(&self, id: Id, points: &[Point], fidelity: f64) -> io::Result<Vec<f64>> {
-        let draft = self.get(id)?;
+    pub fn change(&mut self, plan: Change, planner: Planner) -> io::Result<()> {
+        let previous = self.prior_entry();
+        let settings = self.settings.clone();
+        self.settings.through = plan.through;
+        edits::apply(self, plan, &settings, planner)?;
+        if self.geology.id != previous.checkpoint() {
+            self.prior.push(previous);
+        }
+        Ok(())
+    }
+    pub fn pack(&self, store: &dyn ByteStore, r: &MapRef) -> io::Result<()> {
+        checkpoint::write_with(store, r, self)
+    }
+    pub fn published(&mut self, r: MapRef) {
+        self.base = Some(r);
+        self.base_checkpoint = Some(self.geology.id);
+        self.prior
+            .drain(..self.prior.len().saturating_sub(ledger::MAX_PRIOR_REVISIONS));
+    }
+    pub fn heights(
+        &self,
+        kernel: &dyn SpatialKernel,
+        points: &[Point],
+        fidelity: f64,
+    ) -> io::Result<Vec<f64>> {
+        let draft = self;
         if draft.geology.is_empty() {
             return Err(error("Compute the draft before sampling terrain"));
         }
@@ -1121,22 +946,22 @@ impl Workspace {
         {
             return Err(error("Invalid fidelity or point outside the draft"));
         }
-        let kernel = draft.kernel()?;
-        let terrain = draft.geology.effective_terrain(&kernel).map_err(error)?;
-        let evaluator = terrain.evaluator(&kernel).map_err(error)?;
+
+        let terrain = draft.geology.effective_terrain(kernel).map_err(error)?;
+        let evaluator = terrain.evaluator(kernel).map_err(error)?;
         points
             .iter()
             .map(|&p| evaluator.height(p, fidelity).map_err(error))
             .collect()
     }
     /// Original hydrology product, before downstream amendments.
-    pub fn river_paths(&self, id: Id) -> io::Result<Option<RiverPaths>> {
-        use atlas_generation_v2::{
+    pub fn river_paths(&self) -> io::Result<Option<RiverPaths>> {
+        use crate::{
             geography::Owned,
             hydrology::WaterNetwork,
             spatial::{trace_paths, xy},
         };
-        let Some(water) = WaterNetwork::get(&self.get(id)?.geology) else {
+        let Some(water) = WaterNetwork::get(&self.geology) else {
             return Ok(None);
         };
         let ids: BTreeMap<_, _> = water
@@ -1163,12 +988,12 @@ impl Workspace {
     }
 
     /// Native climate samples in degrees Celsius and millimetres per year.
-    pub fn climate_at(&self, id: Id, points: &[Point]) -> io::Result<Option<Vec<[f64; 2]>>> {
-        use atlas_generation_v2::{
+    pub fn climate_at(&self, points: &[Point]) -> io::Result<Option<Vec<[f64; 2]>>> {
+        use crate::{
             climate::{Moisture, Thermal},
             geography::Owned,
         };
-        let draft = self.get(id)?;
+        let draft = self;
         let (Some(t), Some(m)) = (Thermal::get(&draft.geology), Moisture::get(&draft.geology))
         else {
             return Ok(None);
@@ -1189,33 +1014,39 @@ impl Workspace {
         Ok(Some(values))
     }
 
-    fn get(&self, id: Id) -> io::Result<&Draft> {
-        self.drafts
-            .get(&id)
-            .ok_or_else(|| error("This geology candidate has closed"))
-    }
-    /// `published` is the map revision that already shows this geology, when one does.
-    fn preview(
-        &mut self,
-        mut d: Draft,
-        published: Option<MapRef>,
-        root: Arc<dyn ByteStore>,
-    ) -> io::Result<Value> {
-        d.prepare_preview(root)?;
-        let (size, tolerance) = if d.viewer { (512, 12.) } else { (144, 20.) };
-        let grid = if d.viewer {
-            publication::output_grid(d.frame, &d.settings, d.parent.is_some())
+    pub fn surface(&self, full: bool) -> io::Result<&Surface> {
+        if full {
+            self.published.as_ref()
         } else {
-            publication::grid(d.frame, size)
+            self.surface.as_ref()
+        }
+        .ok_or_else(|| error("Missing prepared surface"))
+    }
+    pub fn prepare(
+        &mut self,
+        root: Arc<dyn ByteStore>,
+        kernel: &dyn SpatialKernel,
+        full: bool,
+        fidelity: f64,
+    ) -> io::Result<()> {
+        self.geology.ensure_all_loaded().map_err(error)?;
+        if full {
+            self.ensure_published_surface(root)?;
+        }
+        let d = self;
+        let tolerance = if d.settings.local.is_some() {
+            (fidelity * 0.05).min(0.15)
+        } else if full {
+            12.
+        } else {
+            20.
         };
-        let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
-        let surface_fidelity = if d.viewer {
+        let surface_fidelity = if full {
             adaptive_surface_fidelity(d.frame, &d.settings, fidelity)
         } else {
             fidelity
         };
-        let kernel = d.kernel()?;
-        let target = if d.viewer {
+        let target = if full {
             &mut d.published
         } else {
             &mut d.surface
@@ -1226,28 +1057,17 @@ impl Workspace {
         {
             *target = None;
         }
-        let surface = target.get_or_insert(
-            Surface::new(
-                d.frame,
-                surface_fidelity,
-                publication::tolerance(&d.settings, fidelity, tolerance),
-            )
-            .map_err(error)?,
-        );
-        let terrain = d.geology.effective_terrain(&kernel).map_err(error)?;
-        let evaluator = terrain.evaluator(&kernel).map_err(error)?;
+        let surface = target
+            .get_or_insert(Surface::new(d.frame, surface_fidelity, tolerance).map_err(error)?);
+        let terrain = d.geology.effective_terrain(kernel).map_err(error)?;
+        let evaluator = terrain.evaluator(kernel).map_err(error)?;
         evaluator.fill(surface, d.frame, fidelity).map_err(error)?;
-        drop(evaluator);
-        publication::raster_into(surface, grid, fidelity, &mut self.scratch.heights)?;
-        let heights = &self.scratch.heights;
-        let (tiles, reused, sample_bytes) = surface.storage();
-        let coverage = publication::coverage(
-            d.footprint.as_ref(),
-            grid,
-            &kernel,
-            &mut self.scratch.points,
-        )?;
-        let id = new_id();
+
+        Ok(())
+    }
+    pub fn preview(&self, kernel: &dyn SpatialKernel, full: bool) -> io::Result<Value> {
+        let d = self;
+        let (tiles, reused, sample_bytes) = self.surface(full)?.storage();
         let mut features = vec![];
         let mask = d.footprint.as_ref().map(atlas_map::regions::as_geometry);
         let world = d.geology.terrain().map_err(error)?.coordinates();
@@ -1259,13 +1079,13 @@ impl Workspace {
         };
         let clip = |geometry: &Geometry| -> io::Result<Option<Geometry>> {
             let working = if chart.cylindrical {
-                chart.geometry(geometry, &kernel)
+                chart.geometry(geometry, kernel)
             } else {
                 atlas_publication::features::chart::working(
                     geometry,
                     d.frame,
                     world.width(),
-                    &kernel,
+                    kernel,
                 )
             }
             .map_err(error)?;
@@ -1330,7 +1150,7 @@ impl Workspace {
                 (None, f.attributes),
             )?;
         }
-        let corridors = preview_corridors(&d, clip)?;
+        let corridors = preview_corridors(d, clip)?;
         let s = &d.settings;
         let mut lineage: Vec<_> = d
             .geology
@@ -1338,13 +1158,13 @@ impl Workspace {
             .values()
             .map(|r| json!({"id":r.id,"origin":r.origin}))
             .collect();
-        for revision in d.geology.terrain_revisions(&kernel).map_err(error)? {
+        for revision in d.geology.terrain_revisions(kernel).map_err(error)? {
             lineage.push(json!({"id": revision.id, "origin": revision.origin}));
         }
         let magic = d.geology.published_magic();
         for revision in d
             .geology
-            .geographic_amendments(&kernel, magic.as_ref())
+            .geographic_amendments(kernel, magic.as_ref())
             .map_err(error)?
         {
             lineage.push(json!({"id": revision.id, "origin": revision.origin}));
@@ -1354,75 +1174,36 @@ impl Workspace {
             .iter()
             .map(PriorEntry::checkpoint)
             .collect::<Vec<_>>();
-        let result = json!({"published":published,"coverage":coverage,"corridors":corridors,"candidate":id,"prior":prior,"materialization":{"tiles":tiles,"sharedTiles":reused,"sampleBytes":sample_bytes},"bounds":d.frame,"width":grid.width,"height":grid.height,"heights":heights,"features":features,"lineage":lineage,"seed":s.seed,"controls":{"coasts":s.coasts,"structure":s.structure,"landforms":s.landforms,"roughness":s.roughness}});
+        let result = json!({"corridors":corridors,"prior":prior,"materialization":{"tiles":tiles,"sharedTiles":reused,"sampleBytes":sample_bytes},"bounds":d.frame,"features":features,"lineage":lineage,"seed":s.seed,"controls":{"coasts":s.coasts,"structure":s.structure,"landforms":s.landforms,"roughness":s.roughness}});
         let mut result = result;
         result["processes"] = json!(d.stage().panels(&d.geology).map_err(error)?);
-        result["stages"] = json!(d.stage().stages());
         result["geography"] = json!(s.geography);
         result["scale"] = json!(s.scale);
         result["latitudeBounds"] = json!(s.geography.map(|g| [
             g.latitude(world.bounds, d.frame.1),
             g.latitude(world.bounds, d.frame.3)
         ]));
-        result["instructions"] = json!(edits::instructions(&d));
+        result["instructions"] = json!(edits::instructions(d));
         result["parentChanges"] = json!(d
             .stale_parent_owners()
             .into_iter()
             .map(|p| json!({"owner": p.owner(), "name": p.item().entry.name}))
             .collect::<Vec<_>>());
-        self.drafts.insert(id, d);
         Ok(result)
     }
 }
 
 /// Each later process's features as it made them, so one stage's contribution can be
 /// inspected on its own before later stages amend it.
-fn process_features(g: &Geology) -> Vec<(&str, atlas_generation_v2::stage::ProcessFeature)> {
+fn process_features(g: &Geology) -> Vec<(&str, crate::stage::ProcessFeature)> {
     g.products
         .iter()
         .filter_map(|(owner, revision)| match &revision.value {
-            atlas_generation_v2::geology::Product::Geography(outcome) => {
-                Some((owner.as_str(), outcome))
-            }
+            crate::geology::Product::Geography(outcome) => Some((owner.as_str(), outcome)),
             _ => None,
         })
         .flat_map(|(owner, outcome)| outcome.features().into_iter().map(move |f| (owner, f)))
         .collect()
-}
-
-fn adopt_coasts(d: &mut Draft, store: &dyn GenerationMaps, source: MapRef) -> io::Result<()> {
-    let map = store.frame(&source)?;
-    if !map.authored || !matches!(map.profile.as_str(), "world" | "region") {
-        return Err(error("Choose an authored continental map"));
-    }
-    d.frame = map.bounds;
-    if let Some(g) = &mut d.settings.geography {
-        g.cylindrical = map.periodic_width.is_some();
-    }
-    d.settings.scale.level = map.level;
-    d.settings.instructions.adopted_region = map.profile == "region";
-    d.footprint = Some(map.footprint);
-    d.settings.instructions.adopted_coasts = Some(source.clone());
-    let mut after = None;
-    loop {
-        let coasts = store.coasts(&source, after)?;
-        if coasts.is_empty() {
-            return Ok(());
-        }
-        for (id, geometry) in coasts {
-            atlas_generation_v2::continents::polygons(&geometry).map_err(error)?;
-            d.settings.instructions.land.push(Arc::new(
-                atlas_generation_v2::continents::Landmass {
-                    origin: Default::default(),
-                    id,
-                    geometry,
-                    pinned: true,
-                    reaches: Vec::new(),
-                },
-            ));
-            after = Some(id);
-        }
-    }
 }
 
 fn preview_corridors(
@@ -1452,6 +1233,7 @@ mod tests {
     use super::*;
     use atlas_map::regions::{as_region, rectangle};
     use atlas_map::spatial::Overlay;
+    use atlas_spatial::geometry::NativeGeos;
 
     fn parent_map(bounds: Bounds) -> (GenerationFrame, Id) {
         let space_id = Id::from_name("surface");
@@ -1464,8 +1246,6 @@ mod tests {
             footprint: as_region(rectangle(bounds)).unwrap(),
             level: 1,
             profile: "region".into(),
-            authored: false,
-            edits: 0,
         };
         (parent, space_id)
     }
@@ -1549,7 +1329,7 @@ mod tests {
 
     #[test]
     fn opening_depth_two_child_reads_zero_grandparent_manifests_or_unrelated_parent_packs() {
-        use atlas_generation_v2::{
+        use crate::{
             geography::{Outcome, Owned},
             past::{Episode, EpisodeKind, WorldPast},
             stage::{Change, Origin, Revision},
@@ -1612,7 +1392,7 @@ mod tests {
                     cause: None,
                     change: Change::Whole,
                 },
-                atlas_generation_v2::geology::Product::Geography(Arc::new(Outcome::Past(past))),
+                crate::geology::Product::Geography(Arc::new(Outcome::Past(past))),
             )
             .unwrap();
             cand.install(vec![rev], |_| Ok(())).unwrap();
@@ -1668,7 +1448,7 @@ mod tests {
         }
 
         store.reads.lock().unwrap().clear();
-        let draft = storage::read_with(store.clone(), &province_ref).unwrap();
+        let draft = checkpoint::open(store.clone(), &province_ref, Some(&country_ref)).unwrap();
         let opened_reads = store.reads.lock().unwrap().clone();
 
         // Zero grandparent (world_ref) manifests or product packs read on depth-2 open!
@@ -1688,7 +1468,7 @@ mod tests {
 
     #[test]
     fn a_map_is_behind_its_parent_until_every_process_that_read_the_change_reads_it_again() {
-        use atlas_generation_v2::{
+        use crate::{
             geography::Outcome,
             geology::Product,
             past::WorldPast,
@@ -1718,7 +1498,6 @@ mod tests {
         };
         let parent = made(&Geology::default(), ProcessId::Elevation, 1);
         let mut d = Draft {
-            viewer: false,
             frame: Bounds(0., 0., 1., 1.),
             space: Id::NIL,
             world: Id::NIL,

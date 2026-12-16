@@ -49,15 +49,16 @@ def test_paired_fields_and_tree():
     assert (edges[:, :4] >= 0).all() and (edges[:, :4] <= 1).all()
 
 
-def test_closed_candidate():
+def test_sampling_requires_computed_draft(tmp_path):
     import atlas_native
+    from uuid import uuid4
+    from atlas.generation.packs import Disk
 
-    with pytest.raises(ValueError, match="closed"):
-        native.heights(
-            atlas_native.Drafts(),
-            "00000000-0000-0000-0000-000000000001",
-            np.ones((2, 2)),
-        )
+    draft = atlas_native.NativeDraft(
+        {"world": str(uuid4()), "space": str(uuid4())}, None, Disk(tmp_path)
+    )
+    with pytest.raises(ValueError, match="Compute"):
+        native.heights(draft, np.ones((2, 2)))
 
 
 def test_resistance_and_routing():

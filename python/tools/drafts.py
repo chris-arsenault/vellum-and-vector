@@ -9,10 +9,12 @@ import cbor2
 from pydantic import TypeAdapter
 
 from atlas.contracts import MapRef
-from atlas.generation.workspace import STAGES
+from atlas.generation.publication import Superseded
+from atlas.generation.schedule import STAGES
 from atlas.gis.authored import NewMapRequest, create
 from atlas.gis.database import RECORD, Database, Lan, Maps, Record
 from atlas.gis.editing import editing
+from atlas.gis.publication import Publisher
 from atlas.gis.storage import Files
 from atlas.hosts.application import Application
 from atlas.hosts.generation import Generation
@@ -83,6 +85,20 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
         )
         assert STAGES.validate_python(varied["stages"])[1].run
         print("Advanced", varied["candidate"], flush=True)
+        rerun = call(
+            {
+                "action": "vary",
+                "candidate": varied["candidate"],
+                "change": {
+                    "kind": "rerun",
+                    "from": "magic-sources",
+                    "through": "Magic foundations",
+                    "reroll": True,
+                },
+            }
+        )
+        assert STAGES.validate_python(rerun["stages"])[1].run
+        assert app.geology({"action": "discard", "candidates": [rerun["candidate"]]}) is None
         revised = call(
             {
                 "action": "vary",
@@ -117,9 +133,23 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
         if saved:
             assert app.geology({"action": "discard", "candidates": [first["candidate"]]}) is None
         else:
-            accepted = call(
-                {"action": "accept", "candidate": first["candidate"], "name": "LAN test"}
-            )
+            accept: Record = {
+                "action": "accept",
+                "candidate": first["candidate"],
+                "name": "LAN test",
+            }
+            assets = {p for p in (root / "assets").rglob("*") if p.is_file()}
+            with patch.object(Publisher, "finish", return_value=False):
+                try:
+                    call(accept)
+                except Superseded:
+                    pass
+                else:
+                    raise AssertionError("Superseded publication succeeded")
+            assert not list((root / ".geology").glob("*/manifests/*.avpk"))
+            assert not list((root / ".geology").glob("*/head.avpk"))
+            assert {p for p in (root / "assets").rglob("*") if p.is_file()} == assets
+            accepted = call(accept)
             assert app.geology({"action": "available", "map": accepted})
             with patch.object(Files, "read", side_effect=AssertionError("Reopen read an asset")):
                 reopened = call({"action": "start", "map": accepted})

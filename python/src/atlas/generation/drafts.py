@@ -1,0 +1,248 @@
+"""Shared candidate operations for interactive maps, jobs and the stage harness."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+from uuid import UUID, uuid4
+
+import atlas_native
+from pydantic import Field
+
+from atlas.contracts import Contract, MapRef
+from atlas.generation.geography import Edit
+from atlas.generation.manifest import live_head, manifest_key, read
+from atlas.generation.packs import Bucket, Disk
+from atlas.generation.processes import Owner
+from atlas.generation.publication import Inputs, publish
+from atlas.generation.requests import Ground, Source
+from atlas.generation.schedule import GEOLOGY_OWNERS, Schedule
+from atlas.gis.database import RECORD, Maps, Record
+from atlas.gis.publication import JobGuard
+
+
+class Progress(Contract):
+    empty: bool
+    through: int
+    parent: MapRef | None
+    base: MapRef | None
+    active: list[str]
+
+
+class Rerun(Contract):
+    kind: Literal["rerun"]
+    start: str = Field(alias="from")
+    through: str | None = None
+    reroll: bool = False
+
+
+class Change(Contract):
+    """One batch of mutations on a private branch of the native products."""
+
+    through: int
+    withdraw: Owner | None = None
+    rolls: tuple[Owner, ...] = ()
+    controls: tuple[Owner, Record] | None = None
+    edit: Record | None = None
+    refresh: bool = False
+
+
+@dataclass
+class Draft:
+    native: atlas_native.NativeDraft
+    schedule: Schedule
+    viewer: bool = False
+
+    @property
+    def progress(self) -> Progress:
+        return Progress.model_validate(self.native.info())
+
+    def target(self, *, all_stages: bool) -> int:
+        progress = self.progress
+        if progress.empty and all_stages:
+            return self.schedule.limit
+        return min(progress.through, self.schedule.limit)
+
+    def compute(self, through: int) -> None:
+        if not 0 <= through <= self.schedule.limit:
+            raise ValueError("Run the requested stage on the parent first")
+        self.native.compute(through)
+
+    def fork(self) -> Draft:
+        return Draft(self.native.fork(), self.schedule, self.viewer)
+
+    def preview(self, published: MapRef | None) -> Record:
+        result = RECORD.validate_python(self.native.preview(self.viewer))
+        result["published"] = published.model_dump(mode="json") if published else None
+        result["stages"] = self.schedule.stages(self.progress.through)
+        return result
+
+    def plan(self, change: Record) -> Change:
+        kind = change.get("kind")
+        info = self.progress
+        schedule = self.schedule
+        through = min(info.through, schedule.limit)
+
+        def enabled(name: object) -> Owner:
+            if not isinstance(name, str) or (
+                name not in GEOLOGY_OWNERS and name not in info.active
+            ):
+                raise ValueError(f"Choose a process generated on this map, got '{name}'")
+            return Owner(name)
+
+        if kind == "advance":
+            target = min(info.through + 1, len(schedule.groups))
+            if target > schedule.limit:
+                raise ValueError(
+                    f"Run '{schedule.groups[schedule.limit].name}' on the parent map before advancing this refined map"
+                )
+            return Change(through=target)
+        if kind == "rerun":
+            rerun = Rerun.model_validate(change)
+            target = len(schedule.groups)
+            if rerun.through is not None:
+                group = schedule.group(rerun.through)
+                target = schedule.reach(group.owners[0], len(schedule.groups))
+            if target > schedule.limit:
+                raise ValueError(
+                    f"Run '{schedule.groups[schedule.limit].name}' on the parent map before rerunning"
+                )
+            if rerun.start in Owner:
+                start = enabled(rerun.start)
+                owners = (
+                    GEOLOGY_OWNERS[GEOLOGY_OWNERS.index(start) :]
+                    if start in GEOLOGY_OWNERS
+                    else (start,)
+                )
+            else:
+                owners = schedule.group(rerun.start).owners
+            return Change(through=target, withdraw=owners[0], rolls=owners if rerun.reroll else ())
+        if kind == "processControls":
+            owner = enabled(change.get("owner"))
+            controls = (
+                Edit(owner=owner, controls=RECORD.validate_python(change.get("controls")))
+                .canonical()
+                .controls
+            )
+            assert controls is not None
+            return Change(through=schedule.reach(owner, through), controls=(owner, controls))
+        if kind in ("reroll", "rerollStage"):
+            if kind == "reroll":
+                owner = enabled(change.get("owner"))
+                if schedule.local and owner in (
+                    Owner.LANDMASS_TOPOLOGY,
+                    Owner.GEOLOGICAL_PROVINCES,
+                ):
+                    raise ValueError(
+                        "Local geology inherits coastlines and provinces from its parent"
+                    )
+                owners = (owner,)
+            else:
+                name = change.get("stage")
+                if not isinstance(name, str):
+                    raise ValueError("Choose a generation stage")
+                group = schedule.group(name)
+                owners = tuple(o for o in group.owners if o in GEOLOGY_OWNERS or o in info.active)
+                if not owners:
+                    raise ValueError("Choose a generation stage available on this map")
+            return Change(through=schedule.reach(owners[0], through), rolls=owners)
+        if kind in ("declare", "forget"):
+            touched = self.native.instruction_owners(change)
+            target = min((schedule.reach(Owner(o), through) for o in touched), default=through)
+            return Change(through=target, edit=change)
+        if kind == "height":
+            change = {**change, "id": str(uuid4())}
+        return Change(through=0, edit=change)
+
+
+@dataclass
+class Session:
+    maps: Maps
+    packs: Disk | Bucket
+
+    def estimate(self, source: Ground) -> Record:
+        ref = source.selection.parent if source.selection else source.adopt
+        frame = Inputs(self.maps).frame(ref) if ref else None
+        request = source.model_dump(mode="json")
+        if source.selection and not self.packs.exists(manifest_key(source.selection.parent)):
+            live = live_head(self.packs, source.selection.parent.map_id)
+            request["selection"] = source.selection.model_copy(update={"parent": live}).model_dump(
+                mode="json"
+            )
+        return RECORD.validate_python(atlas_native.NativeDraft.estimate(request, frame, self.packs))
+
+    def open(
+        self,
+        source: Source,
+        *,
+        parent: MapRef | None = None,
+        independent: bool = False,
+        viewer: bool = False,
+    ) -> Draft:
+        if parent and not source.map:
+            raise ValueError("Parent refresh requires opening an existing map")
+        if (source.local and not source.selection) or (
+            source.centered_width is not None and not source.local
+        ):
+            raise ValueError("Choose a parent selection for local geology")
+        if sum(v is not None for v in (source.map, source.selection, source.adopt)) > 1:
+            raise ValueError("Choose one geology source")
+        request: Record = source.model_dump(mode="json", include=set(Source.model_fields))
+        inputs = Inputs(self.maps)
+        frame = None
+        if source.map:
+            inputs.frame(source.map, reopen=True)
+        if source.selection:
+            self.maps.require(source.selection.parent.map_id)
+        if source.adopt:
+            frame = inputs.frame(source.adopt, adopt=True)
+        schedule, resolved = Schedule.resolve(
+            self.packs,
+            source,
+            parent,
+            adopted_region=frame is not None and frame.profile == "region",
+        )
+        if source.selection:
+            assert resolved
+            frame = inputs.frame(resolved)
+            request["selection"] = source.selection.model_copy(
+                update={"parent": resolved}
+            ).model_dump(mode="json")
+        elif source.map:
+            request["copy"] = independent
+            request["parent"] = resolved.model_dump(mode="json") if resolved else None
+        else:
+            request.update(space=str(uuid4()), world=str(uuid4()))
+        native = atlas_native.NativeDraft(request, frame, self.packs)
+        if source.adopt:
+            inputs.adopt(source.adopt, native)
+        return Draft(native, schedule, viewer)
+
+    def vary(self, previous: Draft, change: Record) -> Draft:
+        draft = previous.fork()
+        if change.get("kind") == "refreshParent":
+            info = draft.progress
+            if not info.parent:
+                raise ValueError("This map has no parent to refresh from")
+            ref = live_head(self.packs, info.parent.map_id)
+            draft.schedule = Schedule.build(
+                draft.schedule.local, set(read(self.packs, ref).products)
+            )
+            first = draft.native.rebase(ref.model_dump(mode="json"))
+            plan = Change(
+                through=min(info.through, draft.schedule.limit),
+                withdraw=Owner(first) if first else None,
+                refresh=True,
+            )
+        else:
+            plan = draft.plan(change)
+        draft.native.change(plan.model_dump(mode="json"))
+        return draft
+
+    def earlier(self, previous: Draft, checkpoint: UUID) -> Draft:
+        draft = previous.fork()
+        draft.native.restore(str(checkpoint))
+        return draft
+
+    def publish(self, draft: Draft, name: str, guard: JobGuard | None = None) -> MapRef:
+        return publish(self.maps, self.packs, draft.native, draft.progress.base, name, guard)

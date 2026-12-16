@@ -5,15 +5,12 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import UUID
 
-import atlas_native
-
 from atlas.contracts import MapRef
+from atlas.generation.drafts import Session
 from atlas.generation.manifest import live_head, read
 from atlas.generation.packs import Disk
 from atlas.generation.processes import Owner
-from atlas.generation.publication import Session
-from atlas.generation.schedule import Schedule
-from atlas.generation.workspace import Draft
+from atlas.generation.requests import Source
 from atlas.gis.authored import NewMapRequest, create
 from atlas.gis.batches import CatalogValues, Feature, write_features
 from atlas.gis.database import Database, Lan, Maps, Record
@@ -74,11 +71,10 @@ def selection(parent: Descriptor, *, city: bool) -> Record:
 
 def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
     opened = perf_counter()
-    session = Session(atlas_native.Drafts(), maps, packs)
-    request: Record = {**source, "action": "start", "quality": "draft", "adaptive": 1}
-    schedule = Schedule.resolve(packs, request)
-    draft = Draft.model_validate(session.execute(request))
-    assert draft.limit == schedule.limit == len(schedule.groups)
+    session = Session(maps, packs)
+    draft = session.open(Source.model_validate({**source, "quality": "draft", "adaptive": 1}))
+    schedule = draft.schedule
+    assert schedule.limit == len(schedule.groups)
     print(
         "Opened",
         schedule.local or "world",
@@ -88,45 +84,31 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
     )
     for through, name in enumerate(["Geology", *(group.name for group in schedule.groups)]):
         start = perf_counter()
-        session.execute(
-            {"action": "compute", "candidate": str(draft.candidate), "through": through}
-        )
+        draft.compute(through)
         if through == 1 and "adopt" in source:
-            # Exercise a revision before climate and keep the fixture focused on
-            # downstream handoffs. The craft tests cover active source responses.
-            draft = Draft.model_validate(
-                session.execute(
-                    {
-                        "action": "vary",
-                        "candidate": str(draft.candidate),
-                        "change": {
-                            "kind": "processControls",
-                            "owner": "magic-sources",
-                            "controls": {
-                                "fire": 0.0,
-                                "pressure": 0.0,
-                                "fallenCores": 0.0,
-                                "aurora": 0.0,
-                            },
-                        },
-                    }
-                )
+            draft = session.vary(
+                draft,
+                {
+                    "kind": "processControls",
+                    "owner": "magic-sources",
+                    "controls": {"fire": 0.0, "pressure": 0.0, "fallenCores": 0.0, "aurora": 0.0},
+                },
             )
         print(name, round(perf_counter() - start, 2), "seconds", flush=True)
         if schedule.local and name == "Hydrology":
             # Catch a parent being recomputed when the child opens, before
             # later landscape changes can introduce additional revisions.
-            checkpoint = publish(session, draft, "Hydrology handoff")
+            checkpoint = session.publish(draft, "Hydrology handoff")
             state = read(packs, checkpoint)
             assert state.parent
             assert verify(state, read(packs, live_head(packs, state.parent))) == {
                 owner for group in schedule.groups[:through] for owner in group.owners
             }
     publishing = perf_counter()
-    result = publish(session, draft, "Stage groups")
+    result = session.publish(draft, "Stage groups")
     print("Publication", round(perf_counter() - publishing, 2), "seconds", flush=True)
     manifest = read(packs, result)
-    assert manifest.settings.through == draft.limit and describe(maps, result)["layers"]
+    assert manifest.settings.through == schedule.limit and describe(maps, result)["layers"]
     seen = verify(
         manifest, read(packs, live_head(packs, manifest.parent)) if manifest.parent else None
     )
@@ -143,12 +125,6 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
     )
 
     return Descriptor.model_validate(describe(maps, result))
-
-
-def publish(session: Session, draft: Draft, name: str) -> MapRef:
-    return MapRef.model_validate(
-        session.execute({"action": "publish", "candidate": str(draft.candidate), "name": name})
-    )
 
 
 def run(db: Database, root: Path) -> None:

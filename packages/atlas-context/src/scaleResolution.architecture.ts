@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 const root = join(__dirname, "../../..");
 const v2Src = join(root, "crates/atlas-generation-v2/src");
 const resolutionDir = join(v2Src, "resolution");
-const hostSrc = join(root, "crates/atlas-host/src");
 const nativeSrc = join(root, "python/native/src");
 
 function rustFiles(directory: string): string[] {
@@ -147,7 +146,7 @@ describe("Progressive resolution library surface and Presences media", () => {
   it("exports zero uncalled shelf symbols from crate::resolution", () => {
     const exported = resolutionExports(readFileSync(join(resolutionDir, "mod.rs"), "utf8"));
     expect(exported.length).toBeGreaterThan(10);
-    const callerCorpus = [v2Src, hostSrc, nativeSrc]
+    const callerCorpus = [v2Src, nativeSrc]
       .flatMap(rustFiles)
       .filter((file) => !file.startsWith(resolutionDir) && !file.endsWith("_tests.rs"))
       .map((file) => productionCode(readFileSync(file, "utf8")))

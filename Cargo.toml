@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/atlas-spatial", "crates/atlas-raster", "crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-publication", "crates/atlas-generation-v2", "crates/atlas-host", "crates/atlas-names", "crates/atlas-materials", "crates/atlas-catalogue"]
+members = ["crates/atlas-spatial", "crates/atlas-raster", "crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-publication", "crates/atlas-generation-v2", "crates/atlas-names", "crates/atlas-materials", "crates/atlas-catalogue"]
 resolver = "2"
 
 [workspace.package]
@@ -14,7 +14,6 @@ atlas-hpc = { path = "crates/atlas-hpc" }
 atlas-chance = { path = "crates/atlas-chance" }
 atlas-map = { path = "crates/atlas-map" }
 atlas-publication = { path = "crates/atlas-publication" }
-atlas-generation-v2 = { path = "crates/atlas-generation-v2" }
 atlas-names = { path = "crates/atlas-names" }
 atlas-materials = { path = "crates/atlas-materials" }
 atlas-catalogue = { path = "crates/atlas-catalogue" }

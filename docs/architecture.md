@@ -30,27 +30,26 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 
 ## Components
 
-| Component                     | Owns                                                                               |
-| ----------------------------- | ---------------------------------------------------------------------------------- |
-| `crates/atlas-map`            | The finished-map contract: published-map values and spatial contracts              |
-| `crates/atlas-spatial`        | GEOS, spatial indexes and geometry for editing                                     |
-| `crates/atlas-raster`         | Decoding and sampling of published rasters                                         |
-| `crates/atlas-catalogue`      | The catalogue contract every authored catalogue is declared in                     |
-| `crates/atlas-publication`    | Feature records, the kind and layer catalogues, the raster writer and lineage      |
-| `crates/atlas-generation-v2`  | The current generator: world, regional and local geology, adaptive terrain samples |
-| `crates/atlas-chance`         | Chance and noise                                                                   |
-| `crates/atlas-hpc`            | Packed collections and reusable numerical work buffers                             |
-| `crates/atlas-materials`      | Craft, commodity, rock, crust, deposit and soil catalogues                         |
-| `crates/atlas-names`          | Naming                                                                             |
-| `crates/atlas-host`           | Packed draft operations and batch encoding                                         |
-| `python/src/atlas/generation` | Process catalogue, LAN candidates, private manifests, stage selection and worker   |
-| `python/src/atlas/hosts`      | LAN, hosted API, job submission and MCP transports                                 |
-| `python/src/atlas/gis`        | Published reads, authoring, PostGIS transactions and asset storage                 |
-| `python/native`               | PyO3 bindings for geometry, editing, rasters, chance and packed computations       |
-| `packages/map`                | Map and generation contracts generated from Python and Rust                        |
-| `packages/atlas-context`      | Host context contracts and the architecture suite                                  |
-| `packages/transport`          | HTTP GIS and context facades                                                       |
-| `frontend/src`                | The editor and backend client                                                      |
+| Component                     | Owns                                                                          |
+| ----------------------------- | ----------------------------------------------------------------------------- |
+| `crates/atlas-map`            | The finished-map contract: published-map values and spatial contracts         |
+| `crates/atlas-spatial`        | GEOS, spatial indexes and geometry for editing                                |
+| `crates/atlas-raster`         | Decoding and sampling of published rasters                                    |
+| `crates/atlas-catalogue`      | The catalogue contract every authored catalogue is declared in                |
+| `crates/atlas-publication`    | Feature records, the kind and layer catalogues, the raster writer and lineage |
+| `crates/atlas-generation-v2`  | Packed drafts, terrain, generated features and gazetteer naming               |
+| `crates/atlas-chance`         | Chance and noise                                                              |
+| `crates/atlas-hpc`            | Packed collections and reusable numerical work buffers                        |
+| `crates/atlas-materials`      | Craft, commodity, rock, crust, deposit and soil catalogues                    |
+| `crates/atlas-names`          | Naming                                                                        |
+| `python/src/atlas/generation` | Draft sessions, edits, schedules, private manifests, publication and worker   |
+| `python/src/atlas/hosts`      | LAN, hosted API, job submission and MCP transports                            |
+| `python/src/atlas/gis`        | Published reads, authoring, PostGIS transactions and asset storage            |
+| `python/native`               | PyO3 bindings for geometry, editing, rasters, chance and packed computations  |
+| `packages/map`                | Map and generation contracts generated from Python and Rust                   |
+| `packages/atlas-context`      | Host context contracts and the architecture suite                             |
+| `packages/transport`          | HTTP GIS and context facades                                                  |
+| `frontend/src`                | The editor and backend client                                                 |
 
 ## Map requests and edits
 
@@ -73,10 +72,16 @@ See [development](development.md#python-backend) for the checks.
 
 ## Native boundary
 
-Both hosts import `atlas_native` from the same locked wheel. A LAN session keeps
-draft handles between edits. A hosted invocation opens a new handle from the
-last committed checkpoint. Python calls start, compute, vary and publish
-separately. Rust returns compact planning inputs to the Python selectors and
+The LAN workspace, hosted worker and stage harness share
+`atlas.generation.drafts.Session`. Each Python draft owns its schedule and one
+`atlas_native.NativeDraft`. The LAN workspace associates visible candidates with
+their drafts. A variation forks the handle so a failed edit leaves the original
+candidate available. Closing a candidate releases the workspace's reference.
+A hosted invocation opens a fresh handle from the last committed checkpoint.
+
+Python resolves the parent revision, reads the map frame and supplies adopted
+coasts in batches. It selects the stages to keep, the products to reroll and
+where to resume computation. Rust returns compact planning inputs to the Python selectors and
 executes their ordered operations with the GIL released. It resolves dependencies
 against the revisions installed so far, including changes to the terrain.
 
@@ -90,7 +95,10 @@ feature geometry and footprints once as binary WKB. Python validates the
 metadata and writes features, ordered relations and samples to PostGIS with
 binary COPY. Geometry never travels through a JSON document on this path.
 Python writes the final display assets to disk or S3 and commits the map and
-job state. GIS-only requests can run without the private store.
+job state. If publication fails or loses the job guard, Python discards the
+pending revision, its staged assets and its private manifest. After a successful
+commit it promotes the private checkpoint and requests pack collection.
+GIS-only requests can run without the private store.
 
 The [generation ownership table](generation.md#process-ownership) lists the
 retained domain algorithms. `atlas-spatial` provides GEOS geometry and

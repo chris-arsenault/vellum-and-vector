@@ -34,6 +34,6 @@ docker run --rm --network none --user 1000:1000 --entrypoint python -i \
     -v "$stage/atlas_worker:/var/task:ro" public.ecr.aws/lambda/python:3.12 - <<'PY'
 from atlas.generation.worker import handler
 import atlas_native
-assert callable(handler) and atlas_native.Drafts()
+assert callable(handler) and callable(atlas_native.NativeDraft.compute)
 print("Atlas worker package OK")
 PY

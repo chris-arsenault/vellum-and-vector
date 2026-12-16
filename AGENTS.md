@@ -90,7 +90,7 @@ editor and MCP clients. TypeScript owns the UI, drawing and HTTP clients.
 ### Boundaries
 
 - Keep HTTP, MCP, job coordination and storage adapters in `python/src/atlas`.
-  `atlas-host` supports native drafts and publication batches.
+  `atlas.generation.drafts.Session` shares draft operations between the LAN workspace, hosted worker and harness.
 - Viewing, inspection and export read published GIS storage only and work with
   generation resources absent.
 - Python GIS, `atlas-map`, `atlas-spatial` and `atlas-raster` stay independent of generation and host code.
@@ -144,14 +144,13 @@ editor and MCP clients. TypeScript owns the UI, drawing and HTTP clients.
 | `frontend/tests`                         | Browser scenarios on supplied maps                                    |
 | `packages/map`, `packages/atlas-context` | Map and generation contracts for the frontend                         |
 | `packages/transport`                     | HTTP GIS and generation facades                           |
-| `crates/atlas-generation-v2`             | Native product algorithms, spatial queries and adaptive terrain      |
+| `crates/atlas-generation-v2`             | Packed drafts, native product algorithms, adaptive terrain and feature extraction      |
 | `crates/atlas-chance`                    | Chance, noise, fractals, branching and walks                          |
 | `crates/atlas-hpc`                       | Packed collections and numerical work buffers                         |
 | `crates/atlas-publication`               | Feature records, kind catalogue, raster writer, lineage               |
 | `crates/atlas-map`                       | Published-map values and spatial contracts                            |
 | `crates/atlas-spatial`                   | GEOS, spatial indexes and geometry for edits                          |
 | `crates/atlas-raster`                    | Published raster decoding and sampling                               |
-| `crates/atlas-host`                      | Draft handles and native publication batches                             |
 | `python/src/atlas`                       | HTTP, MCP, jobs, process plans, editing, publication and GIS                         |
 | `python/native`                          | Typed Rust bindings for numerical and spatial kernels                 |
 | `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                      |

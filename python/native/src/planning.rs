@@ -1,8 +1,7 @@
+use atlas_generation_v2::draft::Planner;
 use atlas_generation_v2::geography::batch;
-use atlas_host::planning::Planner;
 use pyo3::prelude::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::Value;
 
 fn ask<T: DeserializeOwned>(name: &str, inputs: impl Serialize) -> Result<T, String> {
     let payload = serde_json::to_string(&inputs).map_err(|e| e.to_string())?;
@@ -18,22 +17,15 @@ fn ask<T: DeserializeOwned>(name: &str, inputs: impl Serialize) -> Result<T, Str
 struct Child {
     processes: batch::Settings,
 }
-#[derive(Deserialize)]
-struct Controls {
-    controls: Value,
+
+pub fn child(processes: &batch::Settings) -> Result<batch::Settings, String> {
+    Ok(ask::<Child>("child", serde_json::json!({"processes":processes}))?.processes)
 }
 
-pub const HOST: Planner = Planner {
-    geology: |inputs| ask("geology", inputs),
-    geography: |inputs| ask("geography", inputs),
-    child: |processes| {
-        Ok(ask::<Child>("child", serde_json::json!({"processes":processes}))?.processes)
-    },
-    controls: |owner, controls| {
-        Ok(ask::<Controls>(
-            "controls",
-            serde_json::json!({"owner":owner,"controls":controls}),
-        )?
-        .controls)
-    },
-};
+pub fn planner(kernel: &dyn atlas_map::spatial::SpatialKernel) -> Planner<'_> {
+    Planner {
+        kernel,
+        geology: |inputs| ask("geology", inputs),
+        geography: |inputs| ask("geography", inputs),
+    }
+}

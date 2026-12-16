@@ -8,6 +8,7 @@ use atlas_map::{
     Bounds, Geometry, Id,
 };
 use serde_json::{json, Value};
+pub(crate) mod naming;
 #[cfg(test)]
 mod tests;
 

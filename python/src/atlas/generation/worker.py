@@ -6,17 +6,15 @@ from time import perf_counter
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-import atlas_native
 from botocore.session import Session as AwsSession
 from pydantic import BeforeValidator
 
 from atlas.contracts import Contract, MapId, MapRef, RevisionId, identifier
+from atlas.generation.drafts import Session
 from atlas.generation.manifest import read
 from atlas.generation.packs import Bucket, Disk
-from atlas.generation.publication import Session, Superseded
-from atlas.generation.requests import Job
-from atlas.generation.schedule import Schedule
-from atlas.generation.workspace import Draft
+from atlas.generation.publication import Superseded
+from atlas.generation.requests import Job, Source
 from atlas.gis.database import Database, Hosted, Maps, Record
 from atlas.gis.publication import JobGuard
 from atlas.gis.storage import PrivateAssets, Storage, s3_client
@@ -157,12 +155,6 @@ class Worker:
             through = min(state.stage_through + 1, state.target_through)
             spec["edit"] = None
             spec["targetThrough"] = state.target_through
-        else:
-            schedule = Schedule.resolve(self.store, spec)
-            target = spec.get("targetThrough")
-            spec["targetThrough"] = (
-                min(target, schedule.limit) if isinstance(target, int) else schedule.limit
-            )
         return Stage(
             job_id=state.job_id,
             subject=state.subject,
@@ -174,34 +166,21 @@ class Worker:
 
     def run(self, stage: Stage) -> Outcome:
         start = perf_counter()
-        session = Session(
-            atlas_native.Drafts(), Maps(self.db, Hosted(stage.subject), self.assets), self.store
-        )
+        session = Session(Maps(self.db, Hosted(stage.subject), self.assets), self.store)
         job = Job.model_validate(stage.request)
-        request: Record = {"action": "start"}
-        if stage.previous:
-            request["map"] = stage.previous.model_dump(mode="json")
-        else:
-            request.update(job.model_dump(mode="json", exclude={"edit", "target_through", "name"}))
-        draft = Draft.model_validate(session.execute(request))
-        target = (
-            min(job.target_through, draft.limit) if job.target_through is not None else draft.limit
-        )
+        draft = session.open(Source(map=stage.previous) if stage.previous else job)
+        limit = draft.schedule.limit
+        target = min(job.target_through, limit) if job.target_through is not None else limit
         loaded = perf_counter()
         if job.edit is not None:
-            draft = Draft.model_validate(
-                session.execute(
-                    {"action": "vary", "candidate": str(draft.candidate), "change": job.edit}
-                )
-            )
-            through = draft.through
+            draft = session.vary(draft, job.edit)
+            through = draft.progress.through
         else:
-            through = 0 if draft.empty else min(draft.through + 1, target)
+            progress = draft.progress
+            through = 0 if progress.empty else min(progress.through + 1, target)
             if stage.next_through is not None and through != stage.next_through:
                 raise ValueError("Unexpected next stage for retained checkpoint")
-            session.execute(
-                {"action": "compute", "candidate": str(draft.candidate), "through": through}
-            )
+            draft.compute(through)
         computed = perf_counter()
         guard = JobGuard(
             job_id=stage.job_id,
@@ -211,11 +190,7 @@ class Worker:
             target_through=target,
             done=through >= target,
         )
-        published = MapRef.model_validate(
-            session.execute(
-                {"action": "publish", "candidate": str(draft.candidate), "name": job.name}, guard
-            )
-        )
+        published = session.publish(draft, job.name, guard)
         return Outcome(
             published=published,
             stage_through=through,

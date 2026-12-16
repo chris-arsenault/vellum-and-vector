@@ -1,18 +1,61 @@
 use super::*;
+use crate::processes::ProcessId as P;
 use atlas_catalogue::Closed;
-use atlas_generation_v2::processes::ProcessId as P;
 pub(super) fn apply(
     d: &mut Draft,
-    edit: Edit,
+    plan: Change,
     previous_settings: &Settings,
     planner: Planner,
 ) -> io::Result<()> {
+    let Change {
+        withdraw,
+        rolls,
+        controls,
+        edit,
+        refresh,
+        ..
+    } = plan;
+    let Some(edit) = edit else {
+        let mut geology = false;
+        for owner in rolls {
+            let roll = if owner.is_geology() {
+                geology = true;
+                &mut d.settings.rolls[owner.ordinal()]
+            } else {
+                &mut d.settings.processes.entry(owner).or_default().roll
+            };
+            *roll = roll
+                .checked_add(1)
+                .ok_or_else(|| error("Reroll index exhausted"))?;
+        }
+        if let Some((owner, controls)) = controls {
+            d.settings.processes.entry(owner).or_default().controls = Some(controls);
+        }
+        if let Some(first) = withdraw {
+            geology |= first.is_geology();
+            if geology {
+                d.geology.ensure_geology_loaded().map_err(error)?;
+            }
+            let mut candidate = d.geology.branch();
+            for &owner in &P::ALL[first.ordinal()..] {
+                candidate.withdraw(owner);
+            }
+            d.geology.accept(candidate).map_err(error)?;
+        }
+        return if geology {
+            if withdraw.is_none() {
+                d.geology.ensure_geology_loaded().map_err(error)?;
+            }
+            d.regenerate(
+                (refresh || withdraw.is_none()).then_some(previous_settings),
+                planner,
+            )
+        } else {
+            d.update_processes(planner)
+        };
+    };
     if d.settings.local.is_some() {
         let inherited = match &edit {
-            Edit::Reroll { owner } => matches!(
-                P::of(owner),
-                Some(P::LandmassTopology | P::GeologicalProvinces)
-            ),
             Edit::Structure { .. } | Edit::Coast { .. } => true,
             Edit::Pin { feature } => {
                 d.geology
@@ -36,44 +79,11 @@ pub(super) fn apply(
             ));
         }
     }
-    // Generation pauses after each stage. A change keeps the stage it changes and returns
-    // every later stage to pending; running the next stage is a change of its own.
-    let stages = d.stage().process_stages();
-    let requested = reach_after(d, &edit).min(stages.len());
-    let limit = d.stage().parent_stage_limit();
-    if matches!(edit, Edit::Advance) && requested > limit {
-        let missing = stages.get(limit).map_or("the next stage", |(n, _)| *n);
-        return Err(error(format!(
-            "Run '{missing}' on the parent map before advancing this refined map"
-        )));
-    }
-    if matches!(edit, Edit::Rerun { .. }) && requested > limit {
-        let missing = stages.get(limit).map_or("the requested stage", |(n, _)| *n);
-        return Err(error(format!(
-            "Run '{missing}' on the parent map before rerunning through '{missing}'"
-        )));
-    }
-    d.settings.through = requested.min(limit);
-    if matches!(edit, Edit::Advance) {
-        return d.update_processes(planner);
-    }
-    if matches!(edit, Edit::RefreshParent) {
-        return refresh_parent(d, previous_settings, planner);
-    }
-    if let Edit::Rerun {
-        from,
-        reroll,
-        through,
-    } = edit
-    {
-        return rerun_from(d, &from, reroll, through.as_deref(), planner);
-    }
     d.geology.ensure_geology_loaded().map_err(error)?;
-    let kernel = d.kernel()?;
+    let kernel = planner.kernel;
     let editing_intent = matches!(edit, Edit::Declare { .. } | Edit::Forget { .. });
     let s = &mut d.settings;
     match edit {
-        Edit::Advance | Edit::RefreshParent | Edit::Rerun { .. } => unreachable!("handled above"),
         Edit::KeepHeight { feature, height } => {
             keep_height(d, feature, height)?;
             return redraw_instruction(d, previous_settings, planner);
@@ -94,66 +104,6 @@ pub(super) fn apply(
             for process in s.processes.values_mut() {
                 process.roll = 0;
             }
-        }
-        Edit::ProcessControls { owner, controls } => {
-            let owner = named_process(&owner)?;
-            check_process(d, owner)?;
-            if !controls.is_object() {
-                return Err(error("Process settings must be an object"));
-            }
-            let controls = (planner.controls)(owner, controls).map_err(error)?;
-            d.settings.processes.entry(owner).or_default().controls = Some(controls);
-            return d.update_processes(planner);
-        }
-        Edit::RerollStage { stage } if resolve_stage(&stages, &stage).is_none() => {
-            // The geology stage: every geology step rolls again.
-            for roll in &mut s.rolls {
-                *roll = roll
-                    .checked_add(1)
-                    .ok_or_else(|| error("Reroll index exhausted"))?;
-            }
-        }
-        Edit::RerollStage { stage } => {
-            let stage = resolve_stage(&stages, &stage).unwrap_or(stage.as_str());
-            let owners: Vec<_> = d
-                .stage()
-                .panels(&d.geology)
-                .map_err(error)?
-                .into_iter()
-                .filter(|p| p.stage == stage)
-                .map(|p| p.owner)
-                .collect();
-            if owners.is_empty() {
-                return Err(error("Choose a generation stage available on this map"));
-            }
-            for owner in owners {
-                let settings = d
-                    .settings
-                    .processes
-                    .entry(named_process(&owner)?)
-                    .or_default();
-                settings.roll = settings
-                    .roll
-                    .checked_add(1)
-                    .ok_or_else(|| error("Reroll index exhausted"))?;
-            }
-            return d.update_processes(planner);
-        }
-        Edit::Reroll { owner } => {
-            let owner = named_process(&owner)?;
-            if !owner.is_geology() {
-                check_process(d, owner)?;
-                let settings = d.settings.processes.entry(owner).or_default();
-                settings.roll = settings
-                    .roll
-                    .checked_add(1)
-                    .ok_or_else(|| error("Reroll index exhausted"))?;
-                return d.update_processes(planner);
-            }
-            let i = owner.ordinal();
-            s.rolls[i] = s.rolls[i]
-                .checked_add(1)
-                .ok_or_else(|| error("Reroll index exhausted"))?;
         }
         Edit::Controls(controls) => controls.install(s),
         Edit::Pin { feature } => pin(d, feature, None)?,
@@ -184,15 +134,15 @@ pub(super) fn apply(
             province.center = points[0];
             if points.len() == 1 {
                 province.crust = if province.crust.item().marine {
-                    atlas_generation_v2::structure::Crust::OceanBasalt
+                    crate::structure::Crust::OceanBasalt
                 } else {
-                    atlas_generation_v2::structure::Crust::Volcanic
+                    crate::structure::Crust::Volcanic
                 };
             } else {
-                province.corridors = atlas_generation_v2::spatial::Graph::drawn(
+                province.corridors = crate::spatial::Graph::drawn(
                     feature,
                     &points,
-                    atlas_generation_v2::structure::Corridor::Fault,
+                    crate::structure::Corridor::Fault,
                 )
                 .map_err(error)?;
                 province.bearing = (points[1][1] - points[0][1]).atan2(points[1][0] - points[0][0]);
@@ -202,17 +152,18 @@ pub(super) fn apply(
             s.instructions.provinces.push(Arc::new(province));
         }
         Edit::Coast { feature, geometry } => {
-            let shape = d.kernel()?.canonical(&geometry).map_err(error)?;
-            atlas_generation_v2::continents::polygons(&shape).map_err(error)?;
+            let shape = planner.kernel.canonical(&geometry).map_err(error)?;
+            crate::continents::polygons(&shape).map_err(error)?;
             pin(d, feature, Some(shape))?;
         }
         Edit::Height {
+            id,
             point,
             radius,
             height,
         } => {
             let anchor = HeightAnchor {
-                id: new_id(),
+                id,
                 point,
                 radius,
                 height,
@@ -224,7 +175,7 @@ pub(super) fn apply(
             let terrain = d.geology.terrain().map_err(error)?;
             if terrain
                 .continents
-                .index_for(&kernel, terrain.coordinates(), d.frame)
+                .index_for(kernel, terrain.coordinates(), d.frame)
                 .map_err(error)?
                 .distance(point)
                 .map_err(error)?
@@ -236,11 +187,11 @@ pub(super) fn apply(
                 ));
             }
             if let Some(border) = d.footprint.as_ref().filter(|_| d.parent.is_some()) {
-                let room = atlas_generation_v2::spatial::Boundary::new(&kernel, border)
+                let room = crate::spatial::Boundary::new(kernel, border)
                     .map_err(error)?
                     .inside_distance(point)
                     .map_err(error)?;
-                if room <= radius + atlas_generation_v2::spatial::span(d.frame) * 0.1 {
+                if room <= radius + crate::spatial::span(d.frame) * 0.1 {
                     return Err(error("The anchor reaches the inherited regional boundary"));
                 }
             }
@@ -263,19 +214,19 @@ pub(super) fn apply(
             .instruction(P::Elevation)
             .map_err(error)?;
             let previous = &d.geology.products[P::Elevation.owner()];
-            let origin = atlas_generation_v2::stage::Origin {
+            let origin = crate::stage::Origin {
                 producer: "author".into(),
                 instructions,
                 base: Some(previous.id),
                 cause: Some(anchor.id),
-                change: atlas_generation_v2::stage::Change::Local(anchor.support()),
+                change: crate::stage::Change::Local(anchor.support()),
                 ..previous.origin.clone()
             };
             let mut terrain = (**terrain).clone();
             terrain.anchors.push(anchor);
-            let revision = atlas_generation_v2::stage::Revision::create(
+            let revision = crate::stage::Revision::create(
                 origin,
-                atlas_generation_v2::geology::Product::Height(Arc::new(terrain)),
+                crate::geology::Product::Height(Arc::new(terrain)),
             )
             .map_err(error)?;
             let mut next = d.geology.branch();
@@ -312,7 +263,7 @@ pub(super) fn apply(
                     .land()
                     .map_err(error)?
                     .index_for(
-                        &kernel,
+                        kernel,
                         d.geology.terrain().map_err(error)?.coordinates(),
                         d.frame,
                     )
@@ -348,7 +299,7 @@ pub(super) fn apply(
             .instruction(P::LandformDefinitions)
             .map_err(error)?;
             let mut candidate = d.geology.branch();
-            let amendment = atlas_generation_v2::geology::FormAmendment {
+            let amendment = crate::geology::FormAmendment {
                 producer: "author",
                 base: d.geology.products[P::LandformDefinitions.owner()].id,
                 cause: f.id,
@@ -367,227 +318,6 @@ pub(super) fn apply(
     }
     d.regenerate(Some(previous_settings), planner)
 }
-/// How many stages after geology stay run after `edit`. Geology edits leave none; a
-/// process edit keeps its own stage; running the next stage adds one.
-fn stage_token_eq(a: &str, b: &str) -> bool {
-    let mut ai = a
-        .bytes()
-        .filter(|c| !matches!(c, b'-' | b'_' | b' '))
-        .map(|c| c.to_ascii_lowercase());
-    let mut bi = b
-        .bytes()
-        .filter(|c| !matches!(c, b'-' | b'_' | b' '))
-        .map(|c| c.to_ascii_lowercase());
-    loop {
-        match (ai.next(), bi.next()) {
-            (None, None) => return true,
-            (Some(x), Some(y)) if x == y => continue,
-            _ => return false,
-        }
-    }
-}
-
-fn is_geology_stage_name(name: &str) -> bool {
-    stage_token_eq(name, "geology")
-        || stage_token_eq(name, "continental geology")
-        || stage_token_eq(name, "local geology")
-}
-
-fn resolve_stage<'a>(stages: &[(&'a str, Vec<P>)], name: &str) -> Option<&'a str> {
-    stages
-        .iter()
-        .find(|(n, _)| *n == name || stage_token_eq(n, name))
-        .map(|(n, _)| *n)
-}
-
-fn reach_after(d: &Draft, edit: &Edit) -> usize {
-    let stage = d.stage();
-    let stages = stage.process_stages();
-    let through = d.settings.through;
-    let owned = |owner: P| stage.reach_after_change(owner);
-    match edit {
-        Edit::Advance => through + 1,
-        Edit::RefreshParent => through,
-        Edit::Rerun {
-            through: target, ..
-        } => {
-            if let Some(name) = target {
-                if is_geology_stage_name(name) {
-                    0
-                } else {
-                    resolve_stage(&stages, name)
-                        .and_then(|canonical| stages.iter().position(|(n, _)| *n == canonical))
-                        .map_or(through, |i| i + 1)
-                }
-            } else {
-                through.max(stages.len())
-            }
-        }
-        Edit::Reroll { owner } | Edit::ProcessControls { owner, .. } => {
-            P::of(owner).map_or(0, owned)
-        }
-        Edit::RerollStage { stage: name } => resolve_stage(&stages, name)
-            .and_then(|canonical| stages.iter().find(|(n, _)| *n == canonical))
-            .map_or(0, |(_, owners)| owned(owners[0])),
-        Edit::Declare { instructions } => instructions
-            .iter()
-            .map(|i| owned(i.outcome.owner()))
-            .min()
-            .unwrap_or(through),
-        Edit::Forget { instruction } => d
-            .settings
-            .instructions
-            .declarations
-            .iter()
-            .find(|i| i.id == *instruction)
-            .map_or(through, |i| owned(i.outcome.owner())),
-        _ => 0,
-    }
-}
-/// The process an edit names by its owner id.
-fn named_process(owner: &str) -> io::Result<P> {
-    P::of(owner).ok_or_else(|| error(format!("No process named {owner}")))
-}
-fn check_process(d: &Draft, owner: P) -> io::Result<()> {
-    if d.stage()
-        .panels(&d.geology)
-        .map_err(error)?
-        .iter()
-        .any(|p| p.owner == owner.owner())
-    {
-        Ok(())
-    } else {
-        Err(error("Choose a process generated at this map scale"))
-    }
-}
-
-/// Re-run from any named stage (`geology`, `climate`, `hydrology`, `ecology`, `civilization`,
-/// `urban`, `street`) or process ID (`elevation`, `street-layout`, `local-holdings`, etc.)
-/// onward while keeping every earlier product container intact.
-fn rerun_from(
-    d: &mut Draft,
-    from: &str,
-    reroll: bool,
-    through: Option<&str>,
-    planner: Planner,
-) -> io::Result<()> {
-    let stages = d.stage().process_stages();
-    if let Some(target) = through {
-        if !is_geology_stage_name(target) && resolve_stage(&stages, target).is_none() {
-            let valid: Vec<&str> = std::iter::once("geology")
-                .chain(stages.iter().map(|(n, _)| *n))
-                .collect();
-            return Err(error(format!(
-                "No stage named '{target}'. Valid stages: {}",
-                valid.join(", ")
-            )));
-        }
-    }
-
-    // 1. Geology stage or one geology process.
-    let named = P::of(from);
-    if is_geology_stage_name(from) || named.is_some_and(P::is_geology) {
-        let start_step = named.map_or(0, P::ordinal);
-        if reroll {
-            for roll in &mut d.settings.rolls[start_step..] {
-                *roll = roll
-                    .checked_add(1)
-                    .ok_or_else(|| error("Reroll index exhausted"))?;
-            }
-        }
-        d.geology.ensure_geology_loaded().map_err(error)?;
-        let mut candidate = d.geology.branch();
-        for &owner in &P::ALL[start_step..] {
-            candidate.withdraw(owner);
-        }
-        d.geology.accept(candidate).map_err(error)?;
-        return d.regenerate(None, planner);
-    }
-
-    // 2. Process stage name (case- and hyphen-insensitive) or individual process ID.
-    let (start, reroll_owners): (P, Vec<P>) = if let Some(canonical) = resolve_stage(&stages, from)
-    {
-        let (_, stage_owners) = stages
-            .iter()
-            .find(|(n, _)| *n == canonical)
-            .ok_or_else(|| error(format!("No processes in stage {canonical}")))?;
-        let start = *stage_owners.first().ok_or_else(|| {
-            error(format!(
-                "Stage '{canonical}' is not active at this map scale"
-            ))
-        })?;
-        (start, stage_owners.clone())
-    } else if let Some(process) = named {
-        check_process(d, process)?;
-        (process, vec![process])
-    } else {
-        let stage_names: Vec<&str> = std::iter::once("geology")
-            .chain(stages.iter().map(|(n, _)| *n))
-            .collect();
-        let process_names: Vec<String> = d
-            .stage()
-            .panels(&d.geology)
-            .map_err(error)?
-            .into_iter()
-            .map(|p| p.owner)
-            .collect();
-        return Err(error(format!(
-            "Unknown stage or process '{from}'. Active stages: {}. Active processes: {}",
-            stage_names.join(", "),
-            process_names.join(", ")
-        )));
-    };
-
-    if reroll {
-        for owner in reroll_owners {
-            let settings = d.settings.processes.entry(owner).or_default();
-            settings.roll = settings
-                .roll
-                .checked_add(1)
-                .ok_or_else(|| error("Reroll index exhausted"))?;
-        }
-    }
-
-    let mut candidate = d.geology.branch();
-    for &owner in &P::ALL[start.ordinal()..] {
-        candidate.withdraw(owner);
-    }
-    d.geology.accept(candidate).map_err(error)?;
-    d.update_processes(planner)
-}
-
-/// Redraw the child processes that read a parent product which has changed or been made since,
-/// and everything after them, keeping the child's pins, declarations, heights and controls.
-fn refresh_parent(d: &mut Draft, previous: &Settings, planner: Planner) -> io::Result<()> {
-    if d.ancestor.is_none() {
-        return Err(error("This map has no parent to refresh from"));
-    }
-    let stale = d.stale_parent_owners();
-    let first_affected = P::ALL.iter().copied().find(|&owner| {
-        d.geology.has_product(owner)
-            && parent_reads_of(owner, d.settings.local)
-                .iter()
-                .any(|dep| stale.contains(dep))
-    });
-    let Some(start) = first_affected else {
-        return d.update_processes(planner);
-    };
-    if start.is_geology() {
-        d.geology.ensure_geology_loaded().map_err(error)?;
-        let mut candidate = d.geology.branch();
-        for &owner in &P::ALL[start.ordinal()..] {
-            candidate.withdraw(owner);
-        }
-        d.geology.accept(candidate).map_err(error)?;
-        return d.regenerate(Some(previous), planner);
-    }
-    let mut candidate = d.geology.branch();
-    for &owner in &P::ALL[start.ordinal()..] {
-        candidate.withdraw(owner);
-    }
-    d.geology.accept(candidate).map_err(error)?;
-    d.update_processes(planner)
-}
 /// With coasts, substrate and detail seeds fixed, only changed formation supports and grades
 /// contribute different heights. Keep materialized terrain outside those extents.
 fn redraw_instruction(d: &mut Draft, previous: &Settings, planner: Planner) -> io::Result<()> {
@@ -600,7 +330,7 @@ fn redraw_instruction(d: &mut Draft, previous: &Settings, planner: Planner) -> i
     {
         return Ok(());
     }
-    let kernel = d.kernel()?;
+    let kernel = planner.kernel;
     let periodic_width = d.geology.terrain().map_err(error)?.coordinates().width();
     let mut invalidate = |bounds: Bounds| {
         for surface in surfaces.iter_mut().flatten() {
@@ -639,7 +369,7 @@ fn redraw_instruction(d: &mut Draft, previous: &Settings, planner: Planner) -> i
         }
     }
     [d.surface, d.published] = surfaces;
-    d.invalidate_earthworks(&old)
+    d.invalidate_earthworks(&old, planner.kernel)
 }
 pub(super) fn instructions(d: &Draft) -> Vec<Value> {
     let declarations = &d.settings.instructions;
@@ -677,7 +407,7 @@ pub(super) fn instructions(d: &Draft) -> Vec<Value> {
 }
 fn keep_height(d: &mut Draft, feature: Id, height: f64) -> io::Result<()> {
     let s = &mut d.settings;
-    use atlas_generation_v2::intent::{GeographicOutcome, Placement};
+    use crate::intent::{GeographicOutcome, Placement};
     if s.instructions
         .inherited
         .iter()
@@ -697,9 +427,9 @@ fn keep_height(d: &mut Draft, feature: Id, height: f64) -> io::Result<()> {
         return Err(error("This shape is already kept in full"));
     }
     let outcome = match f.kind {
-        atlas_generation_v2::landforms::Shape::Range => GeographicOutcome::Range,
-        atlas_generation_v2::landforms::Shape::Plateau => GeographicOutcome::Plateau,
-        atlas_generation_v2::landforms::Shape::Valley => GeographicOutcome::Valley,
+        crate::landforms::Shape::Range => GeographicOutcome::Range,
+        crate::landforms::Shape::Plateau => GeographicOutcome::Plateau,
+        crate::landforms::Shape::Valley => GeographicOutcome::Valley,
         _ => return Err(error("Choose a range, plateau or valley")),
     };
     if let Some(existing) = s
@@ -820,11 +550,10 @@ fn pin(d: &mut Draft, id: Id, geometry: Option<Geometry>) -> io::Result<()> {
         .find(|p| p.id == id)
     {
         pins.provinces.retain(|p| p.id != id);
-        pins.provinces
-            .push(Arc::new(atlas_generation_v2::structure::Province {
-                pinned: true,
-                ..(**p).clone()
-            }));
+        pins.provinces.push(Arc::new(crate::structure::Province {
+            pinned: true,
+            ..(**p).clone()
+        }));
         return Ok(());
     }
     let mut f = d
@@ -840,33 +569,4 @@ fn pin(d: &mut Draft, id: Id, geometry: Option<Geometry>) -> io::Result<()> {
     pins.forms.retain(|p| p.id != id);
     pins.forms.push(Arc::new(f));
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stage_matching_is_case_and_separator_insensitive() {
-        let stages = vec![
-            ("Magic foundations", vec![P::MagicSources]),
-            ("Climate", vec![P::Wind]),
-            ("Hydrology", vec![P::RiversLakes]),
-        ];
-        assert_eq!(resolve_stage(&stages, "climate"), Some("Climate"));
-        assert_eq!(resolve_stage(&stages, "CLIMATE"), Some("Climate"));
-        assert_eq!(
-            resolve_stage(&stages, "magic-foundations"),
-            Some("Magic foundations")
-        );
-        assert_eq!(
-            resolve_stage(&stages, "magic_foundations"),
-            Some("Magic foundations")
-        );
-        assert!(is_geology_stage_name("geology"));
-        assert!(is_geology_stage_name("Geology"));
-        assert!(is_geology_stage_name("continental-geology"));
-        assert!(is_geology_stage_name("Local geology"));
-        assert_eq!(resolve_stage(&stages, "nonexistent"), None);
-    }
 }

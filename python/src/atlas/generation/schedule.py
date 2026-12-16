@@ -6,17 +6,26 @@ from dataclasses import dataclass
 from itertools import groupby
 from typing import Final
 
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
-from atlas.contracts import MapRef
-from atlas.generation.manifest import live_head, read
+from atlas.contracts import Contract, MapRef
+from atlas.generation.geology import GEOLOGY
+from atlas.generation.manifest import live_head, manifest_key, read
 from atlas.generation.packs import Store
 from atlas.generation.processes import PROCESSES, Local, Owner, Process
-from atlas.generation.requests import LocalScale
-from atlas.gis.database import RECORD, Record
+from atlas.generation.requests import Source
 
-LOCAL = TypeAdapter(LocalScale)
+GEOLOGY_OWNERS: Final = tuple(p.owner for p in GEOLOGY)
 BY_OWNER: Final = {p.owner: p for p in PROCESSES}
+
+
+class StageStatus(Contract):
+    name: str
+    owners: list[str]
+    run: bool
+
+
+STAGES = TypeAdapter(list[StageStatus])
 
 
 @dataclass(frozen=True)
@@ -59,37 +68,67 @@ class Schedule:
                     break
         return cls(local, regional, groups, limit)
 
+    def group(self, name: str) -> Group:
+        def token(text: str) -> str:
+            return text.lower().translate(str.maketrans("", "", " -_"))
+
+        key = token(name)
+        if key in ("geology", "continentalgeology", "localgeology"):
+            return self.geology
+        for group in self.groups:
+            if token(group.name) == key:
+                return group
+        raise ValueError(f"No stage named '{name}'")
+
+    @property
+    def geology(self) -> Group:
+        return Group("Local geology" if self.local else "Continental geology", GEOLOGY_OWNERS)
+
+    def reach(self, owner: Owner, through: int) -> int:
+        for index, group in enumerate(self.groups, 1):
+            if owner in group.owners:
+                return min(index, through)
+        return 0
+
+    def stages(self, through: int) -> list[JsonValue]:
+        return [
+            StageStatus(
+                name=group.name, owners=[str(o) for o in group.owners], run=i <= through
+            ).model_dump(mode="json")
+            for i, group in enumerate((self.geology, *self.groups))
+        ]
+
     @classmethod
-    def resolve(cls, store: Store, request: Record, retained: MapRef | None = None) -> Schedule:
-        if retained or request.get("map"):
-            checkpoint = read(store, retained or MapRef.model_validate(request["map"]))
+    def resolve(
+        cls,
+        store: Store,
+        source: Source,
+        override: MapRef | None = None,
+        *,
+        adopted_region: bool = False,
+    ) -> tuple[Schedule, MapRef | None]:
+        """Use the same parent revision for planning and opening the lazy slice."""
+        if source.map:
+            checkpoint = read(store, source.map)
             parent_id = checkpoint.parent
-            parent: MapRef | None = None
-            if request.get("parent"):
-                override = MapRef.model_validate(request["parent"])
-                if not parent_id or parent_id != override.map_id:
-                    raise ValueError("Choose another revision of the same parent")
-                parent = (
-                    override
-                    if store.exists(f"{override.map_id}/manifests/{override.revision}.avpk")
-                    else live_head(store, parent_id)
-                )
-            elif parent_id:
+            if override and parent_id != override.map_id:
+                raise ValueError("Choose another revision of the same parent")
+            parent = override
+            if parent_id and (not parent or not store.exists(manifest_key(parent))):
                 parent = live_head(store, parent_id)
             return cls.build(
                 checkpoint.settings.local.kind if checkpoint.settings.local else None,
                 set(read(store, parent).products) if parent else None,
                 adopted_region=checkpoint.settings.instructions.adopted_region,
-            )
-        if selection := request.get("selection"):
-            selected_parent = MapRef.model_validate(RECORD.validate_python(selection).get("parent"))
-            ref = live_head(store, selected_parent.map_id)
-            source = read(store, ref)
-            inherited = source.settings.local.kind if source.settings.local else None
+            ), parent
+        if source.selection:
+            ref = live_head(store, source.selection.parent.map_id)
+            checkpoint = read(store, ref)
+            inherited = checkpoint.settings.local.kind if checkpoint.settings.local else None
             child = (
-                LOCAL.validate_python(request["local"]).kind
-                if request.get("local")
+                source.local.kind
+                if source.local
                 else ("street" if inherited == "city" else inherited)
             )
-            return cls.build(child, set(source.products))
-        return cls.build(None, None)
+            return cls.build(child, set(checkpoint.products)), ref
+        return cls.build(None, None, adopted_region=adopted_region), None

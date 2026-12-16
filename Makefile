@@ -9,7 +9,7 @@ check-fast:
 	pnpm exec vitest run -c vitest.architecture.config.ts
 
 test-unit:
-	cargo +$(NATIVE_RUST_TOOLCHAIN) test --lib -p atlas-hpc -p atlas-chance -p atlas-map -p atlas-publication -p atlas-generation-v2 -p atlas-host
+	cargo +$(NATIVE_RUST_TOOLCHAIN) test --lib -p atlas-hpc -p atlas-chance -p atlas-map -p atlas-publication -p atlas-generation-v2
 
 lint:
 	pnpm lint

@@ -104,6 +104,10 @@ MANIFEST = TypeAdapter(Manifest)
 HEAD = TypeAdapter(MapRef)
 
 
+def manifest_key(ref: MapRef) -> str:
+    return f"{ref.map_id}/manifests/{ref.revision}.avpk"
+
+
 def live_head(store: Store, map_id: MapId) -> MapRef:
     key = f"{map_id}/head.avpk"
     if not store.exists(key):
@@ -114,13 +118,13 @@ def live_head(store: Store, map_id: MapId) -> MapRef:
     resolved = decode_cbor(document.chunk(0), HEAD)
     if resolved.map_id != map_id:
         raise ValueError("Map head identity mismatch")
-    if not store.exists(f"{resolved.map_id}/manifests/{resolved.revision}.avpk"):
+    if not store.exists(manifest_key(resolved)):
         raise LookupError(f"Missing head manifest for map {map_id}")
     return resolved
 
 
 def read(store: Store, ref: MapRef) -> Manifest:
-    document = Pack.open(store, f"{ref.map_id}/manifests/{ref.revision}.avpk", 6)
+    document = Pack.open(store, manifest_key(ref), 6)
     if len(document.spans) != 1:
         raise ValueError("Expected a checkpoint document")
     return decode_cbor(document.chunk(0), MANIFEST)

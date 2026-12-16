@@ -196,11 +196,11 @@ def climate_metrics(values):
 
 
 def products(
-    drafts: atlas_native.Drafts, candidate: str, xy: np.ndarray, fidelity_m=0.0
+    draft: atlas_native.NativeDraft, xy: np.ndarray, fidelity_m=0.0
 ):
     """Summarize a transect, available climate and the longest native river part."""
     xy = np.asarray(xy, float)
-    raw = drafts.river_paths(candidate)
+    raw = draft.river_paths()
     network = None
     longest = None
     if raw is not None:
@@ -223,10 +223,10 @@ def products(
                 downstream=int(downstream) if downstream >= 0 else None,
             )
     points = xy if longest is None else np.vstack((xy, longest))
-    z = native.heights(drafts, candidate, points, fidelity_m)
+    z = native.heights(draft, points, fidelity_m)
     if longest is not None:
         network["longest_part"] = line_metrics(longest, z[len(xy) :])
-    climate = drafts.climate_at(candidate, native._buffer(xy))
+    climate = draft.climate_at(native._buffer(xy))
     return {
         "xy_m": xy.tolist(),
         "fidelity_m": fidelity_m,

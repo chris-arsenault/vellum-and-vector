@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-15
-- **Governs:** GIS (`python/src/atlas/gis`), Generation (`python/src/atlas/generation`, `crates/atlas-generation-v2`), Host storage (`crates/atlas-host`)
+- **Governs:** GIS (`python/src/atlas/gis`), Generation (`python/src/atlas/generation`, `crates/atlas-generation-v2`), Host storage (`python/src/atlas/generation/packs.py`)
 
 ## Context
 
