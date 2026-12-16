@@ -15,6 +15,7 @@
 | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | [Architecture](architecture.md)                                                  | Python services, native Rust libraries, storage and execution hosts                                           |
 | [Generation](generation.md)                                                      | The current generator: design catalogues, the geology stage, libraries, checks    |
+| [Python generation and native computation](design/generation-v2/python-generation.md) | Target architecture, scientific model ownership and native operations in V2 |
 | [Generation design catalogues](design/generation-v2/)                            | Processes, strategies and products of the current generator                       |
 | [Design directions](design/generation-v2/directions.md)                          | How ecology and civilization processes are built: outcomes, chance, catalogues    |
 | [City and street directions](design/generation-v2/city-and-street-directions.md) | Outcome-oriented urban and street composition design and process guidance         |
