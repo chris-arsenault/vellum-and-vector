@@ -9,7 +9,9 @@ from atlas.contracts import MapId, MapRef, RevisionId
 from atlas.gis.batches import Asset, Batch
 from atlas.gis.database import Database, Hosted, Lan, Maps
 from atlas.gis.description import describe
+from atlas.gis.inventory import map_index
 from atlas.gis.layout import Descriptor, write_revision
+from atlas.gis.library import find
 from atlas.gis.publication import JobGuard, Publisher, head
 from atlas.gis.queries import FeatureQuery, features, history
 from atlas.gis.storage import Files
@@ -47,6 +49,21 @@ def publication(db: Database, root: Path) -> None:
     maps = Maps(db, Lan(), Files(root))
     original = MapRef(map_id=MapId(UUID(int=1)), revision=RevisionId(UUID(int=16)))
     template = Descriptor.model_validate(describe(maps, original))
+    with db.transaction(force_rollback=True):
+        db.execute(
+            "UPDATE map.revisions SET generator_version=2 WHERE map_id=%s", (original.map_id,)
+        )
+        assert describe(maps, original)["generatorVersion"] == 2
+        saved = find(maps, original.map_id)
+        assert saved and saved.generator_version == 2
+        assert any(
+            row["name"] == template.name and row["generatorVersion"] == 2 for row in map_index(maps)
+        )
+        switched = staged(template, revision(original.map_id)).model_copy(
+            update={"generator_version": 3}
+        )
+        with pytest.raises(ValueError, match="Cannot change the generator"):
+            Publisher(maps).begin(switched, original, False)
     publisher = Publisher(maps)
     r = revision(MapId(uuid4()))
     draft = staged(template, r)

@@ -11,6 +11,7 @@ from pydantic import BeforeValidator
 
 from atlas.contracts import Contract, MapId, MapRef, RevisionId, identifier
 from atlas.generation.drafts import Session
+from atlas.generation.engines import choose
 from atlas.generation.manifest import read
 from atlas.generation.packs import Bucket, Disk
 from atlas.generation.publication import Superseded
@@ -149,6 +150,10 @@ class Worker:
         spec = state.request.copy()
         through = None
         if previous := state.previous:
+            source = Source(
+                map=previous, generator_version=Job.model_validate(spec).generator_version
+            )
+            choose(Maps(self.db, Hosted(state.subject), self.assets), source)
             manifest = read(self.store, previous)
             if manifest.settings.through != state.stage_through:
                 raise ValueError("Checkpoint and job progress differ")
@@ -168,7 +173,11 @@ class Worker:
         start = perf_counter()
         session = Session(Maps(self.db, Hosted(stage.subject), self.assets), self.store)
         job = Job.model_validate(stage.request)
-        draft = session.open(Source(map=stage.previous) if stage.previous else job)
+        draft = session.open(
+            Source(map=stage.previous, generator_version=job.generator_version)
+            if stage.previous
+            else job
+        )
         limit = draft.schedule.limit
         target = min(job.target_through, limit) if job.target_through is not None else limit
         loaded = perf_counter()

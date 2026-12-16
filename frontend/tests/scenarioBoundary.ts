@@ -86,6 +86,15 @@ export function installSuppliedReplies() {
     if (action.action === "discard") return null;
     if (!window.atlasScenario.generation || !fixture)
       throw new Error("UI scenarios must supply geology candidates.");
+    if (action.action === "generators")
+      return [
+        { version: 2, name: "V2", unavailableReason: null },
+        {
+          version: 3,
+          name: "Copperhead",
+          unavailableReason: "Copperhead cannot generate worlds yet.",
+        },
+      ];
     if (action.action === "estimate")
       return {
         quality: "standard",

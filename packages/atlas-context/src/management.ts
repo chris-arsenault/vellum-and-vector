@@ -1,7 +1,8 @@
-import type { MapRef, ReadOptions } from "@atlas/map";
+import type { GeneratorVersion, MapRef, ReadOptions } from "@atlas/map";
 
 /** Host lifecycle summaries, never numerical payloads. Map presentation uses MapReader. */
 export interface StoredContext {
+  generatorVersion?: GeneratorVersion | null;
   reference: MapRef;
   name: string;
   parent: MapRef | null;

@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from atlas.contracts import Contract, MapRef
+from atlas.contracts import Contract, GeneratorVersion, MapRef
 from atlas.gis.database import Record
 from atlas.gis.layout import Outline
 from atlas.gis.navigation import Region
@@ -79,6 +79,7 @@ class Selection(Contract):
 
 
 class Ground(Contract):
+    generator_version: GeneratorVersion | None = None
     quality: Literal["draft", "standard", "fine"] | None = None
     adaptive: Annotated[int, Field(ge=0, le=255)] | None = None
     selection: Selection | None = None

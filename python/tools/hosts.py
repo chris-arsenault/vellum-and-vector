@@ -25,7 +25,7 @@ from atlas.hosts.contexts import Contexts
 from atlas.hosts.generation import Generation
 from atlas.hosts.hosted import Gateway
 from atlas.hosts.identity import Identity
-from atlas.hosts.results import rows
+from atlas.hosts.results import ROWS, rows
 from atlas.hosts.schema import checksum, initialize, migrations_dir
 from tests.worker import retries
 from tools.postgis import ROOT, database
@@ -58,18 +58,32 @@ def job_checks(db: Database, root: Path, gen: Generation) -> None:
     def submit(body: Record) -> Reply:
         return app.handle(Request("POST", "/api/jobs", body=json.dumps(body).encode()))
 
+    data = post(app, "/api/maps/editing", {"method": "geology", "args": [{"action": "generators"}]})
+    assert data.status == 200
+    engines = ROWS.validate_python(cbor2.loads(data.body))
+    assert [engine["version"] for engine in engines] == [2, 3]
+    assert engines[0]["unavailableReason"] is None and engines[1]["unavailableReason"]
     assert submit({"name": "Lake", "seed": "11"}).status == 400
+    assert submit({"name": "Lake", "generatorVersion": 4}).status == 400
+    blocked = submit({"name": "Lake", "generatorVersion": 3})
+    assert blocked.status == 501 and b"Copperhead" in blocked.body
     assert (
         submit(
             {"name": "Lake", "map": {"mapId": str(UUID(int=3)), "revision": str(UUID(int=10))}}
         ).status
         == 403
     )
+    with db.transaction(force_rollback=True):
+        ref: Record = {"mapId": str(UUID(int=1)), "revision": str(UUID(int=16))}
+        db.execute("UPDATE map.revisions SET generator_version=3 WHERE name='Island 1'")
+        assert submit({"name": "Resume", "map": ref}).status == 501
+        assert submit({"name": "Mismatch", "map": ref, "generatorVersion": 2}).status == 400
     assert not workflow.started
     created = submit({"name": "Lake", "seed": 11, "targetThrough": 2})
     assert created.status == 202, created
     job = RECORD.validate_json(created.body)
     assert job["status"] == "queued" and str(workflow.started[0]) == job["jobId"]
+    assert RECORD.validate_python(job["request"])["generatorVersion"] == 2
     path = f"/api/jobs/{job['jobId']}"
     assert app.handle(Request("GET", path)).status == 200
     assert other.handle(Request("GET", path)).status == 403
@@ -230,7 +244,22 @@ def harness(gen: Generation, root: Path) -> None:
             thread.join()
 
 
+def generator_migration(db: Database) -> None:
+    # Recreate the last pre-version schema and exercise the backfill on the fixture.
+    with db.transaction(force_rollback=True):
+        script = migrations_dir() / "005_generator_version.sql"
+        db.execute((script.parent / "rollback" / script.name).read_bytes())
+        db.execute("""UPDATE map.revisions SET real_scale=CASE name
+            WHEN 'Island 2' THEN '{"kind":"authored"}'::jsonb
+            WHEN 'Island 3' THEN '{"kind":"structure"}'::jsonb END""")
+        db.execute(script.read_bytes())
+        assert db.execute(
+            "SELECT generator_version FROM map.revisions WHERE name IN ('Island 1', 'Island 2', 'Island 3') ORDER BY name"
+        ).fetchall() == [(2,), (None,), (None,)]
+
+
 def migration_checks(db: Database, root: Path) -> None:
+    generator_migration(db)
     assert initialize(db) == 0
     assert db.execute("SELECT to_regclass('map.schema_migrations')").fetchone() == (None,)
     expected = [

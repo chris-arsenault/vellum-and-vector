@@ -92,6 +92,7 @@ function MapStatus({ node }: { node: MapNode }) {
     !map.complete && "incomplete",
     map.complete && "complete",
     map.saved && "saved view",
+    map.generatorVersion === 3 ? "Copperhead" : map.generatorVersion === 2 && "V2",
   ].filter(Boolean);
   return (
     <>

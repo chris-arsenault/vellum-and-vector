@@ -10,6 +10,7 @@ import atlas_native
 from pydantic import Field
 
 from atlas.contracts import Contract, MapRef
+from atlas.generation.engines import choose
 from atlas.generation.geography import Edit
 from atlas.generation.manifest import live_head, manifest_key, read
 from atlas.generation.packs import Bucket, Disk
@@ -161,9 +162,10 @@ class Session:
     packs: Disk | Bucket
 
     def estimate(self, source: Ground) -> Record:
+        choose(self.maps, source)
         ref = source.selection.parent if source.selection else source.adopt
         frame = Inputs(self.maps).frame(ref) if ref else None
-        request = source.model_dump(mode="json")
+        request = source.model_dump(mode="json", exclude={"generator_version"})
         if source.selection and not self.packs.exists(manifest_key(source.selection.parent)):
             live = live_head(self.packs, source.selection.parent.map_id)
             request["selection"] = source.selection.model_copy(update={"parent": live}).model_dump(
@@ -187,13 +189,14 @@ class Session:
             raise ValueError("Choose a parent selection for local geology")
         if sum(v is not None for v in (source.map, source.selection, source.adopt)) > 1:
             raise ValueError("Choose one geology source")
-        request: Record = source.model_dump(mode="json", include=set(Source.model_fields))
+        choose(self.maps, source)
+        request: Record = source.model_dump(
+            mode="json", include=set(Source.model_fields) - {"generator_version"}
+        )
         inputs = Inputs(self.maps)
         frame = None
         if source.map:
             inputs.frame(source.map, reopen=True)
-        if source.selection:
-            self.maps.require(source.selection.parent.map_id)
         if source.adopt:
             frame = inputs.frame(source.adopt, adopt=True)
         schedule, resolved = Schedule.resolve(

@@ -1,6 +1,21 @@
 # Generation
 
-Python plans each generation batch in `python/src/atlas/generation`. The Rust libraries
+## Generator selection
+
+The LAN and hosted servers expose [the same engines](../python/src/atlas/generation/engines.py)
+through the geology `generators` action. A new world defaults to V2.
+[Copperhead (V3)](design/copperhead.md) is registered for setup. Its first
+process will run in the science harness before the editor can generate a map.
+Requests for an unavailable engine return HTTP 501 before a job or draft starts.
+
+A hosted job records `generatorVersion` in its request. Existing maps use
+the version on their published revision. A new child inherits the current
+parent's version. Reopening and retrying check that choice before reading
+any private generation state.
+
+## V2 generation
+
+Python plans each V2 generation batch in `python/src/atlas/generation`. The Rust libraries
 compute its products and hold their spatial indexes in `crates/atlas-generation-v2`.
 [ADR 0020](adr/0020-current-generation-outcome-owning-processes.md) records its
 architecture: each process owns one geographic outcome, products are immutable
@@ -21,7 +36,7 @@ implemented catalogue in `python/src/atlas/generation/processes.py`.
 
 ## Process ownership
 
-The Python package `atlas.generation` owns process order, strategy selection,
+For V2, the Python package `atlas.generation` owns process order, strategy selection,
 controls, seed streams, dependencies and the initial revision lineage. See
 `processes.py` for the individual records and `schedule.py` for the eligible
 groups. `geology.py` selects the first four operations. `geography.py` selects

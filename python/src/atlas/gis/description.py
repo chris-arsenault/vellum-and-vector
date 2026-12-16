@@ -18,6 +18,8 @@ SELECT jsonb_build_object(
  'parent',CASE WHEN ph.revision IS NOT NULL THEN
     jsonb_build_object('mapId',r.parent_map_id,'revision',ph.revision) END,
  'state',CASE WHEN r.complete THEN 'complete' ELSE 'incomplete' END)
+ || CASE WHEN r.generator_version IS NULL THEN '{}'::jsonb
+         ELSE jsonb_build_object('generatorVersion',r.generator_version) END
  || CASE WHEN r.real_scale IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('realScale',r.real_scale) END
  FROM map.revisions r LEFT JOIN map.heads ph ON ph.map_id=r.parent_map_id
  WHERE r.map_id=%s AND r.revision=%s

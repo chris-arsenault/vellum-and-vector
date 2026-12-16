@@ -8,7 +8,7 @@ from uuid import UUID
 import psycopg
 from botocore.exceptions import BotoCoreError, ClientError
 
-from atlas.contracts import Contract, MapId, MapRef, RevisionId
+from atlas.contracts import Contract, GeneratorVersion, MapId, MapRef, RevisionId
 from atlas.gis.batches import Asset, Batch, PackedBatch, write_asset, write_batch
 from atlas.gis.database import Hosted, Maps, lock
 from atlas.gis.layout import Descriptor, Layer, PackedDescriptor, write_layers, write_revision
@@ -87,14 +87,18 @@ def prune_revisions(maps: Maps, current: MapRef) -> list[str]:
     return [loc for loc in candidates if loc not in still_used]
 
 
-def refuse_authored(maps: Maps, identity: MapId, revision: RevisionId) -> None:
+def require_replaceable(
+    maps: Maps, identity: MapId, revision: RevisionId, version: GeneratorVersion | None
+) -> None:
     row = maps.db.execute(
-        """SELECT coalesce((real_scale->>'edits')::bigint,0)
+        """SELECT coalesce((real_scale->>'edits')::bigint,0), generator_version
         FROM map.revisions WHERE map_id=%s AND revision=%s FOR UPDATE""",
         (identity, revision),
     ).fetchone()
     if not row or row[0] != 0:
         raise ValueError("Cannot replace missing or hand-edited geography")
+    if row[1] != version:
+        raise ValueError("Cannot change the generator of an existing map")
 
 
 def pending(maps: Maps, r: MapRef) -> RevisionId | None:
@@ -198,7 +202,7 @@ class Publisher:
             if head(maps, r.map_id) != previous:
                 raise ValueError("The map revision changed")
             if previous:
-                refuse_authored(maps, r.map_id, previous)
+                require_replaceable(maps, r.map_id, previous, m.generator_version)
             write_revision(maps, m, previous)
             if progressive:
                 set_head(maps, r)
@@ -227,7 +231,7 @@ class Publisher:
         self._opened = extended
 
     def finish(self, r: MapRef, guard: JobGuard | None = None) -> bool:
-        self._require(r)
+        descriptor = self._require(r)
         maps = self.maps
         retired: list[str] = []
         with maps.db.transaction():
@@ -239,7 +243,7 @@ class Publisher:
                 raise ValueError("The map changed during publication")
             if expected:
                 maps.require(r.map_id)
-                refuse_authored(maps, r.map_id, expected)
+                require_replaceable(maps, r.map_id, expected, descriptor.generator_version)
             require_assets(maps, r)
             maps.db.execute(
                 """UPDATE map.revisions SET complete=true,updated_at=now()

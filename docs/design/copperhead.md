@@ -114,12 +114,12 @@ cliff in a terrain raster would prove none of those behaviors.
 
 ## Two running generators, one editor
 
-Keep V2 operational throughout the migration. Cut the editor over to a
-shared interface that can select V2 or Copperhead when creating a map.
-Each generator owns its execution and private working state. Both publish
-into the atlas. A Copperhead run stops at its last implemented process.
-Silently completing it with V2 would obscure missing work and invalidate
-performance comparisons.
+V2 stays operational throughout the migration. New world setup uses a
+shared [engine registry](../../python/src/atlas/generation/engines.py).
+V2 is the default. Copperhead is selectable so the editor can explain its
+availability. Generation stays disabled for Copperhead until it can produce
+a complete continental geology checkpoint. Each engine owns its execution
+and private working state. Never finish a Copperhead run with V2.
 
 Build one process at a time. Use the relevant V2
 implementation, [design rows](../generation.md#design-catalogues), fitted
@@ -153,17 +153,40 @@ Measure publication and end-to-end time separately. Standalone publication
 of a landmass product is optional. Avoid adding a special preview, GIS
 format or intermediate checkpoint solely to display the first slice.
 
-### Proposed map and job contract
+### Map and job contract
 
-- Offer the engine choice at creation. Save it on the creation request so
-  a queued job or retry uses the same engine before any map exists.
-- Add a nullable `generator_version` to `map.revisions` and expose it in
-  the descriptor and map listings. Preserve the value for a map's lifetime.
-  Distinguish existing generated V2 maps from hand-authored maps. Keep
-  generator identity separate from the revision ID and saved-view version.
-- Reopen, advance, reroll and refresh through the stored engine. A child
-  inherits its parent's engine. Validate the engine before decoding private
-  checkpoints. A comparison creates two independent maps.
-- Let each engine advertise supported processes and actions. Keep the
-  common GIS layer, feature, raster and asset contracts. The viewer can
-  display the published layers without loading either generator.
+The editor asks the server for the available engines through the geology
+`generators` action. Each entry supplies a version, name and optional reason
+why generation is unavailable. New world requests carry `generatorVersion`
+(2 for V2, 3 for Copperhead). Omitting it on a fresh world selects V2.
+Hosted submission resolves the engine before enqueueing and records the
+choice in the job request, including when no revision exists yet.
+
+[Migration 005](../../db/migrations/005_generator_version.sql) records the
+creating engine on `map.revisions.generator_version`. Existing generated
+worlds, regions and real-scale ground maps belong to V2. Authored maps and
+building interiors have no generator. Map descriptors and listings report
+the revision's value independently of the saved view and revision ID.
+
+Reopening uses the recorded engine. Refinement inherits the living parent's
+engine. The server rejects conflicting requests and unavailable engines
+before loading private checkpoints. Publication preserves the engine across
+revisions. Use separate maps for comparisons. Published features, rasters
+and assets remain readable through the existing GIS interfaces.
+
+### Where to add the next process
+
+The [Copperhead package](../../python/src/atlas/generation/copperhead/) has
+four places for production code. Add each piece when a process first needs it.
+
+- `processes/` owns the decisions and computation that produce an outcome.
+  Call the same Python entry point from generation and the science harness.
+- `products/` defines the typed results, physical units and spatial queries
+  that downstream processes need.
+- `catalogues/` owns domain facts, weights, exclusions, transformations and
+  form selection rules. Reuse existing shared catalogues and chance primitives.
+- `families/` owns feature families and their shared resolution across scales.
+
+Keep engine selection, job coordination and GIS publication outside this
+package. Introduce a native kernel only for a concrete batch operation as
+described in the [Python generation design](generation-v2/python-generation.md).

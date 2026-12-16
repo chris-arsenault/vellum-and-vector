@@ -6,9 +6,11 @@ from tempfile import TemporaryDirectory
 from typing import override
 from uuid import UUID
 
+import pytest
+
 from atlas.generation.packs import Disk
 from atlas.generation.worker import Event, State, Worker
-from atlas.gis.database import Database, Hosted, Maps
+from atlas.gis.database import RECORD, Database, Hosted, Maps
 from atlas.gis.description import describe
 from atlas.gis.storage import Files
 from atlas.hosts.jobs import Jobs
@@ -31,6 +33,7 @@ def stages(db: Database, root: Path) -> None:
     job = jobs.create(
         {
             "name": "Two groups",
+            "generatorVersion": 2,
             "quality": "draft",
             "frame": [0.0, 0.0, 120000.0, 60000.0],
             "seed": 7,
@@ -49,6 +52,11 @@ def stages(db: Database, root: Path) -> None:
     interrupted = worker.claim(next_event)
     assert isinstance(interrupted, State)
     assert worker.select(interrupted).previous == interrupted.previous
+    mismatched = interrupted.model_copy(
+        update={"request": {**interrupted.request, "generatorVersion": 3}}
+    )
+    with pytest.raises(ValueError, match="generator must match"):
+        worker.select(mismatched)
     assert interrupted.previous
     assert describe(jobs.maps, interrupted.previous)["name"] == "Two groups"
     second = worker.step(next_event)
@@ -64,6 +72,7 @@ def stages(db: Database, root: Path) -> None:
     assert finished and finished.previous
     assert finished.attempt == interrupted.attempt + 1
     parent = describe(jobs.maps, finished.previous)
+    assert parent["generatorVersion"] == 2
     child = jobs.create(
         {
             "name": "Western Reach",
@@ -90,6 +99,7 @@ def stages(db: Database, root: Path) -> None:
             },
         }
     )
+    assert RECORD.validate_python(child["request"])["generatorVersion"] == 2
     child_event = Event(job_id=UUID(str(child["jobId"])), published_revision=None)
     initial = worker.step(child_event)
     assert initial.status == "running" and initial.published_revision
@@ -100,7 +110,9 @@ def stages(db: Database, root: Path) -> None:
     print(result, flush=True)
     current = worker.current(child_event.job_id)
     assert current and current.previous and result.status == "succeeded"
-    assert describe(jobs.maps, current.previous)["parent"] == parent["reference"]
+    saved_child = describe(jobs.maps, current.previous)
+    assert saved_child["parent"] == parent["reference"]
+    assert saved_child["generatorVersion"] == parent["generatorVersion"]
     print(
         "Peak RSS KiB (Python, largest child)",
         resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,

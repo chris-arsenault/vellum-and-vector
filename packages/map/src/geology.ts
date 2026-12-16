@@ -1,4 +1,11 @@
-import type { Bounds, Geometry, MapRef, RealScaleKind, RegionSelection } from "./generated";
+import type {
+  Bounds,
+  Geometry,
+  MapDescriptor,
+  MapRef,
+  RealScaleKind,
+  RegionSelection,
+} from "./generated";
 import type {
   GeographicIntent,
   Geography,
@@ -108,7 +115,14 @@ export type GeologyChange =
       width: number;
       points?: [number, number][];
     };
+export type GeneratorVersion = NonNullable<MapDescriptor["generatorVersion"]>;
+export interface GeneratorInfo {
+  version: GeneratorVersion;
+  name: string;
+  unavailableReason: string | null;
+}
 export type GeologyStart = {
+  generatorVersion?: GeneratorVersion;
   action: "start";
   quality?: Quality;
   adaptive?: AdaptiveMultiplier;
@@ -129,10 +143,12 @@ export type GeologyStart = {
   allStages?: boolean;
 };
 export type GeologyAction =
+  | { action: "generators" }
   | GeologyStart
   | (GeologyStart & { publishAs: string })
   | ({ action: "estimate" } & Pick<
       GeologyStart,
+      | "generatorVersion"
       | "frame"
       | "adopt"
       | "quality"
@@ -149,26 +165,27 @@ export type GeologyAction =
   | { action: "vary"; candidate: string; change: GeologyChange; publishAs?: string }
   | { action: "accept"; candidate: string; name: string }
   | { action: "discard"; candidates: string[] };
-export type GeologyReply<A extends GeologyAction> = A extends
-  { action: "accept" } | { action: "start"; publishAs: string }
-  ? MapRef
-  : A extends { action: "estimate" }
-    ? {
-        quality: Quality;
-        level: number;
-        spacing: number;
-        adaptive: AdaptiveMultiplier;
-        finestSpacing: number;
-        cellArea: number;
-        cells: number;
-      }
-    : A extends { action: "defaults" }
-      ? GeologyControls
-      : A extends { action: "discard" }
-        ? null
-        : A extends { action: "available" }
-          ? boolean
-          : GeologyPreview;
+export type GeologyReply<A extends GeologyAction> = A extends { action: "generators" }
+  ? GeneratorInfo[]
+  : A extends { action: "accept" } | { action: "start"; publishAs: string }
+    ? MapRef
+    : A extends { action: "estimate" }
+      ? {
+          quality: Quality;
+          level: number;
+          spacing: number;
+          adaptive: AdaptiveMultiplier;
+          finestSpacing: number;
+          cellArea: number;
+          cells: number;
+        }
+      : A extends { action: "defaults" }
+        ? GeologyControls
+        : A extends { action: "discard" }
+          ? null
+          : A extends { action: "available" }
+            ? boolean
+            : GeologyPreview;
 
 export const geologyProductNames: Record<GeologyProduct, string> = {
   "landmass-topology": "Continents",

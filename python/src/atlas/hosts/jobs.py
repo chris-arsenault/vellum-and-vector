@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 from botocore.exceptions import BotoCoreError, ClientError
 from psycopg.types.json import Jsonb
 
+from atlas.generation.engines import choose
 from atlas.generation.requests import Job
 from atlas.gis.database import Hosted, Maps, Record, first
 
@@ -61,7 +62,6 @@ class Jobs:
         if not self.workflow:
             raise NotImplementedError("Generation orchestrator is not configured")
         job = Job.model_validate(payload)
-        spec = job.model_dump(mode="json")
         if not job.name.strip():
             raise ValueError("Job request requires a map name")
         identity = uuid4()
@@ -72,6 +72,9 @@ class Jobs:
             for ref in (target, source, parent):
                 if ref:
                     self.maps.require(ref.map_id)
+            engine = choose(self.maps, job)
+            spec = job.model_dump(mode="json")
+            spec["generatorVersion"] = engine.version
             record = first(
                 self.maps.records(
                     """INSERT INTO map.jobs(job_id,subject,map_id,parent_map_id,kind,status,target_through,request)

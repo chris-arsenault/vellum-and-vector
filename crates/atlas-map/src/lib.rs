@@ -42,6 +42,10 @@ pub struct MapRef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MapDescriptor {
+    /// Generator of this map, absent on authored maps and building interiors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "2 | 3")]
+    pub generator_version: Option<u8>,
     pub reference: MapRef,
     pub world_id: Id,
     pub name: String,

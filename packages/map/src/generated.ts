@@ -8,6 +8,10 @@ export type JsonValue =
 export type MapRef = { mapId: string; revision: string };
 
 export type MapDescriptor = {
+  /**
+   * Generator of this map, absent on authored maps and building interiors.
+   */
+  generatorVersion?: 2 | 3;
   reference: MapRef;
   worldId: string;
   name: string;

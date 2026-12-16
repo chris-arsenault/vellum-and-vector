@@ -16,7 +16,12 @@ def saved(page: Record) -> Record:
     items = rows(page, "items")
     return {
         "maps": [
-            {"name": row["name"], "map": row["reference"], "savedAt": row["savedAt"]}
+            {
+                "name": row["name"],
+                "map": row["reference"],
+                "savedAt": row["savedAt"],
+                "generatorVersion": row.get("generatorVersion"),
+            }
             for row in items[:CAP]
         ],
         "next": page["next"],
@@ -50,6 +55,7 @@ def describe(item: Record) -> Record:
         "map": item["reference"],
         "name": item["name"],
         "profile": item["profile"],
+        "generatorVersion": item.get("generatorVersion"),
         "boundsMetres": item["bounds"],
         "terrainRaster": terrain,
         "layers": layers,

@@ -24,7 +24,7 @@ def map_index(maps: Maps) -> list[Record]:
     subject = maps.access.subject if isinstance(maps.access, Hosted) else None
     return maps.records(
         """SELECT jsonb_build_object('reference',jsonb_build_object('mapId',m.map_id,'revision',m.revision),
-        'name',m.name,'profile',m.profile,'complete',m.complete,'problem',null,
+        'name',m.name,'profile',m.profile,'generatorVersion',m.generator_version,'complete',m.complete,'problem',null,
         'parent',CASE WHEN ph.revision IS NOT NULL AND (%s::text IS NULL OR EXISTS(
         SELECT 1 FROM map.owners o WHERE o.map_id=m.parent_map_id AND o.subject=%s))
         THEN jsonb_build_object('mapId',m.parent_map_id,'revision',ph.revision) END,

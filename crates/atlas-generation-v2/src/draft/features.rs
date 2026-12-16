@@ -617,6 +617,7 @@ fn map_descriptor(draft: &Draft, reference: &MapRef, name: &str) -> (MapDescript
     let wraps = draft.wraps();
     let subdivision = crate::scale::REGION_SUBDIVISION;
     let map = MapDescriptor {
+        generator_version: Some(2),
         reference: reference.clone(),
         world_id: draft.world,
         name: name.trim().into(),

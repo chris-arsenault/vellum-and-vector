@@ -140,6 +140,7 @@ export interface MapReader {
 }
 
 export interface SavedMap {
+  generatorVersion?: MapDescriptor["generatorVersion"] | null;
   problem?: string;
   reference: MapRef;
   name: string;

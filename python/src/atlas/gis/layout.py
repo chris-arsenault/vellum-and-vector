@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 import atlas_native
 from pydantic import BeforeValidator, Field, JsonValue, model_validator
 
-from atlas.contracts import Contract, MapRef, RevisionId
+from atlas.contracts import Contract, GeneratorVersion, MapRef, RevisionId
 from atlas.gis.database import Maps, Record
 from atlas.gis.queries import Bounds, Identity, MultiPolygon, Polygon, Space, numeric_list
 
@@ -204,6 +204,7 @@ class Layer(Contract):
 
 
 class Layout(Contract):
+    generator_version: GeneratorVersion | None = None
     reference: MapRef
     world_id: Identity
     name: Name
@@ -250,15 +251,16 @@ def write_revision(
     r = m.reference
     scale = m.region_scale
     maps.db.execute(
-        """INSERT INTO map.revisions(map_id,revision,expected_revision,complete,world_id,name,
+        """INSERT INTO map.revisions(map_id,revision,expected_revision,complete,generator_version,world_id,name,
         primary_space_id,profile,region_level,region_next_area,region_subdivision,region_minimum_width,
         region_enabled,footprint,bounds,parent_map_id,real_scale,created_at,updated_at)
-        VALUES(%s,%s,%s,false,%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_GeomFromWKB(%b,0),
+        VALUES(%s,%s,%s,false,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_GeomFromWKB(%b,0),
         %s,%s,%s::jsonb,coalesce((SELECT created_at FROM map.revisions WHERE map_id=%s AND revision=%s),now()),now())""",
         (
             r.map_id,
             r.revision,
             expected,
+            m.generator_version,
             m.world_id,
             m.name,
             m.primary_space_id,

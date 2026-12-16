@@ -2,7 +2,13 @@
 
 ## Creating a map
 
-**New world** opens map setup. Choose dimensions, a seed, the latitude range
+**New world** opens map setup. Leave **Generator** on **V2** to create a
+world. Selecting **Copperhead** shows why generation is unavailable and
+disables **Generate**. Switch back to **V2** to continue. Open **My maps**
+on the hosted server or **Server maps** on the LAN to see which generator
+created a map. A refined region keeps its parent's generator.
+
+Choose dimensions, a seed, the latitude range
 and projection, and whether longitude wraps. **Resolution** shows the physical
 cell area and estimated cell count for Draft, Standard or Fine. A refined region
 inherits its parent's resolution unless you select another. Choose the geology

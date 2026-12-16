@@ -24,6 +24,7 @@ fn outline(shape: &RegionGeometry) -> io::Result<Wkb> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Header<'a> {
+    generator_version: Option<u8>,
     reference: &'a atlas_map::MapRef,
     world_id: Id,
     name: &'a str,
@@ -41,6 +42,7 @@ pub(super) struct Header<'a> {
 
 pub(super) fn header(map: &atlas_map::MapDescriptor) -> io::Result<Header<'_>> {
     Ok(Header {
+        generator_version: map.generator_version,
         reference: &map.reference,
         world_id: map.world_id,
         name: &map.name,

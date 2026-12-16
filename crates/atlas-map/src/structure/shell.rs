@@ -269,6 +269,7 @@ fn descriptor(request: &ShellRequest<'_>, ring: &[Point]) -> Result<MapDescripto
     let mut scale = parent.region_scale.clone();
     scale.enabled = false;
     Ok(MapDescriptor {
+        generator_version: None,
         reference: request.reference.clone(),
         world_id: parent.world_id,
         name,

@@ -65,6 +65,14 @@ PostGIS transaction, stages asset writes and records undo history. Vector edits
 and terrain patches have separate histories. Both authored maps and generated
 maps use the same Python publisher.
 
+Generated revisions carry the creating engine in
+`map.revisions.generator_version`. Authored maps and building interiors leave
+it null. The publisher checks that later revisions retain the same engine.
+Map listings and descriptors expose this information as `generatorVersion`.
+[Generator selection](generation.md#generator-selection) uses it to reopen
+private checkpoints. The viewer reads published GIS layers independently of
+the engine that produced them.
+
 `make contracts` regenerates TypeScript from the owning schemas. Python supplies
 catalogue requests and results, map read arguments, new-map requests and terrain
 edits. Rust supplies published map values, vector editing types and geography.
@@ -73,7 +81,7 @@ See [development](development.md#python-backend) for the checks.
 ## Native boundary
 
 The LAN workspace, hosted worker and stage harness share
-`atlas.generation.drafts.Session`. Each Python draft owns its schedule and one
+`atlas.generation.drafts.Session`. Each V2 draft owns its schedule and one
 `atlas_native.NativeDraft`. The LAN workspace associates visible candidates with
 their drafts. A variation forks the handle so a failed edit leaves the original
 candidate available. Closing a candidate releases the workspace's reference.

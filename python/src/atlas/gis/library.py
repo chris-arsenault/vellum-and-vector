@@ -9,7 +9,9 @@ from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
 from atlas.contracts import (
+    GENERATOR_VERSION,
     Contract,
+    GeneratorVersion,
     MapId,
     MapRef,
     ReferenceRead,
@@ -72,6 +74,7 @@ class ViewFormat(Contract):
 
 
 class Summary(Contract):
+    generator_version: GeneratorVersion | None = None
     reference: MapRef
     name: str
     saved_at: str
@@ -86,7 +89,8 @@ class Document(Summary):
 
 
 HEADS: Final = """
-SELECT jsonb_build_object('mapId',h.map_id,'revision',h.revision,'name',r.name,'saved',s.data)
+SELECT jsonb_build_object('mapId',h.map_id,'revision',h.revision,'name',r.name,
+    'generatorVersion',r.generator_version,'saved',s.data)
 FROM map.heads h JOIN map.revisions r USING(map_id, revision)
 LEFT JOIN map.saved s ON s.map_id=h.map_id WHERE r.complete
 """
@@ -97,14 +101,21 @@ def document(row: Record) -> Document:
     name = row["name"]
     if not isinstance(name, str):
         raise ValueError("Missing map name")
+    version = GENERATOR_VERSION.validate_python(row["generatorVersion"], strict=True)
     saved = row["saved"]
     if saved is not None:
         previous = Document.model_validate(saved, by_name=False, by_alias=True)
-        if previous.reference == current:
-            return previous
-        return previous.model_copy(update={"reference": current, "name": name})
+        return previous.model_copy(
+            update={"reference": current, "name": name, "generator_version": version}
+        )
     return Document(
-        reference=current, name=name, version=0, saved_at="", navigation=State(), settings={}
+        reference=current,
+        name=name,
+        generator_version=version,
+        version=0,
+        saved_at="",
+        navigation=State(),
+        settings={},
     )
 
 
@@ -262,6 +273,9 @@ def save(maps: Maps, request: SaveRequest) -> Record:
         validate(maps, ref, request.navigation, json.dumps(descriptor))
         doc = Document(
             reference=ref,
+            generator_version=GENERATOR_VERSION.validate_python(
+                descriptor.get("generatorVersion"), strict=True
+            ),
             name=name,
             saved_at=datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             version=(request.expected_version or 0) + 1,

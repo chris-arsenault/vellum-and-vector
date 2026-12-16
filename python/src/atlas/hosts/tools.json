@@ -1,12 +1,17 @@
 [
   {
-    "description": "Generate and edit the map. Start with {action:'start',map,viewer:true}. The result has candidate, instructions, features, processes with each run stage's strategy, owner and controls, and stages listing every stage in order with run true or false. Generation pauses after each stage: run the next one with change {kind:'advance'}; a new map started with allStages:true runs them all. Changing or rerolling a stage returns every later stage to pending. On a map refined from another, parentChanges lists what the parent map has changed or made since; change {kind:'refreshParent'} redraws what depends on it and keeps this map's pins, declarations and controls. Apply {action:'vary',candidate,publishAs,change:{kind:'processControls',owner,controls}} to change one process. Reroll using {kind:'reroll',owner} or {kind:'rerollStage',stage}. For geographic declarations use {kind:'declare',instructions:[...]}. Each instruction has a UUID id, name, outcome (island, shield, volcanicBelt, range, plateau, valley, highland, lowland or river), required, reach in metres, optional height and placement. Placement kinds are anywhere, at(point), near(point,radius), within(outline), along(course), inside(feature) and between(first,second). Points are [x,y] metres. Use stable IDs to edit or reference declarations in the same call. A forget change removes one instruction. Earlier restores a checkpoint and discard closes candidate handles.",
+    "description": "Generate and edit the map. Use {action:'generators'} to list the engines. Set generatorVersion when starting a new world. Start with {action:'start',map,viewer:true}. The result has candidate, instructions, features, processes with each run stage's strategy, owner and controls, and stages listing every stage in order with run true or false. Generation pauses after each stage: run the next one with change {kind:'advance'}; a new map started with allStages:true runs them all. Changing or rerolling a stage returns every later stage to pending. On a map refined from another, parentChanges lists what the parent map has changed or made since; change {kind:'refreshParent'} redraws what depends on it and keeps this map's pins, declarations and controls. Apply {action:'vary',candidate,publishAs,change:{kind:'processControls',owner,controls}} to change one process. Reroll using {kind:'reroll',owner} or {kind:'rerollStage',stage}. For geographic declarations use {kind:'declare',instructions:[...]}. Each instruction has a UUID id, name, outcome (island, shield, volcanicBelt, range, plateau, valley, highland, lowland or river), required, reach in metres, optional height and placement. Placement kinds are anywhere, at(point), near(point,radius), within(outline), along(course), inside(feature) and between(first,second). Points are [x,y] metres. Use stable IDs to edit or reference declarations in the same call. A forget change removes one instruction. Earlier restores a checkpoint and discard closes candidate handles.",
     "inputSchema": {
       "properties": {
         "action": {
           "properties": {
             "action": {
               "type": "string"
+            },
+            "generatorVersion": {
+              "description": "Optional for a new world. Use the generators action to check availability.",
+              "enum": [2, 3],
+              "type": "integer"
             }
           },
           "required": [
@@ -404,6 +409,11 @@
         "selection": {
           "description": "Optional parent RegionSelection to refine a child region or city.",
           "type": "object"
+        },
+        "generatorVersion": {
+          "description": "Generator for a new world. V2 (2) is available. Copperhead (3) has no world generator yet. Existing maps and refinements keep their engine.",
+          "enum": [2, 3],
+          "type": "integer"
         },
         "targetThrough": {
           "description": "Optional stage group index to stop at (omit for all stages).",

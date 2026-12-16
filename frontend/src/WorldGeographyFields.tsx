@@ -98,6 +98,7 @@ export function SamplingFields(props: SamplingProps) {
   const { editing, start, local, width, height, quality, adaptive, change, changeAdaptive } = props;
   const action = {
     action: "estimate",
+    generatorVersion: start.generatorVersion,
     frame: [0, 0, width * 1000, height * 1000],
     selection: start.selection,
     adopt: start.adopt,

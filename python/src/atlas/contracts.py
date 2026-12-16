@@ -8,6 +8,9 @@ import cbor2
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 from pydantic.alias_generators import to_camel
 
+GeneratorVersion = Literal[2, 3]
+GENERATOR_VERSION = TypeAdapter(GeneratorVersion | None)
+
 MapId = NewType("MapId", UUID)
 RevisionId = NewType("RevisionId", UUID)
 

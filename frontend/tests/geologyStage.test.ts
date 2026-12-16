@@ -144,6 +144,12 @@ async function generateWorld(page: Page) {
   await supplyGeology(page, result);
   await page.getByRole("button", { name: "New world", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  const generator = page.getByRole("combobox", { name: "Generator", exact: true });
+  await expect(generator).toHaveValue("2");
+  await generator.selectOption("3");
+  await expect(page.getByText("Copperhead cannot generate worlds yet.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Generate", exact: true })).toBeDisabled();
+  await generator.selectOption("2");
   await page.getByLabel("Map name").fill("North coast");
   await page.getByLabel("Width · km").fill("1250");
   await page.getByLabel("Generation seed").fill("27");
@@ -276,6 +282,7 @@ test("@generation @rendering set up a world and work through its geology steps",
   expect(await fixture(page)).toMatchObject({
     publishedAs: "North coast",
     submitted: {
+      generatorVersion: 2,
       quality: "fine",
       geography: { south: -90, north: 90, cylindrical: true },
       seed: 27,
