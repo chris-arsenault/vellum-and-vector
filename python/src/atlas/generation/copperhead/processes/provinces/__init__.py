@@ -135,4 +135,5 @@ def region(
         parent.chart,
         Family(subjects=tuple(blocks)),
         Family(subjects=tuple(paths)),
+        exterior_break=parent.shelf_break.exterior(land.domain),
     )

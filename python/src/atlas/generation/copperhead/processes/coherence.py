@@ -1,0 +1,142 @@
+"""Shared boundary conditions and measurements on the finished geological surface."""
+
+from dataclasses import dataclass
+from uuid import UUID
+
+import numpy as np
+from shapely import Point
+
+from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.grid import smoothstep
+from atlas.generation.copperhead.products.terrain import Edit, Surface, Window
+from atlas.generation.copperhead.spatial import Geometry, GroundIndex
+
+
+@dataclass(frozen=True)
+class Anchor:
+    point: Point
+    height: float
+    radius: float
+
+
+@dataclass(frozen=True)
+class Grade:
+    footprint: Geometry
+    height: float
+    feather: float
+
+
+@dataclass(frozen=True)
+class Constraints:
+    anchors: tuple[Anchor, ...] = ()
+    grades: tuple[Grade, ...] = ()
+
+
+@dataclass(frozen=True)
+class Summits:
+    # Rows of x, y, height, prominence sorted by descending height. Only established hosts have IDs.
+    peaks: Field
+    hosts: dict[UUID, int]
+
+
+def measure(
+    surface: Surface, wraps: bool, support: dict[UUID, list[np.typing.NDArray[np.int64]]]
+) -> Summits:
+    pairs = surface.peaks(wraps)
+    cells = pairs[:, 0].astype(np.int64)
+    row, col = np.divmod(cells, len(surface.grid.x))
+    peaks = np.column_stack(
+        (surface.grid.x[col], surface.grid.y[row], surface.heights[row, col], pairs[:, 1])
+    )
+    index = np.full(surface.heights.size, len(cells), dtype=np.int64)
+    index[cells] = np.arange(len(cells))
+    hosts: dict[UUID, int] = {}
+    for key, parts in support.items():
+        best = min(int(index[part].min(initial=len(cells))) for part in parts)
+        if best < len(cells):
+            hosts[key] = best
+    return Summits(peaks, hosts)
+
+
+def constrain(
+    surface: Surface, distance: Field, constraints: Constraints, period: float | None
+) -> Surface:
+    edits: list[Edit] = []
+    shifts = (0.0, period, -period) if period else (0.0,)
+    for grade in constraints.grades:
+        a, b, c, d = grade.footprint.bounds
+        for dx in shifts:
+            w = surface.window((a + dx, b, c + dx, d), grade.feather)
+            if w is None:
+                continue
+            x, y = w.grid.points()
+            edge = GroundIndex([grade.footprint])
+            inside = edge.signed(np.column_stack((x.ravel() - dx, y.ravel()))).reshape(x.shape)
+            weight = (
+                smoothstep(-grade.feather, 0.0, inside)
+                if grade.feather
+                else np.where(inside >= 0, 1.0, 0.0)
+            )
+            edits.append(
+                w.edit(
+                    "blend",
+                    np.full_like(x, grade.height),
+                    np.where(w.read(distance) * grade.height > 0.0, weight, 0.0),
+                )
+            )
+    for anchor in constraints.anchors:
+        for dx in shifts:
+            a, b = anchor.point.x + dx, anchor.point.y
+            radius = anchor.radius
+            if radius <= 0.0:
+                raise ValueError("A height anchor needs a positive radius")
+            w = surface.window((a, b, a, b), radius)
+            if w is None:
+                continue
+            x, y = w.grid.points()
+            d = np.hypot(x - a, y - b)
+            shore = w.read(distance)
+            weight = smoothstep(radius, 0.0, d) * smoothstep(0.0, 0.25 * d, np.abs(shore))
+            edits.append(
+                w.edit(
+                    "blend",
+                    np.full_like(x, anchor.height),
+                    np.where(shore * anchor.height > 0.0, weight, 0.0),
+                )
+            )
+    return surface.apply(edits)
+
+
+def finish(
+    surface: Surface,
+    distance: Field,
+    constraints: Constraints,
+    *,
+    parent: Field | None = None,
+    parent_weight: Field | float = 1.0,
+    period: float | None = None,
+) -> Surface:
+    """Ease the edge into the parent. A refined shoreline owns its new crossings."""
+    grid = surface.grid
+    if parent is not None:
+        x, y = grid.points()
+        a, b, c, d = grid.centres
+        edge = np.minimum(np.minimum(x - a, c - x), np.minimum(y - b, d - y))
+        # A new beach can share the parent's sign but have a different grade.
+        # Use the same coastal influence as construction throughout the collar.
+        weight = parent_weight * (1.0 - smoothstep(0.0, 0.08 * min(c - a, d - b), edge))
+        surface = surface.apply(
+            [Window(grid).edit("blend", parent, np.where(parent * distance > 0.0, weight, 0.0))]
+        )
+    # Continue linearly down to the datum transition, then approach it
+    # smoothly. The transition narrows to zero at the accepted coast.
+    sign = np.sign(distance)
+    depth = surface.heights * sign
+    start = np.minimum(4.0, np.abs(distance) * 0.15)
+    floor = np.minimum(0.5, start * 0.15)
+    span = start - floor
+    soft = floor + span * np.exp(
+        np.minimum(0.0, depth - start) / np.maximum(span, np.finfo(float).eps)
+    )
+    z = sign * np.where(depth < start, soft, depth)
+    return constrain(Surface(grid, z), distance, constraints, period)

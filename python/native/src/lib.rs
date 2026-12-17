@@ -24,6 +24,7 @@ mod raster;
 #[cfg(feature = "v2")]
 mod regions;
 mod science;
+mod surface;
 #[cfg(feature = "v2")]
 mod vector;
 use atlas_chance::chance::Chance;
@@ -150,6 +151,7 @@ fn structure_vocabulary() -> &'static str {
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     science::register(m)?;
     landforms::register(m)?;
+    surface::register(m)?;
     m.add_function(wrap_pyfunction!(measure::describe_shore, m)?)?;
     dynamics::register(m)?;
     forms::register(m)?;

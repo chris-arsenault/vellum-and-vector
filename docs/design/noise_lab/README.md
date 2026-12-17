@@ -10,6 +10,27 @@ Coast and chain profile fitting, incision studies and draft inspection require a
 Use `make ENGINE=v2 science` after native V2 changes and `scripts/science --v2 test`
 for the full lab suite.
 
+## Geology
+
+Run `scripts/science geology --seed 7` for a world, a region around the
+largest range and a nested crop. Use `--focus X_M Y_M` to select a
+different location. `--roll` changes the landform draw.
+
+The [geology sheet](geology.py) shows coastal ground, the rock and
+bathymetry grade, the result of landform construction and the reconciled
+surface on a shared colour scale. White rectangles show the next crop.
+Triangles mark the highest measured summits associated with formations.
+The PNG and JSON under `.artifacts/noise-lab/out/geology/` share the
+seed in their filenames. The JSON includes elapsed time, CPU time, stage timings, physical
+bounds, sampling distance, extrema, summit counts and shoreline conflicts.
+
+Run `scripts/science geology --seed 7 --before-coherence` to draw the
+constructed heights with the topo renderer. The world, region and nested
+crop all stop before reconciliation. Each child reads its parent's raw
+construction. The `-raw.png` overview and `-raw.json` report are separate
+from the finished run. The report counts shoreline conflicts after each
+construction stage. Summit measurements require the finished run.
+
 ## Landforms
 
 ```sh

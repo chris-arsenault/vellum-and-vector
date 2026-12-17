@@ -56,20 +56,14 @@ def parts(items: Iterable[object]) -> list[Geometry]:
     return [item for item in items if isinstance(item, Geometry)]
 
 
-class GroundIndex:
-    """Occupied land and real shorelines, including those outside a crop."""
+class BoundaryIndex:
+    """Real boundary segments, including those outside a child footprint."""
 
-    def __init__(self, land: list[Geometry], shores: Iterable[Geometry] | None = None) -> None:
-        self.land = land
-        self.index = geo.STRtree(land)
-        for g in land:
-            geo.prepare(g)
-        if shores is None:
-            shores = (g.boundary for g in land)
+    def __init__(self, boundaries: Iterable[Geometry]) -> None:
         # Short runs keep nearest queries local even on a continental ring.
         edges: list[Geometry] = []
-        for shore in shores:
-            for part in parts(geo.get_parts(shore)):
+        for boundary in boundaries:
+            for part in parts(geo.get_parts(boundary)):
                 if part.is_empty:
                     continue
                 line = coords(part)
@@ -82,10 +76,10 @@ class GroundIndex:
         self.boundaries = geo.STRtree(edges)
 
     def exterior(self, domain: Geometry) -> tuple[Geometry, ...]:
-        """Keep parent shores that could be nearest somewhere in the child."""
+        """Keep parent segments that could be nearest somewhere in the child."""
         edges = self.boundaries.geometries.copy()
         crossing = self.boundaries.query(domain)
-        # Difference also removes any real shore running along the cut.
+        # Difference also removes any real segment running along the cut.
         on_cut = geo.get_parts(geo.intersection(edges[crossing], domain.boundary))
         aligned = [p for p in parts(on_cut) if isinstance(p, geo.LineString)]
         edges[crossing] = geo.difference(edges[crossing], domain)
@@ -93,20 +87,41 @@ class GroundIndex:
         outside = outside[~geo.is_empty(outside)]
         if not len(outside):
             return ()
-        # Every point is within half the diagonal of the box centre. A shore
+        # Every point is within half the diagonal of the box centre. A segment
         # farther than the closest exterior one plus a diagonal cannot win.
         x, y, u, v = domain.bounds
         distance = geo.Point((x + u) / 2, (y + v) / 2).distance(outside)
         return tuple(parts(outside[distance <= distance.min() + hypot(u - x, v - y)]))
 
-    def signed(self, points: Field) -> Field:
-        """Positive inland, negative offshore. The sign follows local land."""
-        sites = np.asarray(geo.points(points))
-        result = np.full(len(points), -np.inf)
+    def distances(self, points: Field) -> Field:
+        """Unsigned distance in metres, infinite when there is no boundary."""
+        return self._distances(np.asarray(geo.points(points)))
+
+    def _distances(self, sites: np.typing.NDArray[np.object_]) -> Field:
+        result = np.full(len(sites), np.inf)
         indices, distances = self.boundaries.query_nearest(
             sites, return_distance=True, all_matches=False
         )
-        result[indices[0]] = -distances
+        result[indices[0]] = distances
+        return result
+
+
+class GroundIndex(BoundaryIndex):
+    """Occupied land and real shorelines, including those outside a crop."""
+
+    def __init__(self, land: list[Geometry], shores: Iterable[Geometry] | None = None) -> None:
+        self.land = land
+        self.index = geo.STRtree(land)
+        for g in land:
+            geo.prepare(g)
+        if shores is None:
+            shores = (g.boundary for g in land)
+        super().__init__(shores)
+
+    def signed(self, points: Field) -> Field:
+        """Positive inland, negative offshore. The sign follows local land."""
+        sites = np.asarray(geo.points(points))
+        result = -self._distances(sites)
         # Put the prepared polygons on the left of the predicate.
         matches = self.index.query(sites)
         inland = geo.covers(self.index.geometries[matches[1]], sites[matches[0]])

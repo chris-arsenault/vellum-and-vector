@@ -12,16 +12,18 @@ from atlas.generation.copperhead.chance import bands, draws, fields
 from atlas.generation.copperhead.spatial import Geometry, area, segments
 
 
+def breadths(points: Field, base: float, spread: float, seed: int) -> Field:
+    broad = fields("breadth", [seed], points, base * 5, 3).ravel()
+    rough = fields("edge", [seed], points, base * 0.9, 3).ravel()
+    return base * np.minimum(np.exp(3.2 * spread * broad), 4.0) * np.maximum(1 + 0.45 * rough, 0.15)
+
+
 def band(course: Geometry, base: float, spread: float, seed: int, detail: float = 0.0) -> Geometry:
     edges = segments(course.simplify(base * 0.025).segmentize(base * 0.4))
     if not len(edges):
         return geo.Polygon()
     points = edges.reshape(-1, 2)
-    broad = fields("breadth", [seed], points, base * 5, 3).ravel()
-    rough = fields("edge", [seed], points, base * 0.9, 3).ravel()
-    width = (
-        base * np.minimum(np.exp(3.2 * spread * broad), 4.0) * np.maximum(1 + 0.45 * rough, 0.15)
-    )
+    width = breadths(points, base, spread, seed)
     radius = width.reshape(-1, 2).mean(axis=1)
     use = radius >= base * 0.2
     lines = geo.linestrings(edges[use].reshape(-1, 2, 2))

@@ -621,6 +621,11 @@ def render_overview(bundles: list[dict], out_path: Path) -> Path:
     ordered = sorted(bundles, key=lambda b: b["span_m"], reverse=True)
     top = overview(ordered[0], 1800)
     children = [overview(child, 720) for child in ordered[1:4]]
+    return draw_overview(top, children, out_path, "Published Topography")
+
+
+def draw_overview(top: dict, children: list[dict], out_path: Path, title: str) -> Path:
+    """Draw north-up metre grids from either published maps or a science run."""
     n_bot = max(len(children), 1)
 
     fig = plt.figure(figsize=(16.5, 13.5 if children else 8.5), facecolor=BG)
@@ -652,7 +657,7 @@ def render_overview(bundles: list[dict], out_path: Path) -> Path:
     w_km = (wb[2] - wb[0]) / 1000.0
     h_km = (wb[3] - wb[1]) / 1000.0
     ax_w.set_title(
-        f"Published Topography ({top['name']} · {w_km:,.0f} × {h_km:,.0f} km · contours {w_min:.0f}/{w_maj:.0f} m · max {np.nanmax(top['elev']):.0f} m, min {np.nanmin(top['elev']):.0f} m)",
+        f"{title} ({top['name']} · {w_km:,.0f} × {h_km:,.0f} km · contours {w_min:.0f}/{w_maj:.0f} m · max {np.nanmax(top['elev']):.0f} m, min {np.nanmin(top['elev']):.0f} m)",
         color="#f0f2f5", fontsize=12.2, loc="left", pad=6,
     )
     ax_w.tick_params(colors="#88929b", labelsize=8)
@@ -691,7 +696,7 @@ def render_overview(bundles: list[dict], out_path: Path) -> Path:
                 sp.set_linewidth(1.3)
 
     fig.suptitle(
-        "Vellum & Vector Published Topography — Elevation, Hillshade & Topographic Contour Lines",
+        f"Vellum & Vector {title} — Elevation, Hillshade & Topographic Contour Lines",
         color="#ffffff", fontsize=14.2, fontweight="bold", x=0.035, ha="left", y=0.975,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)

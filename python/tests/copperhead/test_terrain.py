@@ -1,0 +1,296 @@
+"""Terrain changes, inherited relief and measurements on constructed ground."""
+
+from dataclasses import replace
+
+import numpy as np
+from shapely import Point, box
+
+from atlas.generation.copperhead.arrays import identity
+from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
+from atlas.generation.copperhead.catalogues.landforms.mountains import MountainStyle
+from atlas.generation.copperhead.families.landforms import feature
+from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.processes.coherence import (
+    Anchor,
+    Constraints,
+    Grade,
+    finish,
+    measure,
+)
+from atlas.generation.copperhead.processes.landforms.terrain import Support, build
+from atlas.generation.copperhead.products.landforms import Feature, Formation, Group, Section
+from atlas.generation.copperhead.products.terrain import Surface
+from atlas.generation.materials.rock import Rock
+
+HOST = identity(7, "host")
+
+
+def plain() -> Surface:
+    return Surface(Grid.cover((0.0, 0.0, 41000.0, 41000.0), 1000.0), np.full((41, 41), 400.0))
+
+
+def site(f: Formation) -> Feature:
+    centre = Point(20500, 20500)
+    return replace(feature(identity(HOST, f.kind), centre, f), body=centre.buffer(f.width * 0.5))
+
+
+def test_later_cut_uses_the_graded_surface_and_only_its_own_window() -> None:
+    ground = plain()
+    strip = ground.window((19000.0, 0.0, 22000.0, 41000.0))
+    assert strip
+    z = strip.read(ground.heights)
+    levee = strip.edit("add", np.full_like(z, 200.0))
+    terrace = strip.edit("blend", np.full_like(z, 400.0), 0.5)
+    raised = strip.edit("raise", np.full_like(z, 450.0))
+    built = ground.apply([levee, terrace, raised])
+    assert 490 < built.heights[20, 20] < 510
+    channel = strip.edit("lower", np.full_like(z, 300.0))
+    cut = built.apply([channel])
+    assert cut.heights[20, 20] < 310 and cut.heights[20, 10] > 390
+    relaxed = cut.redistribute(np.zeros_like(cut.heights), 0.01, 3)
+    assert relaxed.heights[20, 19] > cut.heights[20, 19]
+
+
+def test_coherence_keeps_the_boundary_and_new_coast_and_applies_local_constraints() -> None:
+    ground = plain()
+    x, _ = ground.grid.points()
+    distance = x - 10000.0
+    constraints = Constraints(
+        anchors=(Anchor(Point(20500, 20500), 1100.0, 5000.0),),
+        grades=(Grade(box(16000.0, 14000.0, 29000.0, 26000.0), 700.0, 2000.0),),
+    )
+    result = finish(ground, distance, constraints, parent=np.full_like(x, 250.0)).heights
+    assert result[20, 20] > 1050 and 690 < result[20, 27] < 710
+    assert result[20, 32] < 410 and result[20, -1] < 260
+    assert result[:, 0].max() < 0 and result[:, 11].min() > 0
+
+
+def test_edge_blend_respects_a_new_beach_on_the_same_side_of_sea_level() -> None:
+    ground = plain()
+    bed = Surface(ground.grid, np.full_like(ground.heights, -6.0))
+    weights = np.ones_like(bed.heights)
+    weights[:10] = 0.002
+    z = finish(
+        bed,
+        np.full_like(weights, -500.0),
+        Constraints(),
+        parent=np.full_like(weights, -3500.0),
+        parent_weight=weights,
+    ).heights
+    assert z[0, 20] > -20 and z[-1, 20] < -3400
+
+
+def test_connected_summits_use_final_saddle_and_wrap_only_longitude() -> None:
+    ground = plain()
+    z = ground.heights
+    z[20, 0] = 1700.0
+    z[20, -1] = 1300.0
+    z[20, 1:9] = 800.0
+    z[20, 9] = 1200.0
+    peaks = measure(ground, False, {HOST: [np.array([20 * 41 + 9], dtype=np.int64)]})
+    assert len(peaks.peaks) == 3
+    summit = peaks.peaks.item(peaks.hosts[HOST], 3)
+    assert 390 < summit < 410
+    assert len(measure(ground, True, {}).peaks) == 2
+
+
+def test_overlapping_sections_do_not_stack_and_inherited_relief_only_adds_detail() -> None:
+    ground = plain()
+    rift = site(
+        Formation(
+            Group.STRUCTURE,
+            "rift",
+            HOST,
+            Rock.BASALT,
+            0.0,
+            30000.0,
+            30000.0,
+            -240.0,
+            Section.RIFT,
+            None,
+        )
+    )
+    second = replace(rift, id=identity(HOST, "second"))
+    carved = build(ground, ground.heights, (rift, second), support={})
+    single = build(ground, ground.heights, (rift,), support={})
+    assert carved.heights[20, 20] < 200 and carved.heights[20, 20] > 0.9 * single.heights[20, 20]
+    refined = build(
+        carved,
+        ground.heights,
+        (rift,),
+        support={},
+        inherited=frozenset([rift.id]),
+        parent_step=4000.0,
+    )
+    assert refined.heights[20, 20] > 0.8 * carved.heights[20, 20]
+    assert np.max(np.abs(refined.heights - carved.heights)) > 10
+
+
+def test_mountain_and_impact_apply_in_geological_order_and_supply_actual_summits() -> None:
+    ground = plain()
+    peak = site(
+        Formation(
+            Group.OROGEN,
+            "range",
+            HOST,
+            Rock.BASALT,
+            0.0,
+            36000.0,
+            36000.0,
+            1700.0,
+            MountainStyle(0.0, 0.5, "spine"),
+            None,
+        )
+    )
+    crater = site(
+        Formation(
+            Group.IMPACT,
+            "impact",
+            HOST,
+            Rock.BASALT,
+            0.0,
+            18000.0,
+            18000.0,
+            1100.0,
+            ImpactStyle(1, 0.12, "peak_ring"),
+            None,
+        )
+    )
+    support: Support = {}
+    raised = build(ground, ground.heights, (peak,), support=support)
+    result = measure(raised, False, support)
+    assert result.peaks[result.hosts[peak.id], 2] > 700.0
+    hit = build(ground, ground.heights, (crater, peak), support={})
+    change = hit.heights - raised.heights
+    assert change.min() < -100 and change.max() > 50
+
+
+def test_refined_grade_keeps_a_parent_valley_and_allows_new_land() -> None:
+    parent = plain()
+    parent.heights[:, 15:25] = 75.0
+    parent.heights[:, :6] = -80.0
+    grid = Grid.cover((0.0, 0.0, 30000.0, 30000.0), 250.0)
+    x, y = grid.points()
+    slope = Surface(grid, 300.0 + 0.001 * x + 10.0 * np.sin(y / 230.0))
+    child = parent.refine(slope, x - 1000.0)
+    assert child.heights[:, 80].mean() < 100 and child.heights[:, 45].mean() > 370
+    assert np.ptp(child.heights[:, 80]) > 10
+    assert child.heights[:, 10].min() > 250
+
+
+def test_trench_refinement_changes_the_seafloor_only_inside_its_support() -> None:
+    ground = plain()
+    x, y = ground.grid.points()
+    distance = y - 22500.0
+    bed = Surface(ground.grid, np.where(distance < 0, -1200.0, 80.0))
+    trench = site(
+        Formation(
+            Group.STRUCTURE,
+            "trench",
+            HOST,
+            Rock.BASALT,
+            0.0,
+            30000.0,
+            30000.0,
+            -2500.0,
+            Section.TRENCH,
+            None,
+            marine=True,
+        )
+    )
+    child = build(
+        bed,
+        distance,
+        (trench,),
+        support={},
+        inherited=frozenset([trench.id]),
+        parent_step=8000.0,
+    )
+    change = child.heights - bed.heights
+    outside = (distance >= 0) | (np.hypot(x - 20500, y - 20500) > 15000)
+    assert np.max(np.abs(change[outside])) < 1.0
+    assert change.min() < -80 and change.max() > 80
+
+
+def test_parent_trench_cannot_raise_or_lower_a_child_beach() -> None:
+    parent = plain()
+    x, y = parent.grid.points()
+    parent.heights[:, :20] = -4500
+    shore = parent.sample(x + 300, y)
+    assert shore[20, 19] < -2500 and 300 < shore[20, 20] < 450
+    assert parent.sample(x - 300, y)[20, 20] > 200
+
+
+def test_structural_displacement_preserves_local_grade_and_tapers_at_the_tips() -> None:
+    from shapely import LineString
+
+    ground = plain()
+    x, _ = ground.grid.points()
+    slope = Surface(ground.grid, 90.0 + x * 0.005)
+    axis = LineString([(-14000.0, 0.0), (14000.0, 0.0)])
+    f = Formation(
+        Group.STRUCTURE,
+        "rift",
+        HOST,
+        Rock.BASALT,
+        0.0,
+        axis.length,
+        12000.0,
+        -1800.0,
+        Section.RIFT,
+        None,
+        axis=axis,
+        half_widths=(2400.0, 10000.0),
+    )
+    valley = replace(site(f), body=box(0, 0, 41000, 41000))
+    inland = np.full_like(x, 50000.0)
+    carved = build(slope, inland, (valley,), support={}).heights
+    drop = slope.heights - carved
+    assert drop[20, 20] > 100 and carved[20, 13] > 10
+    assert carved[20, 27] > carved[20, 13] + 5
+    assert drop[20, 36] < 1 and 0 < drop[20, 33] < drop[20, 20]
+    assert drop[23, 27] > drop[23, 13] + 40
+    ridge = replace(valley, domain=replace(f, model=Section.RIDGE, marine=True, relief=2400.0))
+    sea = Surface(ground.grid, -slope.heights)
+    raised = build(sea, -inland, (ridge,), support={}).heights
+    assert raised.max() < -5 and (raised - sea.heights).max() > 80
+
+
+def test_narrow_deep_section_has_room_for_a_coastal_slope() -> None:
+    from shapely import LineString
+
+    ground = plain()
+    x, _ = ground.grid.points()
+    bed = Surface(ground.grid, np.full_like(x, -40.0))
+    axis = LineString([(-18000.0, 0.0), (18000.0, 0.0)])
+    f = Formation(
+        Group.STRUCTURE,
+        "trench",
+        HOST,
+        Rock.BASALT,
+        0.0,
+        axis.length,
+        10000.0,
+        -4500.0,
+        Section.TRENCH,
+        None,
+        axis=axis,
+        marine=True,
+    )
+    trench = replace(site(f), body=box(0, 15000, 41000, 26000))
+    z = build(bed, 10500.0 - x, (trench,), support={}).heights
+    assert z[20, 11] > -200 and z[20, 26] < -1500
+
+
+def test_broad_shelf_develops_depth_even_without_a_nearby_ocean() -> None:
+    from atlas.generation.copperhead.catalogues.substrate import Spectra
+    from atlas.generation.copperhead.scale import Scale
+
+    grid = Grid.cover((0, 0, 60000, 4000), 1000)
+    fields = Spectra(7, Scale(), grid)
+    offshore, _ = grid.points()
+    zero = np.zeros_like(offshore)
+    for distance in (1.8e6, np.inf):
+        sea = fields.sea(offshore, np.ones_like(zero), zero, zero, np.full_like(zero, distance))
+        assert sea[0, 0] > -1 and sea[0, 10] < -5
+        assert sea[0, -1] < sea[0, 10] - 20

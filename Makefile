@@ -35,7 +35,7 @@ python/.venv/.dependencies: python/pyproject.toml python/uv.lock python/.python-
 
 python/.venv/.kernels: python/.venv/.dependencies python/tools/build-wheel.sh Cargo.toml \
 	python/native/Cargo.toml python/native/Cargo.lock python/native/pyproject.toml python/native/atlas_native.pyi \
-	python/native/src/lib.rs python/native/src/science.rs python/native/src/landforms.rs python/native/src/measure.rs python/native/src/forms.rs python/native/src/dynamics.rs $(KERNEL_INPUTS)
+	python/native/src/lib.rs python/native/src/science.rs python/native/src/landforms.rs python/native/src/surface.rs python/native/src/measure.rs python/native/src/forms.rs python/native/src/dynamics.rs $(KERNEL_INPUTS)
 	bash python/tools/build-wheel.sh
 	@python/.venv/bin/python -c 'import atlas_native as n; assert not hasattr(n, "NativeDraft")'
 	@touch "$@"

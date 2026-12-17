@@ -91,7 +91,15 @@ def compose(
         blocks.append(province(uid, m.id, shape, crust, axis, setting))
         if setting.active(c.activity, r.item(4)):
             paths.extend(
-                route(identity(uid, "structure"), uid, setting, line, breadth, str(j))
+                route(
+                    identity(uid, "structure"),
+                    uid,
+                    setting,
+                    line,
+                    breadth,
+                    str(j),
+                    breadth_seed=local,
+                )
                 for j, line in enumerate(arms)
             )
     if rest.is_empty:

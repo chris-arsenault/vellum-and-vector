@@ -32,6 +32,7 @@ from atlas.generation.copperhead.skeletons import (
     sample_grid,
 )
 
+from . import terrain
 from .sampling import ROOT, Frame, Model, read, rotate, window
 
 
@@ -216,6 +217,7 @@ def world_grids(
 
 @dataclass(frozen=True)
 class MountainStyle(Model):
+    treatment = terrain.UPLIFT
     asym: float
     smooth: float
     plan: str
@@ -245,7 +247,8 @@ class MountainStyle(Model):
         a, b = rotate(frame.u * aspect, frame.v, TH)
         bounds = window(a, b)
         if bounds == ROOT or graph.root is None:
-            root = run(self, frame.seed)
+            cells = frame.cells(N, minimum=32)
+            root = run(self, frame.seed, cells)
             graph.root = root["network"]
             if bounds == ROOT:
                 a, b = rotate(frame.u, frame.v, TH)
@@ -389,13 +392,14 @@ class Grower:
     def __init__(self, base: Base, cfg: Growth, rng: Stream) -> None:
         self.b, self.cfg, self.rng = base, cfg, rng
         self.n = len(base["B"])
+        self.stride = max(STEP, N / self.n)
         self.a = base["st"].asym
         self.segs: list[Segment] = []
         self.junctions: list[tuple[float, float, float]] = []
 
     def drape(self, p: Field, heading: float) -> float:
         perp = heading + np.pi / 2.0
-        dx, dy = 7.0 * math.cos(perp), 7.0 * math.sin(perp)
+        dx, dy = 7.0 * self.n / N * math.cos(perp), 7.0 * self.n / N * math.sin(perp)
         B = self.b["B"]
         return sample_grid(B, p.item(0) + dx, p.item(1) + dy) - sample_grid(
             B, p.item(0) - dx, p.item(1) - dy
@@ -412,17 +416,17 @@ class Grower:
         heading = self.lane_target(p, lane)
         s, side = 0.0, int(rng.choice([-1, 1]))
         next_b = c["spacing"][0] * rng.uniform(0.5, 1.3)
-        while s < 2.0 * self.n:
+        while s < 2.0 * N:
             heading += c["lane_gain"] * (self.lane_target(p, lane) - heading)
             heading += c["drape_trunk"] * self.drape(p, heading) + rng.normal(0.0, c["noise_trunk"])
-            q = p + STEP * np.array([math.cos(heading), math.sin(heading)])
+            q = p + self.stride * self.n / N * np.array([math.cos(heading), math.sin(heading)])
             if (
-                not inside_grid(q, self.n)
+                not inside_grid(q, self.n, margin=round(3 * self.n / N))
                 or sample_grid(self.b["U"], q.item(0), q.item(1)) > u_stop
             ):
                 break
             self.segs.append((p.item(0), p.item(1), q.item(0), q.item(1), w0, w0))
-            p, s = q, s + STEP
+            p, s = q, s + self.stride
             if c["max_gen"] > 0 and s >= next_b:
                 self.branch(p, heading, side, 0, w0, None)
                 side = -side if rng.unit() < 0.85 else side
@@ -438,7 +442,7 @@ class Grower:
             if gen == 0
             else float(parent_len or 0.0) * rng.uniform(0.35, 0.5)
         )
-        ahead = p + 10.0 * np.array([math.cos(ang), math.sin(ang)])
+        ahead = p + 10.0 * self.n / N * np.array([math.cos(ang), math.sin(ang)])
         gentle = sample_grid(self.b["DAp"], ahead.item(0), ahead.item(1)) > sample_grid(
             self.b["DAp"], p.item(0), p.item(1)
         )
@@ -451,16 +455,16 @@ class Grower:
         s, side = 0.0, int(rng.choice([-1, 1]))
         next_b = c["spacing"][min(gen, len(c["spacing"]) - 1)] * rng.uniform(0.5, 1.3)
         w_prev, h0 = w0, heading
-        for _ in range(int(length / STEP)):
+        for _ in range(int(length / self.stride)):
             heading += c["drape_spur"] * self.drape(p, heading) + rng.normal(0.0, c["noise_spur"])
             heading += 0.14 * (h0 - heading)
-            q = p + STEP * np.array([math.cos(heading), math.sin(heading)])
+            q = p + self.stride * self.n / N * np.array([math.cos(heading), math.sin(heading)])
             if (
-                not inside_grid(q, self.n)
+                not inside_grid(q, self.n, margin=round(3 * self.n / N))
                 or sample_grid(self.b["M"], q.item(0), q.item(1)) < c["m_stop"]
             ):
                 break
-            s += STEP
+            s += self.stride
             frac = s / max(length, 1e-6)
             w = w0 * (1.0 - 0.7 * frac)
             self.segs.append((p.item(0), p.item(1), q.item(0), q.item(1), w_prev, w))
@@ -475,7 +479,7 @@ def _start_point(u0: float, lane: float, v_div: float, u_stop: float, n: int = N
     u = u0
     while u < u_stop:
         p = to_pixel(u, lane, v_div, n=n)
-        if inside_grid(p, n, margin=6):
+        if inside_grid(p, n, margin=round(6 * n / N)):
             return p
         u += 0.01
     return None
@@ -486,7 +490,10 @@ def build_skeleton(base: Base, seed: int) -> tuple[list[Segment], Field]:
     n = len(base["B"])
     if st.plan == "massif":
         root_mask = (np.abs(base["U"]) < 0.08).astype(float)
-        return skeletons.dla_skeleton(base["B"], base["M"], root_mask, seed, nc=128, particles=1900)
+        nc = min(n, 128)
+        return skeletons.dla_skeleton(
+            base["B"], base["M"], root_mask, seed, nc=nc, particles=round(1900 * (nc / 128) ** 2)
+        )
     if st.plan == "spine":
         g = Grower(base, {**GROW_CFG["spine"], "max_gen": st.branching}, Stream(seed))
         p0 = _start_point(-0.43, 0.0, base["P"]["v_div"], 0.45, n=n)
@@ -525,7 +532,8 @@ def run(st: MountainStyle, seed: int, n: int = N) -> Surface:
         segs,
         junc,
         seed,
-        lam0=P["lam0"],
+        lam0=P["lam0"] * n / N,
+        blur_sigma=10 * n / N,
         col_delta=P["col_delta"],
         summit_f=P["summit_f"],
     )
@@ -533,7 +541,7 @@ def run(st: MountainStyle, seed: int, n: int = N) -> Surface:
     # Evaluate the same weighted segments and summits that feed the zoom views.
     win = base["window"]
     w_span = win[2] - win[0]
-    Bs = norm01(ndi.gaussian_filter(base["B"], 10.0))
+    Bs = norm01(ndi.gaussian_filter(base["B"], 10.0 * n / N))
     py_idx, px_idx = np.nonzero(peaks > 0)
     peaks_world = (
         np.c_[
@@ -545,37 +553,23 @@ def run(st: MountainStyle, seed: int, n: int = N) -> Surface:
         else np.zeros((0, 3))
     )
 
-    segs_world_list: list[Segment] = []
-    for x0, y0, x1, y1, h0, h1_seg in segs:
-        b0 = sample_grid(Bs, x0, y0)
-        b1 = sample_grid(Bs, x1, y1)
-        # Read col-sagged crest height directly from w_crest at endpoints (falling back to accordance formula)
-        wc0 = max(
-            sample_grid(w_crest, x0, y0),
-            (math.pow(b0, 0.8)) * (0.45 + 0.55 * h0) * (1.0 - P["col_delta"]),
-        )
-        wc1 = max(
-            sample_grid(w_crest, x1, y1),
-            (math.pow(b1, 0.8)) * (0.45 + 0.55 * h1_seg) * (1.0 - P["col_delta"]),
-        )
-        segs_world_list.append(
-            (
-                win[0] + (x0 + 0.5) / n * w_span,
-                win[1] + (y0 + 0.5) / n * w_span,
-                win[0] + (x1 + 0.5) / n * w_span,
-                win[1] + (y1 + 0.5) / n * w_span,
-                wc0,
-                wc1,
-            )
-        )
-    segs_world = (
-        np.asarray(segs_world_list, dtype=np.float64) if segs_world_list else np.zeros((0, 6))
-    )
+    # Sample all segment ends together. Retain the higher of the sagged
+    # crest and the local accordance floor at each endpoint.
+    segs_world = np.asarray(segs, dtype=np.float64).reshape(-1, 6)
+    if len(segs_world):
+        xy = segs_world[:, :4].reshape(-1, 2)
+        coords = np.stack((xy[:, 1], xy[:, 0]))
+        level = ndi.map_coordinates(Bs, coords, order=1, mode="nearest")
+        crest = ndi.map_coordinates(w_crest, coords, order=1, mode="nearest")
+        hierarchy = segs_world[:, 4:].ravel()
+        floor = np.power(level, 0.8) * (0.45 + 0.55 * hierarchy) * (1.0 - P["col_delta"])
+        segs_world[:, 4:] = np.maximum(crest, floor).reshape(-1, 2)
+        segs_world[:, :4] = (segs_world[:, :4] + 0.5) * (w_span / n) + np.tile(win[:2], 2)
 
     X, Y = base["X"], base["Y"]
     # The native kernel samples both endpoints. The gallery grid uses cell centers.
     bounds = (X[0, 0], Y[0, 0], X[-1, -1], Y[-1, -1])
-    step = w_span / n
+    step = w_span / N
     ridge, Rh = native.vector_ridge_hardness(
         X.shape,
         bounds,
@@ -589,7 +583,7 @@ def run(st: MountainStyle, seed: int, n: int = N) -> Surface:
         smooth_age=st.smooth,
         asym_r=P["asym_r"],
     )
-    S = ndi.gaussian_filter(ridge, 1.2)
+    S = ndi.gaussian_filter(ridge, 1.2 * n / N)
     lith = native.fractal2d(
         (X + 0.5) * 9.0, (Y + 0.5) * 9.0, seed + 4, wavelength=1.0, octaves=4, hurst=1.0, mode="fbm"
     )

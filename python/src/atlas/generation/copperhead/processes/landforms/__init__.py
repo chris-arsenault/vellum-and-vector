@@ -1,6 +1,8 @@
 """Resolve physical formations on accepted continents and geological structure."""
 
 from dataclasses import replace
+from math import ceil
+from uuid import UUID
 
 import atlas_native
 import numpy as np
@@ -8,11 +10,12 @@ import shapely as geo
 from shapely import LineString
 from shapely.affinity import translate
 
-from atlas.generation.copperhead.arrays import identity
+from atlas.generation.copperhead.arrays import identity, key
 from atlas.generation.copperhead.catalogues.landforms.constituents import constituents
 from atlas.generation.copperhead.catalogues.landforms.profiles import MOUNTAINS
 from atlas.generation.copperhead.catalogues.landforms.sections import SECTIONS
 from atlas.generation.copperhead.catalogues.landforms.settings import world_relief_scale
+from atlas.generation.copperhead.contacts import band, breadths
 from atlas.generation.copperhead.families.landforms import feature, populations
 from atlas.generation.copperhead.families.resolution import Articulation, Family, resolve
 from atlas.generation.copperhead.products.continents import Continents
@@ -31,11 +34,13 @@ from .outline import shape
 DEFAULT = Controls()
 
 
-def structural(st: Structure, controls: Controls) -> list[Feature]:
+def structural(
+    st: Structure, controls: Controls, carried: frozenset[UUID] = frozenset()
+) -> list[Feature]:
     paths = [
         (t, j, line)
         for t in st.paths
-        if t.domain.role in SECTIONS
+        if t.domain.role in SECTIONS and t.id not in carried
         for j, line in enumerate(parts(geo.get_parts(t.geometry)))
         if isinstance(line, LineString) and line.length > 0
     ]
@@ -50,6 +55,13 @@ def structural(st: Structure, controls: Controls) -> list[Feature]:
         profile = next((p for p in MOUNTAINS if p.key == name), None)
         axis = translate(line, xoff=-centre.x, yoff=-centre.y)
         relief = slope * (controls.prominence if name else t.domain.width)
+        width = t.domain.width
+        seed = t.domain.breadth_seed
+        if seed is None:
+            seed = key(t.id, "breadth")
+        stations = np.linspace(0, line.length, 1 + ceil(line.length / (0.4 * width)))
+        points = geo.get_coordinates([line.interpolate(float(at)) for at in stations])
+        sizes = breadths(points, width, 0.65, seed)
         f = Formation(
             Group.STRUCTURE,
             section.value,
@@ -63,8 +75,10 @@ def structural(st: Structure, controls: Controls) -> list[Feature]:
             profile,
             axis,
             role.submerged,
+            half_widths=tuple(sizes.item(k) for k in range(len(sizes))),
         )
-        result.append(feature(identity(t.id, f"section/{j}"), centre, f))
+        site = feature(identity(t.id, f"section/{j}"), centre, f)
+        result.append(replace(site, body=band(line, width, 0.65, seed)))
     return result
 
 
@@ -116,8 +130,7 @@ def build(
     sections = {
         s.id: s for s in shape(seed, land, list(held), parent.scale.detail if parent else None)
     }
-    sources = {s.domain.source for s in held}
-    fresh = [s for s in structural(st, controls) if s.domain.source not in sources]
+    fresh = structural(st, controls, frozenset(s.domain.source for s in held))
     sections.update((s.id, s) for s in shape(seed, land, fresh))
     sections.update(
         (p.id, replace(p, pinned=True)) for p in pins if p.domain.group == Group.STRUCTURE

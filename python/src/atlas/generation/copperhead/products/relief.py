@@ -1,4 +1,4 @@
-"""Project one formation on a metre grid. Elevation composes the results."""
+"""Project a signed, coverage-weighted contribution onto a physical grid."""
 
 from dataclasses import dataclass
 

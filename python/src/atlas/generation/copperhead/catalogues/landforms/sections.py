@@ -22,8 +22,12 @@ def section(
     f: Formation, u: Field, v: Field, *, dx: Field, dy: Field, step: float, seed: int
 ) -> Field:
     model = f.model
-    r = 2 * np.abs(v)
     hw = 0.5 * f.width
+    if f.half_widths:
+        # Follow the same physical breadth as the parent tectonic band.
+        stations = np.linspace(-0.5, 0.5, len(f.half_widths))
+        v = v * hw / np.interp(u, stations, f.half_widths)
+    r = 2 * np.abs(v)
     if model == Section.TRENCH:
         # V2 asymmetric foredeep and flexural rise in the oriented path frame.
         tv = fractal2d(dx, dy, seed + 2, hw * 0.75, 8, hurst=0.8, mode="billow", pixel_span=step)

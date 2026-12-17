@@ -25,6 +25,7 @@ class Route:
     role: Role
     width: float
     host: UUID
+    breadth_seed: int | None = None
 
 
 type Trace = Subject[Route]
@@ -38,12 +39,13 @@ def route(
     width: float,
     slot: str,
     *,
+    breadth_seed: int | None = None,
     role: Role | None = None,
     pinned: bool = False,
 ) -> Trace:
     label = role or setting.primary
     uid = identity(system, f"{label}/{slot}")
-    facts = Route(system, setting, label, width, host)
+    facts = Route(system, setting, label, width, host, breadth_seed)
     return Subject(
         uid,
         axis.representative_point(),

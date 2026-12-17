@@ -235,3 +235,40 @@ def test_wrapping_basin_is_one_host_on_both_sides_of_the_cut() -> None:
     local = Scale(bounds=(1.95e6, 4e5, 2.05e6, 6e5), latitudes=None, cylindrical=False)
     child = region(p, Continents(1, local, ()))
     assert child.blocks[0].geometry.covers(local.frame)
+
+
+def test_seafloor_inherits_a_shelf_break_beyond_two_crops() -> None:
+    from atlas.generation.copperhead.grid import Grid
+    from atlas.generation.copperhead.processes.continents.terrain import Coast
+    from atlas.generation.copperhead.processes.provinces.terrain import develop
+    from atlas.generation.copperhead.products.terrain import Surface
+
+    shelf = province(
+        identity(4, "shelf"), MAIN.id, box(1e5, 0, 2e5, 1e6), Crust.SHELF_SEDIMENT, 0.0
+    )
+    ocean = province(identity(4, "ocean"), MAIN.id, box(2e5, 0, 2e6, 1e6), Crust.OCEAN_BASALT, 0.0)
+    parent = Structure(4, PLAIN, PLAIN, Family(subjects=(shelf, ocean)), Family())
+
+    def crop(source: Structure, left: float, right: float) -> Structure:
+        scale = PLAIN.model_copy(update={"bounds": (left, 4e5, right, 5e5)})
+        return region(source, Continents(4, scale, ()))
+
+    child = crop(parent, 120000, 198000)
+    nested = crop(child, 140000, 190000)
+    # A true shelf break lies at 200 km. Neither the inland edge of the
+    # shelf nor either crop boundary is an ocean contact.
+    for s in (child, nested):
+        grid = Grid.cover(s.scale.bounds, 2000)
+        x, _ = grid.points()
+        zero = np.zeros_like(x)
+        coast = Coast(Surface(grid, zero), 100000 - x, zero)
+        z = develop(coast, s, s.seed, 1.0).heights
+        assert z[:, -1].mean() < -140
+        assert z[:, 0].mean() > -100
+    # On the ocean side, a crop near the same contact still sees the slope.
+    deep = crop(parent, 202000, 440000)
+    grid = Grid.cover(deep.scale.bounds, 2000)
+    x, _ = grid.points()
+    zero = np.zeros_like(x)
+    z = develop(Coast(Surface(grid, zero), 100000 - x, zero), deep, deep.seed, 1.0).heights
+    assert z[:, 0].mean() > -250 and z[:, -1].mean() < -2000

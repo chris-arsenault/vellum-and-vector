@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import cos, sin
+from math import ceil, cos, sin
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -70,6 +70,12 @@ class Frame:
     signed: Field
     step: float
 
+    def cells(self, reference: int, *, minimum: int = 64) -> int:
+        # Two samples per output cell. The model specifies how many samples
+        # its internal geometry needs when seen from far away.
+        samples = max(minimum, ceil(2 * self.subject.domain.width / self.step))
+        return min(reference, 1 << (samples - 1).bit_length())
+
     def coverage(self) -> Field:
         return smoothstep(0.0, 0.09 * self.subject.domain.width, self.signed)
 
@@ -80,7 +86,7 @@ class Frame:
         z = read(heights, a, b)
         f = self.subject.domain
         step = self.step / (f.width * span)
-        if step < 1 / len(heights):
+        if step < 1 / len(heights) and min(z.shape) > 1:
             fine = fractal2d(a, b, self.seed, wavelength=4 / len(heights), pixel_span=step)
             z = z + fine * (1 - hard) * ROCKS[f.rock].jointing / len(heights)
             z, _ = incise(z, hard, kappa=0.6 * step, diffusion=0.01, iters=3)
@@ -93,6 +99,10 @@ class Model:
     @staticmethod
     def effects(f: Formation) -> tuple[tuple[str, float], ...]:
         return ()
+
+    @staticmethod
+    def coastal_run(f: Formation) -> float:
+        return 0.0
 
     @staticmethod
     def coverage(frame: Frame) -> Field:

@@ -276,7 +276,8 @@ reaches retain the vector profiles.
 Noise Lab supplies synthetic starting shores to the same models. Its
 relief sheets continue past the waterline with incision and talus.
 Continental formation consumes the shoreline and retains the coastal
-fields for refinement. It produces no world elevation raster.
+fields for refinement. The geology run samples those same fields and
+island banks to establish the first surface in metres.
 
 ### Continental products
 
@@ -325,6 +326,14 @@ cells at finer spacing and holds settled interiors. Rounded neighbours
 return unclaimed ground to its original owner. The marine pass joins
 shelf banks, covers enclosed seas and deep basins, carries opened rifts
 and island tracks, and routes spreading ridges through offset transforms.
+
+The shelf break is the shared boundary of shelf sediment and ocean
+basalt. It uses the same segment index and exterior selection as the
+shoreline. A child resolves local contacts from its own provinces and
+carries nearby exterior segments from its parent. The substrate samples
+this boundary on both sides so narrow contacts survive between grid
+samples. On broad banks the shelf profile also deepens with distance
+offshore, even when no break is present.
 
 The [province family](../../python/src/atlas/generation/copperhead/families/provinces.py)
 owns material regions. The [network family](../../python/src/atlas/generation/copperhead/families/systems.py)
@@ -410,18 +419,68 @@ networks forward. Call `Relief(child_site).sample(grid)` on the new site.
 A finer window inherits the covering network, drapes its crests and grows
 a narrower generation of spurs. Sampling a site for the first time at
 fine scale develops the root network on demand.
-Mountains and impacts generate new windows. Platforms and volcanic
-edifices keep a 512-cell construction grid and add finer weathering and
-incision. Elevation owns composition into a continuous terrain surface.
+Mountains and impacts generate new windows. Local constructions scale
+their working grids with the physical width visible at the requested
+spacing. Mountain and platform models can work on smaller grids than
+cones and craters. The branch spacing and smoothing lengths scale with
+the grid. Close views use the full Noise Lab construction. Platforms
+and volcanic edifices add finer weathering and incision.
 
 Run `scripts/science landforms` for the
 [world, regional and local inspection](noise_lab/README.md#landforms).
 
+### Ordered terrain and geological coherence
+
+[Geology](../../python/src/atlas/generation/copperhead/processes/geology.py)
+retains the ground at four checkpoints. Use `geology.world(seed)` and
+`geology.region(parent, bounds)` in Python, or inspect all four with
+[`scripts/science geology`](noise_lab/README.md#geology).
+
+1. Continental formation sets the signed shoreline, samples established
+   coastal reaches and develops each shared island bank once.
+2. Provinces grade the uncovered ground using crust, rock, bedding,
+   physical noise spectra, shelf breaks and ocean-floor relief.
+3. Landforms apply the [catalogue treatments](../../python/src/atlas/generation/copperhead/catalogues/landforms/terrain.py)
+   for tectonic sections, platforms, basins, ranges, volcanic edifices
+   and impacts in that order. Each pass starts from the previous ground.
+   Overlapping branches share a foundation. A host constructs its embedded
+   parts once. Pinned sites take precedence.
+   Tectonic sections sample the same breadth field as their deformation
+   bands. They taper along the axis at its tips and toward the coast.
+   A cut in low ground or a rise in shallow water uses the available
+   local relief, preserving variations along a valley floor or ridge.
+4. [Coherence](../../python/src/atlas/generation/copperhead/processes/coherence.py)
+   reconciles the child edge, the accepted shoreline, graded areas and
+   height anchors. It measures summits and prominence by descending the
+   connected terrain to the key saddles, then associates summits with
+   the sites that supplied relief there.
+
+[Surface](../../python/src/atlas/generation/copperhead/products/terrain.py)
+holds one regular grid of cell-centred heights in metres. The grid fits
+the map width and follows the requested detail spacing. A process can
+apply a batch of bounded displacements, blends, raises and cuts, or
+redistribute material with the shared talus kernel. Python chooses the
+physical transformations. The Rust kernels operate on packed arrays
+without knowing feature types. The final `terrain` is the input for
+subsequent processes.
+
+A child samples the immediate parent's finished terrain throughout its
+interior. The local substrate and each inherited landform pass contribute
+only detail below the parent sampling footprint. Each pass estimates its
+background over its own weighted footprint, keeping the residual inside
+that footprint. Land and water are sampled separately. New sites contribute
+fully. Where the refined coast changes land into sea or vice versa,
+the local grade replaces the old one. A new beach can be much closer
+than the parent's shore. The inherited grade returns gradually over
+that distance. Edge blending uses the same coastal weight so it cannot
+restore deep ocean at a newly resolved beach. A child keeps its own realized
+fields, with no chain of runtime parent queries.
+
 ### First editor milestone
 
 Use the existing continental geology checkpoint for the first full editor
-workflow. Build provinces, landforms and elevation in separate process
-slices as needed to reach it. Then verify creation, publication, viewing,
+workflow. The elevation checkpoint holds the result of geological
+coherence. Verify creation, publication, viewing,
 saving, reopening and rerolling through the shared editor with both engines.
 Measure publication and end-to-end time separately. Standalone publication
 of a landmass product is optional. Avoid adding a special preview, GIS

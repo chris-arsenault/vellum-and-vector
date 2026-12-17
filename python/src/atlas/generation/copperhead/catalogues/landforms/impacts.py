@@ -30,6 +30,7 @@ from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import lerp, norm01, smoothstep
 from atlas.generation.copperhead.scale import Bounds
 
+from . import terrain
 from .sampling import Frame, Model, read, window
 
 if TYPE_CHECKING:
@@ -63,6 +64,7 @@ RIM_NAMES = ("polygonal fault-faceted", "scalloped slump-bite", "sediment-infill
 
 @dataclass(frozen=True)
 class ImpactStyle(Model):
+    treatment = terrain.IMPACT
     rim_idx: int
     wear: float
     form: str
@@ -83,12 +85,12 @@ class ImpactStyle(Model):
     @override
     def coverage(frame: Frame) -> Field:
         width = frame.subject.domain.width
-        return smoothstep(-0.46 * width, 0.05 * width, frame.signed)
+        return smoothstep(-terrain.IMPACT.apron * width, 0.05 * width, frame.signed)
 
     def sample(self, frame: Frame) -> tuple[Field, Field]:
         a, b = 0.50 * frame.u, 0.50 * frame.v
         bounds = window(a, b)
-        crater = run(self, frame.seed, bounds)
+        crater = run(self, frame.seed, bounds, n=frame.cells(N))
         return read(crater["h2"] - crater["ground"], a, b, bounds) / 0.30, read(
             crater["R"], a, b, bounds
         )
@@ -554,7 +556,7 @@ def run(
     relaxed = native.talus(
         incised,
         R_hard,
-        base_talus=0.015 / (math.pow(zoom, 0.45)),
+        base_talus=0.015 * N / n / (math.pow(zoom, 0.45)),
         hard_boost=3.8,
         rate=0.35,
         iters=7,

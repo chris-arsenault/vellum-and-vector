@@ -7,6 +7,7 @@ from math import cos, sin
 import atlas_native
 import numpy as np
 import shapely as geo
+from shapely.ops import linemerge
 
 from atlas.generation.copperhead.arrays import Field, buffer, key
 from atlas.generation.copperhead.chance import fields
@@ -14,7 +15,7 @@ from atlas.generation.copperhead.families.provinces import Block, Province
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.families.systems import Edge, Route, Trace, edges
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import copies, parts
+from atlas.generation.copperhead.spatial import BoundaryIndex, Geometry, copies, parts, union
 from atlas.generation.materials.crust import CRUSTS, Bodies, Crust
 from atlas.generation.materials.rock import ROCKS
 
@@ -40,6 +41,27 @@ class Structure:
     chart: Scale
     provinces: Family[Province]
     systems: Family[Route]
+    exterior_break: tuple[Geometry, ...] = ()
+
+    @cached_property
+    def shelf_break(self) -> BoundaryIndex:
+        """Only a contact between shelf and ocean counts, never the crop edge."""
+        shelf = [p.geometry for p in self.blocks if p.domain.crust == Crust.SHELF_SEDIMENT]
+        ocean = [p.geometry for p in self.blocks if p.domain.crust == Crust.OCEAN_BASALT]
+        if not shelf or not ocean:
+            return BoundaryIndex(self.exterior_break)
+        # Separately clipped polygons can differ at floating-point precision.
+        shared = geo.intersection(
+            union(shelf).boundary, union(ocean).boundary, grid_size=self.scale.detail * 1e-8
+        )
+        edges = linemerge(
+            [
+                line
+                for line in parts(geo.get_parts(shared))
+                if isinstance(line, geo.LineString) and not line.is_empty
+            ]
+        )
+        return BoundaryIndex([*copies(edges, self.scale), *self.exterior_break])
 
     @cached_property
     def blocks(self) -> tuple[Block, ...]:

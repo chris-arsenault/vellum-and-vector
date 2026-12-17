@@ -280,3 +280,12 @@ def bounded_walks(
     seed: int, starts: list[tuple[tuple[float, float, float], int]], barriers: memoryview[float],
     fan: list[float], gait: tuple[float, float, float, float], field: tuple[float, int, float],
 ) -> list[bytes]: ...
+
+def apply_patches(
+    shape: tuple[int, int],
+    grid: memoryview[float],
+    edits: list[tuple[tuple[int, int], int, str, memoryview[float], memoryview[float]]],
+) -> bytes: ...
+def grid_prominence(
+    shape: tuple[int, int], grid: memoryview[float], wraps: bool
+) -> bytes: ...

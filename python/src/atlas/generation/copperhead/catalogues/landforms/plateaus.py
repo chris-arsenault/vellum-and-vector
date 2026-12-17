@@ -35,6 +35,7 @@ from atlas.generation.copperhead.skeletons import (
     sample_grid,
 )
 
+from . import terrain
 from .sampling import Frame, Model, coordinates, rotate
 
 
@@ -107,6 +108,7 @@ def scarp_v(u: Field | float) -> Field | float:
 
 @dataclass(frozen=True)
 class PlateauStyle(Model):
+    treatment = terrain.PLATFORM
     dip: float
     retreat: float
     bedding: str
@@ -144,11 +146,12 @@ class PlateauStyle(Model):
             for poly in polygons(frame.subject.geometry)
         ]
         span = max(1.0, *(2.1 * abs(x) for shape in shapes for x in shape.bounds))
-        x, y = native.unit_grid(N)
+        n = frame.cells(N, minimum=32)
+        x, y = native.unit_grid(n)
         mask = np.zeros_like(x, dtype=bool)
         for shape in shapes:
             mask |= contains_xy(shape, x * span, y * span)
-        inward = np.asarray(ndi.distance_transform_edt(mask), dtype=np.float64) / N
+        inward = np.asarray(ndi.distance_transform_edt(mask), dtype=np.float64) / n
         surface = run(self, frame.seed, inward=inward)
         heights = surface["h2"] / self.params()["relief"] - surface["base"]["foreland"]
         a, b = rotate(frame.u, frame.v, TH)
@@ -169,7 +172,7 @@ def to_pixel(u: float, da: float) -> Field:
 
 def make_base(seed: int, st: PlateauStyle, inward: Field | None = None) -> Base:
     """Organic structural uplift + dipping stratigraphic surface (no rectangular box walls!)."""
-    X, Y = native.unit_grid(N)
+    X, Y = native.unit_grid(N if inward is None else len(inward))
     U = X * math.cos(TH) + Y * math.sin(TH)  # along strike
     V = -X * math.sin(TH) + Y * math.cos(TH)  # across strike
     DA0 = V - scarp_v(U)
@@ -278,13 +281,14 @@ class CanyonGrower:
 
     def __init__(self, base: Base, rng: Stream) -> None:
         self.b = base
+        self.n = len(base["B"])
         self.P = base["P"]
         self.rng = rng
         self.segs: list[Segment] = []
 
     def joint_pull(self, p: Field, heading: float) -> float:
         perp = heading + 0.5 * np.pi
-        dx, dy = 6.0 * math.cos(perp), 6.0 * math.sin(perp)
+        dx, dy = 6.0 * self.n / N * math.cos(perp), 6.0 * self.n / N * math.sin(perp)
         J = self.b["joints"]
         return sample_grid(J, p.item(0) + dx, p.item(1) + dy) - sample_grid(
             J, p.item(0) - dx, p.item(1) - dy
@@ -299,14 +303,14 @@ class CanyonGrower:
         s = 0.0
         w_prev = w0
         h0 = heading
-        step = 2.0
+        step = max(2.0, N / self.n)
         for _ in range(int(length / step)):
             # Follow conjugate joint fractures strongly (angular sandstone canyon bends!)
             heading += (
                 0.95 * self.joint_pull(p, heading) + 0.08 * (h0 - heading) + rng.normal(0.0, 0.07)
             )
-            q = p + step * np.array([math.cos(heading), math.sin(heading)])
-            if not inside_grid(q, N, margin=8):
+            q = p + step * self.n / N * np.array([math.cos(heading), math.sin(heading)])
+            if not inside_grid(q, self.n, margin=round(8 * self.n / N)):
                 break
             # Stop if canyon cuts all the way out the far side into low plain
             if s > 22.0 and sample_grid(self.b["plateau_mask"], q.item(0), q.item(1)) < 0.04:
@@ -332,7 +336,8 @@ def dissect_plateau(base: Base, seed: int) -> tuple[Field, Field, Field]:
     2. Progressive joint-corridor & pediment stripping from the margins inward as retreat -> 1.0,
        naturally isolating irregular, angular, flat-topped mesas, narrow fins, and Monument-Valley buttes!
     """
-    X, Y = native.unit_grid(N)
+    n = len(base["B"])
+    X, Y = native.unit_grid(n)
     P = base["P"]
     st = base["st"]
     rng = Stream(seed + 17)
@@ -351,12 +356,12 @@ def dissect_plateau(base: Base, seed: int) -> tuple[Field, Field, Field]:
     if len(rim_x) > 0:
         order = rng.permutation(len(rim_x))
         chosen: list[tuple[float, float]] = []
-        min_sep = lerp(42.0, 24.0, st.retreat)
+        min_sep = lerp(42.0, 24.0, st.retreat) * n / N
         for idx in order:
             if len(chosen) >= P["canyon_seeds"]:
                 break
             px, py = float(rim_x.item(idx)), float(rim_y.item(idx))
-            if not inside_grid(np.array([px, py]), N, margin=18):
+            if not inside_grid(np.array([px, py]), n, margin=round(18 * n / N)):
                 continue
             if any(np.hypot(px - cx, py - cy) < min_sep for cx, cy in chosen):
                 continue
@@ -366,12 +371,12 @@ def dissect_plateau(base: Base, seed: int) -> tuple[Field, Field, Field]:
             length = P["canyon_len"] * rng.uniform(0.75, 1.25)
             cg.grow(np.array([px, py]), inward_ang + rng.uniform(-0.20, 0.20), length, 0, 1.0)
 
-    canyon_sk = rasterize_segments(cg.segs, N)
+    canyon_sk = rasterize_segments(cg.segs, n)
     canyon_cut = profile_max(
         canyon_sk,
         base["up_x"],
         base["up_y"],
-        scale=P["canyon_width"],
+        scale=P["canyon_width"] * n / N,
         base=0.28,
         shoulder=0.18,
         buckets=10,
@@ -381,7 +386,7 @@ def dissect_plateau(base: Base, seed: int) -> tuple[Field, Field, Field]:
     # Distance inward from the original plateau margin + cross-cutting joint corridors strip the outer plateau,
     # leaving only joint-bounded resistant interfluve islands (angular mesas, fins, & buttes) standing at z_cap!
     in_orig = base["plateau_mask"] > 0.22
-    dist_inward = ndi.distance_transform_edt(in_orig) / float(N)
+    dist_inward = ndi.distance_transform_edt(in_orig) / float(n)
     max_inward = max(
         float(np.percentile(dist_inward[in_orig], 98.0)) if np.any(in_orig) else 0.08, 0.025
     )
@@ -419,7 +424,7 @@ def dissect_plateau(base: Base, seed: int) -> tuple[Field, Field, Field]:
     # Find summits/centers of isolated remnant mesas/buttes for stage diagnostic visualization
     rem_mask = (carved_plateau > 0.35) & (margin_exposure > 0.15)
     lbl, n_comp = ndi.label(rem_mask)
-    butte_markers = np.zeros((N, N), dtype=np.float64)
+    butte_markers = np.zeros((n, n), dtype=np.float64)
     for cid in range(1, min(n_comp + 1, 64)):
         pts_y, pts_x = np.nonzero(np.equal(lbl, cid))
         if 12 <= len(pts_x) <= 3500:
@@ -475,7 +480,7 @@ def apply_stratigraphy(carved_plateau: Field, base: Base) -> tuple[Field, Field]
 
 
 def run(st: PlateauStyle, seed: int, *, inward: Field | None = None) -> Surface:
-    X, Y = native.unit_grid(N)
+    X, Y = native.unit_grid(N if inward is None else len(inward))
     base = make_base(seed, st, inward)
     P = base["P"]
     canyon_sk, carved_plateau, butte_markers = dissect_plateau(base, seed)
@@ -510,7 +515,7 @@ def run(st: PlateauStyle, seed: int, *, inward: Field | None = None) -> Surface:
     h_talus = native.talus(
         h_incised,
         resistance,
-        base_talus=0.011 * P["relief"],
+        base_talus=0.011 * P["relief"] * N / len(X),
         hard_boost=4.5,
         rate=0.38,
         iters=10,

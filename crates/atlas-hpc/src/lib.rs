@@ -22,6 +22,7 @@
 //! or execution workspace and stays out of persistent products.
 mod flood;
 pub mod grid;
+pub mod surface;
 pub use flood::compete;
 mod groups;
 mod heap;

@@ -35,6 +35,7 @@ from atlas.generation.copperhead.skeletons import (
 )
 from atlas.generation.copperhead.spatial import Geometry
 
+from . import terrain
 from .sampling import Frame, Model, rotate
 
 if TYPE_CHECKING:
@@ -102,6 +103,7 @@ COLLAPSE_NAMES = ("intact vent", "sector breach", "scalloped caldera")
 
 @dataclass(frozen=True)
 class VolcanicStyle(Model):
+    treatment = terrain.ERUPTION
     collapse: float
     age: float
     build: str
@@ -136,7 +138,7 @@ class VolcanicStyle(Model):
 
     def sample(self, frame: Frame) -> tuple[Field, Field]:
         a, b = rotate(frame.u, frame.v, TH)
-        vent = run(self, frame.seed)
+        vent = run(self, frame.seed, frame.cells(N))
         heights = vent["h2"] / self.params()["relief"] - vent["base"]["plain"]
         return frame.weather(a, b, heights, vent["R"])
 
@@ -268,8 +270,8 @@ def footprints(st: VolcanicStyle, seed: int, spacing: float) -> list[tuple[str, 
     return parts
 
 
-def make_base(seed: int, st: VolcanicStyle) -> Base:
-    X, Y = native.unit_grid(N)
+def make_base(seed: int, st: VolcanicStyle, n: int = N) -> Base:
+    X, Y = native.unit_grid(n)
     P = st.params()
 
     Xw, Yw = warped(X, Y, seed)
@@ -300,7 +302,7 @@ def make_base(seed: int, st: VolcanicStyle) -> Base:
         block = norm01((0.78 * dome + 0.26 * rift_u) * (0.93 + tex)) * smoothstep(1.08, 0.22, r_rad)
 
     else:
-        block = np.zeros((N, N), dtype=np.float64)
+        block = np.zeros((n, n), dtype=np.float64)
         for vx_w, vy_w, w_c, _ in vents:
             rc = np.hypot(Xw - vx_w, Yw - vy_w) / (0.13 + 0.05 * w_c)
             cone_i = w_c * (np.clip(1.0 - rc, 0.0, 1.0) ** 1.45)
@@ -334,7 +336,8 @@ def make_base(seed: int, st: VolcanicStyle) -> Base:
 
 
 def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
-    X, Y = native.unit_grid(N)
+    n = len(base["B"])
+    X, Y = native.unit_grid(n)
     P = base["P"]
     st = base["st"]
     edifice = base["edifice"]
@@ -343,7 +346,7 @@ def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
     gy, gx = native.gradient(edifice)
 
     def world_to_px(wx: float, wy: float) -> Field:
-        return np.array([(wx + 0.5) * N - 0.5, (wy + 0.5) * N - 0.5])
+        return np.array([(wx + 0.5) * n - 0.5, (wy + 0.5) * n - 0.5])
 
     # 1. Coalescing overlapping lobate lava flow aprons (cool & solidify on the lower edifice apron — NO plain worms!)
     lobe_segs: list[Segment] = []
@@ -354,7 +357,7 @@ def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
         ang0 = rng.uniform(0.0, 2.0 * np.pi)
         start_r = rng.uniform(0.018, 0.05)
         p = world_to_px(vx_w + start_r * math.cos(ang0), vy_w + start_r * math.sin(ang0))
-        if not inside_grid(p, N, margin=26):
+        if not inside_grid(p, n, margin=round(26 * n / N)):
             continue
         heading = ang0
         steps = int(max_steps * rng.uniform(0.45, 1.0))
@@ -369,10 +372,10 @@ def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
                 d_ang = ((down_ang - heading + np.pi) % (2.0 * np.pi)) - np.pi
                 heading += 0.32 * d_ang
             heading += rng.normal(0.0, 0.13 if st.build != "stratocone" else 0.08)
-            q = p + 2.0 * np.array([math.cos(heading), math.sin(heading)])
+            q = p + 2.0 * n / N * np.array([math.cos(heading), math.sin(heading)])
             # Lava cools and halts once it reaches the apron toe or outer margin!
             if (
-                not inside_grid(q, N, margin=24)
+                not inside_grid(q, n, margin=round(24 * n / N))
                 or sample_grid(edifice, q.item(0), q.item(1)) < min_edifice_stop
             ):
                 break
@@ -385,13 +388,13 @@ def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
             lobe_segs.append((p.item(0), p.item(1), q.item(0), q.item(1), w_prev, w_cur))
             p, w_prev = q, w_cur
 
-    lobe_sk = rasterize_segments(lobe_segs, N)
+    lobe_sk = rasterize_segments(lobe_segs, n)
     # Broad, low-angle overlapping flow sheets (stepped pahoehoe/aa flow fronts via gentle Worley terrace modulation)
     lobes_raw = profile_max(
         lobe_sk,
         base["nx"],
         base["ny"],
-        scale=P["lobe_width"],
+        scale=P["lobe_width"] * n / N,
         base=0.35,
         shoulder=0.15,
         power=0.85,
@@ -403,10 +406,10 @@ def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
 
     # 2. Subsurface radial/rift feeder dikes & central conduit neck (exhumed when age -> 1.0!)
     dike_segs: list[Segment] = []
-    plug_grid = np.zeros((N, N), dtype=np.float64)
+    plug_grid = np.zeros((n, n), dtype=np.float64)
     for vx_w, vy_w, vw, is_prim in base["vents"]:
         pc = world_to_px(vx_w, vy_w)
-        if not inside_grid(pc, N, margin=16):
+        if not inside_grid(pc, n, margin=round(16 * n / N)):
             continue
         ix, iy = round(pc.item(0)), round(pc.item(1))
         plug_grid[iy, ix] = max(plug_grid.item(iy, ix), vw if is_prim else 0.65 * vw)
@@ -422,9 +425,9 @@ def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
             w_prev = vw
             for s_i in range(int(length / 2.5)):
                 ang += rng.normal(0.0, 0.05)
-                q = p + 2.5 * np.array([math.cos(ang), math.sin(ang)])
+                q = p + 2.5 * n / N * np.array([math.cos(ang), math.sin(ang)])
                 if (
-                    not inside_grid(q, N, margin=16)
+                    not inside_grid(q, n, margin=round(16 * n / N))
                     or sample_grid(edifice, q.item(0), q.item(1)) < 0.04
                 ):
                     break
@@ -433,12 +436,12 @@ def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
                 dike_segs.append((p.item(0), p.item(1), q.item(0), q.item(1), w_prev, w_cur))
                 p, w_prev = q, w_cur
 
-    dike_sk = rasterize_segments(dike_segs, N)
+    dike_sk = rasterize_segments(dike_segs, n)
     dike_hard = profile_max(
         dike_sk,
         base["nx"],
         base["ny"],
-        scale=3.6,
+        scale=3.6 * n / N,
         base=0.4,
         exponential=True,
         buckets=8,
@@ -447,14 +450,14 @@ def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
         plug_grid,
         base["nx"],
         base["ny"],
-        scale=13.0,
+        scale=13.0 * n / N,
         base=0.0,
         shoulder=0.25,
         buckets=4,
     )
 
     # 3. Parasitic flank scoria cones
-    parasitic_add = np.zeros((N, N), dtype=np.float64)
+    parasitic_add = np.zeros((n, n), dtype=np.float64)
     cone_markers = plug_grid.copy()
     for _ in range(4 if st.build != "fissure" else 3):
         ang_p = rng.uniform(0.0, 2.0 * np.pi)
@@ -469,7 +472,7 @@ def build_flows_dikes_and_collapse(base: Base, seed: int) -> Parts:
             parasitic_add, 0.13 * np.maximum(0.0, p_cone) * (1.0 - 0.60 * st.age)
         )
         pc = world_to_px(px_w, py_w)
-        if inside_grid(pc, N, margin=12):
+        if inside_grid(pc, n, margin=round(12 * n / N)):
             cone_markers[round(pc.item(1)), round(pc.item(0))] = 0.65
 
     return Parts(
@@ -488,10 +491,11 @@ def apply_collapse(
 ) -> tuple[Field, Field, Field]:
     """Apply true physical roof-subsidence / sector failure to `construct` (erasing collapsed peaks down to the collapse floor!):
     Returns (collapsed_height, rim_hardness, erase_plug_mask)."""
-    X, Y = native.unit_grid(N)
+    n = len(base["B"])
+    X, Y = native.unit_grid(n)
     st = base["st"]
-    rim_hard = np.zeros((N, N), dtype=np.float64)
-    erase_plug = np.zeros((N, N), dtype=np.float64)
+    rim_hard = np.zeros((n, n), dtype=np.float64)
+    erase_plug = np.zeros((n, n), dtype=np.float64)
     h = construct.copy()
 
     if st.collapse < 0.25:
@@ -571,9 +575,9 @@ def apply_collapse(
     return np.maximum(0.0, h), rim_hard, erase_plug
 
 
-def run(st: VolcanicStyle, seed: int) -> Surface:
-    X, Y = native.unit_grid(N)
-    base = make_base(seed, st)
+def run(st: VolcanicStyle, seed: int, n: int = N) -> Surface:
+    X, Y = native.unit_grid(n)
+    base = make_base(seed, st, n)
     P = base["P"]
     st_parts = build_flows_dikes_and_collapse(base, seed)
 
@@ -626,7 +630,12 @@ def run(st: VolcanicStyle, seed: int) -> Surface:
         h1, resistance, kappa=P["kappa"] * P["relief"], diffusion=P["diffusion"], iters=8
     )
     h_talus = native.talus(
-        h_incised, resistance, base_talus=0.013 * P["relief"], hard_boost=3.8, rate=0.35, iters=8
+        h_incised,
+        resistance,
+        base_talus=0.013 * P["relief"] * N / n,
+        hard_boost=3.8,
+        rate=0.35,
+        iters=8,
     )
     h2 = ndi.gaussian_filter(h_talus, 0.5)
     return Surface(

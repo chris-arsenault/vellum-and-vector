@@ -1,0 +1,224 @@
+"""Realize each geological checkpoint and refine from an immediate parent."""
+
+from dataclasses import dataclass, replace
+from math import ceil
+from time import perf_counter
+
+import numpy as np
+
+from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.grid import Grid, smoothstep
+from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.landforms import Landforms
+from atlas.generation.copperhead.products.provinces import Structure
+from atlas.generation.copperhead.products.terrain import Surface
+from atlas.generation.copperhead.scale import Bounds, Scale
+from atlas.generation.requests import Controls, Defaults
+
+from . import coherence, continents, landforms, provinces
+from .coherence import Constraints, Summits
+from .continents.terrain import Coast, ground
+from .landforms.terrain import Support, build
+from .provinces.terrain import develop
+
+
+@dataclass(frozen=True)
+class Construction:
+    seed: int
+    controls: Controls
+    constraints: Constraints
+    land: Continents
+    coast: Coast
+    structure: Structure
+    substrate: Surface
+    forms: Landforms
+    formed: Surface
+
+
+@dataclass(frozen=True)
+class Geology(Construction):
+    terrain: Surface
+    summits: Summits
+
+
+def lattice(scale: Scale) -> Grid:
+    # Fit longitude exactly, including the join of a cylindrical world.
+    step = scale.width / ceil(scale.width / scale.detail)
+    a, b, _, _ = scale.bounds
+    rows = round(scale.height / step)
+    if rows < 2 or scale.width / step < 2:
+        raise ValueError("Terrain needs at least two rows and columns")
+    bottom = b + (scale.height - rows * step) * 0.5
+    return Grid.cover((a, bottom, a + scale.width, bottom + rows * step), step)
+
+
+def construct(
+    seed: int,
+    scale: Scale,
+    controls: Controls,
+    constraints: Constraints,
+    *,
+    parent: Construction | None = None,
+    roll: int = 0,
+    timings: dict[str, float] | None = None,
+) -> tuple[Construction, Support, Field | None]:
+    """Stop at physical construction. Unfinished parents supply raw relief."""
+    now = perf_counter()
+
+    def mark(stage: str) -> None:
+        nonlocal now
+        end = perf_counter()
+        if timings is not None:
+            timings[stage] = end - now
+        now = end
+
+    coast_controls = continents.Controls.model_validate(controls.coasts.model_dump(by_alias=False))
+    instructions = continents.Instructions(
+        heights=tuple(
+            (a.point, a.height) for a in constraints.anchors if scale.frame.covers(a.point)
+        )
+    )
+    if parent is None:
+        land = continents.world(seed, scale, coast_controls, instructions)
+    else:
+        land = continents.region(
+            parent.land, scale.bounds, coast_controls, instructions, grain_at=parent.structure.grain
+        )
+    mark("continents")
+    grid = lattice(land.scale)
+    chart = parent.structure.chart if parent else scale
+    coast = ground(land, grid, 0.55 * min(chart.width, chart.height))
+    if parent:
+        # A newly resolved island can put a beach in a formerly deep cell.
+        # Restore the inherited grade as the old offshore distance is reached.
+        old_shore = Surface(parent.formed.grid, parent.coast.distance).sample(
+            *grid.points(), wraps=parent.land.scale.cylindrical
+        )
+        retention = smoothstep(
+            0.0, np.maximum(parent.formed.grid.step, np.abs(old_shore)), np.abs(coast.distance)
+        )
+        coast = replace(
+            coast,
+            parent_weight=retention,
+            surface=parent.coast.surface.refine(
+                coast.surface, coast.distance, wraps=parent.land.scale.cylindrical, weight=retention
+            ),
+        )
+    mark("coast")
+    structure_controls = provinces.Controls.model_validate(
+        controls.structure.model_dump(by_alias=False)
+    )
+    st = (
+        provinces.region(parent.structure, land, structure_controls)
+        if parent
+        else provinces.world(seed, land, structure_controls)
+    )
+    mark("provinces")
+    substrate = develop(coast, st, st.seed, controls.roughness)
+    inherited = None
+    base = substrate
+    if parent:
+        points = grid.points()
+        wraps = parent.land.scale.cylindrical
+        rock = parent.substrate.sample(*points, wraps=wraps)
+        source = parent.terrain if isinstance(parent, Geology) else parent.formed
+        inherited = source.sample(*points, wraps=wraps)
+        # Add the same newly resolved rock detail to the two distinct grades.
+        # The finished parent already contains its own broad substrate.
+        detail = substrate.detail(coast.distance, parent.substrate.grid.step)
+        base = substrate.over(inherited, coast.distance, detail, coast.parent_weight)
+        substrate = substrate.over(rock, coast.distance, detail, coast.parent_weight)
+    mark("substrate")
+    forms = (
+        landforms.region(parent.forms, land, st)
+        if parent
+        else landforms.world(seed, land, st, controls.landforms, roll=roll)
+    )
+    mark("landforms")
+    period = land.scale.width if land.scale.cylindrical else None
+    support: Support = {}
+    formed = build(
+        base,
+        coast.distance,
+        forms.formations,
+        period,
+        support=support,
+        inherited=frozenset(s.id for s in parent.forms.formations) if parent else frozenset(),
+        parent_step=parent.formed.grid.step if parent else None,
+    )
+    mark("construction")
+    return (
+        Construction(seed, controls, constraints, land, coast, st, substrate, forms, formed),
+        support,
+        inherited,
+    )
+
+
+def run(
+    seed: int,
+    scale: Scale,
+    controls: Controls,
+    constraints: Constraints,
+    *,
+    parent: Geology | None = None,
+    roll: int = 0,
+    timings: dict[str, float] | None = None,
+) -> Geology:
+    raw, support, inherited = construct(
+        seed, scale, controls, constraints, parent=parent, roll=roll, timings=timings
+    )
+    start = perf_counter()
+    period = raw.land.scale.width if raw.land.scale.cylindrical else None
+    terrain = coherence.finish(
+        raw.formed,
+        raw.coast.distance,
+        constraints,
+        parent=inherited,
+        parent_weight=raw.coast.parent_weight,
+        period=period,
+    )
+    summits = coherence.measure(terrain, raw.land.scale.cylindrical, support)
+    if timings is not None:
+        timings["coherence"] = perf_counter() - start
+    return Geology(
+        seed,
+        controls,
+        constraints,
+        raw.land,
+        raw.coast,
+        raw.structure,
+        raw.substrate,
+        raw.forms,
+        raw.formed,
+        terrain,
+        summits,
+    )
+
+
+EMPTY = Constraints()
+
+
+def world(
+    seed: int,
+    scale: Scale = continents.DEFAULT_SCALE,
+    *,
+    controls: Controls | None = None,
+    constraints: Constraints = EMPTY,
+    roll: int = 0,
+    timings: dict[str, float] | None = None,
+) -> Geology:
+    return run(
+        seed,
+        scale,
+        controls or Defaults(action="defaults").controls(),
+        constraints,
+        roll=roll,
+        timings=timings,
+    )
+
+
+def region(parent: Geology, bounds: Bounds, *, timings: dict[str, float] | None = None) -> Geology:
+    scale = parent.land.scale.model_copy(update={"bounds": bounds, "cylindrical": False})
+    return run(
+        parent.seed, scale, parent.controls, parent.constraints, parent=parent, timings=timings
+    )
