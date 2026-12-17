@@ -15,7 +15,7 @@ else ifeq ($(ENGINE),copperhead)
 export UV_PROJECT_ENVIRONMENT := $(CURDIR)/python/.venv
 
 .PHONY: ci check check-python check-fast build native-wheel science test test-unit test-science
-.PHONY: lint format format-check typecheck test-architecture test-rust rust-check test-perf local-topo
+.PHONY: lint lint-python format format-check typecheck test-architecture test-rust rust-check test-perf local-topo
 ci check check-python check-fast: lint format-check typecheck test
 build native-wheel science: python/.venv/.kernels
 
@@ -40,11 +40,13 @@ python/.venv/.kernels: python/.venv/.dependencies python/tools/build-wheel.sh Ca
 	@python/.venv/bin/python -c 'import atlas_native as n; assert not hasattr(n, "NativeDraft")'
 	@touch "$@"
 
-lint: test-architecture
+lint: test-architecture lint-python
+
+lint-python: python/.venv/.dependencies
 	cd python && .venv/bin/ruff check
 
-test-architecture: python/.venv/.dependencies
-	cd python && .venv/bin/python tools/boundaries.py
+test-architecture:
+	scripts/arch check
 
 format: python/.venv/.dependencies
 	cd python && .venv/bin/ruff format
@@ -61,10 +63,13 @@ test test-unit test-science: build
 
 test-rust:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) test --locked
+	cargo +$(NATIVE_RUST_TOOLCHAIN) test --locked --manifest-path tools/arch/Cargo.toml
 
 rust-check: test-rust
 	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --check
+	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --manifest-path tools/arch/Cargo.toml --check
 	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --locked --all-targets -- -D warnings
+	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --locked --manifest-path tools/arch/Cargo.toml --all-targets -- -D warnings
 
 test-perf:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) bench --locked -p atlas-hpc --bench collections

@@ -153,6 +153,7 @@ TypeScript owns the UI, drawing and HTTP clients.
 | `crates/atlas-raster`                    | Published raster decoding and sampling                               |
 | `python/src/atlas`                       | HTTP, MCP, jobs, process plans, editing, publication and GIS                         |
 | `python/native`                          | Typed Rust bindings for numerical and spatial kernels                 |
+| `tools/arch`, `architecture.toml`        | AST-backed architecture manifest, SOLID OOP verifier and agent briefing CLI (`.agents/skills/arch/SKILL.md`) |
 | `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                      |
 | `crates/atlas-materials`                 | Craft, commodity, rock, crust, deposit and soil catalogues            |
 | `crates/atlas-catalogue`                 | The catalogue contract every authored catalogue is declared in        |
@@ -164,6 +165,7 @@ TypeScript owns the UI, drawing and HTTP clients.
 | ----------------------------------------------------------- | ----------------------------------------------------------------- |
 | `pnpm dev`                                                  | Frontend dev server                                               |
 | `make`, `make ci`, `make check-python`                       | Copperhead lint, boundaries, format, strict types and tests      |
+| `scripts/arch brief <path>`, `make test-architecture`, `make lint-python` | Pre-edit architecture briefing, SOLID checks and strict Ruff lint |
 | `make build`, `make science`                                 | Copperhead environment and shared numerical bindings             |
 | `make test`, `scripts/science test -k <name>`                | Copperhead and shared science tests                              |
 | `make ENGINE=v2 check-python`                               | Full host wheel, static checks, contracts and tests              |

@@ -66,8 +66,94 @@ enableTypeIgnoreComments = false
 include = ["src/atlas/generation/copperhead/**/*.py", "tests/copperhead/**/*.py"]
 line-length = 100
 target-version = "py312"
+
 [tool.ruff.lint]
-select = ["E4","E7","E9","F","I","B","ANN","UP","RUF","PGH","ASYNC","TID","BLE","C4","SIM"]
+task-tags = ["TODO", "FIXME", "XXX", "Arconis"]
+select = [
+    "A",      # flake8-builtins
+    "ANN",    # flake8-annotations
+    "ARG",    # flake8-unused-arguments
+    "ASYNC",  # flake8-async
+    "B",      # flake8-bugbear
+    "BLE",    # flake8-blind-except
+    "C4",     # flake8-comprehensions
+    "C90",    # mccabe cyclomatic complexity
+    "DTZ",    # flake8-datetimez
+    "E4",     # pycodestyle imports
+    "E7",     # pycodestyle statements
+    "E9",     # pycodestyle runtime/syntax
+    "ERA",    # eradicate commented-out dead code
+    "EXE",    # flake8-executable
+    "F",      # Pyflakes
+    "FA",     # flake8-future-annotations
+    "FBT",    # flake8-boolean-trap
+    "FLY",    # flynt
+    "FURB",   # refurb
+    "G",      # flake8-logging-format
+    "I",      # isort
+    "ICN",    # flake8-import-conventions
+    "INP",    # flake8-no-pep420
+    "ISC",    # flake8-implicit-str-concat
+    "LOG",    # flake8-logging
+    "N",      # pep8-naming
+    "NPY",    # NumPy-specific rules
+    "PERF",   # Perflint
+    "PGH",    # pygrep-hooks
+    "PIE",    # flake8-pie
+    "PL",     # Pylint (PLC, PLE, PLR, PLW)
+    "PT",     # flake8-pytest-style
+    "PTH",    # flake8-use-pathlib
+    "PYI",    # flake8-pyi
+    "RET",    # flake8-return
+    "RSE",    # flake8-raise
+    "RUF",    # Ruff-specific rules
+    "S",      # flake8-bandit
+    "SIM",    # flake8-simplify
+    "SLF",    # flake8-self private member encapsulation
+    "SLOT",   # flake8-slots
+    "T10",    # flake8-debugger
+    "T20",    # flake8-print
+    "TID",    # flake8-tidy-imports
+    "TRY",    # tryceratops
+    "UP",     # pyupgrade
+    "W",      # pycodestyle warnings
+    "YTT",    # flake8-2020
+]
+ignore = [
+    "ISC001", # Conflicts with `ruff format` (Pyright enforces reportImplicitStringConcatenation)
+    "TRY003", # Allow descriptive inline exception messages without one exception class per message
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = [
+    "INP001",  # Pytest directories do not require __init__.py
+    "PLR2004", # Explicit literal values are expected in test assertions
+    "S101",    # Pytest assertions
+    "S105",    # Dummy test fixture secrets
+    "S106",    # Dummy test fixture secret arguments
+    "S603",    # Subprocess invocations of local CLI tools in test harnesses
+    "S607",    # PATH lookup of local CLI tools in test harnesses
+    "T201",    # Diagnostic/subprocess snippet tests may use print
+]
+"tools/**/*.py" = [
+    "S101",    # Harness and contract verification scripts use assert
+    "S603",    # Developer CLI scripts invoke local toolchain binaries
+    "S607",    # Developer CLI scripts resolve toolchain binaries via PATH
+    "T201",    # CLI tools write reports to stdout via print
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-branches = 10
+max-returns = 5
+max-statements = 50
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "parents"
+
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "typing.cast".msg = "Narrow and validate the value."
 "typing.Any".msg = "Keep incoming data as object until validated."
