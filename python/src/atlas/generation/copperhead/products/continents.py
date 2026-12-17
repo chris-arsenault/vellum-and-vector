@@ -2,7 +2,6 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from uuid import UUID
 
-import numpy as np
 import shapely as geo
 from shapely.affinity import translate
 
@@ -10,7 +9,7 @@ from atlas.generation.copperhead.arrays import XY, Field, identity
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.forms import Margin, Reach
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import Geometry, copies, polygons, union
+from atlas.generation.copperhead.spatial import Geometry, GroundIndex, copies, polygons
 
 
 @dataclass(frozen=True)
@@ -58,6 +57,7 @@ class Continents:
     islands: Family[IslandDomain] = field(default_factory=Family[IslandDomain])
     notices: tuple[str, ...] = ()
     footprint: Geometry | None = None
+    exterior_coast: tuple[Geometry, ...] = ()
 
     @cached_property
     def domain(self) -> Geometry:
@@ -65,25 +65,26 @@ class Continents:
 
     @cached_property
     def surface(self) -> Geometry:
-        return union(m.geometry for m in self.land)
+        return geo.disjoint_subset_union_all([m.geometry for m in self.land])
 
     @cached_property
     def coast(self) -> Geometry:
-        extended = union(copies(self.surface, self.scale))
-        return (
-            extended.boundary.intersection(self.domain).difference(self.domain.boundary)
-            if not extended.is_empty
-            else geo.LineString()
+        # Land is clipped at creation. Exclude the cut before making periodic
+        # copies so neither a regional border nor the longitude seam is a shore.
+        if self.surface.is_empty:
+            return geo.LineString()
+        return self.surface.boundary.difference(self.domain.boundary)
+
+    @cached_property
+    def ground(self) -> GroundIndex:
+        return GroundIndex(
+            [image for m in self.land for image in copies(m.geometry, self.scale)],
+            [*copies(self.coast, self.scale), *self.exterior_coast],
         )
 
     def distance(self, points: Field) -> Field:
         """Positive inland, negative offshore. Frame cuts are never coast."""
-        sites = geo.points(points)
-        if self.coast.is_empty:
-            d = np.full(len(points), np.inf)
-        else:
-            d = union(copies(self.coast, self.scale)).distance(sites)
-        return np.where(geo.covers(self.surface, sites), d, -d)
+        return self.ground.signed(points)
 
     @cached_property
     def waters(self) -> tuple[Water, ...]:

@@ -1,6 +1,7 @@
 """Planar GEOS operations shared by topology consumers and generation."""
 
 from collections.abc import Iterable
+from math import hypot
 
 import numpy as np
 import shapely as geo
@@ -55,28 +56,68 @@ def parts(items: Iterable[object]) -> list[Geometry]:
 
 
 class GroundIndex:
-    """Containment and distance to occupied polygons, including interior rings."""
+    """Occupied land and real shorelines, including those outside a crop."""
 
-    def __init__(self, land: list[Geometry]) -> None:
+    def __init__(self, land: list[Geometry], shores: Iterable[Geometry] | None = None) -> None:
         self.land = land
         self.index = geo.STRtree(land)
-        self.edges: list[geo.LineString] = []
         for g in land:
             geo.prepare(g)
-            for polygon in polygons(g):
-                for ring in (polygon.exterior, *polygon.interiors):
-                    line = coords(ring)
-                    # Index short runs instead of asking GEOS to measure a whole
-                    # continent at every site. Adjacent runs share one endpoint.
-                    self.edges.extend(
+        if shores is None:
+            shores = (g.boundary for g in land)
+        # Short runs keep nearest queries local even on a continental ring.
+        edges: list[Geometry] = []
+        for shore in shores:
+            for part in parts(geo.get_parts(shore)):
+                if part.is_empty:
+                    continue
+                line = coords(part)
+                if len(line) <= 33:
+                    edges.append(part)
+                else:
+                    edges.extend(
                         geo.LineString(line[i : i + 33]) for i in range(0, len(line) - 1, 32)
                     )
-        self.boundaries = geo.STRtree(self.edges)
+        self.boundaries = geo.STRtree(edges)
+
+    def exterior(self, domain: Geometry) -> tuple[Geometry, ...]:
+        """Keep parent shores that could be nearest somewhere in the child."""
+        edges = self.boundaries.geometries.copy()
+        crossing = self.boundaries.query(domain)
+        # Difference also removes any real shore running along the cut.
+        on_cut = geo.get_parts(geo.intersection(edges[crossing], domain.boundary))
+        aligned = [p for p in parts(on_cut) if isinstance(p, geo.LineString)]
+        edges[crossing] = geo.difference(edges[crossing], domain)
+        outside = geo.get_parts(np.concatenate((edges, np.asarray(aligned, dtype=object))))
+        outside = outside[~geo.is_empty(outside)]
+        if not len(outside):
+            return ()
+        # Every point is within half the diagonal of the box centre. A shore
+        # farther than the closest exterior one plus a diagonal cannot win.
+        x, y, u, v = domain.bounds
+        distance = geo.Point((x + u) / 2, (y + v) / 2).distance(outside)
+        return tuple(parts(outside[distance <= distance.min() + hypot(u - x, v - y)]))
+
+    def signed(self, points: Field) -> Field:
+        """Positive inland, negative offshore. The sign follows local land."""
+        sites = np.asarray(geo.points(points))
+        result = np.full(len(points), -np.inf)
+        indices, distances = self.boundaries.query_nearest(
+            sites, return_distance=True, all_matches=False
+        )
+        result[indices[0]] = -distances
+        # Put the prepared polygons on the left of the predicate.
+        matches = self.index.query(sites)
+        inland = geo.covers(self.index.geometries[matches[1]], sites[matches[0]])
+        result[matches[0][inland]] *= -1
+        return result
 
     def distance(self, p: geo.Point) -> float:
-        if not self.edges:
-            return float("inf")
+        """Distance to occupied ground is zero anywhere on land."""
         candidates = self.index.query(p)
         if any(self.land[int(candidates.item(i))].covers(p) for i in range(len(candidates))):
             return 0.0
-        return self.edges[int(self.boundaries.nearest(p))].distance(p)
+        if not len(self.boundaries):
+            return float("inf")
+        _, distances = self.boundaries.query_nearest(p, return_distance=True, all_matches=False)
+        return distances.item(0)

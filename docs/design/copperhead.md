@@ -11,8 +11,8 @@ the division of work between Python, scientific libraries and native kernels.
 
 **Operational parity** means an author can still do the same work. Generate
 to a stage, inspect a result, vary a control, reroll a candidate, accept or
-reject it, edit or lock a feature, save, reopen, undo, refine and refresh a
-child. Preserve which products change, what can be reused, what is published
+reject it, edit or lock a feature, save, reopen, undo and refine a child.
+Preserve which products change, what can be reused, what is published
 and what later processes can read. Keep the editor, MCP, LAN, hosted worker
 and science harness on the same production implementations. Check the
 affected workflow through its real entry point.
@@ -66,12 +66,21 @@ product has different semantics.
 
 ### Finer maps develop the same geography
 
-Keep the [living parent relationship](../adr/0034-living-parent-boundary-and-multiscale-refinement.md)
-and the parent product revisions each child actually read. Preserve authored
-overrides across explicit refresh. A child carries the immediate parent's
-effective terrain, adds finer structure from the owning models and applies
-only the additional reshaping. Effects can reach across the boundary from
-outside the crop. Check both nested refinement and direct jumps.
+At generation time each product takes the context it needs from the
+immediate parent. The result must answer its own queries and supply the
+next child without walking back through ancestors.
+
+- Features carry established subjects, distributions, bodies and effects.
+  A source outside the crop can still affect the child.
+- Continuous fields inherit the parent's realized values. Their owning
+  models add finer structure. For terrain, follow the [parent surface
+  approach](../adr/0034-living-parent-boundary-and-multiscale-refinement.md)
+  and apply only the additional reshaping.
+- Functions such as noise and planetary temperature use the same physical
+  coordinates, parameters and draw identities wherever they are evaluated.
+
+Check both nested refinement and direct jumps against the immediate parent.
+Siblings can generate different new detail.
 
 Map extent and the physical carrier govern which features can be resolved
 and how large they are. Mesh spacing controls computation. Products can use
@@ -182,8 +191,7 @@ uncertainty, and its remaining search area must fit inside the old one.
 Pinned sites stay fixed. The family supplies only the operations it uses.
 An existing body can acquire parts without running a population model or
 creating land again. An effect can reach a crop from outside the frame,
-independently of the body's extent. Each child honours its immediate
-parent's commitments. Siblings can generate different new detail.
+independently of the body's extent.
 
 For a long, narrow island, length determines when `Scale.resolve_m` allows
 an independent site. Width determines when `Scale.detail` allows its banks
@@ -207,6 +215,14 @@ accepts observations of inland relief, grain and coastal wonders. Each path
 checks pinned settings and applies island declarations. The [product](../../python/src/atlas/generation/copperhead/products/continents.py)
 exposes land geometry, origins, reaches, island subjects, connected waters
 and signed distance in metres, positive inland.
+
+Shore distance is derived from geometry. The child replaces the parent's
+coast inside its footprint and carries the exterior shoreline segments that
+could be nearest to a point inside. These include shores inherited by its
+parent. The [spatial index](../../python/src/atlas/generation/copperhead/spatial.py)
+serves both signed distance and island placement. Island clearance is zero
+on occupied land. Crop edges contribute no shoreline, and exterior segments
+add no visible land to the child.
 
 The Python allocation, rift search, shelf site sampling and placement are
 independent implementations. Compare their response to controls, the size
@@ -240,7 +256,7 @@ worlds, regions and real-scale ground maps belong to V2. Authored maps and
 building interiors have no generator. Map descriptors and listings report
 the revision's value independently of the saved view and revision ID.
 
-Reopening uses the recorded engine. Refinement inherits the living parent's
+Reopening uses the recorded engine. Refinement inherits the immediate parent's
 engine. The server rejects conflicting requests and unavailable engines
 before loading private checkpoints. Publication preserves the engine across
 revisions. Use separate maps for comparisons. Published features, rasters

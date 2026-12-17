@@ -29,7 +29,7 @@ from atlas.generation.copperhead.products.continents import (
     Origin,
 )
 from atlas.generation.copperhead.shapes import Frame, Primitive, realize
-from atlas.generation.copperhead.spatial import Geometry, GroundIndex, area, copies, polygons, union
+from atlas.generation.copperhead.spatial import Geometry, area, polygons, union
 
 from .population import Distribution, Member, members
 from .resolution import Articulation, Radii, Search, Site, Subject
@@ -144,9 +144,7 @@ class Islands:
         self.fragmentation = fragmentation
         self.shape = shape
         self.shores = [s for m in world.land if (s := shelf(m, world))]
-        self.ground = GroundIndex(
-            [image for m in world.land for image in copies(m.geometry, self.scale)]
-        )
+        self.ground = world.ground
         self.reaches = [r for m in world.land for r in m.reaches]
         self.lines = [r.line for r in self.reaches]
         self.traces = STRtree(self.lines)
@@ -156,7 +154,7 @@ class Islands:
         return self.world.domain.covers(p) and self.ground.distance(p) > clearance
 
     def normal(self, p: Point, ry: float) -> XY | None:
-        if not self.ground.land:
+        if not len(self.ground.boundaries):
             return None
         h = max(ry * 0.5, 40.0)
         dx = self.ground.distance(Point(p.x + h, p.y)) - self.ground.distance(Point(p.x - h, p.y))

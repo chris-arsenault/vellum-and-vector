@@ -343,7 +343,14 @@ def region(
         domain,
     )
     land = settle(shaped, domain, fixed)
-    result = Continents(parent.seed, child, (*locks, *land), parent.islands, footprint=domain)
+    result = Continents(
+        parent.seed,
+        child,
+        (*locks, *land),
+        parent.islands,
+        footprint=domain,
+        exterior_coast=parent.ground.exterior(domain),
+    )
     return finish(
         resolve(
             declare(result, instructions), controls, s.width if s.cylindrical else None, conditions
