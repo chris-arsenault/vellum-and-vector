@@ -5,7 +5,11 @@ from typing import Literal
 
 from atlas.generation.copperhead.shapes import Bodies, Character, Curve, Motif, Profile, Roughness
 
+from .coastal_margins import CoastStyle4D
+from .coastal_systems import CoastalSystemStyle
 from .selection import Entry, ramp
+
+type Construction = CoastStyle4D | CoastalSystemStyle
 
 type Margin = Literal["continental", "rifted", "shelf", "oceanic"]
 
@@ -34,6 +38,16 @@ class Coast(Entry):
     concordance: Curve
     wonder: str | None
     glacial: bool = False
+    terrain: CoastStyle4D | None = None
+    system: CoastalSystemStyle | None = None
+
+    def construction(self, g: Causes, fragmentation: float, roll: float) -> Construction | None:
+        """Break up a suitable reach with a coupled system, or develop its margin."""
+        if self.system is not None and roll < fragmentation:
+            if g.cold is not None and roll < fragmentation * ramp(BY_KEY["fjord"].cold, g.cold):
+                return CoastalSystemStyle(self.system.system, "glacial_hilly")
+            return self.system
+        return self.terrain
 
     def weight(self, g: Causes) -> float:
         if self.glacial and g.cold is None:
@@ -58,6 +72,8 @@ class Coast(Entry):
 COASTS: tuple[Coast, ...] = (
     Coast(
         key="fjord",
+        terrain=CoastStyle4D("mountainous", "drowned", "glacial_strandflat", "wave_scour"),
+        system=CoastalSystemStyle("bottleneck_bay", "glacial_hilly"),
         name="Fjord coast",
         about="Ice-carved troughs drowned by the sea: long, narrow, steep-sided inlets with side branches, skerries off their mouths, and few beaches.",
         teachers="Western Norway at Sognefjord (OSM coastline, 50 km); Norwegian coast (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -144,6 +160,8 @@ COASTS: tuple[Coast, ...] = (
     ),
     Coast(
         key="skerry-strandflat",
+        terrain=CoastStyle4D("hilly", "drowned", "glacial_strandflat", "wave_scour"),
+        system=CoastalSystemStyle("key_arc", "glacial_hilly"),
         name="Skerry coast",
         about="A low platform scoured by ice and risen from the sea, its edge broken into a belt of thousands of rocky islets and crossing channels.",
         teachers="Stockholm outer archipelago (OSM coastline, 50 km); Bohuslän to Stockholm (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -230,6 +248,8 @@ COASTS: tuple[Coast, ...] = (
     ),
     Coast(
         key="ria",
+        terrain=CoastStyle4D("hilly", "estuarine", "dendritic", "macrotidal"),
+        system=CoastalSystemStyle("bottleneck_bay", "carbonate_plain"),
         name="Ria coast",
         about="River valleys drowned by a rising sea, never glaciated: funnel-shaped inlets that branch like the drainage they were, between ridges whose drowned hilltops stand as islands.",
         teachers="Rías de Arousa and Pontevedra, Galicia (OSM coastline, 50 km); Galicia (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -315,6 +335,8 @@ COASTS: tuple[Coast, ...] = (
     ),
     Coast(
         key="dalmatian",
+        terrain=CoastStyle4D("hilly", "drowned", "plunging_folds", "longshore_drift"),
+        system=CoastalSystemStyle("sound_island", "tectonic_high"),
         name="Dalmatian coast",
         about="Folded ridges running along the coast, drowned: long narrow islands and inlets parallel to the shore, separated by straight sounds.",
         teachers="Zadar and Dugi Otok, Croatia (OSM coastline, 50 km); Croatian coast (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -400,6 +422,8 @@ COASTS: tuple[Coast, ...] = (
     ),
     Coast(
         key="headland-and-bay",
+        terrain=CoastStyle4D("hilly", "equilibrium", "dendritic", "wave_scour"),
+        system=CoastalSystemStyle("bottleneck_bay", "tectonic_high"),
         name="Headland and bay coast",
         about="Rock coast worn by waves: sharp headlands of hard rock between rounded bays in softer ground, with stacks and coves.",
         teachers="West Cornwall and Brittany (OSM coastline, 50 km; Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -491,6 +515,8 @@ COASTS: tuple[Coast, ...] = (
     ),
     Coast(
         key="cliffed",
+        terrain=CoastStyle4D("tableland", "emergent", "karst_fractured", "wave_scour"),
+        system=CoastalSystemStyle("key_arc", "tectonic_high"),
         name="Cliffed coast",
         about="A rising coast meeting deep water: a long, nearly straight line of cliffs with few bays, small pocket coves, stacks and raised terraces.",
         teachers="Big Sur, central California (OSM coastline, 50 km); central California (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -576,6 +602,8 @@ COASTS: tuple[Coast, ...] = (
     ),
     Coast(
         key="barrier-and-lagoon",
+        terrain=CoastStyle4D("plain", "equilibrium", "dendritic", "longshore_drift"),
+        system=CoastalSystemStyle("sound_island", "carbonate_plain"),
         name="Barrier and lagoon coast",
         about="Low sandy coast fronted by long thin barrier islands parallel to the shore, with tidal inlets between them and lagoons behind.",
         teachers="Outer Banks at Cape Hatteras (OSM coastline, 50 km); Carolinas (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -629,6 +657,8 @@ COASTS: tuple[Coast, ...] = (
     ),
     Coast(
         key="reef-fringed",
+        terrain=CoastStyle4D("plain", "estuarine", "karst_fractured", "biogenic_reef"),
+        system=CoastalSystemStyle("key_arc", "carbonate_plain"),
         name="Reef-fringed coast",
         about="A warm coast ringed by reef: a rim of reef and islets offshore with a lagoon between it and the beach, broken by passes.",
         teachers="Bora Bora, Society Islands (OSM coastline, 50 km); Society Islands (Natural Earth 10 m land); see docs/shape-profiles.md",

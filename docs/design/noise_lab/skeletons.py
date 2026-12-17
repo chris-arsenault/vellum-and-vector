@@ -6,21 +6,9 @@ from typing import Callable
 import numpy as np
 from scipy import ndimage as ndi
 
+from atlas.generation.copperhead.grid import lerp, norm01, smoothstep
+
 from . import native
-
-
-def lerp(a: float, b: float, t: float) -> float:
-    return a + (b - a) * t
-
-
-def norm01(a: np.ndarray, lo: float = 0.0, hi: float = 100.0) -> np.ndarray:
-    a0, a1 = np.percentile(a, lo), np.percentile(a, hi)
-    return np.clip((a - a0) / (a1 - a0 + 1e-12), 0.0, 1.0)
-
-
-def smoothstep(e0: float | np.ndarray, e1: float | np.ndarray, x: np.ndarray | float) -> np.ndarray:
-    t = np.clip((x - e0) / (e1 - e0 + 1e-12), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
 
 
 def sample_grid(F: np.ndarray, px: float, py: float) -> float:

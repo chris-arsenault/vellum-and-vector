@@ -1,5 +1,6 @@
 """Produce landmass topology independently of the world scheduler or GIS."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from time import perf_counter
 from uuid import UUID
@@ -9,7 +10,7 @@ import numpy as np
 from shapely import LineString, Point
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.families import islands, resolution
+from atlas.generation.copperhead.families import coasts, islands, resolution
 from atlas.generation.copperhead.products.continents import (
     Continents,
     IslandDomain,
@@ -160,8 +161,16 @@ def resolve(
     # Warp and coast refinement can change a known body's outline. The producer
     # already supplied its identity, physical dimensions and relationships.
     land = {m.id: m for m in world.land}
+
+    def anchor(s: islands.Isle, m: Landmass) -> Point:
+        if s.domain.site is None:
+            return m.geometry.representative_point()
+        # Carry the displacement of the course, including for an offshore centre.
+        a, b = s.geometry.centroid, m.geometry.centroid
+        return Point(s.centre.x + b.x - a.x, s.centre.y + b.y - a.y)
+
     known = tuple(
-        replace(s, body=m.geometry, centre=m.geometry.representative_point())
+        replace(s, body=m.geometry, centre=anchor(s, m))
         for s in chains
         if (m := land.get(s.id)) is not None
     )
@@ -249,7 +258,11 @@ def world(
             for other in land
         ):
             land[i] = warped
-    land = coast.shape(seed, s, controls, land, 2 * m.cell, fixed)
+    # The mesh covers the full globe, but children inherit the requested map's detail.
+    land = coast.shape(seed, scale, controls, land, 2 * m.cell, fixed)
+    if trace:
+        trace.mark("profiles", land)
+    land = coasts.form(land, scale, controls.fragmentation, fixed)
     clipped = [
         replace(
             a,
@@ -286,6 +299,7 @@ def region(
     footprint: Geometry | None = None,
     conditions: tuple[Conditions, ...] = (),
     parent_detail: float | None = None,
+    grain_at: Callable[[Field], Field] | None = None,
 ) -> Continents:
     """Inherit physical identities and resolve the finer band within a parent footprint."""
     s = parent.scale
@@ -323,6 +337,9 @@ def region(
         ),
         child,
     )
+    sites = {
+        i.id: i for i in parent.islands.within(domain, s.width if s.cylindrical else None).resolved
+    }
     inherited: list[Landmass] = []
     for m in parent.land:
         if any(p.id == m.id for p in pins):
@@ -341,7 +358,15 @@ def region(
             inherited.append(replace(m, geometry=shape, detached=detached))
     locks = pinned((*pins, *(m for m in inherited if m.pinned)), child)
     fixed = union(p.geometry for p in locks)
-    free = [m for m in inherited if not m.pinned]
+    free = [
+        islands.refine(sites[m.id], m, domain, child.detail, parent_detail or s.detail)
+        if m.id in sites
+        else coasts.refine(
+            m, domain, child.detail, parent_detail or s.detail, s.width if s.cylindrical else None
+        )
+        for m in inherited
+        if not m.pinned
+    ]
     shaped = coast.shape(
         parent.seed,
         child,
@@ -351,6 +376,15 @@ def region(
         fixed,
         conditions,
         domain,
+        grain_at,
+    )
+    shaped = coasts.form(
+        shaped,
+        child,
+        controls.fragmentation,
+        fixed,
+        domain=domain,
+        previous=parent_detail or s.detail,
     )
     land = settle(shaped, domain, fixed)
     result = Continents(

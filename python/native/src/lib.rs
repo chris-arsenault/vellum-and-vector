@@ -9,7 +9,6 @@ mod contracts;
 mod drafts;
 mod dynamics;
 mod forms;
-#[cfg(feature = "v2")]
 mod landforms;
 #[cfg(feature = "v2")]
 mod overlays;
@@ -149,6 +148,7 @@ fn structure_vocabulary() -> &'static str {
 #[pymodule]
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     science::register(m)?;
+    landforms::register(m)?;
     dynamics::register(m)?;
     forms::register(m)?;
     m.add_function(wrap_pyfunction!(process_seeds, m)?)?;
@@ -163,7 +163,6 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
 fn register_host(m: &Bound<'_, PyModule>) -> PyResult<()> {
     profiles::register(m)?;
     overlays::register(m)?;
-    landforms::register(m)?;
     m.add_class::<drafts::NativeDraft>()?;
     m.add_function(wrap_pyfunction!(publication::geometry_wkb, m)?)?;
     m.add_function(wrap_pyfunction!(catalogues::catalogue_items, m)?)?;

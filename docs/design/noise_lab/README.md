@@ -10,6 +10,33 @@ V2 profile tools, landform studies and draft inspection require an explicit
 Use `make ENGINE=v2 science` after native V2 changes and `scripts/science --v2 test`
 for the full lab suite.
 
+## Geological structure
+
+```sh
+scripts/science provinces
+scripts/science provinces --seed 7 --roll 1 --activity 0.8
+scripts/science provinces --seed 7 --compare-v2
+```
+
+The [production process](../../../python/src/atlas/generation/copperhead/processes/provinces/)
+runs on accepted continents. Change `--roll` to reroll just the structure.
+Controls are `--orientation` (radians), `--activity`, `--diversity` and
+`--spacing`. The PNG and JSON go under `.artifacts/noise-lab/out/provinces/`.
+Choose a separate `--out` when comparing controls for the same seed and roll.
+
+The left column shows crust, contacts and tectonic paths. The right shows
+the rocks sampled at the same locations. White rectangles identify the
+next crop. Each child refines the coast using parent grain before the
+geological process develops the local partition and network.
+
+`--compare-v2` invokes a separate [release example](../../../crates/atlas-generation-v2/examples/provinces.rs).
+Both implementations receive the same land outlines, origin data, regional
+extent, controls and sample sites. Timers cover world structure, the first
+regional structure and the first material query including index construction.
+They exclude builds, land generation, serialization and drawing. Each engine
+refines its own parent geology. The JSON reports V2 belts and Copperhead
+path roles separately because one Copperhead system can span several paths.
+
 ## Continental formation
 
 ```sh
@@ -41,6 +68,55 @@ are outside the timers. The report includes Copperhead stage timings, form
 counts, connected areas in square kilometres and coast length in kilometres.
 Both measurements join longitude neighbours and exclude chart edges. The
 coastline simplification tolerance is the shared physical detail in metres.
+
+## Coasts and coastal systems
+
+```sh
+scripts/science coasts
+scripts/science coasts --stages 2 1
+scripts/science systems
+scripts/science continents --seed 7 --focus-coast bottleneck_bay
+```
+
+The coast sheet samples 16 combinations of relief, sea level, land fabric
+and marine reworking. The systems sheet combines three settings with
+gated bays, sound-enclosing islands and cape chains. Both use the
+[production coastal models](../copperhead.md#coastal-terrain) with a
+synthetic starting shoreline. The 5× and 25× panels inherit the preceding
+panel's waterline and sample the same terrain. Use `--no-scales` to skip
+those panels. Output goes to `.artifacts/noise-lab/out/coasts/` and
+`.artifacts/noise-lab/out/systems/`.
+
+On generated geography, `--focus-coast` selects the largest visible site
+of kind `margin`, `bottleneck_bay`, `sound_island` or `key_arc`. The option
+changes the inspection window only. The continents JSON includes the form,
+setting, centre and span of each site in `coastal_sites` and
+`child.coastal_sites`. Match the reach keys to follow an inherited field.
+
+## Islands
+
+```sh
+scripts/science islands
+scripts/science islands --stages 1 1
+scripts/science continents --focus-island
+```
+
+The gallery and continental formation call the same
+[bank evaluator](../../../python/src/atlas/generation/copperhead/catalogues/island_bank.py).
+The gallery supplies example layouts and calls the catalogue's
+[relief and erosion](../../../python/src/atlas/generation/copperhead/catalogues/island_relief.py)
+on the resulting bank. Each multiscale panel refines the preceding panel's
+shore with the same layout and seed, using the same refinement as a real
+regional crop. The plan, perspective, sections, stage and multiscale sheets go under
+`.artifacts/noise-lab/out/islands/`. Use `--stages` to choose the row and column
+for the stage sheet.
+
+Continental formation supplies the resolved shelf sites and offshore chain
+members and takes the land contours at water level. `--focus-island` centres
+the child on the largest resolved bank by land area when one is available.
+The continental sheet and JSON report use the `-island` suffix.
+
+## Fields
 
 The field gallery uses atlas-chance for Gaussian conditioning. Its random streams change seeded draws relative to the original prototype. Zero uncertainty now means an exact constraint. The native solver combines observation weights once before evaluating points.
 

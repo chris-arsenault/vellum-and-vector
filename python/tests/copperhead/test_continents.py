@@ -1,5 +1,6 @@
 """Physical and ownership checks on small, explicit continental inputs."""
 
+from dataclasses import replace
 from itertools import pairwise
 from math import atan2, tau
 
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 from shapely import Point, box
 
+from atlas.generation.copperhead import forms
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.families.resolution import Family, Radii, Subject
 from atlas.generation.copperhead.processes.continents import (
@@ -27,7 +29,8 @@ from atlas.generation.copperhead.products.continents import (
     Origin,
 )
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import polygons, union
+from atlas.generation.copperhead.shapes import ZERO, Motif, Roughness
+from atlas.generation.copperhead.spatial import coords, polygons, union
 
 PLAIN = Scale(bounds=(0.0, 0.0, 800000.0, 400000.0), cylindrical=False, latitudes=None)
 MAIN = identity(7, "main")
@@ -83,6 +86,31 @@ def test_refinement_obeys_causes_and_preserves_parent_crossings() -> None:
     assert child.coast.distance(Point(250000, 180000)) < child.scale.detail
     assert child.coast.distance(Point(250000, 220000)) < child.scale.detail
     assert parent.land[0].geometry.equals(PIN.geometry)
+
+
+def test_child_shapes_wavelengths_just_below_parent_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Only the 8 km octave moves this straight shore. The world resolves down
+    # to 14 km, so the child must include it even though parent detail is 7 km.
+    item = forms.COAST_BY_KEY["steam-fractured"]
+    profile = replace(
+        item.character,
+        roughness=Roughness(((6000.0, 0.0), (8000.0, 0.2), (10000.0, 0.0))),
+        inlets=Motif(),
+        capes=Motif(),
+        bodies=replace(item.character.bodies, rate=ZERO),
+    )
+    monkeypatch.setitem(forms.COAST_BY_KEY, item.key, replace(item, character=profile))
+    parent = Continents(6, Scale(), (Landmass(MAIN, box(1e6, 1e6, 3e6, 2e6)),))
+    child = region(
+        parent,
+        (2.8e6, 1.3e6, 3.2e6, 1.7e6),
+        conditions=(Conditions(Point(2.9e6, 1.5e6), 350, 0.0, (1.0, 0.0, 0.0)),),
+    )
+    main = next(m for m in child.land if m.id == MAIN)
+    shore = main.geometry.boundary.difference(child.domain.boundary)
+    assert np.max(np.abs(coords(shore)[:, 0] - 3e6)) > child.scale.detail
 
 
 def test_finer_child_resolves_existing_subject_in_place() -> None:

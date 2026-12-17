@@ -29,3 +29,7 @@ def buffer(values: Field) -> memoryview[float]:
 
 def unpack(data: bytes, width: int) -> Field:
     return np.frombuffer(data, dtype=np.float64).reshape(-1, width)
+
+
+def points_buffer(x: Field, y: Field) -> memoryview[float]:
+    return buffer(np.stack((x, y), axis=-1))

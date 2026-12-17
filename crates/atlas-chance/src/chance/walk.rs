@@ -123,6 +123,43 @@ impl Walker {
             heading: self.heading + turn,
         }
     }
+
+    /// Follow a weighted field without crossing the supplied line segments.
+    /// Return headings too, so callers can start further walks along the path.
+    pub fn bounded(
+        &mut self,
+        stride: &Stride<'_>,
+        whims: Whims,
+        (steps, reach): (usize, f64),
+        barriers: &[[f64; 4]],
+        score: impl Fn([f64; 2]) -> f64,
+    ) -> io::Result<Vec<[f64; 3]>> {
+        let mut course = vec![[self.point[0], self.point[1], self.heading]];
+        for i in 0..steps {
+            let [x, y] = self.point;
+            let moved = self.step(stride, whims, 0., i as f64 * reach, reach, |p| {
+                let [dx, dy] = [p[0] - x, p[1] - y];
+                for &[a, b, c, d] in barriers {
+                    let (u, v) = (c - a, d - b);
+                    let det = dx * v - dy * u;
+                    if det == 0. {
+                        continue;
+                    }
+                    let t = ((a - x) * v - (b - y) * u) / det;
+                    let s = ((a - x) * dy - (b - y) * dx) / det;
+                    if (0.0..=1.).contains(&t) && (0.0..=1.).contains(&s) {
+                        return Ok(None);
+                    }
+                }
+                Ok(Some(score(p)))
+            })?;
+            if !moved {
+                break;
+            }
+            course.push([self.point[0], self.point[1], self.heading]);
+        }
+        Ok(course)
+    }
 }
 
 #[cfg(test)]

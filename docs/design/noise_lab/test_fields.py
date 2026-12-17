@@ -72,3 +72,79 @@ def test_dynamics_uses_each_control():
     for other in (fixed, *omissions):
         assert not np.allclose(full, other)
     assert np.std(data["cascade"]) > 0
+
+
+def test_resistance_and_routing():
+    y, x = np.mgrid[-20:21, -24:25]
+    ridge = (1 - abs(x) / 24) * (1 - y**2 / 400)
+    soft, area = native.incise(ridge, np.zeros_like(ridge), 0.04, 0, 3)
+    hard, _ = native.incise(ridge, np.ones_like(ridge), 0.04, 0, 3)
+    assert np.mean(ridge - soft) > 2 * np.mean(ridge - hard) > 0
+    assert area.max() > 4 and not area.flags.writeable
+    relaxed = native.talus(hard, np.zeros_like(hard), 0.002)
+    assert relaxed.max() < hard.max()
+    bowl = -ridge.copy()
+    _, slope, filled = native.drainage(bowl)
+    assert filled[20, 24] > bowl[20, 24] and np.min(slope) >= 0.0
+    with pytest.raises(ValueError):
+        native.incise(ridge, ridge.T, 0.04, 0.02)
+    with pytest.raises(ValueError):
+        native.incise(ridge, ridge, -0.04, 0.02)
+
+
+def test_ridge_segment():
+    shape = (13, 17)
+    ridge, rock = native.vector_ridge_hardness(
+        shape,
+        (0.0, 0.0, 16.0, 12.0),
+        np.array([[2.0, 6.0, 14.0, 6.0, 1.0, 1.0]]),
+        np.empty((0, 3)),
+        np.zeros(shape),
+        np.ones(shape),
+        3.0,
+        2.0,
+        1.0,
+        0.5,
+        0.0,
+    )
+    assert ridge[6, 8] > ridge[0, 8] and rock[6, 8] > rock[0, 8]
+
+
+def test_island_gallery_consumes_the_catalogue_bank():
+    from .features import islands
+
+    reef = islands.run(islands.Style("single_skerries", 1., "mesa_atoll"), n=96)
+    high = islands.run(islands.Style("single_skerries", 0., "ridge_orogen"), n=96)
+    # The same dominant site has a submerged lagoon or a raised spine.
+    assert reef["h1"][48, 48] < 0 < high["h1"][48, 48]
+    assert np.max(high["skw"]) > 0.5
+
+    for view in (reef, high):
+        shore = view["bank"].shore
+        assert np.max(view["h2"][shore < 0]) < 0
+        assert np.min(view["h2"][shore > 0]) > 0
+
+
+def test_island_gallery_refines_the_established_bank():
+    from .features import islands
+
+    style = islands.Style("stepping_arc", 0.5, "volcanic_cone")
+    parent = islands.run(style, n=96)["bank"]
+    child = islands.run(style, n=96, window=(-0.25, -0.25, 0.25, 0.25), parent=parent)
+    assert child["bank"].nodes == parent.nodes
+    assert child["bank"].grid.step < parent.grid.step
+    assert child["h2"].max() > 0.1 and child["h2"].min() < 0
+
+
+def test_coastal_galleries_refine_the_accepted_waterline():
+    from .features import coasts, coastal_systems
+
+    for gallery, style in (
+        (coasts, coasts.CoastStyle4D("hilly", "estuarine", "dendritic", "macrotidal")),
+        (coastal_systems, coastal_systems.CoastalSystemStyle("sound_island", "glacial_hilly")),
+    ):
+        root = gallery.run(style, n=80, macro=style.build(7, 96))
+        assert root["h1"].min() < 0 < root["h1"].max()
+        child = gallery.run(style, n=80, window=(-0.2, -0.2, 0.2, 0.2), parent=root)
+        assert child["macro"] is root["macro"]
+        assert not np.any((child["h2"] > 0) != (child["h1"] > 0))

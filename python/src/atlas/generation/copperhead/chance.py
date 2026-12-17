@@ -1,5 +1,7 @@
 """Batch sampling on named streams. The caller supplies physical wavelengths and keys."""
 
+from __future__ import annotations
+
 import atlas_native as native
 import numpy as np
 
@@ -17,13 +19,30 @@ def draws(seed: int, purpose: str, rows: int, count: int = 1) -> Field:
 def noise(
     seed: int, purpose: str, points: Field, wavelength: float, spacing: float, *, octaves: int = 6
 ) -> Field:
+    return fractal(
+        key(seed, purpose), buffer(points), wavelength, octaves, 2.0, 0.5, "fbm", 0.0, 0.0, spacing
+    )
+
+
+def fractal(
+    seed: int,
+    points: memoryview[float],
+    wavelength: float,
+    octaves: int,
+    lacunarity: float,
+    hurst: float,
+    mode: str,
+    ridge_offset: float,
+    ridge_gain: float,
+    pixel_span: float,
+) -> Field:
     raw = native.fractal(
-        signed(key(seed, purpose)),
-        buffer(points),
-        (wavelength, octaves, 2.0, 0.5),
-        "fbm",
-        (0.0, 0.0),
-        spacing,
+        signed(seed),
+        points,
+        (wavelength, octaves, lacunarity, hurst),
+        mode,
+        (ridge_offset, ridge_gain),
+        pixel_span,
     )
     return np.frombuffer(raw, dtype=np.float64)
 

@@ -6,7 +6,9 @@ if [[ ${1:-} == --v2 ]]; then
     shift
     export UV_PROJECT_ENVIRONMENT="$PWD/.artifacts/v2/.venv"
     python="$UV_PROJECT_ENVIRONMENT/bin/python"
-    if ! "$python" -c 'from atlas_native import NativeDraft' 2>/dev/null; then
+    # Both engines share the packed API. A cached host wheel can predate a signature change.
+    if ! "$python" -c 'from atlas_native import NativeDraft' 2>/dev/null ||
+        ! cmp -s python/native/atlas_native.pyi "$UV_PROJECT_ENVIRONMENT"/lib/python*/site-packages/atlas_native/__init__.pyi; then
         make -s ENGINE=v2 native-wheel
     fi
     uv sync --project python --locked --inexact --group v2 --group science --quiet

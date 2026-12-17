@@ -154,7 +154,7 @@ elevation, publication or a database.
 | Python scale and identity | Chart and globe coordinates, physical resolution, parent bands, stable feature identities and named draw keys |
 | Python families | Shared population and resolution algorithms, with shelf habitat, placement, clearance, outlines and satellites supplied by the island family |
 | Rust libraries | Chance, noise, parameterized shape growth, packed numerical kernels and buffers |
-| Python spatial adapter | Shapely and GEOS for triangulation, Voronoi cells, polygon operations and spatial queries |
+| Python spatial adapter | ContourPy for field contours, Shapely and GEOS for triangulation, Voronoi cells, polygon operations and spatial queries |
 
 Every Copperhead Rust operation must be reusable across processes. A switch
 on a process, family or catalogue item is a reason to revisit the boundary.
@@ -162,10 +162,36 @@ Keep scientific equations in Python, including those evaluated over NumPy
 arrays. Move a spatial operation only when measured cost justifies a change.
 Rust never calls back into Python.
 
-For example, a [Python island item](../../python/src/atlas/generation/copperhead/catalogues/islands.py)
-decides whether local conditions favour it and composes its outline from
-ovals, bowed shapes and arcs. The [shape adapter](../../python/src/atlas/generation/copperhead/shapes.py)
-packs the primitives for a single batch. Body plans and course profiles
+The [island catalogue](../../python/src/atlas/generation/copperhead/catalogues/islands.py)
+chooses a construction from the site's physical setting. Shelf sites and
+offshore chains supply real centres, axes and bearings to the same
+[island bank](../../python/src/atlas/generation/copperhead/catalogues/island_bank.py)
+that the Noise Lab exercises. Overlapping shoals in a chain develop together.
+Warp, ridge spines, skerries, straits and reefs influence where the surface
+crosses water level. Each site's share of the field yields a shoreline in
+metres, including detached parts and lagoon holes. The family retains the
+geometry, the original layout of neighbouring sites, the member's slot,
+the bank style, seed and physical sampling scale. Temporary grids are
+discarded after contouring.
+
+When a child can resolve finer structure, the catalogue samples the same
+layout over the visible patch, including the influence of offscreen sites.
+The [grid operations](../../python/src/atlas/generation/copperhead/grid.py)
+smooth the inherited land coverage at the parent scale. They add the fine
+part of the new bank field where that coverage includes both land and
+water. This keeps the coast that the parent accepted after warping and
+settlement. The normal coastal process then shapes the finer reaches.
+
+The [island relief catalogue](../../python/src/atlas/generation/copperhead/catalogues/island_relief.py)
+uses the bank's spines, rock hardness, reef and exposure to develop
+crowns, weathering and erosion. Its height field respects the established
+waterline. Noise Lab exercises that continuation. Continental formation
+stops at land geometry.
+
+Forelands, keys, barrier chains and closed atoll chains keep their fitted
+vector constructions. A shelf atoll uses breached arcs when the grid cannot
+resolve its rim. The [shape adapter](../../python/src/atlas/generation/copperhead/shapes.py)
+packs vector primitives for a single batch. Body plans and course profiles
 expose `to_packed()` for the [forms adapter](../../python/src/atlas/generation/copperhead/forms.py).
 The [Rust forms library](../../crates/atlas-chance/src/forms/) grows shapes
 from geometry, available space, curves and draw streams. V2 retains its
@@ -219,6 +245,39 @@ later crops. They count as occupied ground and real shore, and contribute
 no new shelf habitat. The island family still resolves independent islands
 and satellites on its own schedule.
 
+### Coastal terrain
+
+The [coast catalogue](../../python/src/atlas/generation/copperhead/catalogues/coasts.py)
+associates each natural profile with a terrain model and a coupled system.
+A reach carries its parent's form and observations of temperature, relief
+and geological grain where available. The profile weights use those
+observations. Fragmentation sets the chance of a coupled system and cold
+conditions favour its glacial setting. The three wonder profiles keep
+their fitted vector shapes.
+
+The [coast family](../../python/src/atlas/generation/copperhead/families/coasts.py)
+fits a local frame along a reach whose inlet can be resolved. It samples
+signed distance on the actual land and water. The [margin model](../../python/src/atlas/generation/copperhead/catalogues/coastal_margins.py)
+uses that field to build relief, carve drainage, drown valleys and rework
+the shore. The [coupled systems](../../python/src/atlas/generation/copperhead/catalogues/coastal_systems.py)
+develop an inlet and its basin, an island and its sound, or a cape and
+its offshore chain together. Each construction blends back into the
+surrounding coast. New land must clear other landmasses and protected
+channels. Detached pieces stay with their source landmass.
+
+Each established reach retains a local terrain grid, orientation and
+physical span. A child samples the part of that grid in view, including
+fields centred beyond its border. The same coverage rule used by island
+banks keeps the accepted waterline authoritative. Newly resolved reaches
+can develop within the child using the parent geology. In particular,
+fold belts use the supplied strike in the reach's local frame. Narrow
+reaches retain the vector profiles.
+
+Noise Lab supplies synthetic starting shores to the same models. Its
+relief sheets continue past the waterline with incision and talus.
+Continental formation consumes the shoreline and retains the coastal
+fields for refinement. It produces no world elevation raster.
+
 ### Continental products
 
 `world` grows land over the globe, shapes the coasts, crops to the requested
@@ -241,9 +300,65 @@ add no visible land to the child.
 The Python allocation, rift search, shelf site sampling and placement are
 independent implementations. Compare their response to controls, the size
 distribution of connected land and coast length at a common resolution.
-Matching a seed does not imply matching outlines. Regional observations
-currently come from supplied inputs. Later processes will supply them
-from the parent products.
+Matching a seed does not imply matching outlines. A child coast can sample grain from its parent structure.
+Other regional observations come from supplied inputs.
+
+### Geological structure
+
+Run [`scripts/science provinces`](noise_lab/README.md#geological-structure)
+to follow a world into a region and a second crop. The
+[process](../../python/src/atlas/generation/copperhead/processes/provinces/)
+takes accepted continents and its own process seed and roll. It builds a
+material partition and a network of related paths. No volcanoes, mountains
+or heights have been placed at this point.
+
+| Catalogue | Domain knowledge |
+| --- | --- |
+| [Crusts](../../python/src/atlas/generation/materials/crust.py) | Rock suites, arrangement in bodies or bands, spacing and grain |
+| [Rocks](../../python/src/atlas/generation/materials/rock.py) | Properties of the material selected at each site |
+| [Tectonic settings](../../python/src/atlas/generation/copperhead/catalogues/tectonics.py) | Faulting, collision, rifting, subduction, spreading and oceanic volcanism. A setting supplies activation, material responses and the roles of its related paths. |
+
+The continental pass cuts variable-width margins and deformation bands
+before assigning activity. Curved grain and unequal growth rates shape the
+remaining terranes. A competitive flood on a Delaunay mesh reopens contact
+cells at finer spacing and holds settled interiors. Rounded neighbours
+return unclaimed ground to its original owner. The marine pass joins
+shelf banks, covers enclosed seas and deep basins, carries opened rifts
+and island tracks, and routes spreading ridges through offset transforms.
+
+The [province family](../../python/src/atlas/generation/copperhead/families/provinces.py)
+owns material regions. The [network family](../../python/src/atlas/generation/copperhead/families/systems.py)
+owns linked paths. Each path carries a system ID, host, setting, role and
+influence width. Read the inland arc once for an active margin. Its offshore
+trench has its own axis under the same system ID. Junctions share node IDs.
+
+Both families enter the [shared resolver](../../python/src/atlas/generation/copperhead/families/resolution.py)
+with established geometry. A child can intersect a body far from its
+centre or just the influence of an exterior axis. Subprovinces carve out
+part of their host, keeping its bedding and layout key when the suite is
+unchanged. Fault splays join inherited paths. The child retains crossings
+and develops parts using the available ground and physical resolution.
+This replaces V2's map-class split limits. The trench offset follows the
+regional trend of the inset coast to reduce reversals around headlands.
+
+```python
+from atlas.generation.copperhead.processes import continents, provinces
+
+land = continents.world(7)
+structure = provinces.world(7, land)
+crop = continents.region(land, (1e6, 1e6, 2e6, 1.6e6), grain_at=structure.grain)
+child = provinces.region(structure, crop)
+```
+
+The [product](../../python/src/atlas/generation/copperhead/products/provinces.py)
+accepts batches of metre coordinates. `locate` returns province indices,
+`grain` returns strike in radians and `sample` returns province, crust, rock
+and grain columns. Check for missing ground (index `-1`) before indexing
+`blocks`, `CRUST_KEYS` or `ROCK_KEYS`. Request `nearest=True` for an
+explicit fallback. `influences` returns matching site indices, path indices
+and distances in metres. Use `paths` to look up the corresponding system.
+The default build adds only generic bounded walks, weighted mesh growth and
+batched patch ranks to the native interface.
 
 ### First editor milestone
 

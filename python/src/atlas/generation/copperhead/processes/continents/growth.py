@@ -14,7 +14,7 @@ from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.chance import draws, fields, noise
 from atlas.generation.copperhead.products.continents import Landmass, Origin
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import Geometry, area, coords, union
+from atlas.generation.copperhead.spatial import Geometry, area, delaunay, union
 
 from .controls import Controls
 
@@ -67,7 +67,7 @@ def mesh(seed: int, s: Scale, c: Controls, protected: Geometry) -> Mesh:
             )
         )
     points = MultiPoint(cloud)
-    edges = coords(geo.delaunay_triangles(points, only_edges=True)).reshape(-1, 2, 2)
+    edges = delaunay(points)
     indices = np.floor((edges - [left, bottom]) / [dx, dy]).astype(np.int64)
     ids = indices[:, :, 1] * cols + indices[:, :, 0] % cols
     links: list[list[int]] = [[] for _ in range(n)]

@@ -1412,7 +1412,7 @@ pub(crate) fn synthesize_orogen_patch(
     let mut rh_grid = vec![0.0_f64; n];
 
     vector_ridge_hardness(
-        bounds,
+        (bounds.0, bounds.1, bounds.2, bounds.3),
         rows,
         cols,
         &refined_segs,
@@ -1432,7 +1432,7 @@ pub(crate) fn synthesize_orogen_patch(
         let mut s_child = vec![0.0_f64; n];
         let mut rh_child = vec![0.0_f64; n];
         vector_ridge_hardness(
-            bounds,
+            (bounds.0, bounds.1, bounds.2, bounds.3),
             rows,
             cols,
             &child_segs,
@@ -2862,7 +2862,7 @@ pub(crate) fn synthesize_impact_patch(
         let zero_n = vec![0.0_f64; n];
         let r0_up = (r_rim * 0.16).max(step_m * 2.5);
         vector_ridge_hardness(
-            bounds,
+            (bounds.0, bounds.1, bounds.2, bounds.3),
             rows,
             cols,
             &uplift_segs,

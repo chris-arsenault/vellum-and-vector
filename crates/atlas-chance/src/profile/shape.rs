@@ -12,7 +12,7 @@
 //! half-width, or swallow one. A proposal that fails is not made.
 //!
 //! Only lengths inside the band are touched. A refinement shaping a parent's line in the
-//! band below the parent's finest keeps the parent's shape and adds only finer detail.
+//! band below the parent's shortest wavelength adds only finer detail.
 //! The ends of an open line stay where they are.
 use super::geometry::{
     arcs, at_arc, crosses_any, densify, distance, inside, left_of, within_reach, Point, Segment,
@@ -55,15 +55,26 @@ pub struct Course<'a> {
 /// What every line is shaped within.
 #[derive(Clone, Copy, Debug)]
 pub struct Setting {
-    /// The shortest length shaped, in metres; points are kept half this far apart.
+    /// Sampling detail in metres. Point spacing is half this length, and the
+    /// shortest wavelength requires four samples (twice this length).
     pub finest: f64,
-    /// The longest length shaped, in metres. The line keeps its course above it; below
+    /// Exclusive upper bound in metres. The line keeps its course above it; below
     /// it the line as given carries only its sampling, which is settled before shaping.
     pub coarsest: f64,
     /// Metres over which neighbouring stretches blend.
     pub blend: f64,
     /// The field every stretch reads, so stretches meet without a seam.
     pub field: Chance,
+}
+
+impl Setting {
+    /// Use the same physical octaves (kilometres doubled or halved) in every
+    /// band. Splitting at any parent detail then visits each wavelength once.
+    fn octaves(&self) -> impl Iterator<Item = f64> {
+        let start = (2. * self.finest / 1_000.).log2().ceil() as i32;
+        let end = (self.coarsest / 1_000.).log2().ceil() as i32;
+        (start..end).rev().map(|power| 1_000. * 2_f64.powi(power))
+    }
 }
 
 /// A body set apart from a line.
@@ -126,7 +137,12 @@ pub fn shape(courses: &[Course<'_>], fences: &[Fence], setting: &Setting) -> Sha
                 points,
                 course: c,
                 closed: course.closed,
-                key: c as u64,
+                // The first stretch already carries the feature's draw. Keep the
+                // batch index solely for routing geometry back to the caller.
+                key: course
+                    .stretches
+                    .first()
+                    .map_or(0, |st| st.realization.part("course").seed() as u32 as u64),
             };
             lengths.push(Measure::of(&ring).total);
             ring
@@ -141,13 +157,11 @@ pub fn shape(courses: &[Course<'_>], fences: &[Fence], setting: &Setting) -> Sha
         base,
         fences,
     };
-    context.settle(&mut rings);
-    let mut k = 1;
-    loop {
-        let lambda = setting.coarsest / f64::from(1u32 << k.min(30));
-        if lambda < 2. * setting.finest || k > 30 {
-            break;
-        }
+    let mut octaves = setting.octaves().peekable();
+    if octaves.peek().is_some() {
+        context.settle(&mut rings);
+    }
+    for (k, lambda) in (1..).zip(octaves) {
         context.facet(&mut rings, k, lambda);
         context.motifs(&mut rings, k, lambda);
         context.detach(&mut rings, k, lambda);
@@ -155,7 +169,6 @@ pub fn shape(courses: &[Course<'_>], fences: &[Fence], setting: &Setting) -> Sha
         for ring in &mut rings {
             redensify(ring, spacing);
         }
-        k += 1;
     }
     let mut shaped = Shaped {
         courses: Vec::with_capacity(courses.len()),
@@ -1382,6 +1395,39 @@ mod tests {
 
     fn length(line: &[Point]) -> f64 {
         line.windows(2).map(|w| distance(w[0], w[1])).sum()
+    }
+
+    #[test]
+    fn a_distant_course_cannot_reroll_a_features_inlets_or_islets() {
+        let character = Character {
+            detached: barrier().detached,
+            ..fjord()
+        };
+        let course = |id, y| Course {
+            points: line().into_iter().map(|[x, _]| [x, y]).collect(),
+            closed: false,
+            stretches: vec![Stretch {
+                from: 0.,
+                to: 30_000.,
+                character: &character,
+                realization: Realization::new(Chance::named(id, "test.feature")),
+                grain: None,
+            }],
+        };
+        let a = course(1, 0.);
+        let b = course(2, 1_000_000.);
+        let first = shape(&[a.clone(), b.clone()], &[], &setting(1));
+        let last = shape(&[b, a], &[], &setting(1));
+        let islets = |s: &Shaped, index| {
+            s.bodies
+                .iter()
+                .filter(|b| b.course == index)
+                .map(|b| b.home)
+                .collect::<Vec<_>>()
+        };
+        assert!(!islets(&first, 0).is_empty());
+        assert_eq!(islets(&first, 0), islets(&last, 1));
+        assert_eq!(first.courses[0], last.courses[1]);
     }
 
     #[test]

@@ -6,6 +6,7 @@ from typing import Literal
 from atlas.generation.copperhead.arrays import XY
 from atlas.generation.copperhead.shapes import Bodies, Character, Curve, Layout, Roughness
 
+from .island_bank import Style
 from .selection import Entry, choose, ramp, unit
 
 type Setting = Literal["continental", "rifted", "oceanic"]
@@ -38,6 +39,7 @@ class ChainForm(Entry):
     size: Curve
     setting: dict[Setting, float]
     satellite_ring: bool = False
+    bank: Style | None = None
 
     def weight(self, s: Site, finest: float) -> float:
         shown = unit(self.head * s.size / (2 * finest) - 1)
@@ -58,6 +60,7 @@ class ChainForm(Entry):
 CHAINS: tuple[ChainForm, ...] = (
     ChainForm(
         key="volcanic-arc",
+        bank=Style("stepping_arc", 0.5, "volcanic_cone"),
         member_form="volcanicIsle",
         name="Volcanic arc",
         about="Volcanoes risen behind a trench where one plate sinks under another: a long, evenly spaced line of islands of much one size, bowed out toward the ocean, standing off the mainland across a back-arc sea.",
@@ -99,6 +102,7 @@ CHAINS: tuple[ChainForm, ...] = (
     ),
     ChainForm(
         key="hotspot-track",
+        bank=Style("stepping_arc", 0.5, "volcanic_cone"),
         member_form="volcanicIsle",
         name="Hotspot track",
         about="Volcanoes a plume raised one after another as the plate moved over it: a nearly straight line, the youngest and largest island at its head, each behind it older, more worn and more sunk.",
@@ -223,6 +227,7 @@ CHAINS: tuple[ChainForm, ...] = (
     ),
     ChainForm(
         key="drowned-archipelago",
+        bank=Style("strait_cluster", 0.0, "ridge_orogen"),
         member_form="continentalIsle",
         satellite_ring=True,
         name="Drowned-coast archipelago",

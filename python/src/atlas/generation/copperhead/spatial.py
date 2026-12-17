@@ -121,3 +121,14 @@ class GroundIndex:
             return float("inf")
         _, distances = self.boundaries.query_nearest(p, return_distance=True, all_matches=False)
         return distances.item(0)
+
+
+def delaunay(points: geo.MultiPoint) -> Field:
+    return coords(geo.delaunay_triangles(points, only_edges=True)).reshape(-1, 2, 2)
+
+
+def segments(g: Geometry) -> Field:
+    paths = [coords(p) for p in parts(geo.get_parts(g)) if not p.is_empty]
+    return (
+        np.vstack([np.column_stack((p[:-1], p[1:])) for p in paths]) if paths else np.empty((0, 4))
+    )

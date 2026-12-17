@@ -34,28 +34,11 @@ def register_v2(sub):
     p_vlc.add_argument("--out", type=Path, default=DEFAULT_OUT)
     p_vlc.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
 
-    p_isl = sub.add_parser("islands", help="Render 9-type Latin-square islands, strait archipelagos & atolls + 1x/5x/25x zoom")
-    p_isl.add_argument("--seed", type=int, default=7)
-    p_isl.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    p_isl.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
-    p_isl.add_argument("--no-scales", action="store_true")
-
-    p_cst = sub.add_parser("coasts", help="Render 9-type Latin-square 3D coastal margins, fjords, rias & barrier lagoons + 1x/5x/25x zoom")
-    p_cst.add_argument("--seed", type=int, default=7)
-    p_cst.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    p_cst.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
-    p_cst.add_argument("--no-scales", action="store_true")
-
     p_imp = sub.add_parser("impacts", help="Render 9-type Latin-square impact craters, terraced basins & astroblemes + 1x/5x/25x zoom")
     p_imp.add_argument("--seed", type=int, default=7)
     p_imp.add_argument("--out", type=Path, default=DEFAULT_OUT)
     p_imp.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
     p_imp.add_argument("--no-scales", action="store_true")
-
-    p_sys = sub.add_parser("systems", help="Render 9 coupled coast-bay-island systems (San Fran, Long Island, Florida Keys) + 1x/5x/25x zoom")
-    p_sys.add_argument("--seed", type=int, default=7)
-    p_sys.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    p_sys.add_argument("--no-scales", action="store_true")
 
     p_crv = sub.add_parser("curves", help="Preview six catalogue shore profiles and descriptors")
     p_crv.add_argument("--seed", type=int, default=7)
@@ -83,8 +66,26 @@ def main():
     parser.add_argument("--v2", action="store_true", help="Use the V2 lab and host bindings")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    from . import continents
+    from . import continents, provinces
     continents.register(sub, DEFAULT_OUT / "continents")
+    provinces.register(sub, DEFAULT_OUT / "provinces")
+
+    p_cst = sub.add_parser("coasts", help="Render 16 3D coastal margins, fjords, rias & barrier lagoons + 1x/5x/25x zoom")
+    p_cst.add_argument("--seed", type=int, default=7)
+    p_cst.add_argument("--out", type=Path, default=DEFAULT_OUT / "coasts")
+    p_cst.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
+    p_cst.add_argument("--no-scales", action="store_true")
+
+    p_sys = sub.add_parser("systems", help="Render 9 coupled coast-bay-island systems (San Fran, Long Island, Florida Keys) + 1x/5x/25x zoom")
+    p_sys.add_argument("--seed", type=int, default=7)
+    p_sys.add_argument("--out", type=Path, default=DEFAULT_OUT / "systems")
+    p_sys.add_argument("--no-scales", action="store_true")
+
+    p_isl = sub.add_parser("islands", help="Render 9-type Latin-square islands, strait archipelagos & atolls + 1x/5x/25x zoom")
+    p_isl.add_argument("--seed", type=int, default=7)
+    p_isl.add_argument("--out", type=Path, default=DEFAULT_OUT / "islands")
+    p_isl.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
+    p_isl.add_argument("--no-scales", action="store_true")
 
     p_fld = sub.add_parser("fields", help="Render native and experimental spatial field, spectral, and GP conditioning sheets")
     p_fld.add_argument("--seed", type=int, default=42)
@@ -134,6 +135,8 @@ def main():
             parser.error(str(error))
     elif args.cmd == "continents":
         paths = continents.run(args)
+    elif args.cmd == "provinces":
+        paths = provinces.run(args)
     elif args.cmd == "conditioning":
         from .comparisons import render
 

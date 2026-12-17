@@ -7,6 +7,9 @@ import shapely as geo
 from shapely.affinity import translate
 
 from atlas.generation.copperhead.arrays import XY, Field, identity
+from atlas.generation.copperhead.catalogues.coasts import Construction
+from atlas.generation.copperhead.catalogues.island_bank import Site, Style
+from atlas.generation.copperhead.catalogues.margins import Margin as CoastalTerrain
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.forms import Margin, Reach
 from atlas.generation.copperhead.scale import Scale
@@ -26,6 +29,19 @@ class Origin:
 
 
 @dataclass(frozen=True)
+class CoastalReach:
+    """An established field in local alongshore and inland coordinates."""
+
+    key: int
+    form: str
+    centre: XY
+    bearing: float
+    span: float
+    model: Construction
+    terrain: CoastalTerrain
+
+
+@dataclass(frozen=True)
 class Landmass:
     id: UUID
     geometry: Geometry
@@ -34,6 +50,7 @@ class Landmass:
     reaches: tuple[Reach, ...] = ()
     # The shaper can refine these components but they cannot shed more bodies.
     detached: Geometry | None = None
+    margins: tuple[CoastalReach, ...] = ()
 
     def components(self) -> Iterator[tuple[geo.Polygon, bool]]:
         """Yield each polygon and whether it was detached by the coast shaper."""
@@ -57,6 +74,11 @@ class IslandDomain:
     radii: XY
     bearing: float
     roughness: float
+    site: Site | None = None
+
+    @property
+    def bank(self) -> Style | None:
+        return self.site.style if self.site is not None else None
 
 
 @dataclass(frozen=True)

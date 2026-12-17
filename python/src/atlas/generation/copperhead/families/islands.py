@@ -11,6 +11,7 @@ from shapely.geometry.polygon import orient
 
 from atlas.generation.copperhead import forms
 from atlas.generation.copperhead.arrays import XY, identity, key
+from atlas.generation.copperhead.catalogues import islands as catalogue
 from atlas.generation.copperhead.catalogues.chains import BY_KEY as CHAINS
 from atlas.generation.copperhead.catalogues.coasts import BY_KEY as COASTS
 from atlas.generation.copperhead.catalogues.islands import (
@@ -49,6 +50,18 @@ def habit(domain: IslandDomain) -> Island:
     if domain.form is None:
         raise ValueError("A generated island needs a catalogue form")
     return BY_KEY[domain.form]
+
+
+def refine(
+    subject: Isle, mass: Landmass, domain: Geometry, detail: float, previous: float
+) -> Landmass:
+    site = subject.domain.site
+    if site is None or subject.pinned:
+        return mass
+    shape = site.refine(
+        (subject.centre.x, subject.centre.y), mass.geometry, domain, detail, previous
+    )
+    return replace(mass, geometry=shape)
 
 
 def occurrence(
@@ -309,22 +322,25 @@ class Islands:
         )
         character = self.ruggedness([s.centre for s in eligible])
         oriented: dict[UUID, Isle] = {}
-        groups: list[list[Primitive]] = []
+        plans: list[catalogue.Outline] = []
         for i, s in enumerate(eligible):
             d = s.domain
             item = habit(d)
             rx, ry = d.radii
             angle = item.orient(d.bearing, self.normal(s.centre, ry), rolls[i, :])
-            oriented[s.id] = replace(s, domain=replace(d, bearing=angle))
             step = max(4.0, min(ry / 4, max(8.0, self.scale.detail / 2)))
             f = Frame((s.centre.x, s.centre.y), (rx, ry), angle, step)
-            groups.append(item.compose(f, self.warmth(s.centre), character[i], rolls[i, :]))
+            plan = item.outline(
+                key(s.id, "bank"), f, self.warmth(s.centre), character[i], rolls[i, :]
+            )
+            plans.append(plan)
+            oriented[s.id] = replace(s, domain=replace(d, bearing=angle))
         raw: list[Landmass] = []
-        for s, rings in zip(oriented.values(), realize(groups), strict=True):
+        for s, (body, site) in zip(oriented.values(), catalogue.develop(plans), strict=True):
             d = s.domain
-            body = area(union(area(Polygon(r)) for r in rings if len(r) >= 3))
             if body.is_empty:
                 continue
+            oriented[s.id] = replace(s, domain=replace(d, site=site))
             origin = Origin("shelf", mainland=d.mainland, form=d.form)
             if habit(d).oceanic_margin:
                 direction = np.array([cos(d.bearing), sin(d.bearing)]) * d.radii[0]

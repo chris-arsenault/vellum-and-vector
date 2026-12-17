@@ -20,6 +20,9 @@
 //! are excluded. Warm peak includes scratch retained after the first call. Select a
 //! representation from the appropriate size and density. Scratch belongs to a worker
 //! or execution workspace and stays out of persistent products.
+mod flood;
+pub mod grid;
+pub use flood::compete;
 mod groups;
 mod heap;
 mod membership;

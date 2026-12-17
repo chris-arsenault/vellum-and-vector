@@ -4,9 +4,13 @@ from dataclasses import dataclass, replace
 from math import atan2, cos, pi, sin, tau
 from typing import override
 
-from atlas.generation.copperhead.arrays import XY, Field
-from atlas.generation.copperhead.shapes import Frame, Primitive
+from shapely import Polygon
 
+from atlas.generation.copperhead.arrays import XY, Field
+from atlas.generation.copperhead.shapes import Frame, Primitive, realize
+from atlas.generation.copperhead.spatial import area, union
+
+from .island_bank import Developed, Style, outlines
 from .selection import Entry, unit
 
 # One row per outline. Keys use three layout draws, three per bar (up to
@@ -23,6 +27,25 @@ class Setting:
     warmth: float
     great: float
     cape_curvature: float
+
+
+@dataclass(frozen=True)
+class Outline:
+    seed: int
+    frame: Frame
+    style: Style | None
+    parts: list[Primitive]
+
+
+def develop(plans: list[Outline]) -> list[Developed]:
+    """Share the bank evaluator with chains. Batch the fitted vector constructions."""
+    rings = iter(realize([p.parts for p in plans if p.style is None]))
+    return [
+        outlines([(p.seed, p.frame)], p.style)[0]
+        if p.style is not None
+        else (area(union(area(Polygon(r)) for r in next(rings) if len(r) >= 3)), None)
+        for p in plans
+    ]
 
 
 @dataclass(frozen=True)
@@ -48,11 +71,24 @@ class Island(Entry):
     def orient(self, bearing: float, sea: XY | None, roll: Field) -> float:
         return bearing
 
+    def outline(self, seed: int, f: Frame, warmth: float, rugged: float, roll: Field) -> Outline:
+        style = self.bank(f, warmth, rugged, roll.item(0))
+        return Outline(seed, f, style, [] if style else self.compose(f, warmth, rugged, roll))
+
+    def bank(self, f: Frame, warmth: float, rugged: float, draw: float) -> Style | None:
+        return Style("single_skerries", 1.0 - rugged, "ridge_orogen")
+
     def compose(self, f: Frame, warmth: float, rugged: float, roll: Field) -> list[Primitive]:
         return [Primitive(f)]
 
 
 class Continental(Island):
+    @override
+    def bank(self, f: Frame, warmth: float, rugged: float, draw: float) -> Style:
+        # More drowned and fractured margins favour strait cuts through the whole bank.
+        cut = "strait_cluster" if draw < rugged else "single_skerries"
+        return Style(cut, 1.0 - rugged, "ridge_orogen")
+
     @override
     def weight(self, g: Setting) -> float:
         return (
@@ -64,6 +100,11 @@ class Continental(Island):
 
 
 class Parallel(Island):
+    @override
+    def bank(self, f: Frame, warmth: float, rugged: float, draw: float) -> None:
+        # These constructions already model forked spits and transverse bars.
+        return None
+
     @override
     def clearance(self, radii: XY, detail: float) -> float:
         return max(radii[1] * 1.18, detail * 1.8)
@@ -160,11 +201,22 @@ class Keys(Parallel):
 
 class Volcanic(Island):
     @override
+    def bank(self, f: Frame, warmth: float, rugged: float, draw: float) -> Style:
+        return Style("stepping_arc", warmth * (1 - rugged), "volcanic_cone")
+
+    @override
     def weight(self, g: Setting) -> float:
         return (0.12 * g.offshore_share + 0.88 * g.volcanic_track) * (0.35 + 1.15 * g.great)
 
 
 class Atoll(Island):
+    @override
+    def bank(self, f: Frame, warmth: float, rugged: float, draw: float) -> Style | None:
+        # Below two samples across the narrowest motu, retain V2's breached arcs.
+        if 0.16 * f.radii[1] < 2 * f.step:
+            return None
+        return Style("single_skerries", max(0.5, warmth), "mesa_atoll")
+
     @override
     def weight(self, g: Setting) -> float:
         return (

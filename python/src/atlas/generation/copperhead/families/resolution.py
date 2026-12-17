@@ -29,6 +29,7 @@ class Effect:
     reach_m: float
     kind: str
     footprint: Geometry | None = None
+    from_body: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,12 @@ class Subject[D]:
     decomposed: bool = False
     effects: tuple[Effect, ...] = ()
 
+    @property
+    def geometry(self) -> Geometry:
+        if self.body is None:
+            raise ValueError("Unrealized subject")
+        return self.body
+
     def body_reaches(self, frame: Geometry) -> bool:
         if self.body is not None:
             return self.body.intersects(frame) or frame.covers(self.centre)
@@ -55,7 +62,10 @@ class Subject[D]:
         return self.body_reaches(frame) or any(
             e.footprint.intersects(frame)
             if e.footprint is not None
-            else frame.distance(self.centre) <= e.reach_m
+            else frame.distance(
+                self.geometry if self.body is not None and e.from_body else self.centre
+            )
+            <= e.reach_m
             for e in self.effects
         )
 
@@ -353,3 +363,42 @@ def resolve[D, G](
                 held[child.id] = replace(child, parent=whole.id)
                 work.append(child.id)
     return Family(tuple(distributions), tuple(held.values())), ground
+
+
+def refine[D](
+    parent: Family[D],
+    scale: Scale,
+    frame: Geometry,
+    period: float | None,
+    localize_body: Callable[[Subject[D], Geometry], Geometry],
+    develop: Callable[[Subject[D]], tuple[Geometry, list[Subject[D]]]],
+) -> Family[D]:
+    """Resolve established mosaics and networks one generation at a time.
+
+    A new part may take area from its host or leave the original trace intact.
+    A crop can see several images of one body across the chart cut.
+    """
+    from atlas.generation.copperhead.spatial import union
+
+    result: list[Subject[D]] = []
+    offsets = (0.0,) if period is None else (0.0, -period, period)
+    for s in parent.resolved:
+        images = [image for dx in offsets if (image := s.shifted(dx)).reaches(frame)]
+        bodies = [i.body for i in images if i.body is not None]
+        if not bodies:
+            continue
+        body = localize_body(s, bodies[0] if len(bodies) == 1 else union(bodies))
+        if body.is_empty:
+            continue
+        local = replace(s, body=body, centre=body.representative_point())
+        if (
+            not s.pinned
+            and s.radii.constituent_m is not None
+            and s.radii.constituent_m >= scale.resolve_m
+            and body.intersects(frame)
+        ):
+            body, children = develop(local)
+            result.extend(replace(child, parent=s.id) for child in children)
+        if not body.is_empty:
+            result.append(replace(local, body=body, centre=body.representative_point()))
+    return Family(subjects=tuple(result))

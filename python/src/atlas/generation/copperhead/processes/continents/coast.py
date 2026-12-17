@@ -1,5 +1,6 @@
 """Select causes and reach lengths here. The form library shapes all courses together."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from math import atan2, cos, exp, sin
 
@@ -120,9 +121,12 @@ def reaches(
     ends: list[float],
     band: float,
     conditions: tuple[Conditions, ...],
+    grain_at: Callable[[Field], Field] | None = None,
 ) -> list[Arc]:
     start = 0.0
     result: list[Arc] = []
+    probes: list[tuple[float, float]] = []
+    angles: list[float] = []
     for k, end in enumerate(ends):
         mid = (start + end) / 2
         p = sample(line, mid)
@@ -134,9 +138,15 @@ def reaches(
 
         relief = grain = concordance = None
         wonders: tuple[float, float, float] = (0.0, 0.0, 0.0)
-        if conditions:
+        angle = 0.0
+        if conditions or grain_at is not None:
             before, after = sample(line, max(start, mid - band)), sample(line, min(end, mid + band))
             angle = atan2(after.y - before.y, after.x - before.x)
+
+            if grain_at is not None:
+                probes.append((p.x - band * sin(angle), p.y + band * cos(angle)))
+                angles.append(angle)
+        if conditions:
 
             def inland(factor: float, p: Point = p, angle: float = angle) -> Conditions:
                 return nearest(
@@ -168,6 +178,14 @@ def reaches(
         )
         result.append(Arc(start, end, (p.x, p.y), cause))
         start = end
+    if grain_at is not None and probes:
+        strikes = grain_at(np.asarray(probes))
+        for i, arc in enumerate(result):
+            strike = strikes.item(i)
+            result[i] = replace(
+                arc,
+                causes=replace(arc.causes, grain=strike, concordance=cos(strike - angles[i]) ** 2),
+            )
     return result
 
 
@@ -220,6 +238,7 @@ def shape(
     fixed: Geometry,
     conditions: tuple[Conditions, ...] = (),
     domain: Geometry | None = None,
+    grain_at: Callable[[Field], Field] | None = None,
 ) -> list[Landmass]:
     rings: list[tuple[int, LineString, bool]] = []
     fences: list[Field] = []
@@ -265,7 +284,7 @@ def shape(
     )
     arcs: list[list[Arc]] = []
     for (m, j, ring, band, lines), ends in zip(requests, endings, strict=True):
-        parent_arcs = reaches(m, j, ring, s, ends, band, conditions)
+        parent_arcs = reaches(m, j, ring, s, ends, band, conditions, grain_at)
         arcs.extend(
             parent_arcs if domain is None else clipped_arcs(ring, line, parent_arcs)
             for line in lines
@@ -285,7 +304,10 @@ def shape(
         )
         courses.append(forms.Course(coords(line), line.is_closed, stretches, islet))
     if coarsest is not None:
-        bands = [(len(rings), s.detail, max(coarsest, 4 * s.detail))]
+        # The parent sampled at half its detail. Its shortest wavelength spans
+        # four samples. Keep reach selection at the inherited physical detail.
+        upper = 2 * coarsest if domain is not None else coarsest
+        bands = [(len(rings), s.detail, max(upper, s.detail))]
     shaped, detached = forms.shores(seed, c.roughness / 0.55, bands, courses, fences)
     revised = [
         m.geometry if domain is None else area(m.geometry.intersection(domain)) for m in land

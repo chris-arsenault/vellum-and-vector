@@ -3,8 +3,7 @@ use crate::{
     science::{dimensions, optional_vector, records, samples},
     vector,
 };
-use atlas_generation_v2::landforms::physical_grid::{self, GridScratch};
-use atlas_map::Bounds;
+use atlas_hpc::grid::{self as physical_grid, GridScratch};
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
 
 type Pair<'py> = (Bound<'py, PyBytes>, Bound<'py, PyBytes>);
@@ -30,23 +29,36 @@ fn incise<'py>(
     shape: [usize; 2],
     heights: PyBuffer<f64>,
     hardness: PyBuffer<f64>,
-    kappa: f64,
-    diffusion: f64,
+    controls: [f64; 9],
     iters: u32,
 ) -> PyResult<Pair<'py>> {
     let mut h = grid(py, shape, heights)?;
     let rock = grid(py, shape, hardness)?;
-    rates(&[kappa, diffusion])?;
+    rates(&controls)?;
+    let [kappa, diffusion, area_exponent, quantile, limit, resistance, diffusion_sigma, erosion_sigma, spread] =
+        controls;
+    if quantile > 1. || resistance > 1. || spread > 1. {
+        return Err(PyValueError::new_err("Expected fractions in 0..1"));
+    }
+    let model = physical_grid::StreamPower {
+        kappa,
+        diffusion,
+        area_exponent,
+        quantile,
+        limit,
+        resistance,
+        diffusion_sigma,
+        erosion_sigma,
+        spread,
+    };
     let [rows, cols] = shape;
     let area = py.detach(|| {
         let mut scratch = GridScratch::default();
         physical_grid::evolve_stream_power(
             &mut h,
             &rock,
-            rows,
-            cols,
-            kappa,
-            diffusion,
+            shape,
+            model,
             iters as usize,
             &mut scratch,
         );
@@ -55,6 +67,29 @@ fn incise<'py>(
         scratch.area
     });
     Ok((samples(py, &h)?, samples(py, &area)?))
+}
+
+#[pyfunction]
+fn gaussian<'py>(
+    py: Python<'py>,
+    shape: [usize; 2],
+    values: PyBuffer<f64>,
+    sigma: f64,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let source = grid(py, shape, values)?;
+    rates(&[sigma])?;
+    let mut filtered = vec![0.; source.len()];
+    py.detach(|| {
+        physical_grid::gaussian_blur_2d(
+            &source,
+            &mut filtered,
+            &mut Vec::new(),
+            shape[0],
+            shape[1],
+            sigma,
+        );
+    });
+    samples(py, &filtered)
 }
 
 #[pyfunction]
@@ -141,7 +176,7 @@ fn ridge<'py>(
     let mut rock = vec![0.; x.len()];
     py.detach(|| {
         physical_grid::vector_ridge_hardness(
-            Bounds(w, s, e, n),
+            (w, s, e, n),
             shape[0],
             shape[1],
             &lines,
@@ -158,6 +193,7 @@ fn ridge<'py>(
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(gaussian, m)?)?;
     m.add_function(wrap_pyfunction!(incise, m)?)?;
     m.add_function(wrap_pyfunction!(drainage, m)?)?;
     m.add_function(wrap_pyfunction!(talus, m)?)?;

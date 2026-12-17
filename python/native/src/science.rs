@@ -86,6 +86,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(spectrum, m)?)?;
     m.add_function(wrap_pyfunction!(cascade, m)?)?;
     m.add_function(wrap_pyfunction!(events, m)?)?;
+    m.add_function(wrap_pyfunction!(patch_ranks, m)?)?;
+    m.add_function(wrap_pyfunction!(competitive_growth, m)?)?;
+    m.add_function(wrap_pyfunction!(bounded_walks, m)?)?;
     m.add_function(wrap_pyfunction!(patch_draw, m)?)?;
     Ok(())
 }
@@ -411,4 +414,101 @@ fn patch_draw<'py>(
         })
         .map_err(PyValueError::new_err)?;
     samples(py, &values)
+}
+
+#[pyfunction]
+fn competitive_growth<'py>(
+    py: Python<'py>,
+    sites: PyBuffer<f64>,
+    links: PyBuffer<f64>,
+    rates: PyBuffer<f64>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let mut sites = records::<2>(&vector(py, sites)?)?.to_vec();
+    let links = vector(py, links)?;
+    let rates = vector(py, rates)?;
+    let links = records::<4>(&links)?;
+    let rates = records::<2>(&rates)?;
+    py.detach(|| atlas_hpc::compete(&mut sites, links, rates))
+        .map_err(PyValueError::new_err)?;
+    samples(py, sites.as_flattened())
+}
+
+#[pyfunction]
+fn patch_ranks<'py>(
+    py: Python<'py>,
+    sites: PyBuffer<f64>,
+    groups: Vec<(u64, f64, usize)>,
+    octaves: usize,
+) -> PyResult<Bound<'py, PyBytes>> {
+    use atlas_chance::chance::Patches;
+    let data = vector(py, sites)?;
+    let mut points = records::<2>(&data)?;
+    let mut values = Vec::with_capacity(points.len());
+    py.detach(|| {
+        for (key, scale, count) in groups {
+            if !scale.is_finite() || scale <= 0. || octaves == 0 || count > points.len() {
+                return Err("Invalid patch group");
+            }
+            let field = Patches::of(Chance::for_seed(key, "patches").noise(scale, octaves));
+            values.extend(points[..count].iter().map(|&p| field.rank(p)));
+            points = &points[count..];
+        }
+        if !points.is_empty() {
+            return Err("Ungrouped points");
+        }
+        Ok(())
+    })
+    .map_err(PyValueError::new_err)?;
+    samples(py, &values)
+}
+
+#[pyfunction]
+fn bounded_walks<'py>(
+    py: Python<'py>,
+    seed: u64,
+    starts: Vec<([f64; 3], usize)>,
+    barriers: PyBuffer<f64>,
+    fan: Vec<f64>,
+    gait: [f64; 4],
+    field: (f64, usize, f64),
+) -> PyResult<Vec<Bound<'py, PyBytes>>> {
+    use atlas_chance::chance::{Stride, Walker, Whims};
+    let edges = vector(py, barriers)?;
+    let edges = records::<4>(&edges)?;
+    let [reach, whim, drift, span] = gait;
+    if reach <= 0. || span <= 0. || field.0 <= 0. || field.1 == 0 {
+        return Err(PyValueError::new_err("Invalid stride or field"));
+    }
+    let courses = py.detach(|| {
+        let stride = Stride {
+            fan: &fan,
+            whim,
+            drift,
+            span,
+        };
+        let draw = Chance::for_seed(seed, "bounded walks");
+        let noise = draw.noise(field.0, field.1);
+        starts
+            .into_iter()
+            .enumerate()
+            .map(|(i, ([x, y, heading], steps))| {
+                let local = draw.nth(i as i32);
+                let winds = Whims {
+                    turn: local.nth(1),
+                    drift: local.nth(2),
+                };
+                Walker {
+                    point: [x, y],
+                    heading,
+                }
+                .bounded(&stride, winds, (steps, reach), edges, |p| {
+                    field.2 * noise.signed(p)
+                })
+            })
+            .collect::<std::io::Result<Vec<_>>>()
+    })?;
+    courses
+        .iter()
+        .map(|p| samples(py, p.as_flattened()))
+        .collect()
 }

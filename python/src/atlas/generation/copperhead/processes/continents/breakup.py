@@ -12,14 +12,14 @@ from shapely.geometry.polygon import orient
 
 from atlas.generation.copperhead import forms
 from atlas.generation.copperhead.arrays import XY, Field, identity, key
-from atlas.generation.copperhead.catalogues import chains
+from atlas.generation.copperhead.catalogues import chains, island_bank
 from atlas.generation.copperhead.catalogues.bays import BASINS, Gate
 from atlas.generation.copperhead.catalogues.islands import BY_KEY
 from atlas.generation.copperhead.chance import draws, fields, keyed
 from atlas.generation.copperhead.families.islands import Isle, occurrence
 from atlas.generation.copperhead.products.continents import Landmass, Origin
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.shapes import lobes
+from atlas.generation.copperhead.shapes import Frame, lobes
 from atlas.generation.copperhead.spatial import (
     Geometry,
     area,
@@ -263,7 +263,31 @@ def lay(
             roughness,
         )
         pieces.append((Landmass(part.id, poly, origin), replace(part, parent=uid, body=poly)))
-    return pieces
+    style = chains.BY_KEY[chain.form].bank
+    if style is None or not pieces:
+        return pieces
+    sites = [
+        (
+            key(p.id, "bank"),
+            Frame(
+                (p.centre.x, p.centre.y),
+                p.domain.radii,
+                p.domain.bearing,
+                min(p.domain.radii[1] / 4, s.detail / 2),
+            ),
+        )
+        for _, p in pieces
+    ]
+    bodies = island_bank.outlines(sites, style)
+    developed: list[tuple[Landmass, Isle]] = []
+    for (m, part), (body, site) in zip(pieces, bodies, strict=True):
+        if body.is_empty or body.intersects(obstacle):
+            continue
+        if not s.cylindrical and not s.frame.contains(body):
+            continue
+        domain = replace(part.domain, site=site)
+        developed.append((replace(m, geometry=body), replace(part, domain=domain, body=body)))
+    return developed
 
 
 def archipelagos(

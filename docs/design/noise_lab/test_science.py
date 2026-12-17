@@ -18,42 +18,6 @@ def test_sampling_requires_computed_draft(tmp_path):
         native.heights(draft, np.ones((2, 2)))
 
 
-def test_resistance_and_routing():
-    y, x = np.mgrid[-20:21, -24:25]
-    ridge = (1 - abs(x) / 24) * (1 - y**2 / 400)
-    soft, area = native.incise(ridge, np.zeros_like(ridge), 0.04, 0, 3)
-    hard, _ = native.incise(ridge, np.ones_like(ridge), 0.04, 0, 3)
-    assert np.mean(ridge - soft) > 2 * np.mean(ridge - hard) > 0
-    assert area.max() > 4 and not area.flags.writeable
-    relaxed = native.talus(hard, np.zeros_like(hard), 0.002)
-    assert relaxed.max() < hard.max()
-    bowl = -ridge.copy()
-    _, slope, filled = native.drainage(bowl)
-    assert filled[20, 24] > bowl[20, 24] and np.min(slope) >= 0.0
-    with pytest.raises(ValueError):
-        native.incise(ridge, ridge.T, 0.04, 0.02)
-    with pytest.raises(ValueError):
-        native.incise(ridge, ridge, -0.04, 0.02)
-
-
-def test_ridge_segment():
-    shape = (13, 17)
-    ridge, rock = native.vector_ridge_hardness(
-        shape,
-        (0.0, 0.0, 16.0, 12.0),
-        np.array([[2.0, 6.0, 14.0, 6.0, 1.0, 1.0]]),
-        np.empty((0, 3)),
-        np.zeros(shape),
-        np.ones(shape),
-        3.0,
-        2.0,
-        1.0,
-        0.5,
-        0.0,
-    )
-    assert ridge[6, 8] > ridge[0, 8] and rock[6, 8] > rock[0, 8]
-
-
 def test_mountain_gallery_uses_native_ridges_and_exports_heights(tmp_path, monkeypatch):
     import atlas_native
 

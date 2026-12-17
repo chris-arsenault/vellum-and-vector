@@ -1,0 +1,159 @@
+"""Queryable material mosaic and connected tectonic systems."""
+
+from dataclasses import dataclass
+from functools import cached_property
+from math import cos, sin
+
+import atlas_native
+import numpy as np
+import shapely as geo
+
+from atlas.generation.copperhead.arrays import Field, buffer, key
+from atlas.generation.copperhead.chance import fields
+from atlas.generation.copperhead.families.provinces import Block, Province
+from atlas.generation.copperhead.families.resolution import Family
+from atlas.generation.copperhead.families.systems import Edge, Route, Trace, edges
+from atlas.generation.copperhead.scale import Scale
+from atlas.generation.copperhead.spatial import copies, parts
+from atlas.generation.materials.crust import CRUSTS, Bodies, Crust
+from atlas.generation.materials.rock import ROCKS
+
+type Indices = np.typing.NDArray[np.int64]
+CRUST_KEYS = tuple(CRUSTS)
+ROCK_KEYS = tuple(ROCKS)
+
+
+@dataclass(frozen=True)
+class Samples:
+    """Catalogue indices in CRUST_KEYS and ROCK_KEYS. Missing ground has index -1."""
+
+    province: Indices
+    crust: Indices
+    rock: Indices
+    grain: Field
+
+
+@dataclass(frozen=True)
+class Structure:
+    seed: int
+    scale: Scale
+    chart: Scale
+    provinces: Family[Province]
+    systems: Family[Route]
+
+    @cached_property
+    def blocks(self) -> tuple[Block, ...]:
+        return self.provinces.resolved
+
+    @cached_property
+    def paths(self) -> tuple[Trace, ...]:
+        return self.systems.resolved
+
+    @cached_property
+    def edges(self) -> tuple[Edge, ...]:
+        return tuple(edges(self.paths, self.chart.width if self.chart.cylindrical else None))
+
+    @cached_property
+    def index(self) -> geo.STRtree:
+        bodies = [p.geometry for p in self.blocks]
+        for g in bodies:
+            geo.prepare(g)
+        return geo.STRtree(bodies)
+
+    @cached_property
+    def network(self) -> tuple[geo.STRtree, Indices, Field]:
+        images = [
+            (i, g, t.domain.width)
+            for i, t in enumerate(self.paths)
+            for g in copies(t.geometry, self.scale)
+        ]
+        return (
+            geo.STRtree([g for _, g, _ in images]),
+            np.array([i for i, _, _ in images], dtype=np.int64),
+            np.array([w for _, _, w in images]),
+        )
+
+    def influences(self, points: Field) -> tuple[Indices, Indices, Field]:
+        """Sparse point, path and distance columns for traces in physical reach."""
+        tree, ids, widths = self.network
+        sites = np.asarray(geo.points(wrapped(points, self.scale)))
+        hits: Indices = np.asarray(
+            tree.query(sites, predicate="dwithin", distance=float(np.max(widths, initial=0.0))),
+            dtype=np.int64,
+        )
+        rows, cols = hits[0, :], hits[1, :]
+        distances = np.empty(len(rows))
+        lines = parts(tree.geometries)
+        order = np.argsort(cols)
+        for group in np.split(order, np.flatnonzero(np.diff(cols[order])) + 1):
+            if len(group):
+                line = lines[cols.item(group.item(0))]
+                distances[group] = line.distance(sites[rows[group]])
+        keep = distances <= widths[cols]
+        return rows[keep], ids[cols[keep]], distances[keep]
+
+    def locate(self, points: Field, *, nearest: bool = False) -> Indices:
+        sites = np.asarray(geo.points(wrapped(points, self.scale)))
+        result = np.full(len(points), -1, dtype=np.int64)
+        hits = self.index.query(sites)
+        keep = geo.covers(self.index.geometries[hits[1]], sites[hits[0]])
+        result[hits[0][keep]] = hits[1][keep]
+        missing = result < 0
+        if nearest and missing.any() and self.blocks:
+            result[missing] = self.index.nearest(sites[missing])
+        return result
+
+    @cached_property
+    def strikes(self) -> Field:
+        return np.array([p.domain.strike for p in self.blocks] + [np.nan])
+
+    def grain(self, points: Field) -> Field:
+        return self.strikes[self.locate(points, nearest=True)]
+
+    def sample(self, points: Field, *, nearest: bool = False) -> Samples:
+        """Rank contiguous groups of sites in each established physical layout."""
+        indices = self.locate(points, nearest=nearest)
+        crust = np.full(len(points), -1, dtype=np.int64)
+        rock = crust.copy()
+        q = wrapped(points, self.chart)
+        order = np.argsort(indices)
+        layouts: list[tuple[int, float, int]] = []
+        groups: list[tuple[Indices, Crust]] = []
+        for ids in np.split(order, np.flatnonzero(np.diff(indices[order])) + 1):
+            if not len(ids) or indices[ids[0]] < 0:
+                continue
+            block = self.blocks[indices.item(ids.item(0))].domain
+            crust[ids] = CRUST_KEYS.index(block.crust)
+            layout = CRUSTS[block.crust].arrangement
+            source = key(block.layout, f"lithology/{self.seed}")
+            if isinstance(layout, Bodies):
+                layouts.append((source, layout.bodies.scale_m, len(ids)))
+                groups.append((ids, block.crust))
+            else:
+                repeat = layout.bands.repeat_m
+                normal = np.array([-sin(block.bedding), cos(block.bedding)])
+                wander = fields("wander", [source], q[ids], repeat * 1.5, 9).ravel()
+                rock[ids] = select(block.crust, (q[ids] @ normal / repeat + 0.35 * wander) % 1.0)
+        if layouts:
+            sites = np.concatenate([q[ids] for ids, _ in groups])
+            ranks = np.frombuffer(atlas_native.patch_ranks(buffer(sites), layouts, 9))
+            start = 0
+            for ids, kind in groups:
+                rock[ids] = select(kind, ranks[start : start + len(ids)])
+                start += len(ids)
+        return Samples(indices, crust, rock, self.strikes[indices])
+
+
+def wrapped(points: Field, s: Scale) -> Field:
+    if not s.cylindrical:
+        return points
+    q = points.copy()
+    q[:, 0] = (q[:, 0] - s.bounds[0]) % s.width + s.bounds[0]
+    return q
+
+
+def select(kind: Crust, ranks: Field) -> Indices:
+    intervals = CRUSTS[kind].intervals
+    ends = np.array([end for end, _ in intervals[:-1]])
+    rock = np.array([ROCK_KEYS.index(k) for _, k in intervals], dtype=np.int64)
+    return rock[np.searchsorted(ends, ranks, side="right")]

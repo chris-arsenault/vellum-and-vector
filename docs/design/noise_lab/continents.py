@@ -8,22 +8,49 @@ from time import perf_counter
 
 
 def register(sub, out):
-    p = sub.add_parser("continents", help="Inspect Copperhead continental formation and a child coast")
+    p = sub.add_parser(
+        "continents", help="Inspect Copperhead continental formation and a child coast"
+    )
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--roll", type=int, default=0)
+    focus = p.add_mutually_exclusive_group()
+    focus.add_argument(
+        "--focus-coast",
+        choices=("margin", "bottleneck_bay", "sound_island", "key_arc"),
+        help="Refine the largest visible reach of this kind",
+    )
+    focus.add_argument(
+        "--focus-island",
+        action="store_true",
+        help="Refine the largest developed island bank",
+    )
     p.add_argument("--quality", choices=["draft", "standard", "fine"], default="draft")
     p.add_argument(
-        "--extent-km", nargs=2, type=float, default=[6000, 3000], metavar=("WIDTH", "HEIGHT")
+        "--extent-km",
+        nargs=2,
+        type=float,
+        default=[6000, 3000],
+        metavar=("WIDTH", "HEIGHT"),
     )
-    p.add_argument("--latitudes", nargs=2, type=float, default=[-70, 70], metavar=("SOUTH", "NORTH"))
     p.add_argument(
-        "--planar", action="store_true", help="Use a flat, unwrapped frame without latitude"
+        "--latitudes",
+        nargs=2,
+        type=float,
+        default=[-70, 70],
+        metavar=("SOUTH", "NORTH"),
+    )
+    p.add_argument(
+        "--planar",
+        action="store_true",
+        help="Use a flat, unwrapped frame without latitude",
     )
     p.add_argument("--count", type=int)
     for control in ("land-fraction", "size-variation", "fragmentation", "roughness"):
         p.add_argument("--" + control, type=float)
     p.add_argument(
-        "--compare-v2", action="store_true", help="Build and run the standalone V2 reference"
+        "--compare-v2",
+        action="store_true",
+        help="Build and run the standalone V2 reference",
     )
     p.add_argument("--out", type=Path, default=out)
 
@@ -66,7 +93,11 @@ def reference(scale, controls, seed):
     ]
     result = json.loads(
         subprocess.run(
-            cmd, input=json.dumps(request), stdout=subprocess.PIPE, check=True, text=True
+            cmd,
+            input=json.dumps(request),
+            stdout=subprocess.PIPE,
+            check=True,
+            text=True,
         ).stdout
     )
     return union(crop(shape(g), scale) for g in result["land"]), result["seconds"]
@@ -81,7 +112,10 @@ def measure(surface, scale, elapsed):
     for p in sorted(polygons(surface), key=lambda g: -g.area):
         if scale.cylindrical and p.intersects(scale.frame.boundary):
             for q in groups.copy():
-                if any(translate(p, xoff=x).intersects(q) for x in (-scale.width, scale.width)):
+                if any(
+                    translate(p, xoff=x).intersects(q)
+                    for x in (-scale.width, scale.width)
+                ):
                     groups.remove(q)
                     p = p.union(q)
             groups.append(p)
@@ -111,15 +145,48 @@ def draw(ax, shape, colour="#e6ce95", edge="#f8ebc7"):
     from atlas.generation.copperhead.spatial import polygons
 
     for poly in polygons(shape):
-        ax.add_patch(patch_from_polygon(orient(poly), facecolor=colour, edgecolor=edge, lw=0.3))
+        ax.add_patch(
+            patch_from_polygon(orient(poly), facecolor=colour, edgecolor=edge, lw=0.3)
+        )
 
 
 def panel(ax, scale, title, note):
     a, b, c, d = scale.bounds
-    ax.set(xlim=(a, c), ylim=(b, d), aspect="equal", xticks=[], yticks=[], facecolor="#103b4a")
+    ax.set(
+        xlim=(a, c),
+        ylim=(b, d),
+        aspect="equal",
+        xticks=[],
+        yticks=[],
+        facecolor="#103b4a",
+    )
     ax.spines[:].set_visible(False)
     ax.set_title(title, loc="left", fontsize=12, weight="bold", color="#173846", pad=9)
     ax.set_xlabel(note, fontsize=9, color="#385461", labelpad=7)
+
+
+def coastal_sites(product):
+    from atlas.generation.copperhead.catalogues.coastal_systems import (
+        CoastalSystemStyle,
+    )
+
+    scale = product.scale
+    west = scale.bounds[0]
+    for land in product.land:
+        for site in land.margins:
+            x, y = site.centre
+            if scale.cylindrical:
+                x = west + (x - west) % scale.width
+            model = site.model
+            system = isinstance(model, CoastalSystemStyle)
+            yield dict(
+                key=site.key,
+                form=site.form,
+                centre=(x, y),
+                span_m=site.span,
+                kind=model.system if system else "margin",
+                setting=model.margin if system else [model.fabric, model.marine],
+            )
 
 
 def family_summary(product, parent=None):
@@ -135,12 +202,17 @@ def family_summary(product, parent=None):
         inherited_subjects=len(current & prior),
         new_subjects=len(current - prior),
         bodies=len(family.resolved),
+        bank_cuts=Counter(
+            s.domain.bank.cut_mode for s in family.resolved if s.domain.bank
+        ),
         without_outline=len(family.pending),
         decomposed=sum(s.decomposed for s in family.subjects),
         inherited_sites_outlined=sum(s.id in waiting for s in family.resolved),
         chains=len(set(chains.values())),
         chain_members=len(chains),
-        satellites=sum(s.parent is not None and s.id not in chains for s in family.subjects),
+        satellites=sum(
+            s.parent is not None and s.id not in chains for s in family.subjects
+        ),
     )
 
 
@@ -159,8 +231,17 @@ def render(path, w, trace, child, stats, baseline):
 
     fig = Figure(figsize=(14, 12.8), facecolor="#faf7ee")
     axes = fig.subplots(3, 2).ravel()
-    fig.subplots_adjust(left=0.04, right=0.96, bottom=0.052, top=0.895, wspace=0.07, hspace=0.34)
-    fig.text(0.04, 0.954, "Continental formation", fontsize=24, weight="bold", color="#123d48")
+    fig.subplots_adjust(
+        left=0.04, right=0.96, bottom=0.052, top=0.895, wspace=0.07, hspace=0.34
+    )
+    fig.text(
+        0.04,
+        0.954,
+        "Continental formation",
+        fontsize=24,
+        weight="bold",
+        color="#123d48",
+    )
     s = w.scale
     fig.text(
         0.04,
@@ -180,7 +261,9 @@ def render(path, w, trace, child, stats, baseline):
         draw(axes[0], crop(m.geometry, s), palette[i % len(palette)])
         for dx in (-s.width, 0, s.width) if s.cylindrical else (0,):
             axes[0].add_collection(
-                LineCollection(trace.skeletons[m.id] + [dx, 0], colors="#fcfbeb", lw=0.9)
+                LineCollection(
+                    trace.skeletons[m.id] + [dx, 0], colors="#fcfbeb", lw=0.9
+                )
             )
     panel(
         axes[1],
@@ -189,7 +272,11 @@ def render(path, w, trace, child, stats, baseline):
         "Rift axes in red, chain tracks in blue and raised islands in gold",
     )
     for m in trace.stages.get("chains", ()):
-        draw(axes[1], crop(m.geometry, s), "#9bc1ae" if m.origin.track is None else "#ffbf59")
+        draw(
+            axes[1],
+            crop(m.geometry, s),
+            "#9bc1ae" if m.origin.track is None else "#ffbf59",
+        )
         for g, colour in [(m.origin.track, "#66def4"), (m.origin.axis, "#f57250")]:
             for line in get_parts(g):
                 if line.geom_type == "LineString":
@@ -218,7 +305,11 @@ def render(path, w, trace, child, stats, baseline):
     panel(
         axes[3],
         child.scale if child else s,
-        "04    Refined coast",
+        "04    "
+        + stats.get("focus", {})
+        .get("kind", "refined coast")
+        .replace("_", " ")
+        .capitalize(),
         f"{stats['child']['family']['inherited_subjects']} inherited in gold    /    "
         f"{stats['child']['family']['new_subjects']} new in blue    /    "
         f"{stats['child']['family']['inherited_sites_outlined']} gained an outline"
@@ -228,7 +319,10 @@ def render(path, w, trace, child, stats, baseline):
     if child:
         draw(axes[3], child.surface)
         inherited = {s.id for s in w.islands.subjects}
-        for sites, filled in [(child.islands.pending, False), (child.islands.resolved, True)]:
+        for sites, filled in [
+            (child.islands.pending, False),
+            (child.islands.resolved, True),
+        ]:
             colours = ["#ffb340" if s.id in inherited else "#9adff0" for s in sites]
             axes[3].scatter(
                 [s.centre.x for s in sites],
@@ -245,14 +339,25 @@ def render(path, w, trace, child, stats, baseline):
         panel(axes[5], s, "06    V2 reference", summary(stats["v2"]))
         draw(axes[5], baseline)
     else:
-        panel(axes[5], s, "06    Water connections", "Open water in teal and enclosed water in blue")
+        panel(
+            axes[5],
+            s,
+            "06    Water connections",
+            "Open water in teal and enclosed water in blue",
+        )
         for water in w.waters:
             draw(axes[5], water.geometry, "#35949a" if water.open else "#82d1ff")
     fig.savefig(path, dpi=140)
 
 
 def run(args):
-    from atlas.generation.copperhead.processes.continents import Controls, Scale, Trace, world, region
+    from atlas.generation.copperhead.processes.continents import (
+        Controls,
+        Scale,
+        Trace,
+        world,
+        region,
+    )
 
     width, height = (x * 1000 for x in args.extent_km)
     scale = Scale(
@@ -262,7 +367,11 @@ def run(args):
         latitudes=None if args.planar else tuple(args.latitudes),
     )
     controls = Controls(
-        **{k: v for k, v in vars(args).items() if k in Controls.model_fields and v is not None}
+        **{
+            k: v
+            for k, v in vars(args).items()
+            if k in Controls.model_fields and v is not None
+        }
     )
     trace = Trace()
     start = perf_counter()
@@ -277,6 +386,7 @@ def run(args):
         resolution_m=scale.detail,
         copperhead=measure(w.surface, scale, elapsed),
         stages_s=trace.seconds,
+        coastal_sites=list(coastal_sites(w)),
         coast_forms=Counter(r.form for m in w.land for r in m.reaches),
         origins=Counter(m.origin.kind for m in w.land),
         island_forms=Counter(s.domain.form or "declared" for s in w.islands.resolved),
@@ -291,27 +401,69 @@ def run(args):
         print("V2", summary(stats["v2"]), flush=True)
     child = None
     if not w.coast.is_empty:
-        # Prefer a site whose outline could emerge at the finer scale.
-        emerging = [s for s in w.islands.pending if s.radii.extent_m < scale.detail]
-        sites = emerging or w.islands.pending or w.islands.resolved
-        p = (
-            max(sites, key=lambda s: s.radii.extent_m).centre
-            if sites
-            else w.coast.interpolate(0.25, normalized=True)
-        )
-        x = min(width * 0.9, max(0, p.x - width * 0.05))
-        y = min(height * 0.9, max(0, p.y - height * 0.05))
-        child = region(w, (x, y, x + width * 0.1, y + height * 0.1), controls)
+        banks = [s for s in w.islands.resolved if s.domain.bank]
+        if args.focus_coast:
+            choices = [
+                site
+                for site in stats["coastal_sites"]
+                if site["kind"] == args.focus_coast
+                and 0 <= site["centre"][1] <= height
+                and (scale.cylindrical or 0 <= site["centre"][0] <= width)
+            ]
+            if not choices:
+                raise SystemExit(f"No visible {args.focus_coast} on seed {args.seed}")
+            target = stats["focus"] = max(choices, key=lambda site: site["span_m"])
+            cx, cy = target["centre"]
+            extent = min(target["span_m"], width, height)
+            x, y = cx - extent / 2, min(height - extent, max(0, cy - extent / 2))
+            if not scale.cylindrical:
+                x = min(width - extent, max(0, x))
+            bounds = (x, y, x + extent, y + extent)
+        elif args.focus_island and banks:
+            target = max(banks, key=lambda s: s.geometry.area)
+            extent = min(3.1 * max(target.domain.radii), width, height)
+            p = target.geometry.centroid
+            x = min(width - extent, max(0, p.x - extent / 2))
+            y = min(height - extent, max(0, p.y - extent / 2))
+            bounds = (x, y, x + extent, y + extent)
+            stats["focus"] = dict(
+                id=str(target.id),
+                form=target.domain.form,
+                cut=target.domain.bank.cut_mode,
+            )
+        else:
+            # Prefer a site whose outline could emerge at the finer scale.
+            emerging = [s for s in w.islands.pending if s.radii.extent_m < scale.detail]
+            sites = emerging or w.islands.pending or w.islands.resolved
+            p = (
+                max(sites, key=lambda s: s.radii.extent_m).centre
+                if sites
+                else w.coast.interpolate(0.25, normalized=True)
+            )
+            x = min(width * 0.9, max(0, p.x - width * 0.05))
+            y = min(height * 0.9, max(0, p.y - height * 0.05))
+            bounds = (x, y, x + width * 0.1, y + height * 0.1)
+        started = perf_counter()
+        child = region(w, bounds, controls)
         stats["child"] = dict(
+            seconds=perf_counter() - started,
             bounds=child.scale.bounds,
             detail_m=child.scale.detail,
             landmasses=len(child.land),
             family=family_summary(child, w),
+            coastal_sites=list(coastal_sites(child)),
         )
     args.out.mkdir(exist_ok=True, parents=True)
+    focus = (
+        "-" + args.focus_coast
+        if args.focus_coast
+        else "-island"
+        if args.focus_island
+        else ""
+    )
     path = (
         Path(args.out)
-        / f"continents-{args.seed}-{args.quality}{'-comparison' if args.compare_v2 else ''}.png"
+        / f"continents-{args.seed}-{args.quality}{focus}{'-comparison' if args.compare_v2 else ''}.png"
     )
     report = path.with_suffix(".json")
     report.write_text(json.dumps(stats, indent=2) + "\n")

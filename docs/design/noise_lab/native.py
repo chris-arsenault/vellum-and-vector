@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import atlas_native
 import numpy as np
+from atlas.generation.copperhead.arrays import buffer as _buffer, points_buffer as _points
+from atlas.generation.copperhead.grid import (
+    gabor2d as gabor2d, fractal2d as fractal2d, incise as incise, talus as talus,
+    vector_ridge_hardness as vector_ridge_hardness, worley2d as worley2d,
+)
 
 
 def branches(
@@ -34,117 +39,6 @@ def drainage(h: np.ndarray):
     )
 
 
-def _grids(h, hardness):
-    if h.ndim != 2 or hardness.shape != h.shape:
-        raise ValueError("Height and hardness must have the same 2D shape")
-    return _buffer(h), _buffer(hardness)
-
-
-def incise(
-    h: np.ndarray, hardness: np.ndarray, kappa: float, diffusion: float, iters: int = 8
-):
-    """Return heights and drainage area at the end of the last incision step."""
-    z, a = atlas_native.incise(h.shape, *_grids(h, hardness), kappa, diffusion, iters)
-    return np.frombuffer(z).reshape(h.shape), np.frombuffer(a).reshape(h.shape)
-
-
-def talus(
-    h: np.ndarray,
-    hardness: np.ndarray,
-    base_talus: float,
-    hard_boost: float = 2.5,
-    rate: float = 0.35,
-    iters: int = 12,
-) -> np.ndarray:
-    z = atlas_native.talus(
-        h.shape, *_grids(h, hardness), (base_talus, hard_boost, rate), iters
-    )
-    return np.frombuffer(z).reshape(h.shape)
-
-
-def vector_ridge_hardness(
-    shape: tuple[int, int],
-    window: tuple[float, float, float, float],
-    segs_world: np.ndarray,
-    peaks_world: np.ndarray,
-    nx: np.ndarray,
-    ny: np.ndarray,
-    r0_world: float,
-    rp0_world: float,
-    lam_world: float,
-    smooth_age: float,
-    asym_r: float,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Exact continuous vector-segment & summit cross-profile S and rock hardness Rh in world coordinates."""
-    if (
-        shape != nx.shape
-        or ny.shape != shape
-        or segs_world.shape[1:] != (6,)
-        or peaks_world.shape[1:] != (3,)
-    ):
-        raise ValueError("Invalid normal, segment or peak dimensions")
-    ridge, rock = atlas_native.ridge(
-        shape,
-        window,
-        _buffer(segs_world),
-        _buffer(peaks_world),
-        (_buffer(nx), _buffer(ny)),
-        (r0_world, rp0_world, lam_world, smooth_age, asym_r),
-    )
-    return np.frombuffer(ridge).reshape(shape), np.frombuffer(rock).reshape(shape)
-
-
-def fractal2d(
-    x: np.ndarray,
-    y: np.ndarray,
-    seed: int,
-    wavelength: float = 1.0,
-    octaves: int = 6,
-    lacunarity: float = 2.0,
-    hurst: float = 0.85,
-    mode: str = "fbm",
-    ridge_offset: float = 1.0,
-    ridge_gain: float = 1.6,
-    pixel_span: float = 0.0,
-) -> np.ndarray:
-    data = atlas_native.fractal(
-        seed,
-        _points(x, y),
-        (wavelength, octaves, lacunarity, hurst),
-        mode,
-        (ridge_offset, ridge_gain),
-        pixel_span,
-    )
-    return np.frombuffer(data).reshape(x.shape)
-
-
-def worley2d(
-    x: np.ndarray, y: np.ndarray, seed: int, spacing: float = 1.0
-) -> tuple[np.ndarray, np.ndarray]:
-    data = atlas_native.cellular(seed, _points(x, y), spacing)
-    values = np.frombuffer(data).reshape(*x.shape, 2)
-    return values[..., 0], values[..., 1]
-
-
-def gabor2d(
-    shape: tuple[int, int],
-    bounds: tuple[float, float, float, float],
-    seed: int,
-    sigma: float,
-    bearing: np.ndarray | float,
-    wavelength: np.ndarray | float,
-    amplitude: np.ndarray | float = 1.0,
-    impulses_per_kernel: float = 6.0,
-) -> np.ndarray:
-    controls = np.stack(
-        [np.broadcast_to(v, shape) for v in (bearing, wavelength, amplitude)], axis=-1
-    )
-    data = atlas_native.gabor(
-        seed, shape, bounds, sigma, impulses_per_kernel, _buffer(controls)
-    )
-    return np.frombuffer(data).reshape(shape)
-
-
 def heights(
     draft: atlas_native.NativeDraft, xy: np.ndarray, fidelity_m: float = 0.0
 ):
@@ -152,14 +46,6 @@ def heights(
     if xy.ndim != 2 or xy.shape[1] != 2:
         raise ValueError("Expected x,y pairs")
     return np.frombuffer(draft.heights(_buffer(xy), fidelity_m))
-
-
-def _buffer(a: np.ndarray) -> memoryview:
-    return memoryview(np.ascontiguousarray(a, dtype=np.float64).reshape(-1))
-
-
-def _points(x: np.ndarray, y: np.ndarray) -> memoryview:
-    return _buffer(np.stack((x, y), axis=-1))
 
 
 def conditioned(
