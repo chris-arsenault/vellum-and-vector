@@ -8,6 +8,8 @@ from time import perf_counter
 
 import atlas_native
 
+COPPERHEAD = not hasattr(atlas_native, "catalogue_items")
+
 # Reference file names predate the catalogue keys. Keep the names independent
 # of table order so adding a form cannot silently reassign a reference.
 ALIASES = {
@@ -133,6 +135,17 @@ class Form:
 @cache
 def forms(chains=False):
     result = {}
+    if COPPERHEAD:
+        from atlas.generation.copperhead.catalogues.landforms.profiles import GROUPS
+
+        for family, items in GROUPS.items():
+            for i, item in enumerate(items):
+                name = ALIASES.get(item.key, item.key)
+                neighbour = items[(i + 1) % len(items)].key
+                result[name] = Form(
+                    name, f"{family}/{item.key}", ALIASES.get(neighbour, neighbour)
+                )
+        return result
     for row in json.loads(atlas_native.catalogue_items()):
         family = row["id"].removesuffix("-form")
         if (
@@ -183,7 +196,66 @@ def part(key, *, strength=1.0, start=0.0, grain=0.0, figures=None):
     }
 
 
+def profile_figures(key, knots):
+    if not COPPERHEAD:
+        return atlas_native.profile_figures(key, knots)
+    from atlas.generation.copperhead.catalogues.landforms.profiles import BY_KEY
+    from atlas.generation.copperhead.catalogues.selection import ramp
+
+    c = BY_KEY[key].shape
+    curves = dict(
+        roughness=c.roughness.amplitude,
+        inlets=c.inlets.rate,
+        capes=c.capes.rate,
+        islands=c.bodies.rate,
+    )
+    return {name: [ramp(curve, r) for r in knots] for name, curve in curves.items()}
+
+
+def trial(p):
+    from dataclasses import replace
+    from atlas.generation.copperhead.catalogues.landforms.profiles import BY_KEY
+
+    c = BY_KEY[p["form"]].shape
+    if values := p["figures"]:
+        c = replace(
+            c,
+            roughness=replace(c.roughness, amplitude=tuple(values["roughness"])),
+            inlets=replace(c.inlets, rate=tuple(values["inlets"])),
+            capes=replace(c.capes, rate=tuple(values["capes"])),
+            bodies=replace(c.bodies, rate=tuple(values["islands"])),
+        )
+    return c.to_packed(p["strength"])
+
+
 def shape(course, parts, finest, coarsest, seeds, measure_at=()):
+    if COPPERHEAD:
+        import numpy as np
+        from atlas.generation.copperhead import forms as production
+
+        length = sum(dist(a, b) for a, b in zip(course, course[1:]))
+        packed = [trial(p) for p in parts]
+        stops = [p["from"] for p in parts[1:]] + [length]
+        runs = [(p["from"], stops[i], i, i, p["grain"]) for i, p in enumerate(parts)]
+        outlines = [(np.asarray(course, dtype=np.float64), False, runs)]
+        results = []
+        for seed in seeds:
+            lines, detached = production.shape(
+                seed,
+                ("formation.margin", "formation.field"),
+                packed,
+                [(1, finest, coarsest)],
+                outlines,
+                [],
+            )
+            courses = [line.tolist() for line in lines]
+            rings = [body.tolist() for _, body in detached]
+            results.append(
+                atlas_native.describe_shore(courses, rings, list(measure_at))
+                if measure_at
+                else dict(courses=courses, rings=rings)
+            )
+        return results
     return atlas_native.shape_profiles(
         [{"points": course, "parts": [dict(p, draw=i) for i, p in enumerate(parts)]}],
         [],

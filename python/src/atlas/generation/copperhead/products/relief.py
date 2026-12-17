@@ -1,0 +1,47 @@
+"""Project one formation on a metre grid. Elevation composes the results."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from atlas.generation.copperhead.arrays import Field, key
+from atlas.generation.copperhead.catalogues.landforms.sampling import Frame, coordinates
+from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.products.landforms import Feature
+from atlas.generation.copperhead.spatial import GroundIndex
+from atlas.generation.materials.rock import ROCKS
+
+
+@dataclass(frozen=True)
+class Patch:
+    relief_m: Field
+    hardness: Field
+    coverage: Field
+    heat: Field
+
+
+class Relief:
+    def __init__(self, subject: Feature) -> None:
+        if subject.domain.embedded:
+            raise ValueError("Sample the host for constituent relief")
+        self.subject = subject
+        self.edge = GroundIndex([subject.geometry])
+
+    def sample(self, grid: Grid) -> Patch:
+        s = self.subject
+        f = s.domain
+        x, y = grid.points()
+        u, v = coordinates(s, x, y)
+        signed = self.edge.signed(np.column_stack((x.ravel(), y.ravel()))).reshape(x.shape)
+        frame = Frame(
+            s, key(s.id, "physical"), u, v, x - s.centre.x, y - s.centre.y, signed, grid.step
+        )
+        inside = f.model.coverage(frame)
+        heat = f.model.thermal(frame)
+        if not np.any(inside):
+            return Patch(np.zeros_like(x), np.zeros_like(x), inside, heat)
+        z, hard = f.model.sample(frame)
+        rock = ROCKS[f.rock]
+        hard = np.clip(0.72 * hard + 0.28 * rock.hardness, 0.0, 1.0)
+        z = z * (0.86 + 0.28 * rock.hardness)
+        return Patch(z * f.relief * inside, hard * inside, inside, heat)

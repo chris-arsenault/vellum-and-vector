@@ -136,6 +136,11 @@ def talus(
     controls: tuple[float, float, float],
     iters: int,
 ) -> bytes: ...
+def raster_segments(shape: tuple[int, int], data: memoryview[float]) -> bytes: ...
+def project_profile(
+    shape: tuple[int, int], field: memoryview[float], normals: tuple[memoryview[float], memoryview[float]],
+    buckets: int, controls: tuple[float, float, float, float], exponential: bool,
+) -> bytes: ...
 def ridge(
     shape: tuple[int, int],
     bounds: tuple[float, float, float, float],

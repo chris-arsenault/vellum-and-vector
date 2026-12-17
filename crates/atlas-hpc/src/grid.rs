@@ -249,63 +249,95 @@ pub fn vector_ridge_hardness(
         }
     };
 
-    for &(a, b, wa, wb) in segs_world {
+    // Maxima commute. Visit stronger sources first and maintain a lower
+    // bound for each tile's two minima. A segment can be skipped only
+    // when even its strongest, closest, widest profile loses on both.
+    const SIDE: usize = 12;
+    let stride = cols.div_ceil(SIDE);
+    let mut floors = vec![(0.0, 0.0); stride * rows.div_ceil(SIDE)];
+    let normal_max = nx_grid
+        .iter()
+        .zip(ny_grid)
+        .map(|(&x, &y)| x * x + y * y)
+        .fold(1.0, f64::max)
+        .sqrt();
+    let mut order: Vec<_> = segs_world.iter().collect();
+    order.sort_unstable_by(|a, b| b.2.max(b.3).total_cmp(&a.2.max(a.3)));
+    for &(a, b, wa, wb) in order {
         let wmax = wa.max(wb);
         if wmax <= 1e-6 {
             continue;
         }
         let wmax_sqrt = wmax.sqrt();
-        let reach =
-            (r0_world * (0.3 + 0.7 * wmax) * max_mult).max(lam_world * (0.4 + 0.6 * wmax) * 4.2);
+        let radius = r0_world * (0.3 + 0.7 * wmax);
+        let decay = lam_world * (0.4 + 0.6 * wmax);
+        let reach = (radius * max_mult).max(decay * 4.2);
         let reach2 = reach * reach;
-        let min_x = a[0].min(b[0]) - reach;
-        let max_x = a[0].max(b[0]) + reach;
-        let min_y = a[1].min(b[1]) - reach;
-        let max_y = a[1].max(b[1]) + reach;
-        if max_x < bounds.0 || min_x > bounds.2 || max_y < bounds.1 || min_y > bounds.3 {
-            continue;
-        }
-        let c0 = (((min_x - bounds.0) / dx_px).floor() as isize).max(0) as usize;
-        let c1 =
-            (((max_x - bounds.0) / dx_px).ceil() as isize).clamp(0, cols as isize - 1) as usize;
-        let r0 = (((min_y - bounds.1) / dy_px).floor() as isize).max(0) as usize;
-        let r1 =
-            (((max_y - bounds.1) / dy_px).ceil() as isize).clamp(0, rows as isize - 1) as usize;
-
+        let wide = radius * (1. + asym_r.abs() * normal_max);
+        let start = |x: f64, lo: f64, step: f64| ((x - reach - lo) / step).floor() as usize / SIDE;
+        let end = |x: f64, lo: f64, step: f64| ((x + reach - lo) / step).ceil() as usize / SIDE;
         let (vx, vy) = (b[0] - a[0], b[1] - a[1]);
         let l2 = vx * vx + vy * vy;
-        for r in r0..=r1 {
-            let py = bounds.1 + r as f64 * dy_px;
-            let row_off = r * cols;
-            for c in c0..=c1 {
-                let idx = row_off + c;
-                if wmax <= s_out[idx] && wmax_sqrt <= rh_out[idx] {
+        let project = |x: f64, y: f64| {
+            let t = if l2 > 1e-18 {
+                (((x - a[0]) * vx + (y - a[1]) * vy) / l2).clamp(0., 1.)
+            } else {
+                0.
+            };
+            (t, x - (a[0] + t * vx), y - (a[1] + t * vy))
+        };
+        let pad = 0.5 * (SIDE - 1) as f64 * dx_px.hypot(dy_px);
+        for tr in start(a[1].min(b[1]), bounds.1, dy_px)
+            ..=end(a[1].max(b[1]), bounds.1, dy_px).min((rows - 1) / SIDE)
+        {
+            let r0 = tr * SIDE;
+            let py = bounds.1 + (r0 as f64 + 0.5 * (SIDE - 1) as f64) * dy_px;
+            for tc in start(a[0].min(b[0]), bounds.0, dx_px)
+                ..=end(a[0].max(b[0]), bounds.0, dx_px).min(stride - 1)
+            {
+                let c0 = tc * SIDE;
+                let floor = &mut floors[tr * stride + tc];
+                if wmax <= floor.0 && wmax_sqrt <= floor.1 {
                     continue;
                 }
-                let px = bounds.0 + c as f64 * dx_px;
-                let t = if l2 > 1e-18 {
-                    (((px - a[0]) * vx + (py - a[1]) * vy) / l2).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let (qx, qy) = (a[0] + t * vx, a[1] + t * vy);
-                let (rx, ry) = (px - qx, py - qy);
-                let d2 = rx * rx + ry * ry;
-                if d2 > reach2 {
+                let px = bounds.0 + (c0 as f64 + 0.5 * (SIDE - 1) as f64) * dx_px;
+                let (_, dx, dy) = project(px, py);
+                let near = ((dx * dx + dy * dy).sqrt() - pad).max(0.);
+                if near > reach {
                     continue;
                 }
-                let w = (wa + t * (wb - wa)).max(0.0);
-                let w_sqrt = w.sqrt();
-                if w <= s_out[idx] && w_sqrt <= rh_out[idx] {
+                let surface = wmax > floor.0
+                    && (!(0.0..=1.0).contains(&smooth_age)
+                        || wmax * cross_profile(near / wide, 1.8, smooth_age) > floor.0);
+                let strength = wmax_sqrt > floor.1 && wmax_sqrt * (-near / decay).exp() > floor.1;
+                if !surface && !strength {
                     continue;
                 }
-                let d = d2.sqrt();
-                if w > s_out[idx] {
-                    s_out[idx] = s_out[idx].max(profile(idx, (rx, ry, d), w, r0_world, 1.8));
+                let (mut zmin, mut hmin) = (f64::INFINITY, f64::INFINITY);
+                for r in r0..(r0 + SIDE).min(rows) {
+                    let y = bounds.1 + r as f64 * dy_px;
+                    for c in c0..(c0 + SIDE).min(cols) {
+                        let idx = r * cols + c;
+                        if (surface && wmax > s_out[idx]) || (strength && wmax_sqrt > rh_out[idx]) {
+                            let (t, rx, ry) = project(bounds.0 + c as f64 * dx_px, y);
+                            let d2 = rx * rx + ry * ry;
+                            if d2 <= reach2 {
+                                let w = (wa + t * (wb - wa)).max(0.);
+                                let d = d2.sqrt();
+                                if surface && w > s_out[idx] {
+                                    s_out[idx] =
+                                        s_out[idx].max(profile(idx, (rx, ry, d), w, r0_world, 1.8));
+                                }
+                                if strength && w.sqrt() > rh_out[idx] {
+                                    radial_max(&mut rh_out[idx], w, d, lam_world);
+                                }
+                            }
+                        }
+                        zmin = zmin.min(s_out[idx]);
+                        hmin = hmin.min(rh_out[idx]);
+                    }
                 }
-                if w_sqrt > rh_out[idx] {
-                    radial_max(&mut rh_out[idx], w, d, lam_world);
-                }
+                *floor = (zmin, hmin);
             }
         }
     }
@@ -973,5 +1005,20 @@ impl GridScratch {
 
     pub fn filled_heights(&self) -> &[f64] {
         &self.filled
+    }
+}
+
+/// Distance response for a variable-width shoulder or exponential falloff.
+pub fn radial_profile(
+    [scale, base, shoulder, power]: [f64; 4],
+    exponential: bool,
+) -> impl Fn(f64, f64, f64) -> f64 {
+    move |d, w, _| {
+        let t = d / (scale * (base + (1. - base) * w));
+        w * if exponential {
+            (-t).exp()
+        } else {
+            (1. - smoothstep(shoulder, 1., t)).powf(power)
+        }
     }
 }

@@ -6,6 +6,13 @@ from pathlib import Path
 from . import coasts, fitting, islands, lines, teachers
 
 
+REFERENCES = (
+    coasts.DEFAULT.with_name("landform-teachers")
+    if lines.COPPERHEAD
+    else coasts.DEFAULT
+)
+
+
 def register(sub, output):
     profiles = sub.add_parser(
         "profiles", help="Prepare, measure, fit and compare catalogue shapes"
@@ -18,16 +25,17 @@ def register(sub, output):
         return parser
 
     teacher = command(
-        "teach", "Build synthetic shore, landform and falls references", coasts.DEFAULT
+        "teach", "Build synthetic references for the selected catalogue", REFERENCES
     )
     teacher.add_argument("forms", nargs="*", help="Default to every synthetic form")
     teacher.add_argument("--seed", type=int, default=1)
-    earth = command("earth", "Prepare real coastlines or whole island chains")
-    earth.set_defaults(out=None)
-    group = earth.add_mutually_exclusive_group()
-    group.add_argument("--chains", action="store_true")
-    group.add_argument("--generated", nargs=2, metavar=("GEOJSONL", "EXTENT"))
-    earth.add_argument("--only", nargs="+", default=[])
+    if not lines.COPPERHEAD:
+        earth = command("earth", "Prepare real coastlines or whole island chains")
+        earth.set_defaults(out=None)
+        group = earth.add_mutually_exclusive_group()
+        group.add_argument("--chains", action="store_true")
+        group.add_argument("--generated", nargs=2, metavar=("GEOJSONL", "EXTENT"))
+        earth.add_argument("--only", nargs="+", default=[])
     describe = command(
         "describe", "Measure shores into one JSONL file per extent", None
     )
@@ -53,11 +61,13 @@ def register(sub, output):
         p.add_argument(
             "forms", nargs="*", help="Default to all forms with available inputs"
         )
-        p.add_argument(
-            "--chains",
-            action="store_true",
-            help="Use chain profiles and reference island rings",
-        )
+        p.set_defaults(chains=False)
+        if not lines.COPPERHEAD:
+            p.add_argument(
+                "--chains",
+                action="store_true",
+                help="Use chain profiles and reference island rings",
+            )
         p.add_argument(
             "--references",
             type=Path,
@@ -69,10 +79,13 @@ def register(sub, output):
                 type=int,
                 help="Coordinate descent passes (default 6 for lines, 12 for chains)",
             )
-    reroll = command("reroll", "Compare shaping all reaches with changing the longest")
-    reroll.add_argument("reaches", type=Path)
-    reroll.add_argument("finest", type=float)
-    reroll.add_argument("coarsest", type=float)
+    if not lines.COPPERHEAD:
+        reroll = command(
+            "reroll", "Compare shaping all reaches with changing the longest"
+        )
+        reroll.add_argument("reaches", type=Path)
+        reroll.add_argument("finest", type=float)
+        reroll.add_argument("coarsest", type=float)
     plot = command("plot", "Draw measured bands or a set of shore outlines")
     plot.add_argument("paths", nargs="+", type=Path)
     plot.add_argument("--label", required=True)
@@ -136,7 +149,7 @@ def gallery(out, form, panels):
 
 def compare(args):
     out = args.out / ("chains" if args.chains else "lines")
-    directory = args.references or (islands.DEFAULT if args.chains else coasts.DEFAULT)
+    directory = args.references or (islands.DEFAULT if args.chains else REFERENCES)
     fitting_run = args.operation == "fit"
     if fitting_run and args.sweeps is not None and args.sweeps <= 0:
         raise ValueError("Expected a positive sweep count")
@@ -180,13 +193,16 @@ def compare(args):
 def run(args):
     match args.operation:
         case "teach":
-            lines.selected(teachers.BUILDERS, args.forms)
+            available = {
+                k: fn for k, fn in teachers.BUILDERS.items() if k in lines.forms()
+            }
+            lines.selected(available, args.forms)
             return [
                 write(
                     args.out / f"{name}-{e.name}.json",
                     teachers.build(name, e.name, args.seed),
                 )
-                for name in args.forms or teachers.BUILDERS
+                for name in args.forms or available
                 for e in lines.forms()[name].extents
             ]
         case "earth":

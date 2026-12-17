@@ -5,10 +5,53 @@ first use. `scripts/science test` runs the production Copperhead tests and
 shared field and image checks. Pass `-k` to select a subset.
 `scripts/science --help` lists available commands. Python changes do not rebuild the wheel.
 
-V2 profile tools, landform studies and draft inspection require an explicit
+Coast and chain profile fitting, incision studies and draft inspection require an explicit
 `scripts/science --v2` command. That environment lives in `.artifacts/v2`.
 Use `make ENGINE=v2 science` after native V2 changes and `scripts/science --v2 test`
 for the full lab suite.
+
+## Landforms
+
+```sh
+scripts/science landforms --seed 7
+scripts/science landforms --seed 7 --roll 1 --focus 4500000 2850000
+```
+
+The [landforms harness](landforms.py) builds continents and geological
+structure, then follows formations through two child maps. The default
+focus is the largest mountain system. Supply a point in map metres with
+`--focus` or change `--quality` from `draft` to `standard` or `fine`.
+Use a different `--out` directory to keep multiple crops for one seed and roll.
+
+Under `.artifacts/noise-lab/out/landforms/`, the first sheet overlays
+formation footprints and pale constituents on the coast and tectonic
+paths. White boxes show the child extents. The relief sheet samples
+individual hosts, with a separate height range per panel. Its last row
+follows a shared range or vent when one intersects the smallest crop.
+The JSON records population counts, inherited hosts, geological sources,
+sampled heights, timings and crest segment counts by generation.
+
+The four individual galleries below use the same physical catalogues
+as the process. They also accept `--stages ROW COL` for a single example.
+
+### Calibrate a landform margin
+
+The lab uses the Python landform catalogues and the same packed shaper as
+production. Teacher files include the catalogue description of the reference.
+Use the same directory for both extents.
+
+```sh
+scripts/science profiles teach alpine
+scripts/science profiles describe .artifacts/landform-teachers
+scripts/science profiles fit alpine --sweeps 1
+scripts/science profiles gallery alpine
+```
+
+Omitting the name on `teach` builds all twenty pairs of world and regional
+references. The peak-ring example combines a terraced rim with a broken
+inner collar. Fitting writes trial curves and scores under
+`.artifacts/noise-lab/out/profiles/lines/`. The gallery shows the installed
+catalogue. Fitting leaves its coefficients unchanged.
 
 ## Geological structure
 
@@ -146,10 +189,11 @@ Each feature spans **3 orthogonal physical style axes**, reviewed as a **9-type 
 make local-topo
 # or: scripts/local-atlas.sh topo --maps geo-world geo-country geo-province geo-city
 
-# 1. Mountains, Plateaus & Volcanics (9-type Latin squares + 6-stage breakdown + multi-scale zoom)
-scripts/science --v2 mountains --seed 7
-scripts/science --v2 plateaus --seed 7
-scripts/science --v2 volcanics --seed 7
+# 1. Individual landform galleries
+scripts/science mountains --seed 7
+scripts/science plateaus --seed 7
+scripts/science volcanics --seed 7
+scripts/science impacts --seed 7
 
 # 2. Spatial field, spectral, Worley, Gabor & pathwise GP conditioning sheets
 scripts/science fields --seed 42
@@ -173,7 +217,7 @@ and shaper for previews, experiments and measurements.
 
 The nine-case mountain gallery writes `types9_heights_s7.npz` for seed 7 alongside the sheets. Each key follows `r{row}c{column}_{plan}` with zero-based indices. For example, `r0c0_spine` holds the final height grid in the gallery's relative height units, before shading. The gallery evaluates ridge shape and hardness from the same weighted segments and summits used for the zoom views.
 
-Use `scripts/science --v2 mountains --seed 7 --cube` to add the full style cube. Use `scripts/science --v2 mountains --seed 7 --stages 0 0` to render just one stage sheet. Shared fractal, cellular, Gabor and branching operations use atlas-chance. Branch spawn arrays contain weights. Native trees supply positions, junctions and hierarchy.
+Use `scripts/science mountains --seed 7 --cube` to add the full style cube. Use `scripts/science mountains --seed 7 --stages 0 0` to render just one stage sheet. Shared fractal, cellular, Gabor and branching operations use atlas-chance. Branch spawn arrays contain weights. Native trees supply positions, junctions and hierarchy.
 
 For a computed local candidate, `native.heights(draft, xy, fidelity_m)` accepts ordered coordinate pairs in metres and returns heights in metres in that order. This reads the held terrain without publishing, reloading or closing it.
 

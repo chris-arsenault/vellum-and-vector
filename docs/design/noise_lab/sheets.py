@@ -34,6 +34,13 @@ OCEAN_CMAP = LinearSegmentedColormap.from_list("ocean_bathy", [
 ])
 
 
+def flank_score(z: np.ndarray) -> np.ndarray:
+    """Prefer steep terrain near 60% of peak height to show both spurs and valleys."""
+    peak = max(float(np.percentile(z, 99.9)), np.finfo(float).eps)
+    slope = np.hypot(*np.gradient(z))
+    return slope * np.exp(-(((z / peak - 0.60) / 0.16) ** 2))
+
+
 def shade_abs(h: np.ndarray, hmax: float, vmin: float = 0.0, vx: float = 140.0,
               dx: float = 1.0, cmap: LinearSegmentedColormap | None = None) -> np.ndarray:
     """Shared absolute height shading: when vmin < 0, h=0 is always the exact land/sea shoreline.

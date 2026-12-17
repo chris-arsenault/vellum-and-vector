@@ -11,7 +11,7 @@ from statistics import fmean
 
 import atlas_native
 
-from .lines import FALLS, Form, part, rulers, shape
+from .lines import FALLS, Form, part, profile_figures, rulers, shape
 from .reference import area
 
 
@@ -90,7 +90,7 @@ class LineFit:
         falls = form.extents == (FALLS,)
         self.knots = rulers(2.0, 16384.0) if falls else rulers(62.5, 512000.0)
         self.centres = {"short": 64.0} if falls else {"short": 1000.0, "long": 64000.0}
-        self.base = atlas_native.profile_figures(form.key, self.knots)
+        self.base = profile_figures(form.key, self.knots)
         self.steps = {
             f"{key}.{band}.{axis}": step
             for key in ("inlets", "capes", "roughness", "islands")

@@ -192,11 +192,74 @@ fn ridge<'py>(
     Ok((samples(py, &ridge)?, samples(py, &rock)?))
 }
 
+#[pyfunction]
+fn raster_segments<'py>(
+    py: Python<'py>,
+    shape: [usize; 2],
+    data: PyBuffer<f64>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let raw = optional_vector(py, data)?;
+    let segments: Vec<_> = records::<6>(&raw)?
+        .iter()
+        .map(|&[x, y, u, v, a, b]| ([x, y], [u, v], a, b))
+        .collect();
+    let count = shape[0].saturating_mul(shape[1]);
+    dimensions(shape, count)?;
+    let mut grid = Vec::new();
+    grid.try_reserve_exact(count)
+        .map_err(|_| PyValueError::new_err("Invalid raster dimensions"))?;
+    grid.resize(count, 0.);
+    py.detach(|| physical_grid::rasterize_segments(&segments, &mut grid, shape[0], shape[1]));
+    samples(py, &grid)
+}
+
+#[pyfunction]
+fn project_profile<'py>(
+    py: Python<'py>,
+    shape: [usize; 2],
+    field: PyBuffer<f64>,
+    normals: (PyBuffer<f64>, PyBuffer<f64>),
+    buckets: u16,
+    controls: [f64; 4],
+    exponential: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let f = grid(py, shape, field)?;
+    let nx = grid(py, shape, normals.0)?;
+    let ny = grid(py, shape, normals.1)?;
+    let [scale, base, shoulder, power] = controls;
+    if buckets == 0
+        || controls.iter().any(|x| !x.is_finite())
+        || scale <= 0.
+        || !(0.0..=1.0).contains(&base)
+        || !(0.0..1.0).contains(&shoulder)
+        || power <= 0.
+    {
+        return Err(PyValueError::new_err("Invalid profile"));
+    }
+    let mut out = vec![0.; f.len()];
+    py.detach(|| {
+        physical_grid::profile_max_edt(
+            &f,
+            &nx,
+            &ny,
+            shape[0],
+            shape[1],
+            usize::from(buckets),
+            &mut GridScratch::default(),
+            &mut out,
+            physical_grid::radial_profile(controls, exponential),
+        )
+    });
+    samples(py, &out)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gaussian, m)?)?;
     m.add_function(wrap_pyfunction!(incise, m)?)?;
     m.add_function(wrap_pyfunction!(drainage, m)?)?;
     m.add_function(wrap_pyfunction!(talus, m)?)?;
+    m.add_function(wrap_pyfunction!(raster_segments, m)?)?;
+    m.add_function(wrap_pyfunction!(project_profile, m)?)?;
     m.add_function(wrap_pyfunction!(ridge, m)?)?;
     Ok(())
 }

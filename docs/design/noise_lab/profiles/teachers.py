@@ -822,6 +822,24 @@ def complex_crater(b: Builder, span):
         b.overlay(blocks, add=True)
 
 
+def peak_ring_basin(b: Builder, span):
+    """Unroll the terraced basin margin with a broken inner collar on the basin side."""
+    complex_crater(b, span)
+    count = 4 + int(b.unit() * 3)
+    radius = span.width / (2 * pi)
+    inner = radius * b.between(0.39, 0.46)
+    spacing = span.width / count
+    arcs = []
+    for i in range(count):
+        x = (i + 0.5) * spacing - b.half
+        offset = radius - inner * b.between(0.84, 1.16)
+        length = spacing * b.between(0.45, 0.92)
+        arcs.append(
+            ellipse((x, -offset), length / 2, 0.05 * radius, b.between(-0.08, 0.10))
+        )
+    b.overlay(arcs, add=True)
+
+
 def astrobleme(b: Builder, span):
     for scale in span.octaves():
         (breaches, remnants) = ([], [])
@@ -880,6 +898,7 @@ BUILDERS = {
     "trench": trench,
     "fresh-crater": fresh_crater,
     "complex-crater": complex_crater,
+    "peak-ring-basin": peak_ring_basin,
     "astrobleme": astrobleme,
 }
 
@@ -897,4 +916,10 @@ def build(form: str, extent: str, seed: int = 1):
     }
     for closed, line in b.shoreline():
         shore["rings" if closed else "courses"].append(line)
+    from . import lines
+
+    if lines.COPPERHEAD:
+        from atlas.generation.copperhead.catalogues.landforms.profiles import BY_KEY
+
+        shore["about"] = BY_KEY[lines.forms()[form].key].teachers
     return shore

@@ -1,11 +1,12 @@
 """Planar GEOS operations shared by topology consumers and generation."""
 
 from collections.abc import Iterable
-from math import hypot
+from math import ceil, hypot
 
 import numpy as np
 import shapely as geo
-from shapely import MultiPolygon, Polygon
+from scipy.spatial import cKDTree
+from shapely import LineString, MultiPolygon, Polygon
 from shapely.affinity import translate
 from shapely.geometry.base import BaseGeometry as Geometry
 
@@ -132,3 +133,33 @@ def segments(g: Geometry) -> Field:
     return (
         np.vstack([np.column_stack((p[:-1], p[1:])) for p in paths]) if paths else np.empty((0, 4))
     )
+
+
+def path_frame(line: LineString, x: Field, y: Field, span: float) -> tuple[Field, Field]:
+    """Blend local tangent projections so crossing a bend never switches frames abruptly.
+
+    Sample the axis every half smoothing length. Six samples on either side
+    cover three standard deviations. Projection continues beyond both tips.
+    """
+    stations = np.linspace(0, line.length, 1 + ceil(2 * line.length / span))
+    points = np.asarray(geo.get_coordinates(line.interpolate(stations)), dtype=np.float64)
+    tangent = np.asarray(np.gradient(points, axis=0), dtype=np.float64)
+    lengths = np.hypot(tangent[:, 0], tangent[:, 1])
+    tangent /= np.where(lengths > 0, lengths, 1)[:, None]
+    tree = cKDTree(points)
+    sites = np.column_stack((x.ravel(), y.ravel()))
+    uv = np.empty_like(sites)
+    for start in range(0, len(sites), 16384):
+        chunk = sites[start : start + 16384]
+        distances, i = tree.query(chunk, k=min(12, len(points)))
+        offsets = distances**2 - distances[:, :1] ** 2
+        weights = np.exp(-offsets / (2 * span**2))
+        weights /= weights.sum(axis=1, keepdims=True)
+        dx = chunk[:, :1] - points[:, 0].take(i)
+        dy = chunk[:, 1:] - points[:, 1].take(i)
+        tx = tangent[:, 0].take(i)
+        ty = tangent[:, 1].take(i)
+        out = uv[start : start + len(chunk)]
+        out[:, 0] = np.sum(weights * (stations.take(i) + dx * tx + dy * ty), axis=1)
+        out[:, 1] = np.sum(weights * (dy * tx - dx * ty), axis=1)
+    return uv[:, 0].reshape(x.shape), uv[:, 1].reshape(y.shape)

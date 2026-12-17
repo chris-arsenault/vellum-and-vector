@@ -49,6 +49,12 @@ catalogues.
 
 ## Tools
 
+For Copperhead landforms follow the [Noise Lab calibration workflow](design/noise_lab/README.md#calibrate-a-landform-margin).
+The default harness reads the Python profiles, packs them for the shared
+shaper and measures each course with the native descriptor.
+
+### V2 profiles
+
 Run `make ENGINE=v2 science` once and after native changes. The Python lab manages references,
 experiments, scoring and plots. The installed wheel supplies catalogue curves, chance,
 polygon overlays, shaping, island placement and measurements. Each command has `--help`.

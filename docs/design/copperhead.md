@@ -360,6 +360,63 @@ and distances in metres. Use `paths` to look up the corresponding system.
 The default build adds only generic bounded walks, weighted mesh growth and
 batched patch ranks to the native interface.
 
+### Landforms
+
+The [landforms process](../../python/src/atlas/generation/copperhead/processes/landforms/)
+takes the accepted land and structure above. The same four
+[family rules](../../python/src/atlas/generation/copperhead/families/landforms.py)
+resolve large and small formations. Each uses the shared resolver for site
+competition, inherited distributions and the point at which parts become
+individually addressable. Within a family each formation reserves its oriented
+outline, including bends in an established axis. Existing hosts consume the
+available ground when a new population opens. A later pin reserves remaining
+capacity without renumbering existing members. Supply known formations with `pins=` and use
+`roll=` on the world to reroll landforms on the same geology.
+
+| Family | Site and development |
+| --- | --- |
+| Orogens | Crust and deformation belts guide uplift, branching crests, summits and saddles. |
+| Platforms | Bedding and resistance guide caprock, scarps, incision, retreat and structural basins. |
+| Volcanics | Volcanic provinces and active paths guide vent locations, emplacement, collapse, cooling and exhumation. |
+| Impacts | Ground and disturbance affect preservation. Diameter and wear govern excavation, ejecta and rebound. |
+
+The [catalogues](../../python/src/atlas/generation/copperhead/catalogues/landforms/)
+own these decisions, physical models and margin profiles. Trenches, spreading
+ridges, rifts and transform troughs take their axes directly from geology.
+The product exposes these sections alongside the four populations in
+`formations`. Each host carries its source identity, material, physical
+dimensions and construction. Each member of `parts` refers to its parent.
+A flank spur or outlying butte develops its own relief and also appears in
+`formations`. Vent, collapse and rebound geometry is embedded in the host.
+Sample each member of `formations` once to include both kinds of relief.
+
+```python
+from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.processes import landforms
+from atlas.generation.copperhead.products.relief import Relief
+
+world_forms = landforms.world(7, land, structure)
+local_forms = landforms.region(world_forms, crop, child)
+site = max(local_forms.formations, key=lambda s: s.geometry.intersection(crop.domain).area)
+grid = Grid.cover(crop.scale.bounds, crop.scale.width / 512)
+patch = Relief(site).sample(grid)
+```
+
+[Relief](../../python/src/atlas/generation/copperhead/products/relief.py)
+samples one host on demand in map metres. It returns signed relief,
+hardness, coverage and heat. The formation retains the crest vectors and
+physical widths developed by a sample. Opening a child carries those
+networks forward. Call `Relief(child_site).sample(grid)` on the new site.
+A finer window inherits the covering network, drapes its crests and grows
+a narrower generation of spurs. Sampling a site for the first time at
+fine scale develops the root network on demand.
+Mountains and impacts generate new windows. Platforms and volcanic
+edifices keep a 512-cell construction grid and add finer weathering and
+incision. Elevation owns composition into a continuous terrain surface.
+
+Run `scripts/science landforms` for the
+[world, regional and local inspection](noise_lab/README.md#landforms).
+
 ### First editor milestone
 
 Use the existing continental geology checkpoint for the first full editor

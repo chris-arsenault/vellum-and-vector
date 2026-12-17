@@ -71,3 +71,48 @@ def ranked[T](
     weights = [(uid, [(k, w) for k, (_, w) in options.items()]) for uid, options in rows]
     order = native.weighted_ranks(seed, purpose, weights)
     return [[options[k][0] for k in keys] for (_, options), keys in zip(rows, order, strict=True)]
+
+
+class Stream:
+    """Buffered native draws for walks whose length depends on the ground encountered."""
+
+    def __init__(self, seed: int) -> None:
+        self.seed = seed
+        self.offset = 0
+        self.pool: list[float] = []
+        self.normals: list[float] = []
+        self.chunk = 0
+
+    def unit(self) -> float:
+        if not self.pool:
+            batch = draws(self.seed, f"walk/{self.offset}", 1, 512)
+            self.pool = batch.ravel()[::-1].tolist()
+            self.offset += 1
+        return self.pool.pop()
+
+    def units(self, count: int) -> Field:
+        return np.fromiter((self.unit() for _ in range(count)), dtype=np.float64, count=count)
+
+    def integers(self, low: int, high: int) -> int:
+        return low + int(self.unit() * (high - low))
+
+    def choice[T](self, choices: list[T]) -> T:
+        return choices[self.integers(0, len(choices))]
+
+    def permutation(self, count: int) -> list[int]:
+        order = np.argsort(self.units(count))
+        return [order.item(i) for i in range(count)]
+
+    def uniform(self, low: float, high: float) -> float:
+        return low + (high - low) * self.unit()
+
+    def normal(self, mean: float, deviation: float) -> float:
+        # The native stream supplies independent normal draws in blocks.
+        if not self.normals:
+            self.normals = (
+                keyed(0, "walk.normal", [key(self.seed, str(self.chunk))], 512, normal=True)
+                .ravel()[::-1]
+                .tolist()
+            )
+            self.chunk += 1
+        return mean + deviation * self.normals.pop()

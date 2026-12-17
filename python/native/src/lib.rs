@@ -10,6 +10,7 @@ mod drafts;
 mod dynamics;
 mod forms;
 mod landforms;
+mod measure;
 #[cfg(feature = "v2")]
 mod overlays;
 #[cfg(feature = "v2")]
@@ -149,6 +150,7 @@ fn structure_vocabulary() -> &'static str {
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     science::register(m)?;
     landforms::register(m)?;
+    m.add_function(wrap_pyfunction!(measure::describe_shore, m)?)?;
     dynamics::register(m)?;
     forms::register(m)?;
     m.add_function(wrap_pyfunction!(process_seeds, m)?)?;

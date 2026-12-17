@@ -6,29 +6,9 @@ import atlas_native
 import numpy as np
 from atlas.generation.copperhead.arrays import buffer as _buffer, points_buffer as _points
 from atlas.generation.copperhead.grid import (
-    gabor2d as gabor2d, fractal2d as fractal2d, incise as incise, talus as talus,
+    branches as branches, gabor2d as gabor2d, fractal2d as fractal2d, incise as incise, talus as talus,
     vector_ridge_hardness as vector_ridge_hardness, worley2d as worley2d,
 )
-
-
-def branches(
-    stick: np.ndarray,
-    spawn: np.ndarray,
-    root: int,
-    particles: int,
-    steps: int,
-    seed: int,
-):
-    if (
-        stick.shape != spawn.shape
-        or stick.ndim != 2
-        or stick.shape[0] != stick.shape[1]
-    ):
-        raise ValueError("Expected square stick and spawn fields of equal shape")
-    seg, junc = atlas_native.branches(
-        seed, len(stick), _buffer(stick), _buffer(spawn), root, (particles, steps)
-    )
-    return np.frombuffer(seg).reshape(-1, 6), np.frombuffer(junc).reshape(-1, 3)
 
 
 def drainage(h: np.ndarray):

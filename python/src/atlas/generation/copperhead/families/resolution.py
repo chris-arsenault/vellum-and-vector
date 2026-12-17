@@ -22,6 +22,8 @@ class Radii:
     extent_m: float
     localize_m: float
     constituent_m: float | None = None
+    # How far a yet-unresolved part can extend beyond the host.
+    flank_m: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -58,15 +60,27 @@ class Subject[D]:
         span = max(self.radii.extent_m, self.radii.localize_m)
         return frame.distance(self.centre) <= self.uncertainty_m + span / 2
 
+    def parts_reach(self, frame: Geometry) -> bool:
+        return (
+            self.body is not None
+            and not self.decomposed
+            and self.radii.flank_m > 0
+            and self.body.distance(frame) <= self.radii.flank_m
+        )
+
     def reaches(self, frame: Geometry) -> bool:
-        return self.body_reaches(frame) or any(
-            e.footprint.intersects(frame)
-            if e.footprint is not None
-            else frame.distance(
-                self.geometry if self.body is not None and e.from_body else self.centre
+        return (
+            self.body_reaches(frame)
+            or self.parts_reach(frame)
+            or any(
+                e.footprint.intersects(frame)
+                if e.footprint is not None
+                else frame.distance(
+                    self.geometry if self.body is not None and e.from_body else self.centre
+                )
+                <= e.reach_m
+                for e in self.effects
             )
-            <= e.reach_m
-            for e in self.effects
         )
 
     def shifted(self, dx: float) -> "Subject[D]":
@@ -132,6 +146,8 @@ class Site:
     point: Point
     weight: float
     bearing: float
+    route: UUID | None = None
+    junction: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -156,19 +172,40 @@ class Settlement[D](Protocol):
     def settle(self, s: Subject[D], site: Site) -> Subject[D]: ...
 
 
+@dataclass(frozen=True)
+class Claim:
+    """A directional footprint before margin detail, and capacity spent on the support."""
+
+    footprint: Geometry
+    cost: float
+
+
 class Occupied:
     def __init__(self) -> None:
-        self.claims: dict[UUID, tuple[float, float, float]] = {}
+        self.discs: dict[UUID, tuple[float, float, float]] = {}
+        self.bodies: dict[UUID, tuple[tuple[float, float, float, float], Geometry]] = {}
 
-    def hold(self, uid: UUID, p: Point, extent: float) -> None:
-        self.claims[uid] = (p.x, p.y, extent * 0.5)
+    def hold(self, uid: UUID, p: Point, extent: float, claim: Claim | None = None) -> None:
+        if claim:
+            self.bodies[uid] = (claim.footprint.bounds, claim.footprint)
+        else:
+            self.discs[uid] = (p.x, p.y, extent / 2)
 
-    def blocked(self, uid: UUID, p: Point, extent: float) -> bool:
+    def blocked(self, uid: UUID, p: Point, extent: float, claim: Claim | None = None) -> bool:
         x, y = p.x, p.y
-        return any(
-            other != uid and hypot(x - u, y - v) < radius + extent * 0.5
-            for other, (u, v, radius) in self.claims.items()
-        )
+        for other, (a, b, r) in self.discs.items():
+            if other != uid and hypot(x - a, y - b) < r + extent / 2:
+                return True
+        if not self.bodies:
+            return False
+        body = claim.footprint if claim else p.buffer(extent / 2)
+        left, bottom, right, top = body.bounds
+        for other, ((a, b, c, d), held) in self.bodies.items():
+            if other == uid or c <= left or a >= right or d <= bottom or b >= top:
+                continue
+            if held.intersects(body):
+                return True
+        return False
 
 
 def site_orders(
@@ -188,14 +225,28 @@ def site_orders(
 
 
 def open_distributions(
-    prior: tuple[Distribution, ...], fresh: list[Distribution]
+    prior: tuple[Distribution, ...],
+    fresh: list[Distribution],
+    claims: tuple[tuple[Point, float], ...] = (),
+    incoming: tuple[tuple[Point, float], ...] = (),
 ) -> list[Distribution]:
-    result = list(prior)
+    def charged(d: Distribution, items: tuple[tuple[Point, float], ...]) -> float:
+        return sum(cost for point, cost in items if point.distance(d.support) <= d.uncertainty_m)
+
+    result = (
+        [replace(d, reserved=d.reserved + charged(d, incoming)) for d in prior]
+        if incoming
+        else list(prior)
+    )
     ids = {d.id for d in prior}
     for spec in sorted(fresh, key=lambda s: s.id):
         if spec.id in ids:
             continue
         d = spec.uncovered(tuple(p for p in prior if p.carrier == spec.carrier))
+        # Debit existing independent hosts once when a support first opens.
+        # Its persisted ranks already account for members placed on that support.
+        if claims and d.budget > 0:
+            d = replace(d, budget=max(0.0, d.budget - charged(d, claims)))
         if d.budget > 0:
             result.append(d)
     return result
@@ -209,6 +260,7 @@ def localize[D](
     held: dict[UUID, Subject[D]],
     occupied: Occupied,
     existing: set[UUID],
+    claim: Callable[[Subject[D]], Claim] | None,
 ) -> None:
     candidates: list[Member] = []
     searches: list[Search] = []
@@ -224,20 +276,29 @@ def localize[D](
     if not searches:
         return
     orders = site_orders(frame, searches, model.sites(searches))
-    options = [(m, site) for m, order in zip(candidates, orders, strict=True) for site in order]
-    # Admission in rank order respects earlier claims, even when several sites
-    # were evaluated in the same native batch.
-    decided: set[UUID] = set()
+    # Prepare common choices across all members. Grow batches of alternatives
+    # only for blocked sites, preserving rank priority even on long fractures.
+    options = [(m, site) for m, order in zip(candidates, orders, strict=True) for site in order[:2]]
+    first = iter(model.localize(options))
     placed: dict[UUID, set[UUID]] = {}
-    for (m, _), subject in zip(options, model.localize(options), strict=True):
-        if m.id in decided or occupied.blocked(m.id, subject.centre, subject.radii.extent_m):
+    for m, order in zip(candidates, orders, strict=True):
+        if not order:
             continue
-        # Defer a small form. Trying other sites until a long form wins biases the population.
-        decided.add(m.id)
-        if subject.radii.localize_m >= scale.resolve_m:
-            placed.setdefault(m.source.id, set()).add(m.id)
-            held[m.id] = replace(subject, uncertainty_m=min(scale.detail, m.source.uncertainty_m))
-            occupied.hold(m.id, subject.centre, subject.radii.extent_m)
+        prepared = [next(first) for _ in order[:2]]
+        for j in range(len(order)):
+            if j == len(prepared):
+                prepared.extend(model.localize([(m, alt) for alt in order[j : 2 * j]]))
+            subject = prepared[j]
+            reservation = claim(subject) if claim else None
+            if occupied.blocked(m.id, subject.centre, subject.radii.extent_m, reservation):
+                continue
+            if subject.radii.localize_m >= scale.resolve_m:
+                placed.setdefault(m.source.id, set()).add(m.id)
+                held[m.id] = replace(
+                    subject, uncertainty_m=min(scale.detail, m.source.uncertainty_m)
+                )
+                occupied.hold(m.id, subject.centre, subject.radii.extent_m, reservation)
+            break
     for i, d in enumerate(distributions):
         if d.id in placed:
             distributions[i] = replace(d, placed=d.placed | placed[d.id])
@@ -285,6 +346,7 @@ def resolve[D, G](
     known: tuple[Subject[D], ...] = (),
     period: float | None = None,
     population: Population[D] | None = None,
+    claim: Callable[[Subject[D]], Claim] | None = None,
     settlement: Settlement[D] | None = None,
     articulate: Callable[[list[Subject[D]]], list[Articulation[D, G]]] | None = None,
     decompose: Callable[[list[Subject[D]]], list[list[Subject[D]]]] | None = None,
@@ -302,17 +364,27 @@ def resolve[D, G](
         old = held.get(s.id)
         if old is None or s.pinned or not old.pinned:
             held[s.id] = s
-    existing.update(held)
+    incoming: list[tuple[Point, float]] = []
     occupied = Occupied()
+    claims: list[tuple[Point, float]] = []
     for s in held.values():
-        if frame.covers(s.centre):
+        if claim and s.parent is None:
+            reservation = claim(s)
+            claims.append((s.centre, reservation.cost))
+            if s.id not in existing:
+                incoming.append((s.centre, reservation.cost))
+            occupied.hold(s.id, s.centre, s.radii.extent_m, reservation)
+        elif not claim and frame.covers(s.centre):
             occupied.hold(s.id, s.centre, s.radii.extent_m)
+    existing.update(held)
     distributions = list(carried.distributions)
     if settlement is not None:
         settle(settlement, scale, frame, held, occupied)
     if population is not None:
-        distributions = open_distributions(carried.distributions, population.distributions())
-        localize(population, scale, frame, distributions, held, occupied, existing)
+        distributions = open_distributions(
+            carried.distributions, population.distributions(), tuple(claims), tuple(incoming)
+        )
+        localize(population, scale, frame, distributions, held, occupied, existing, claim)
 
     ground: list[G] = []
     work: list[UUID] = list(held)
@@ -349,7 +421,7 @@ def resolve[D, G](
             and not s.decomposed
             and s.radii.constituent_m is not None
             and s.radii.constituent_m >= scale.resolve_m
-            and frame.covers(s.centre)
+            and (s.body_reaches(frame) or s.parts_reach(frame))
         ]
         if not wholes:
             break

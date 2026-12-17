@@ -99,9 +99,34 @@ class Builder:
 
     def overlay(self, pieces, *, add):
         if pieces:
-            self.land = atlas_native.polygon_overlay(
-                self.land, pieces, add, self.half, 0.01
-            )
+            if hasattr(atlas_native, "polygon_overlay"):
+                self.land = atlas_native.polygon_overlay(
+                    self.land, pieces, add, self.half, 0.01
+                )
+            else:
+                import shapely as geo
+                from atlas.generation.copperhead.spatial import (
+                    area as polygonal,
+                    polygons,
+                )
+
+                land = geo.MultiPolygon([geo.Polygon(p[0], p[1:]) for p in self.land])
+                mask = polygonal(
+                    geo.union_all(
+                        [polygonal(geo.Polygon(r)) for r in pieces], grid_size=0.01
+                    )
+                )
+                combine = geo.union if add else geo.difference
+                h = self.half
+                result = geo.intersection(
+                    polygonal(combine(land, mask, grid_size=0.01)),
+                    geo.box(-h, -h, h, h),
+                    grid_size=0.01,
+                )
+                self.land = [
+                    [list(r.coords) for r in [p.exterior, *p.interiors]]
+                    for p in polygons(result)
+                ]
             self._segments = None
 
     def drop_smaller(self, least):

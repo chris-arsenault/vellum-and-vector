@@ -25,6 +25,8 @@ class Distribution:
     clustering: float
     # An established member can lie outside a crop that still holds its nominal site.
     placed: frozenset[UUID] = frozenset()
+    # Later pins use remaining capacity without changing established rank sizes.
+    reserved: float = 0.0
 
     def spacings(self, length: float) -> float:
         area = self.support.area
@@ -78,7 +80,8 @@ def members(d: Distribution) -> Iterator[Member]:
     """Exponential arrival times give a descending power-law sequence with a finite budget."""
     tail = max(0.02, min(0.98, d.concentration))
     usual = d.budget / d.spacings(d.spacing_m)
-    left = available = d.budget
+    available = d.budget
+    left = available - d.reserved
     if usual <= 0 or left <= 0:
         return
     expected = available / usual

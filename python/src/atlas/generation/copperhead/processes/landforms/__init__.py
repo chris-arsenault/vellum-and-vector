@@ -1,0 +1,150 @@
+"""Resolve physical formations on accepted continents and geological structure."""
+
+from dataclasses import replace
+
+import atlas_native
+import numpy as np
+import shapely as geo
+from shapely import LineString
+from shapely.affinity import translate
+
+from atlas.generation.copperhead.arrays import identity
+from atlas.generation.copperhead.catalogues.landforms.constituents import constituents
+from atlas.generation.copperhead.catalogues.landforms.profiles import MOUNTAINS
+from atlas.generation.copperhead.catalogues.landforms.sections import SECTIONS
+from atlas.generation.copperhead.catalogues.landforms.settings import world_relief_scale
+from atlas.generation.copperhead.families.landforms import feature, populations
+from atlas.generation.copperhead.families.resolution import Articulation, Family, resolve
+from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.landforms import (
+    Feature,
+    Formation,
+    Group,
+    Landforms,
+)
+from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Structure
+from atlas.generation.copperhead.spatial import parts
+from atlas.generation.requests import Landforms as Controls
+
+from .outline import shape
+
+DEFAULT = Controls()
+
+
+def structural(st: Structure, controls: Controls) -> list[Feature]:
+    paths = [
+        (t, j, line)
+        for t in st.paths
+        if t.domain.role in SECTIONS
+        for j, line in enumerate(parts(geo.get_parts(t.geometry)))
+        if isinstance(line, LineString) and line.length > 0
+    ]
+    centres = [line.interpolate(0.5, normalized=True) for _, _, line in paths]
+    if not centres:
+        return []
+    ground = st.sample(np.array([(p.x, p.y) for p in centres]), nearest=True)
+    result: list[Feature] = []
+    for i, ((t, j, line), centre) in enumerate(zip(paths, centres, strict=True)):
+        role = t.domain.role
+        section, slope, name = SECTIONS[role]
+        profile = next((p for p in MOUNTAINS if p.key == name), None)
+        axis = translate(line, xoff=-centre.x, yoff=-centre.y)
+        relief = slope * (controls.prominence if name else t.domain.width)
+        f = Formation(
+            Group.STRUCTURE,
+            section.value,
+            t.id,
+            ROCK_KEYS[ground.rock.item(i)],
+            ground.grain.item(i),
+            line.length,
+            2 * t.domain.width,
+            relief * world_relief_scale(max(st.chart.width, st.chart.height)),
+            section,
+            profile,
+            axis,
+            role.submerged,
+        )
+        result.append(feature(identity(t.id, f"section/{j}"), centre, f))
+    return result
+
+
+def build(
+    seed: int,
+    land: Continents,
+    st: Structure,
+    controls: Controls,
+    pins: tuple[Feature, ...],
+    parent: Landforms | None,
+) -> Landforms:
+    if land.scale != st.scale:
+        raise ValueError("Land and structure must cover the same chart")
+    period = parent.scale.width if parent and parent.scale.cylindrical else None
+    families: dict[Group, Family[Formation]] = {}
+
+    def articulate(batch: list[Feature]) -> list[Articulation[Formation, None]]:
+        return [Articulation(s, None) for s in shape(seed, land, batch)]
+
+    for model in populations(seed, st, controls):
+        group = model.law.group
+        prior = parent.families[group] if parent else Family[Formation]()
+        if parent:
+            carried = prior.within(land.domain, period)
+            revised = shape(seed, land, list(carried.resolved), parent.scale.detail)
+            inherited: list[Feature] = []
+            for site in revised:
+                graph = site.domain.crests
+                domain = replace(site.domain, crests=replace(graph, windows=graph.windows.copy()))
+                inherited.append(replace(site, domain=domain))
+            prior = Family(carried.distributions, (*inherited, *carried.pending))
+        known = [replace(p, pinned=True) for p in pins if p.domain.group == group]
+        family, _ = resolve(
+            land.scale,
+            land.domain,
+            prior,
+            known=tuple(known),
+            population=model,
+            claim=model.claim,
+            articulate=articulate,
+            decompose=lambda wholes: [constituents(s, controls, land.scale.detail) for s in wholes],
+        )
+        families[group] = Family(
+            family.distributions,
+            tuple(s for s in family.subjects if s.body is None or not s.body.is_empty),
+        )
+    # These are signed sections through an existing axis, with no population or rank.
+    held = Family(subjects=parent.sections).within(land.domain, period).resolved if parent else ()
+    sections = {
+        s.id: s for s in shape(seed, land, list(held), parent.scale.detail if parent else None)
+    }
+    sources = {s.domain.source for s in held}
+    fresh = [s for s in structural(st, controls) if s.domain.source not in sources]
+    sections.update((s.id, s) for s in shape(seed, land, fresh))
+    sections.update(
+        (p.id, replace(p, pinned=True)) for p in pins if p.domain.group == Group.STRUCTURE
+    )
+    return Landforms(
+        seed,
+        land.scale,
+        controls,
+        families,
+        tuple(s for s in sections.values() if not s.geometry.is_empty),
+    )
+
+
+def world(
+    seed: int,
+    land: Continents,
+    structure: Structure,
+    controls: Controls = DEFAULT,
+    *,
+    pins: tuple[Feature, ...] = (),
+    roll: int = 0,
+) -> Landforms:
+    source = atlas_native.process_seeds(seed, b"", [("landforms", roll)])[0]
+    return build(source, land, structure, controls, pins, None)
+
+
+def region(
+    parent: Landforms, land: Continents, structure: Structure, *, pins: tuple[Feature, ...] = ()
+) -> Landforms:
+    return build(parent.seed, land, structure, parent.controls, pins, parent)

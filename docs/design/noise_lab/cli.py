@@ -1,8 +1,9 @@
 """Copperhead science harness.
 
 Run scripts/science test to check Copperhead and shared operations.
-Use scripts/science --v2 for the V2 galleries, studies and profile tools.
+Use scripts/science --v2 for V2 studies and coast and chain calibration.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -15,7 +16,7 @@ from . import topo
 DEFAULT_OUT = topo.REPO_ROOT / ".artifacts" / "noise-lab" / "out"
 
 
-def register_v2(sub):
+def register_landforms(sub):
     p_mtn = sub.add_parser("mountains", help="Render 9-type Latin-square mountain sheets + stages + 1x/5x/25x zoom")
     p_mtn.add_argument("--seed", type=int, default=7)
     p_mtn.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -40,6 +41,8 @@ def register_v2(sub):
     p_imp.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
     p_imp.add_argument("--no-scales", action="store_true")
 
+
+def register_v2(sub):
     p_crv = sub.add_parser("curves", help="Preview six catalogue shore profiles and descriptors")
     p_crv.add_argument("--seed", type=int, default=7)
     p_crv.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -50,13 +53,9 @@ def register_v2(sub):
     sweep.add_argument("--seeds", nargs="+", type=int, default=[7, 42, 73])
     sweep.add_argument("--samples", type=int, default=12)
     sweep.add_argument("--design-seed", type=int, default=1)
-    sweep.add_argument("--hardness", type=float, nargs=2, default=[0., 1.])
-    sweep.add_argument("--diffusion", type=float, nargs=2, default=[0., .08])
-    sweep.add_argument("--incision-m", type=float, nargs=2, default=[1., 8.])
-
-    from .profiles import commands
-
-    commands.register(sub, DEFAULT_OUT / "profiles")
+    sweep.add_argument("--hardness", type=float, nargs=2, default=[0.0, 1.0])
+    sweep.add_argument("--diffusion", type=float, nargs=2, default=[0.0, 0.08])
+    sweep.add_argument("--incision-m", type=float, nargs=2, default=[1.0, 8.0])
 
 
 def main():
@@ -65,10 +64,13 @@ def main():
     )
     parser.add_argument("--v2", action="store_true", help="Use the V2 lab and host bindings")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    register_landforms(sub)
 
-    from . import continents, provinces
+    from . import continents, landforms, provinces
+
     continents.register(sub, DEFAULT_OUT / "continents")
     provinces.register(sub, DEFAULT_OUT / "provinces")
+    landforms.register(sub, DEFAULT_OUT / "landforms")
 
     p_cst = sub.add_parser("coasts", help="Render 16 3D coastal margins, fjords, rias & barrier lagoons + 1x/5x/25x zoom")
     p_cst.add_argument("--seed", type=int, default=7)
@@ -115,26 +117,29 @@ def main():
 
     compare = sub.add_parser("conditioning", help="Compare sparse points and patch conditioning")
     compare.add_argument("--terrain", type=Path)
-    compare.add_argument("--reference", type=int, nargs=2, default=(288,136))
-    compare.add_argument("--exemplar", type=int, nargs=2, default=(152,136))
+    compare.add_argument("--reference", type=int, nargs=2, default=(288, 136))
+    compare.add_argument("--exemplar", type=int, nargs=2, default=(152, 136))
     compare.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    sub.add_parser("dynamics", help="Compare dynamics on fixed input fields").add_argument(
-        "--out", type=Path, default=DEFAULT_OUT
-    )
+    sub.add_parser(
+        "dynamics", help="Compare dynamics on fixed input fields"
+    ).add_argument("--out", type=Path, default=DEFAULT_OUT)
 
+    from .profiles import commands
+
+    commands.register(sub, DEFAULT_OUT / "profiles")
     if sys.argv[1:2] == ["--v2"]:
         register_v2(sub)
     args = parser.parse_args()
     t0 = time.time()
     if args.cmd == "profiles":
-        from .profiles import commands
-
         try:
             paths = commands.run(args)
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(str(error))
     elif args.cmd == "continents":
         paths = continents.run(args)
+    elif args.cmd == "landforms":
+        paths = landforms.run(args)
     elif args.cmd == "provinces":
         paths = provinces.run(args)
     elif args.cmd == "conditioning":
@@ -147,6 +152,7 @@ def main():
         paths = dynamics(args.out)
     elif args.cmd == "study":
         from .study import study
+
         try:
             paths = study(args.out, args.revision, args.seeds, args.samples, args.design_seed,
                           [args.hardness, args.diffusion, args.incision_m])
@@ -154,12 +160,14 @@ def main():
             parser.error(str(error))
     elif args.cmd == "image":
         from .images import inspect_image
+
         try:
             paths = inspect_image(args.path, args.out, args.compare, args.crop, args.channel, args.threshold)
         except (OSError, ValueError) as error:
             parser.error(str(error))
     elif args.cmd == "mountains":
         from .features import mountains
+
         if args.scales_only:
             paths = [mountains.render_multiscale_sheet(args.out, seed=args.seed)]
         else:
@@ -170,38 +178,46 @@ def main():
             )
     elif args.cmd == "plateaus":
         from .features import plateaus
+
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = plateaus.render_all(args.out, seed=args.seed, stages_cell=stages_cell)
     elif args.cmd == "volcanics":
         from .features import volcanics
+
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = volcanics.render_all(args.out, seed=args.seed, stages_cell=stages_cell)
     elif args.cmd == "islands":
         from .features import islands
+
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = islands.render_all(
             args.out, seed=args.seed, stages_cell=stages_cell, include_scales=not args.no_scales,
         )
     elif args.cmd == "coasts":
         from .features import coasts
+
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = coasts.render_all(
             args.out, seed=args.seed, stages_cell=stages_cell, include_scales=not args.no_scales,
         )
     elif args.cmd == "impacts":
         from .features import impacts
+
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = impacts.render_all(
             args.out, seed=args.seed, stages_cell=stages_cell, include_scales=not args.no_scales,
         )
     elif args.cmd == "systems":
         from .features import coastal_systems
+
         paths = coastal_systems.render_all(args.out, seed=args.seed, include_scales=not args.no_scales)
     elif args.cmd == "fields":
         from . import fields
+
         paths = fields.render_field_gallery(args.out, seed=args.seed)
     elif args.cmd == "curves":
         from . import curves
+
         paths = [curves.render_curve_gallery(args.out, seed=args.seed)]
     elif args.cmd == "topo":
         paths = topo.render_topo_suite(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
 from math import ceil
 from typing import overload
 
@@ -74,6 +75,12 @@ class Grid:
             rings = np.split(path, boundaries[1:-1])
             pieces.append(area(Polygon(rings[0], rings[1:])))
         return union(pieces)
+
+
+@cache
+def unit_grid(n: int) -> tuple[Field, Field]:
+    """Cell centres on a unit square, allocated on first physical sample."""
+    return Grid.cover((-0.5, -0.5, 0.5, 0.5), 1.0 / n).points()
 
 
 def gaussian(values: Field, sigma: float) -> Field:
@@ -251,3 +258,25 @@ def talus(
 ) -> Field:
     z = atlas_native.talus(*_grids(h, hardness), (base_talus, hard_boost, rate), iters)
     return np.frombuffer(z).reshape(h.shape)
+
+
+def branches(
+    stick: Field,
+    spawn: Field,
+    root: int,
+    particles: int,
+    steps: int,
+    seed: int,
+) -> tuple[Field, Field]:
+    if stick.shape != spawn.shape or stick.ndim != 2 or stick.shape[0] != stick.shape[1]:
+        raise ValueError("Expected square stick and spawn fields of equal shape")
+    seg, junc = atlas_native.branches(
+        signed(seed), len(stick), buffer(stick), buffer(spawn), root, (particles, steps)
+    )
+    return np.frombuffer(seg).reshape(-1, 6), np.frombuffer(junc).reshape(-1, 3)
+
+
+def gradient(field: Field) -> tuple[Field, Field]:
+    return np.asarray(np.gradient(field, axis=0), dtype=np.float64), np.asarray(
+        np.gradient(field, axis=1), dtype=np.float64
+    )
