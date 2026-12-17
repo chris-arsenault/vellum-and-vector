@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from uuid import UUID
@@ -31,6 +32,15 @@ class Landmass:
     origin: Origin = Origin()
     pinned: bool = False
     reaches: tuple[Reach, ...] = ()
+    # The shaper can refine these components but they cannot shed more bodies.
+    detached: Geometry | None = None
+
+    def components(self) -> Iterator[tuple[geo.Polygon, bool]]:
+        """Yield each polygon and whether it was detached by the coast shaper."""
+        if self.detached is not None:
+            geo.prepare(self.detached)
+        for p in polygons(self.geometry):
+            yield p, self.detached is not None and self.detached.intersects(p)
 
 
 @dataclass(frozen=True)

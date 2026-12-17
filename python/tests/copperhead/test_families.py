@@ -120,6 +120,11 @@ def test_planet_controls_feed_catalogue_rules_before_terrain_exists() -> None:
     ice = replace(normal, cold=Planet(glaciation=0.8).glacial_air(35.0))
     assert fjord.weight(ice) > 0.5 and fjord.weight(normal) == 0.0
     assert Planet().glacial_air(None) is None
+    unknown = Causes(1, None, "shelf")
+    skerry = COASTS["skerry-strandflat"]
+    assert fjord.weight(unknown) == skerry.weight(unknown) == 0.0
+    assert skerry.weight(replace(unknown, cold=ice.cold)) > 0.5
+    assert COASTS["headland-and-bay"].weight(unknown) > 0
     assert Planet(latitude_contrast_c=30).sea_level_air(60) > Planet().sea_level_air(60)
     warm = Setting(1, 0.1, 0.85, 0.15, 0.95, 0.6, 0.8)
     atoll = BY_KEY["coralAtollIsle"]
@@ -166,6 +171,17 @@ def test_site_search_uses_both_sides_and_excludes_the_mainland() -> None:
     sites = model.sites([Search(MAIN, Point(250000, 200000), 24000.0, 600.0)])[0]
     assert sites and all(s.point.x > 250000 for s in sites)
     assert max(s.point.x for s in sites) - min(s.point.x for s in sites) > 5000
+
+
+def test_detached_coastal_rocks_occupy_ground_without_funding_another_shelf() -> None:
+    rock = Point(280000, 200000).buffer(3000)
+    coast = replace(PIN, geometry=PIN.geometry.union(rock), detached=rock)
+    world = Continents(7, PLAIN, (coast,))
+    model = Islands(world, 0.55, 0.36, lambda land: land)
+    assert not model.clear(rock.centroid, 500)
+    assert len(model.shores) == 1 and model.shores[0].line.disjoint(rock)
+    rocks_only = replace(world, land=(replace(coast, geometry=rock),))
+    assert not Islands(rocks_only, 0.55, 0.36, lambda land: land).distributions()
 
 
 def test_longer_shelf_supports_more_peers_at_the_same_physical_spacing() -> None:

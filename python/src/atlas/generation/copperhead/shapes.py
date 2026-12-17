@@ -97,13 +97,13 @@ class Character:
     inlets: Motif = Motif()
     capes: Motif = Motif()
 
-    def to_packed(self, strength: float) -> Profile:
+    def to_packed(self, strength: float, *, detached: bool = False) -> Profile:
         return (
             self.roughness.to_packed(strength),
             self.roughness.facets,
             self.inlets.to_packed(strength),
             self.capes.to_packed(strength),
-            self.bodies.to_packed(strength),
+            self.bodies.to_packed(0.0 if detached else strength),
             (self.spread, self.coupling),
         )
 

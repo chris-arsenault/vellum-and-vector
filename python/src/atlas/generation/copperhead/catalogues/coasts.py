@@ -33,8 +33,11 @@ class Coast(Entry):
     relief: Curve
     concordance: Curve
     wonder: str | None
+    glacial: bool = False
 
     def weight(self, g: Causes) -> float:
+        if self.glacial and g.cold is None:
+            return 0.0
         if self.concordance and g.concordance is None:
             return 0.0
         ground = (
@@ -48,8 +51,8 @@ class Coast(Entry):
         parent = BY_KEY[g.parent].children.get(self.key, 0.0) if g.parent else 1.0
         return ground * parent * (1.0 - max(g.wonders))
 
-    def to_packed(self, strength: float) -> Profile:
-        return self.character.to_packed(strength)
+    def to_packed(self, strength: float, *, detached: bool = False) -> Profile:
+        return self.character.to_packed(strength, detached=detached)
 
 
 COASTS: tuple[Coast, ...] = (
@@ -132,6 +135,7 @@ COASTS: tuple[Coast, ...] = (
         ),
         children={"fjord": 0.6, "skerry-strandflat": 0.25, "headland-and-bay": 0.15},
         lowland=0.25,
+        glacial=True,
         cold=((-25.0, 1.0), (-19.0, 0.4), (-13.0, 0.0)),
         concordance=(),
         margin={"continental": 1.0, "oceanic": 0.3, "rifted": 1.0, "shelf": 0.5},
@@ -217,6 +221,7 @@ COASTS: tuple[Coast, ...] = (
         ),
         children={"skerry-strandflat": 0.75, "fjord": 0.25},
         lowland=2.0,
+        glacial=True,
         cold=((-25.0, 1.0), (-19.0, 0.4), (-13.0, 0.0)),
         concordance=(),
         margin={"continental": 1.0, "oceanic": 0.2, "rifted": 0.6, "shelf": 1.5},

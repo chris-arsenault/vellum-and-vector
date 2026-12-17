@@ -205,6 +205,20 @@ clearance and clipping. A chain member retains its course and group identity.
 An accepted declaration reserves a pinned body before shelf placement and
 requires no inferred geological form.
 
+The coast shaper also detaches small bodies from a shore. These remain
+components of the landmass. The coast catalogue requires a glacial
+temperature estimate for fjord and skerry profiles. A shared noise field
+in physical coordinates models where offshore rock breaks the surface.
+The process keeps a proposed body if its rim reaches an exposed patch.
+Only new proposals go through this check.
+
+The [shaper](../../crates/atlas-chance/src/profile/shape.rs) lets detached
+bodies develop finer banks without shedding bodies of their own. The
+landmass carries the detached outlines so the same rule holds through
+later crops. They count as occupied ground and real shore, and contribute
+no new shelf habitat. The island family still resolves independent islands
+and satellites on its own schedule.
+
 ### Continental products
 
 `world` grows land over the globe, shapes the coasts, crops to the requested

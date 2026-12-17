@@ -9,6 +9,7 @@ from shapely import LineString
 from atlas.generation.copperhead.arrays import XY, Field, buffer, unpack
 
 from .catalogues.chains import CHAINS, ChainForm
+from .catalogues.coasts import BY_KEY as COAST_BY_KEY
 from .catalogues.coasts import COASTS, Coast
 from .catalogues.coasts import Causes as Causes
 from .catalogues.coasts import Margin as Margin
@@ -64,6 +65,7 @@ class Course:
     points: Field
     closed: bool
     runs: tuple[Reach, ...]
+    detached: bool
 
 
 def shores(
@@ -73,17 +75,24 @@ def shores(
     courses: list[Course],
     fences: list[Field],
 ) -> tuple[list[Field], list[tuple[int, Field]]]:
-    index = {c.key: i for i, c in enumerate(COASTS)}
+    variants = dict.fromkeys((r.form, c.detached) for c in courses for r in c.runs)
+    index = {variant: i for i, variant in enumerate(variants)}
+    profiles = [
+        COAST_BY_KEY[form].to_packed(strength, detached=detached) for form, detached in variants
+    ]
     lines, bodies = native.shape_courses(
         seed,
         ("coast.reach.character", "coast.regional.field"),
-        [c.to_packed(strength) for c in COASTS],
+        profiles,
         bands,
         [
             (
                 buffer(c.points),
                 c.closed,
-                [(r.start, r.end, index[r.form], r.causes.key, r.causes.grain) for r in c.runs],
+                [
+                    (r.start, r.end, index[r.form, c.detached], r.causes.key, r.causes.grain)
+                    for r in c.runs
+                ],
             )
             for c in courses
         ],

@@ -29,7 +29,7 @@ from atlas.generation.copperhead.products.continents import (
     Origin,
 )
 from atlas.generation.copperhead.shapes import Frame, Primitive, realize
-from atlas.generation.copperhead.spatial import Geometry, area, polygons, union
+from atlas.generation.copperhead.spatial import Geometry, area, union
 
 from .population import Distribution, Member, members
 from .resolution import Articulation, Radii, Search, Site, Subject
@@ -112,11 +112,13 @@ class Shelf:
 
 
 def shelf(m: Landmass, world: Continents) -> Shelf | None:
-    span = sqrt(m.geometry.area)
-    if span <= 200 or m.origin.kind in ("shelf", "oceanic"):
+    if m.origin.kind in ("shelf", "oceanic"):
+        return None
+    pieces = [p for p, detached in m.components() if not detached]
+    span = sqrt(sum(p.area for p in pieces))
+    if span <= 200:
         return None
     width = min(span * 0.05, world.scale.span * 0.14)
-    pieces = polygons(m.geometry)
 
     def breadth(p: Polygon) -> float:
         a, b, c, d = p.bounds

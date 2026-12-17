@@ -1,5 +1,8 @@
 """Physical and ownership checks on small, explicit continental inputs."""
 
+from itertools import pairwise
+from math import atan2, tau
+
 import numpy as np
 import pytest
 from shapely import Point, box
@@ -17,9 +20,14 @@ from atlas.generation.copperhead.processes.continents import (
     region,
     world,
 )
-from atlas.generation.copperhead.products.continents import Continents, IslandDomain, Landmass
+from atlas.generation.copperhead.products.continents import (
+    Continents,
+    IslandDomain,
+    Landmass,
+    Origin,
+)
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import union
+from atlas.generation.copperhead.spatial import polygons, union
 
 PLAIN = Scale(bounds=(0.0, 0.0, 800000.0, 400000.0), cylindrical=False, latitudes=None)
 MAIN = identity(7, "main")
@@ -130,6 +138,35 @@ def test_child_coast_uses_the_parent_landmass_and_reach_forms() -> None:
     refined = next(m for m in child.land if m.id == coast.id)
     forms = {r.form for r in coast.reaches}
     assert refined.reaches and all(r.causes.parent in forms for r in refined.reaches)
+
+
+def test_skerries_form_patches_and_refine_without_shedding_more_islets() -> None:
+    # A circular coast gives every bearing the same opportunity for skerries.
+    centre = Point(400000, 200000)
+    scale = PLAIN.model_copy(update={"latitudes": (60.0, 70.0)})
+    island = Landmass(MAIN, centre.buffer(6000), Origin("shelf"))
+    parent = Continents(13, scale, (island,))
+    child = region(parent, (360000, 160000, 440000, 240000))
+    rocks = child.land[0].detached
+    assert rocks is not None
+    pieces = polygons(rocks)
+    assert len(pieces) > 20
+    bearings = sorted(atan2(p.centroid.y - centre.y, p.centroid.x - centre.x) for p in pieces)
+    # Leave a broad stretch of open water even along a densely broken coast.
+    assert max(b - a for a, b in pairwise([*bearings, bearings[0] + tau])) > tau / 6
+
+    # Follow a cluster away from the source shore through two further crops.
+    rock = max(pieces, key=lambda p: p.area)
+    x, y = rock.centroid.x, rock.centroid.y
+    for radius in (1600, 800):
+        parent = child
+        child = region(parent, (x - radius, y - radius, x + radius, y + radius))
+        assert child.land[0].detached is not None
+        assert child.surface.intersection(rock).area > rock.area / 2
+        assert all(p.intersects(parent.surface) for p in polygons(child.surface))
+    assert (
+        child.surface.symmetric_difference(rocks.intersection(child.domain)).area > rock.area / 20
+    )
 
 
 def test_rift_moves_intact_blocks_only_where_they_have_room() -> None:

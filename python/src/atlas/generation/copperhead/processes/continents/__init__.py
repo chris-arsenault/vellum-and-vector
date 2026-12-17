@@ -250,7 +250,14 @@ def world(
         ):
             land[i] = warped
     land = coast.shape(seed, s, controls, land, 2 * m.cell, fixed)
-    clipped = [replace(a, geometry=crop(a.geometry, scale)) for a in land]
+    clipped = [
+        replace(
+            a,
+            geometry=crop(a.geometry, scale),
+            detached=crop(a.detached, scale) if a.detached is not None else None,
+        )
+        for a in land
+    ]
     land = settle(clipped, scale.frame, fixed)
     if trace:
         trace.mark("coasts", land)
@@ -328,7 +335,10 @@ def region(
         if m.pinned:
             shape = area(shape.intersection(domain))
         if not shape.is_empty:
-            inherited.append(replace(m, geometry=shape))
+            detached = m.detached
+            if detached is not None and s.cylindrical:
+                detached = union(g for g in copies(detached, s) if domain.intersects(g))
+            inherited.append(replace(m, geometry=shape, detached=detached))
     locks = pinned((*pins, *(m for m in inherited if m.pinned)), child)
     fixed = union(p.geometry for p in locks)
     free = [m for m in inherited if not m.pinned]

@@ -11,7 +11,7 @@ from shapely.ops import substring
 
 from atlas.generation.copperhead import forms
 from atlas.generation.copperhead.arrays import XY, Field, key
-from atlas.generation.copperhead.chance import bands, keyed
+from atlas.generation.copperhead.chance import bands, fields, keyed
 from atlas.generation.copperhead.products.continents import Landmass
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, area, coords, parts, polygons, union
@@ -192,6 +192,25 @@ def island_band(m: Landmass, detail: float) -> tuple[float, float]:
     return finest, max(finest, width)
 
 
+# Wavelength of the regional variation in offshore rock exposure, in metres.
+EXPOSURE_M = 8000.0
+
+
+def exposed(seed: int, scale: Scale, bodies: list[tuple[int, Field]]) -> list[tuple[int, Field]]:
+    """Neighbouring shores share patches of exposed rock and submerged ground."""
+    if not bodies:
+        return []
+    # A large formation can span several patches. Keep its fitted outline if
+    # any part of its rim breaks the surface.
+    rings = [ring for _, ring in bodies]
+    starts = np.cumsum([0, *(len(ring) for ring in rings[:-1])])
+    heights = scale.sample(
+        np.vstack(rings), lambda p: fields("coast.exposure", [seed], p, EXPOSURE_M, 3).ravel()
+    )
+    peaks = np.maximum.reduceat(heights, starts)
+    return [body for i, body in enumerate(bodies) if peaks.item(i) > 0]
+
+
 def shape(
     seed: int,
     s: Scale,
@@ -202,7 +221,7 @@ def shape(
     conditions: tuple[Conditions, ...] = (),
     domain: Geometry | None = None,
 ) -> list[Landmass]:
-    rings: list[tuple[int, LineString]] = []
+    rings: list[tuple[int, LineString, bool]] = []
     fences: list[Field] = []
     for polygon in polygons(fixed):
         fences.extend(coords(r) for r in (polygon.exterior, *polygon.interiors))
@@ -214,7 +233,7 @@ def shape(
         j = 0
         start = len(rings)
         fine, broad = island_band(m, s.detail) if coarsest is None else (s.detail, coarsest)
-        for polygon in polygons(m.geometry):
+        for polygon, islet in m.components():
             poly = orient(polygon)
             layout: list[int] = []
             layouts[i].append(layout)
@@ -235,7 +254,7 @@ def shape(
                     if not isinstance(line, LineString) or line.length <= 0:
                         continue
                     layout.append(len(rings))
-                    rings.append((i, line))
+                    rings.append((i, line, islet))
                     lines.append(line)
         if coarsest is None and len(rings) > start:
             bands.append((len(rings) - start, fine, broad))
@@ -253,7 +272,7 @@ def shape(
         )
     choices = iter(forms.coasts(seed, [a.causes for row in arcs for a in row]))
     courses: list[forms.Course] = []
-    for (_, line), row in zip(rings, arcs, strict=True):
+    for (_, line, islet), row in zip(rings, arcs, strict=True):
 
         def trace(a: Arc, line: LineString = line) -> LineString:
             segment = substring(line, a.start, a.end)
@@ -264,7 +283,7 @@ def shape(
             for a in row
             if (form := next(choices)) is not None
         )
-        courses.append(forms.Course(coords(line), line.is_closed, stretches))
+        courses.append(forms.Course(coords(line), line.is_closed, stretches, islet))
     if coarsest is not None:
         bands = [(len(rings), s.detail, max(coarsest, 4 * s.detail))]
     shaped, detached = forms.shores(seed, c.roughness / 0.55, bands, courses, fences)
@@ -274,7 +293,7 @@ def shape(
     additions: list[list[Geometry]] = [[] for _ in land]
     changes: list[list[Geometry]] = [[] for _ in land]
     records: list[list[forms.Reach]] = [[] for _ in land]
-    for (i, line), course, points in zip(rings, courses, shaped, strict=True):
+    for (i, line, _), course, points in zip(rings, courses, shaped, strict=True):
         if len(points) < 3:
             continue
         records[i].extend(course.runs)
@@ -288,7 +307,7 @@ def shape(
                 (course.points[0:1], points[1:-1], course.points[-1:], course.points[::-1])
             )
             changes[i].append(area(Polygon(path)))
-    for index, ring_points in detached:
+    for index, ring_points in exposed(seed, s, detached):
         if len(ring_points) >= 3:
             additions[rings[index][0]].append(area(Polygon(ring_points)))
     result: list[Landmass] = []
@@ -301,13 +320,19 @@ def shape(
             revised[i] = union(rebuilt)
         elif changes[i]:
             revised[i] = area(revised[i].symmetric_difference(union(changes[i])))
+        # Track the new outlines of known islets, even when a crop splits one.
+        islets = list(additions[i])
+        if m.detached is not None:
+            components = geo.get_parts(revised[i])
+            islets.extend(parts(components[geo.intersects(m.detached, components)]))
         if additions[i]:
-            revised[i] = area(union([revised[i], *additions[i]]))
+            revised[i] = area(geo.disjoint_subset_union_all([revised[i], *additions[i]]))
         if not revised[i].is_empty:
             result.append(
                 replace(
                     m,
                     geometry=revised[i],
+                    detached=geo.disjoint_subset_union_all(islets) if islets else None,
                     reaches=tuple({r.causes.key: r for r in records[i]}.values()) or m.reaches,
                 )
             )
