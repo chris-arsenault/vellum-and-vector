@@ -10,6 +10,55 @@ Coast and chain profile fitting, incision studies and draft inspection require a
 Use `make ENGINE=v2 science` after native V2 changes and `scripts/science --v2 test`
 for the full lab suite.
 
+## Discrete magical geography
+
+Run the five [magical geography](../copperhead-magical-geography.md) studies on
+flat ground with no elevation, climate or ecology inputs.
+
+```sh
+scripts/science magic
+scripts/science magic --system fire --stages 2 1
+scripts/science magic --system veil --scales-only
+scripts/science magic --seed 17 --overview-only
+```
+
+[Noise Lab](magic.py) supplies one occurrence per study and physical window.
+The [family](../../../python/src/atlas/generation/copperhead/families/magic.py)
+resolves it, retains the body and influence footprint, and passes its identity,
+causes and immediate parent data into finer windows. The
+[catalogues](../../../python/src/atlas/generation/copperhead/catalogues/magic/)
+own the shapes and transmission rules. The lab supplies the same Greenwood
+and Salt occurrences shown in the overview to the Veil study. Aurora and
+Pressure belong to the separate continuous field design.
+
+| Study | Quantity | Reading the diagnostics |
+| --- | --- | --- |
+| Fire | Energy | Compare core stock and active conduction with the spent network. Arrows follow local vein direction. |
+| Greenwood | Vitality | Follow the connections from reservoirs into advancing growth. Compare occupation age, exchange and dormant stock. |
+| Salt | Solid residue | Compare early crystallization with remobilized material and the most recent front. |
+| Veil | Tear intensity | Trace the two contributing fields through interference, fractures, remaining strain and openings. The last panel displaces a regular grid by the computed offsets. |
+| Hallowed | Sanctity | Compare anchor links with the interiors they enclose, then follow a supplied incident force around protected ground. |
+
+The default output is `.artifacts/noise-lab/out/magic/`. Use `--out` to change
+the destination. The overview shows the middle case of each study. Under
+each system directory, the plan sheet varies three controls in nine cases.
+The stages sheet shows eight diagnostics for the middle case or the
+zero-based `--stages ROW COL` selection. The scales sheet follows the three
+diagonal cases through 32 km, 6.4 km and 1.28 km windows, each 192 cells
+across. Boxes mark the next window. Use `--no-scales` to skip this sheet.
+
+Each colour scale starts at zero and brightens with the quantity. Corner
+numbers show the upper display limit. Compare brightness across a plan or
+within one scales row. Diagnostics have independent scales. Quantities
+are relative to their system. Veil displacement is in metres.
+
+The middle case has raw NPZ arrays and JSON geometry at each rendered
+scale. A selected noncentral diagnostic case also exports its own root.
+Rows increase northward. Coordinates are local metres. JSON records the
+source, cause IDs, controls, cell centres, body, influence footprint and
+any vector courses with their parent IDs. These are inspection files.
+The lab does not place a global population or publish GIS layers.
+
 ## Geology
 
 Run `scripts/science geology --seed 7` for a world, a region around the
