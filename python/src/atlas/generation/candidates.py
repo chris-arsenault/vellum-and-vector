@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from uuid import UUID, uuid4
 
 import shapely as geo
 
 from atlas.contracts import MapRef
 from atlas.generation import checkpoint
+from atlas.generation.copperhead.processes.climate import region as regional_air
+from atlas.generation.copperhead.processes.climate import world as world_air
 from atlas.generation.copperhead.processes.geology import (
     EMPTY,
     Constraints,
@@ -18,6 +20,7 @@ from atlas.generation.copperhead.processes.geology import (
     lattice,
     run,
 )
+from atlas.generation.copperhead.products.climate import Atmosphere, WindControls
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.packs import Store
@@ -27,7 +30,7 @@ from atlas.generation.schedule import Schedule
 from atlas.gis.database import Maps, Record
 from atlas.gis.publication import head
 
-from .geology_editor import edit, preview
+from .geology_editor import climate_controls, edit, preview
 
 
 @dataclass(frozen=True)
@@ -42,12 +45,21 @@ class Settings:
     constraints: Constraints
     edits: Instructions
     parent: MapRef | None
+    wind: WindControls = field(default_factory=WindControls)
 
 
 @dataclass(frozen=True)
 class Saved:
     settings: Settings
     geology: Geology
+    atmosphere: Atmosphere | None = None
+
+    def sky(self) -> Atmosphere:
+        if self.atmosphere is not None:
+            return self.atmosphere
+        if self.settings.parent:
+            raise ValueError("Reopen and publish the parent region with circulation first")
+        return world_air(self.geology, self.settings.wind)
 
 
 def restore(store: Store, ref: MapRef) -> Saved:
@@ -112,6 +124,8 @@ class CopperDraft:
     result: Geology | None = None
     parent: Geology | None = None
     history: tuple[tuple[UUID, Settings], ...] = ()
+    atmosphere: Atmosphere | None = None
+    parent_sky: Atmosphere | None = None
 
     @property
     def progress(self) -> Progress:
@@ -133,12 +147,19 @@ class CopperDraft:
 
     def compute(self, through: int) -> None:
         if through != 0:
-            raise ValueError("Copperhead ends at continental geology")
+            raise ValueError("Copperhead publishes geology and atmospheric circulation together")
         if self.result is None:
             s = self.settings
             self.result = run(
                 Foundation(s.seed, s.scale, s.controls, s.constraints, edits=s.edits),
                 parent=self.parent,
+            )
+
+        if self.atmosphere is None:
+            self.atmosphere = (
+                regional_air(self.parent_sky, self.result)
+                if self.parent_sky is not None
+                else world_air(self.result, self.settings.wind)
             )
 
     def preview(self, published: MapRef | None) -> Record:
@@ -147,9 +168,18 @@ class CopperDraft:
     def vary(self, change: Record) -> CopperDraft:
         if self.result is None:
             raise ValueError("Compute the geology before editing it")
-        settings = edit(self.settings, self.result, change)
+        planetary = change.get("kind") == "processControls"
+        settings = (
+            climate_controls(self.settings, change)
+            if planetary
+            else edit(self.settings, self.result, change)
+        )
         draft = replace(
-            self, settings=settings, result=None, history=(*self.history, (uuid4(), self.settings))
+            self,
+            settings=settings,
+            result=self.result if planetary and change.get("owner") == "wind" else None,
+            atmosphere=None,
+            history=(*self.history, (uuid4(), self.settings)),
         )
         draft.compute(0)
         return draft
@@ -157,7 +187,13 @@ class CopperDraft:
     def earlier(self, checkpoint_id: UUID) -> CopperDraft:
         for index, (uid, settings) in enumerate(self.history):
             if uid == checkpoint_id:
-                draft = replace(self, settings=settings, result=None, history=self.history[:index])
+                draft = replace(
+                    self,
+                    settings=settings,
+                    result=None,
+                    atmosphere=None,
+                    history=self.history[:index],
+                )
                 draft.compute(0)
                 return draft
         raise ValueError("Unknown checkpoint")
@@ -171,8 +207,15 @@ def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> Cop
         parent = None
         if s.parent:
             maps.require(s.parent.map_id)
-            parent = restore(store, s.parent).geology
-        return CopperDraft(s, None if independent else source.map, saved.geology, parent)
+            parent = restore(store, s.parent)
+        return CopperDraft(
+            s,
+            None if independent else source.map,
+            saved.geology,
+            parent.geology if parent else None,
+            atmosphere=saved.atmosphere,
+            parent_sky=parent.sky() if parent else None,
+        )
     scale, level, ref, shape = frame(maps, source)
     edits = Instructions(footprint=shape)
     if ref:
@@ -194,7 +237,7 @@ def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> Cop
             edits=edits,
             controls=source.controls or prior.controls,
         )
-        return CopperDraft(s, parent=saved.geology)
+        return CopperDraft(s, parent=saved.geology, parent_sky=saved.sky())
     if geography := source.geography:
         scale = Scale.model_validate(
             {

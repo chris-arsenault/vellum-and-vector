@@ -13,12 +13,15 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from shapely.affinity import translate
 
 from atlas.contracts import MapRef
+from atlas.generation.controls import Wind, WorldPast
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.landforms.mountains import Crests
 from atlas.generation.copperhead.families.landforms import feature, outline
 from atlas.generation.copperhead.families.resolution import Subject
+from atlas.generation.copperhead.planet import Planet
 from atlas.generation.copperhead.processes.geology import Anchor, Geology
 from atlas.generation.copperhead.processes.provinces import Declaration
+from atlas.generation.copperhead.products.climate import WindControls
 from atlas.generation.copperhead.products.continents import Landmass
 from atlas.generation.copperhead.products.landforms import Feature
 from atlas.generation.copperhead.products.provinces import Province
@@ -200,6 +203,21 @@ def reroll(s: Settings, change: Record, op: str) -> Settings:
     for i in range(first, first + 1 if op == "reroll" else 4):
         rolls[i] += 1
     return replace(s, edits=replace(edits, rolls=(rolls[0], rolls[1], rolls[2], rolls[3])))
+
+
+def climate_controls(s: Settings, change: Record) -> Settings:
+    if s.parent:
+        raise ValueError("Set planetary conditions on the world")
+    if change.get("owner") == "wind":
+        wind = Wind.model_validate(change.get("controls"))
+        return replace(s, wind=WindControls.model_validate(wind.model_dump(by_alias=False)))
+    if change.get("owner") == "world-past":
+        past = WorldPast.model_validate(change.get("controls"))
+        current = s.chart.planet
+        planet = Planet.model_validate({**current.model_dump(), **past.model_dump(by_alias=False)})
+        chart = s.chart.model_copy(update={"planet": planet})
+        return replace(s, scale=chart, chart=chart)
+    raise ValueError("Choose wind or world-past")
 
 
 def edit(s: Settings, g: Geology, change: Record) -> Settings:

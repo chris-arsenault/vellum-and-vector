@@ -66,12 +66,13 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
     register_landforms(sub)
 
-    from . import continents, geology, landforms, magic, provinces
+    from . import continents, geology, landforms, magic, provinces, wind
 
     continents.register(sub, DEFAULT_OUT / "continents")
     provinces.register(sub, DEFAULT_OUT / "provinces")
     landforms.register(sub, DEFAULT_OUT / "landforms")
     geology.register(sub, DEFAULT_OUT / "geology")
+    wind.register(sub, DEFAULT_OUT / "wind")
     magic.register(sub, DEFAULT_OUT / "magic")
 
     p_cst = sub.add_parser("coasts", help="Render 16 3D coastal margins, fjords, rias & barrier lagoons + 1x/5x/25x zoom")
@@ -142,6 +143,8 @@ def main():
         paths = continents.run(args)
     elif args.cmd == "magic":
         paths = magic.run(args)
+    elif args.cmd == "wind":
+        paths = wind.run(args)
     elif args.cmd == "geology":
         paths = geology.run(args)
     elif args.cmd == "landforms":

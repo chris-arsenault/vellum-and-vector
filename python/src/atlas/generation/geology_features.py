@@ -3,13 +3,16 @@
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from math import atan2, cos, sin
 from uuid import UUID
 
 import shapely as geo
 from pydantic import JsonValue
 
 from atlas.generation.copperhead.arrays import identity
+from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.geology import Geology
+from atlas.generation.copperhead.products.climate import Wind
 from atlas.generation.copperhead.spatial import Geometry, copies
 from atlas.gis.database import Record
 
@@ -258,3 +261,22 @@ def clipped(g: Geology, shape: Geometry) -> Geometry:
         part.intersection(domain) for part in copies(shape, g.land.scale) if part.intersects(domain)
     ]
     return geo.union_all(images)
+
+
+def airflow(g: Geology, wind: Wind) -> Iterator[Mark]:
+    for i, line in enumerate(streamlines(wind, g.scale.bounds, g.seed)):
+        points = line.points
+        x, y = points.item(-2), points.item(-1)
+        back = atan2(points.item(-3) - y, points.item(-4) - x)
+        barbs = [
+            [(x, y), (x + line.head_m * cos(back + turn), y + line.head_m * sin(back + turn))]
+            for turn in (0.45, -0.45)
+        ]
+        yield Mark(
+            identity(g.seed, f"wind/{g.scale.bounds}/{i}"),
+            "climate",
+            "wind-streamline",
+            "Wind",
+            geo.MultiLineString([points.tolist(), *barbs]),
+            {"relativeSpeed": line.relative_speed, "product": "wind-pattern"},
+        )

@@ -748,6 +748,42 @@ location. They do not measure total stock. Occurrence IDs and original
 fields stay available for refinement. Light, Pressure and sanctity keep
 their construction coordinates.
 
+### World history and atmospheric circulation
+
+[Climate](../../python/src/atlas/generation/copperhead/processes/climate/__init__.py)
+starts on finished geology. Call `climate.world(geology)` for the planet and
+`climate.region(parent_atmosphere, child_geology)` for each refinement.
+The world draws a warm high stand, a glacial maximum and a pluvial once.
+Each records age, summer cooling, rainfall relative to today and sea level.
+Geological formation and the glacial maximum share the cooling rule on
+`Planet`. Wind has no dependency on the historical episodes.
+
+World pressure combines wandering latitude belts, ocean cells, seeded
+swells and magical forcing. Active geothermal Fire lowers pressure on
+land. Incident Aurora raises it. Impact stock, spent veins and the crystal
+record contribute no direct forcing. Continental heat lows and cold highs
+modify surface pressure while the deep field remains available to ocean
+circulation. Wind follows gradients in degrees of planetary arc. Rotation
+steers the air in opposite directions across the equator and friction
+draws it toward lows. Seasonal reversal measures the propensity for a
+monsoon near low-latitude continental margins.
+
+The atmosphere retains the background flow separately from the surface
+wind. A child samples pressure, background circulation, seasonal reversal
+and broad shelter from its immediate parent. Terrain probes beyond the
+child read the parent's dry elevations. The strongest upwind obstruction
+sets shelter. The child applies land drag, steering, forward blockage and
+crest and pass acceleration once to the inherited background. Local
+bearing anchors are evaluated at the new stations in world coordinates.
+Wind direction is east and north in the map frame. Speed is relative and
+interpolated separately so converging vectors preserve their strength.
+
+The current revision includes circulation alongside geology. It publishes
+arrowed `wind-streamline` features on `vector:climate` and four rasters
+under Climate / Wind for speed, shelter, seasonal reversal and deep
+pressure. The [wind harness](noise_lab/README.md#atmospheric-circulation)
+also exposes surface pressure and individual pressure contributions.
+
 ### Editor and publication
 
 The editor presents continents, geological structure, landforms and elevation

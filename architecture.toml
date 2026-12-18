@@ -172,6 +172,19 @@ exclude_paths = [
 ]
 authorities = ["docs/adr/0031-library-owned-scale-resolution.md", "docs/design/copperhead.md"]
 
+[components."copperhead.processes.climate"]
+role = "process"
+responsibility = "Realize the shared planetary past and atmospheric circulation on finished geology, refining from the immediate parent."
+paths = ["python/src/atlas/generation/copperhead/processes/climate/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.climate"]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = ["docs/design/copperhead.md"]
+
 [components."copperhead.processes.continents"]
 forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
 role = "process"

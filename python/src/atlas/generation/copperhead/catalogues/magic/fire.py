@@ -24,6 +24,7 @@ from atlas.generation.materials.rock import ROCKS, Rock
 
 from .medium import Frame, Habitat, Model, Path, Pattern, Style, belt, path
 
+IMPACT_FAN = 2
 SPENT_STAGE = 2
 MODERATE_JOINTING = 0.32
 HIGH_JOINTING = 0.61
@@ -282,7 +283,7 @@ def suitability(rock: Rock, fracture: float, _height: float | None) -> float:
 def style(seed: int, host: Feature | None, rock: Rock, fracture: float) -> Style:
     rng = Stream(seed)
     swarm = rng.unit() < 0.24 + 0.58 * fracture
-    origin = 2 if host and host.domain.group == Group.IMPACT else int(swarm)
+    origin = IMPACT_FAN if host and host.domain.group == Group.IMPACT else int(swarm)
     joints = ROCKS[rock].jointing + 0.36 * fracture
     return (
         origin,
@@ -427,3 +428,14 @@ def conduction(f: Frame, routes: tuple[Path, ...], cores: Field) -> tuple[Field,
             east[rows, cols] += tangent[:, 0] * weights
             north[rows, cols] += tangent[:, 1] * weights
     return flux, east, north
+
+
+def geothermal(style: Style) -> bool:
+    """Impact stock and spent systems no longer carry geothermal heat."""
+    origin, _, stage = style
+    return origin != IMPACT_FAN and stage != SPENT_STAGE
+
+
+def warming_c(energy: Field) -> Field:
+    """Map active vein intensity into the four-degree source scale."""
+    return 4 * np.tanh(energy)

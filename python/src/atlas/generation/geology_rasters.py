@@ -7,7 +7,9 @@ import numpy as np
 import shapely as geo
 
 from atlas.generation.copperhead.arrays import Field, buffer
+from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes.geology import Geology
+from atlas.generation.copperhead.products.climate import Wind
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS
@@ -23,7 +25,7 @@ def coverage(g: Geology) -> bytes | None:
     return geo.intersects_xy(g.domain, *grid.points())[::-1].tobytes()
 
 
-def rasters(writer: Publisher, header: PackedDescriptor, g: Geology) -> None:
+def rasters(writer: Publisher, header: PackedDescriptor, g: Geology, wind: Wind) -> None:
     terrain, movement = g.terrain, g.movement
     grid = terrain.grid
     m = g.magic
@@ -37,12 +39,12 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology) -> None:
         south + (np.arange(height) + 0.5) * (north - south) / height,
     )
 
-    def pixels(data: Field, *, categorical: bool = False) -> Field:
+    def pixels(data: Field, source: Grid = grid, *, categorical: bool = False) -> Field:
         if categorical:
             row = np.clip(np.rint((y - grid.y.item(0)) / grid.step).astype(int), 0, len(grid.y) - 1)
             col = np.rint((x - grid.x.item(0)) / grid.step).astype(int)
             return data[row, col % len(grid.x) if wraps else np.clip(col, 0, len(grid.x) - 1)][::-1]
-        return grid.linear(data, x, y, wraps=wraps)[::-1]
+        return source.linear(data, x, y, wraps=wraps)[::-1]
 
     spec = json.dumps({"width": width, "height": height, "bounds": header.bounds})
     mask = (
@@ -57,7 +59,14 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology) -> None:
     publish_raster(writer, header, "terrain", "Elevation", ["Terrain"], *elevation)
 
     def field(
-        key: str, label: str, data: Field, unit: str = "index", labels: tuple[str, ...] = ()
+        key: str,
+        label: str,
+        data: Field,
+        unit: str = "index",
+        labels: tuple[str, ...] = (),
+        *,
+        source: Grid = grid,
+        path: list[str] | None = None,
     ) -> None:
         categories = [
             {
@@ -81,10 +90,30 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology) -> None:
             }
         )
         encoded = atlas_native.field_raster(
-            spec, band, buffer(pixels(data, categorical=bool(labels))), wraps, mask
+            spec,
+            band,
+            buffer(pixels(data, source, categorical=bool(labels))),
+            wraps,
+            mask,
         )
         group = ["Magic", key.split(":")[1].title()] if key.startswith("magic:") else ["Geology"]
-        publish_raster(writer, header, "raster:" + key, label, group, *encoded)
+        publish_raster(
+            writer,
+            header,
+            "raster:" + key,
+            label,
+            path or group,
+            *encoded,
+        )
+
+    air = wind.circulation
+    for channel, title, values, unit in (
+        ("wind-speed", "Wind speed", wind.surface.speed, "relative"),
+        ("wind-shelter", "Wind shelter", wind.shelter, "index"),
+        ("wind-reversal", "Seasonal reversal", air.seasonal_reversal, "index"),
+        ("deep-pressure", "Deep atmospheric pressure", air.deep_pressure, "index"),
+    ):
+        field(channel, title, values, unit, source=wind.grid, path=["Climate", "Wind"])
 
     samples = g.materials
     indices = (

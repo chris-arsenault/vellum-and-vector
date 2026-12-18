@@ -10,7 +10,7 @@ import shapely as geo
 from atlas.contracts import MapId, MapRef, RevisionId
 from atlas.generation import checkpoint
 from atlas.generation.candidates import CopperDraft, Saved
-from atlas.generation.geology_features import clipped, magical, physical
+from atlas.generation.geology_features import airflow, clipped, magical, physical
 from atlas.generation.packs import Bucket, Disk, manifest_key
 from atlas.generation.publication import Superseded
 from atlas.gis.assets import geojson
@@ -52,7 +52,10 @@ def vectors(
         metres_per_unit=1,
         frame=Frame(origin=[0, 0, 0], rotation=0, floor=None),
     )
-    marks = [(m, clipped(g, m.geometry)) for m in (*physical(g), *magical(g))]
+    sky = saved.sky()
+    marks = [
+        (m, clipped(g, m.geometry)) for m in (*physical(g), *magical(g), *airflow(g, sky.wind))
+    ]
     marks = [(m, shape) for m, shape in marks if not shape.is_empty]
     vocab = Vocabulary.model_validate_json(
         atlas_native.vector_catalog(
@@ -175,7 +178,8 @@ def save(
         raise ValueError("Choose a name and generate geology first")
     base = draft.base
     ref = MapRef(map_id=base.map_id if base else MapId(uuid4()), revision=RevisionId(uuid4()))
-    saved = Saved(draft.settings, draft.result)
+    draft.compute(0)
+    saved = Saved(draft.settings, draft.result, draft.atmosphere)
     committed = False
     with staged_assets(maps.storage) as assets:
         header, batch = vectors(saved, ref, name, assets)
@@ -183,7 +187,7 @@ def save(
         writer.begin(header, base, progressive=False)
         try:
             writer.append(ref, batch)
-            rasters(writer, header, saved.geology)
+            rasters(writer, header, saved.geology, saved.sky().wind)
             packs.put(manifest_key(ref), checkpoint.encode(saved))
             if not writer.finish(ref, guard):
                 raise Superseded

@@ -59,6 +59,31 @@ source, cause IDs, controls, cell centres, body, influence footprint and
 any vector courses with their parent IDs. These are inspection files.
 The lab does not place a global population or publish GIS layers.
 
+## Atmospheric circulation
+
+```sh
+scripts/science wind --seed 7
+scripts/science wind --reuse --repeat 31
+scripts/science wind --reuse --bearing 90
+```
+
+The first command saves finished world, regional and nested terrain under
+`.artifacts/noise-lab/out/wind/`. The default selection looks for a ridge
+in the region and a sheltered site downwind of high ground beyond the
+nested crop. Pass `--focus X_M Y_M` to follow a specific site instead.
+Use `--out` to keep different sets of maps. With `--reuse`, the three
+saved checkpoints determine the seed, quality and windows. Bearings point
+downwind in degrees counterclockwise from east.
+
+`circulation.png` shows world pressure, wind speed and seasonal reversal.
+`forcing.png` isolates Fire and Aurora on the same ground. `region.png` and
+`nested.png` show each crop in its parent, local flow, speed and shelter.
+`pressure.npz` contains the component fields. `wind.json` records the shared
+past and median timings in milliseconds. The per-map wind time includes
+station preparation and excludes rendering and GIS publication. The
+separate world comparison uses prepared stations and includes tracing
+the short GIS streamlines. These timings overlap.
+
 ## Geology
 
 Run `scripts/science geology --seed 7` for a world, a region around the

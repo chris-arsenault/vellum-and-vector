@@ -19,6 +19,7 @@ from atlas.generation.workspace import Workspace
 from atlas.gis.database import RECORD, Hosted, Lan, Maps, Record
 from atlas.gis.description import describe
 from atlas.gis.inspection import readings
+from atlas.gis.layout import Descriptor
 from atlas.gis.library import SaveRequest, find, save
 from atlas.gis.navigation import State
 from atlas.gis.storage import Files
@@ -50,8 +51,17 @@ def published_gis(lan: Application, hosted: Application, store: Disk, parent: Ma
     t = perf_counter()
     desc = describe(hosted.maps, parent)
     assert desc["generatorVersion"] == copperhead.VERSION
+    layers = Descriptor.model_validate(desc).layers
+    climate = next(layer for layer in layers if layer.id == "vector:climate")
+    assert any(t.kind == "wind-streamline" and t.count > 0 for t in climate.catalog.feature_types)
     space = UUID(str(desc["primarySpaceId"]))
     fields = readings(hosted.maps, parent, space, [[1e6, 1e6]], None)[0]
+    assert {
+        "raster:wind-speed",
+        "raster:wind-shelter",
+        "raster:wind-reversal",
+        "raster:deep-pressure",
+    } <= {str(r["layerId"]) for r in fields}
     assert len([r for r in fields if str(r["layerId"]).endswith(":coverage")]) == MAGIC_SYSTEM_COUNT
     assert all(r["category"] for r in fields if r["layerId"] in ("raster:rock", "raster:crust"))
     assert not lan.geology({"action": "available", "map": wire})
@@ -109,6 +119,13 @@ def verify_height(lan: Application, mcp: Tools, saved: Saved, view: Record) -> N
     lan.geology({"action": "discard", "candidates": [changed_height["candidate"]]})
 
 
+def check_air(saved: Saved, regional: Saved) -> None:
+    assert saved.atmosphere is not None
+    assert regional.atmosphere is not None
+    assert regional.atmosphere.past == saved.atmosphere.past
+    assert regional.atmosphere.wind.surface.speed.max() > 0
+
+
 def check(root: Path) -> None:
     with database(with_fixture=False) as db:
         assets = Files(root / "assets")
@@ -148,6 +165,7 @@ def check(root: Path) -> None:
         )
         regional = restore(store, ref)
         assert regional.settings.parent == parent
+        check_air(saved, regional)
         layer = regional.geology.magic.fire
         assert source.id in layer
         assert layer.sample(regional.geology.terrain.grid, "energy", ids=[source.id]).max() > 0

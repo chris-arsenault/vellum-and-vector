@@ -53,9 +53,11 @@ class Grid:
         px = (x - self.x.item(0)) / self.step
         py = (y - self.y.item(0)) / self.step
         if wraps:
-            px = px % len(self.x) + 1
-            field = np.pad(field, ((0, 0), (1, 1)), mode="wrap")
-        return ndi.map_coordinates(field, np.stack((py, px)), order=1, mode="nearest")
+            # Longitude wraps, latitude stops at the last row. Avoid copying
+            # the source grid for each probe along a path.
+            py = np.clip(py, 0, len(self.y) - 1)
+        mode = "grid-wrap" if wraps else "nearest"
+        return ndi.map_coordinates(field, np.stack((py, px)), order=1, mode=mode)
 
     def refine_shore(self, field: Field, parent: Geometry, parent_step: float) -> Field:
         """Use the inherited land fraction at the parent scale, plus finer fluctuations.
