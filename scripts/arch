@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MANIFEST="$ROOT/tools/arch/Cargo.toml"
+TARGET_DIR="${ARCH_TARGET_DIR:-$ROOT/tools/arch/target}"
+BIN="$TARGET_DIR/release/arch"
+
+if [[ ! -x "$BIN" ]] || [[ -n "$(find "$ROOT/tools/arch/src" "$MANIFEST" -newer "$BIN" 2>/dev/null)" ]]; then
+  cargo +stable build --quiet --locked --release --manifest-path "$MANIFEST" --target-dir "$TARGET_DIR"
+fi
+
+HAS_ROOT=0
+for arg in "$@"; do
+  if [[ "$arg" == "--root" || "$arg" == --root=* ]]; then
+    HAS_ROOT=1
+    break
+  fi
+done
+
+if [[ "$HAS_ROOT" -eq 1 ]]; then
+  exec "$BIN" "$@"
+else
+  exec "$BIN" --root "$ROOT" "$@"
+fi
