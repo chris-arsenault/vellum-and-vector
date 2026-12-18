@@ -15,6 +15,7 @@ type Profile = tuple[
     XY,
 ]
 type Layout = tuple[Profile, bool, XY, tuple[float, float, float, float], Curve, Curve, float]
+CRYSTAL_CLEAVAGE = (0.0, 1.309)
 ZERO: Curve = ((1.0, 0.0),)
 ONE: Curve = ((1.0, 1.0),)
 

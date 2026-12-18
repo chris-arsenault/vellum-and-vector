@@ -92,17 +92,10 @@ class Surface:
 
     def sample(self, x: Field, y: Field, *, wraps: bool = False) -> Field:
         """Keep the inherited land and seafloor grades independent at a shore."""
-        grid = self.grid
-        px = (x - grid.x.item(0)) / grid.step
-        py = (y - grid.y.item(0)) / grid.step
         z = self.heights
-        if wraps:
-            px = px % len(grid.x) + 1
-            z = np.pad(z, ((0, 0), (1, 1)), mode="wrap")
-        positions = np.stack((py, px))
 
         def sample(values: Field) -> Field:
-            return ndi.map_coordinates(values, positions, order=1, mode="nearest")
+            return self.grid.linear(values, x, y, wraps=wraps)
 
         # Pick the parent side by area, independent of the relative heights.
         # Opposite-side samples contribute sea level at the transition.

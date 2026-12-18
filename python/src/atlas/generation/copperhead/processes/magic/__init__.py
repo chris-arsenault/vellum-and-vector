@@ -8,6 +8,7 @@ import numpy as np
 import shapely as geo
 
 from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.catalogues.magic import aurora, pressure
 from atlas.generation.copperhead.catalogues.magic.fire import DEPOSITS, systems
 from atlas.generation.copperhead.catalogues.magic.greenwood import AQUIFERS
 from atlas.generation.copperhead.catalogues.magic.hallowed import (
@@ -27,9 +28,10 @@ from atlas.generation.copperhead.families.magic import (
 )
 from atlas.generation.copperhead.families.resolution import Articulation, Family, Subject, resolve
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import Landforms
-from atlas.generation.copperhead.products.magic import FireLayer, Layer
-from atlas.generation.copperhead.products.provinces import Structure
+from atlas.generation.copperhead.products.magic import Aurora, FireLayer, Layer, Pressure
+from atlas.generation.copperhead.products.provinces import Indices, Samples, Structure
 from atlas.generation.copperhead.products.terrain import Surface, Window, accommodate, finer
 from atlas.generation.copperhead.scale import Scale
 
@@ -175,6 +177,37 @@ def salt_layer(
     st: Structure, forms: Landforms, ground: Surface, parent: Layer | None = None
 ) -> Layer:
     return layer(Population(st, forms, BASINS, ground), parent)
+
+
+def crystallize(
+    seed: int, chart: Scale, samples: Samples, surface: Surface, shore: Field, parent: Aurora | None
+) -> tuple[Aurora, Surface]:
+    grid = surface.grid
+    layer = aurora.deposit(seed, chart, grid, samples, parent)
+    change, coverage = aurora.cleave(layer, surface.heights, shore)
+    return layer, apply_field(surface, change, coverage, parent.grid if parent else None)
+
+
+def crush(
+    land: Continents,
+    chart: Scale,
+    rock: Indices,
+    surface: Surface,
+    shore: Field,
+    parent: Pressure | None,
+) -> tuple[Pressure, Surface]:
+    sites = parent.sources if parent else pressure.sources(land, surface, shore)
+    period = chart.width if chart.cylindrical else None
+    layer = pressure.propagate(land, surface, rock, sites, period, parent)
+    change, coverage = pressure.excavate(layer, surface, rock, shore)
+    return layer, apply_field(surface, change, coverage, parent.arrivals.grid if parent else None)
+
+
+def apply_field(surface: Surface, change: Field, coverage: Field, prior: Grid | None) -> Surface:
+    if prior is not None:
+        change = finer(change, surface.grid.step, prior.step, coverage)
+    edit = Window(surface.grid).edit("add", accommodate(surface.heights, change))
+    return surface.apply([edit])
 
 
 def displace(

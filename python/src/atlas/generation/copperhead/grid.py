@@ -46,6 +46,15 @@ class Grid:
         py = (y - self.y.item(0)) / self.step
         return ndi.map_coordinates(field, np.stack((py, px)), order=3, mode="nearest")
 
+    def linear(self, field: Field, x: Field, y: Field, *, wraps: bool = False) -> Field:
+        """Interpolate a continuous quantity without overshoot across the longitude join."""
+        px = (x - self.x.item(0)) / self.step
+        py = (y - self.y.item(0)) / self.step
+        if wraps:
+            px = px % len(self.x) + 1
+            field = np.pad(field, ((0, 0), (1, 1)), mode="wrap")
+        return ndi.map_coordinates(field, np.stack((py, px)), order=1, mode="nearest")
+
     def refine_shore(self, field: Field, parent: Geometry, parent_step: float) -> Field:
         """Use the inherited land fraction at the parent scale, plus finer fluctuations.
 

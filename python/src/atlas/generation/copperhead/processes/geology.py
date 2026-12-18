@@ -36,8 +36,10 @@ class Construction:
     magic: Magic
     foundation: Surface
     formed: Surface
+    aurora_change: Field
     greenwood_change: Field
     salt_change: Field
+    pressure_change: Field
     tectonic_m: Field
     hallowed_change: Field
 
@@ -121,7 +123,7 @@ def construct(
         else provinces.world(seed, land, structure_controls)
     )
     mark("provinces")
-    substrate = develop(coast, st, st.seed, controls.roughness)
+    substrate, samples = develop(coast, st, st.seed, controls.roughness)
     inherited = None
     base = substrate
     if parent:
@@ -163,6 +165,12 @@ def construct(
         parent_step=parent.formed.grid.step if parent else None,
     )
     mark("construction")
+    before = formed.heights
+    sky, formed = magic.crystallize(
+        seed, st.chart, samples, formed, coast.distance, parent.magic.aurora if parent else None
+    )
+    aurora_change = formed.heights - before
+    mark("aurora")
     prior = parent.magic.greenwood if parent else None
     colonies = magic.greenwood_layer(st, forms, formed, prior)
     parent_step = parent.formed.grid.step if parent else None
@@ -174,11 +182,22 @@ def construct(
     mark("greenwood")
     prior = parent.magic.salt if parent else None
     deposits = magic.salt_layer(st, forms, formed, prior)
-    sources = Magic(fire, colonies, deposits, wards)
     before = formed.heights
     formed = magic.displace(formed, coast.distance, deposits, "expansion_m", 1, prior, parent_step)
     salt_change = formed.heights - before
     mark("salt")
+    before = formed.heights
+    pressure, formed = magic.crush(
+        land,
+        st.chart,
+        samples.rock.reshape(before.shape),
+        formed,
+        coast.distance,
+        parent.magic.pressure if parent else None,
+    )
+    pressure_change = formed.heights - before
+    sources = Magic(fire, colonies, deposits, wards, sky, pressure)
+    mark("pressure")
     return (
         Construction(
             seed,
@@ -192,8 +211,10 @@ def construct(
             sources,
             base,
             formed,
+            aurora_change,
             greenwood_change,
             salt_change,
+            pressure_change,
             protection.incoming,
             protection.change,
         ),
@@ -240,8 +261,10 @@ def run(
         raw.magic,
         raw.foundation,
         raw.formed,
+        raw.aurora_change,
         raw.greenwood_change,
         raw.salt_change,
+        raw.pressure_change,
         raw.tectonic_m,
         raw.hallowed_change,
         terrain,

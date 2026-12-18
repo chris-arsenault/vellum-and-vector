@@ -262,7 +262,8 @@ def test_seafloor_inherits_a_shelf_break_beyond_two_crops() -> None:
         x, _ = grid.points()
         zero = np.zeros_like(x)
         coast = Coast(Surface(grid, zero), 100000 - x, zero)
-        z = develop(coast, s, s.seed, 1.0).heights
+        surface, _ = develop(coast, s, s.seed, 1.0)
+        z = surface.heights
         assert z[:, -1].mean() < -140
         assert z[:, 0].mean() > -100
     # On the ocean side, a crop near the same contact still sees the slope.
@@ -270,5 +271,6 @@ def test_seafloor_inherits_a_shelf_break_beyond_two_crops() -> None:
     grid = Grid.cover(deep.scale.bounds, 2000)
     x, _ = grid.points()
     zero = np.zeros_like(x)
-    z = develop(Coast(Surface(grid, zero), 100000 - x, zero), deep, deep.seed, 1.0).heights
+    surface, _ = develop(Coast(Surface(grid, zero), 100000 - x, zero), deep, deep.seed, 1.0)
+    z = surface.heights
     assert z[:, 0].mean() > -250 and z[:, -1].mean() < -2000

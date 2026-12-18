@@ -461,8 +461,9 @@ retains the ground at four checkpoints. Use `geology.world(seed)` and
    Overlapping branches share a foundation. A host constructs its embedded
    parts once. Pinned sites take precedence. Fire hardens rock during
    weathering. Hallowed diverts fault movement and uplift as they occur.
-   Greenwood dissolves soluble ground on the resulting grade, then Salt
-   expands confined beds.
+   Aurora grows crystal faces on the resulting grade. Greenwood dissolves
+   soluble ground, then Salt expands confined beds. Pressure crosses
+   the resulting seabed and excavates receiving shelves.
    Tectonic sections sample the same breadth field as their deformation
    bands. They taper along the axis at its tips and toward the coast.
    A cut in low ground or a rise in shallow water uses the available
@@ -575,6 +576,37 @@ redirects only movement added at its own scale.
 `hallowed_change` sums the signed adjustments applied at this resolution.
 Later landforms act on the changed grade.
 
+### Aurora in geological construction
+
+The [Aurora catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/aurora.py)
+uses the world seed and chart to tilt the magnetic axis. A broad pair of
+irregular ovals describes long-term exposure. Narrower curtains split,
+meet and fade within that geography. Light falls over land and water alike.
+The substrate pass supplies the actual rock and grain samples to both
+terrain construction and Aurora.
+
+`magic.aurora` holds continuous fields on the terrain grid. `incident`
+measures incoming light. The bed catches a share, keeps some and releases
+the rest to nearby beds. Quartz content, porosity and jointing determine
+how much the receiving rock holds as `retained` charge. Long-term
+`exposure` and the host rock determine `crystal`, the extent of lattice
+growth. A dark bed can still have a strongly developed lattice. The
+product retains the rock indices and crystal axis in radians.
+
+On exposed ground, faces grow out from local high points along the two
+cleavage directions shared with crystalline coasts. The surrounding relief
+sets the slope. Growth draws material from its neighbourhood, so
+`aurora_change` records both rises and cuts in metres. The shoreline
+limits the edit. Flat ground can carry charge without acquiring relief.
+
+A child samples the immediate parent's sky and retained charge. Local
+magnetic variation concentrates or disperses incoming light. The transfer
+kernel also reads draining beds beyond the crop, wrapping longitude on a
+cylinder. New rock detail resolves the local share of retention and growth.
+The inherited lattice and the local grain contribute to the axis, with
+opposite bearings describing the same plane. Only terrain detail below
+the parent's sampling footprint is applied again.
+
 ### Greenwood in geological construction
 
 After weathering, the [Greenwood catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/greenwood.py)
@@ -625,6 +657,35 @@ confines that expansion while joints and faults release pressure.
 signed terrain edit across the map. The shared displacement operation
 applies the full response for new sources and only finer detail for
 inherited ones. Negative detail locally reduces inherited expansion.
+
+### Pressure in geological construction
+
+The [Pressure catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/pressure.py)
+places sources in deep, open water on the world. Each emits broad beams
+on several bearings. Depth gradients turn them towards shallower water.
+Shelf breaks and vector shorelines reflect part of the incident force,
+absorb another part and let the remainder through. Rock hardness controls
+how quickly transmitted force dies inland. A narrow island can interrupt
+a beam even when both neighbouring samples are water.
+
+Python supplies the medium, interfaces and emissions to the shared
+[transport kernel](../../crates/atlas-hpc/src/transport.rs). It traces
+the paths and accumulates directional arrivals by source and cell.
+`magic.pressure` exposes intensity, horizontal and vertical components
+of travel in map coordinates, opposition and absorption. Two strong
+head-on arrivals have little net movement and high opposition.
+
+A child samples inward flux from its immediate parent along each edge.
+Separate bearings survive the crossing. The child traces them through
+its own bathymetry and emits any part of an existing source aperture
+inside the crop. A beam's flank can therefore cross a map containing
+neither the source nor its central axis.
+
+Absorption and opposing fronts concentrate excavation in shallow water.
+The process reads the bed once, then applies the response before coherence.
+The signed `pressure_change` records only the edit at this level. As with
+Aurora, refinements add fine detail to the inherited grade. A positive
+correction leaves a locally shallower cut.
 
 ### First editor milestone
 

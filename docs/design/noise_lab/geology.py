@@ -22,6 +22,20 @@ def register(sub, out):
     )
     layer = p.add_mutually_exclusive_group()
     layer.add_argument(
+        "--pressure",
+        dest="layer",
+        action="store_const",
+        const="pressure",
+        help="Follow fronts, opposition, absorbed force and shelf excavation",
+    )
+    layer.add_argument(
+        "--aurora",
+        dest="layer",
+        action="store_const",
+        const="aurora",
+        help="Follow magnetic curtains, stored charge and the resulting crystal faces",
+    )
+    layer.add_argument(
         "--hallowed",
         dest="layer",
         action="store_const",
@@ -580,7 +594,12 @@ def magic_review(levels, source, stats, path, layer):
                 parent_step=parent.formed.grid.step if parent else None,
             )
             change = (
-                g.formed.heights - g.salt_change - g.greenwood_change - control.heights
+                g.formed.heights
+                - g.pressure_change
+                - g.salt_change
+                - g.greenwood_change
+                - g.aurora_change
+                - control.heights
             )
         else:
             change = getattr(g, layer + "_change")
@@ -663,6 +682,119 @@ def magic_review(levels, source, stats, path, layer):
     return [magic.save(fig, path), *files]
 
 
+def aurora_focus(g):
+    """Favour exposed crystal near a transition between bright and spent ground."""
+    from scipy.ndimage import gaussian_filter
+
+    a = g.magic.aurora
+    radius = min(a.crystal.shape) / 30
+    score = gaussian_filter(np.abs(g.aurora_change), radius)
+    bright = gaussian_filter(a.retained, radius)
+    contrast = np.sqrt(
+        np.maximum(0, gaussian_filter(a.retained**2, radius) - bright**2)
+    )
+    row, col = np.unravel_index(np.argmax(score * (0.02 + contrast)), score.shape)
+    return a.grid.x.item(col), a.grid.y.item(row)
+
+
+def aurora_review(levels, path):
+    """Keep field scales fixed across crops and show the actual signed edit."""
+    from atlas.generation.copperhead.products.terrain import Surface
+    from matplotlib.colors import LinearSegmentedColormap, PowerNorm
+    from matplotlib.patches import Rectangle
+
+    from . import magic
+
+    glow = LinearSegmentedColormap.from_list(
+        "curtain", ["#080f21", "#243a79", "#4266bc", "#36d8bb", "#deffde"]
+    )
+    lattice = LinearSegmentedColormap.from_list(
+        "crystal", ["#0a1022", "#402876", "#b579d5", "#d5d4ff", "#edffff"]
+    )
+    fig, axes = magic.sheet(
+        len(levels),
+        5,
+        f"Aurora    /    Seed {levels[0][1].seed}",
+        "Green shows incoming and stored light. Violet shows lasting crystal. Red rises and blue falls.",
+    )
+    comparison, panels = magic.sheet(
+        len(levels),
+        3,
+        "Aurora    /    Cleavage on the same ground",
+        "Before and after isolate the local edit on the inherited terrain. The last column includes subsequent processes.",
+    )
+    for i, (name, g) in enumerate(levels):
+        a = g.magic.aurora
+        x, y = a.grid.x, a.grid.y
+        extent = (x[0], x[-1], y[0], y[-1])
+        delta = g.aurora_change
+        limit = np.percentile(np.abs(delta[delta != 0]), 99.5) if delta.any() else 1
+        for ax, label, channel, cmap, ceiling in zip(
+            axes[i],
+            ("Incident", "Retained", "Crystal growth", "Local change"),
+            (a.incident, a.retained, a.crystal, delta),
+            (glow, glow, lattice, "RdBu_r"),
+            (1, 0.5, 1, limit),
+        ):
+            signed = channel is delta
+            ax.imshow(
+                channel,
+                extent=extent,
+                origin="lower",
+                cmap=cmap,
+                norm=PowerNorm(1 if signed else 0.55, -limit if signed else 0, ceiling),
+            )
+            ax.contour(
+                x, y, g.coast.distance, [0], colors="white", linewidths=0.4, alpha=0.55
+            )
+            ax.set_title(label, color=magic.INK, fontsize=11, loc="left")
+            ax.text(
+                0.96,
+                0.04,
+                f"±{limit:.1f} m" if signed else f"{ceiling:g}",
+                color=magic.INK,
+                ha="right",
+                transform=ax.transAxes,
+                fontsize=9,
+                bbox={"fc": magic.BG, "ec": "none", "alpha": 0.8},
+            )
+        surface = getattr(g, "terrain", g.formed)
+        paint(axes[i, 4], surface)
+        axes[i, 4].set_title(
+            f"{name}  /  {a.grid.step:,.0f} m cells",
+            color=magic.INK,
+            fontsize=11,
+            loc="left",
+        )
+        for ax in axes[i]:
+            ax.set_axis_off()
+            if i + 1 < len(levels):
+                w, s, e, n = levels[i + 1][1].land.scale.bounds
+                ax.add_patch(
+                    Rectangle((w, s), e - w, n - s, ec="#ffda72", lw=1, fill=False)
+                )
+        after = (
+            g.formed.heights - g.pressure_change - g.salt_change - g.greenwood_change
+        )
+        for ax, label, stage in zip(
+            panels[i],
+            (
+                f"{name}  /  Before",
+                "After Aurora",
+                "Finished" if hasattr(g, "terrain") else "Raw terrain",
+            ),
+            (Surface(a.grid, after - delta), Surface(a.grid, after), surface),
+            strict=True,
+        ):
+            paint(ax, stage)
+            ax.set_title(label, color=magic.INK, fontsize=11, loc="left")
+            ax.set_axis_off()
+    return [
+        magic.save(fig, path),
+        magic.save(comparison, path.with_stem(path.stem + "-terrain")),
+    ]
+
+
 def run(args):
     from atlas.generation.copperhead.processes import geology
     from atlas.generation.copperhead.products.landforms import Group
@@ -672,6 +804,8 @@ def run(args):
     controls = Defaults(action="defaults").controls()
     levels = []
     point = args.focus
+    if args.layer == "pressure":
+        from . import pressure
     source = None
     stats = {}
     args.out.mkdir(parents=True, exist_ok=True)
@@ -714,9 +848,17 @@ def run(args):
                 args.focus
                 or (host.centre if host else g.land.domain.centroid).coords[0]
             )
-            if args.layer:
+            if args.layer == "pressure":
+                point = args.focus or pressure.focus(g)
+            elif args.layer == "aurora":
+                point = args.focus or aurora_focus(g)
+            elif args.layer:
                 source = select_source(g, args.focus, args.layer)
                 point = args.focus or source.subject.centre.coords[0]
+        elif name == "Region" and args.layer == "pressure" and not args.focus:
+            point = pressure.focus(g)
+        elif name == "Region" and args.layer == "aurora" and not args.focus:
+            point = aurora_focus(g)
         elif name == "Region" and args.layer in ("salt", "hallowed") and not args.focus:
             point = active_margin(g, source.subject.id, args.layer)
         seconds = perf_counter() - start
@@ -731,6 +873,13 @@ def run(args):
             "grid": z.shape,
             "heights_m": [float(z.min()), float(z.max())],
             "formations": len(g.forms.formations),
+            "aurora": {
+                "peak_incident": float(g.magic.aurora.incident.max()),
+                "peak_retained": float(g.magic.aurora.retained.max()),
+                "peak_crystal": float(g.magic.aurora.crystal.max()),
+                "min_change_m": float(g.aurora_change.min()),
+                "max_change_m": float(g.aurora_change.max()),
+            },
             "greenwood_sources": len(g.magic.greenwood),
             "hallowed_sources": len(g.magic.hallowed),
             "salt_sources": len(g.magic.salt),
@@ -758,6 +907,8 @@ def run(args):
             },
             "wrong_side": int(np.count_nonzero(z * g.coast.distance < 0)),
         }
+        if args.layer == "pressure":
+            stats[name]["pressure"] = pressure.metrics(g)
         if not args.before_coherence:
             stats[name].update(summits=len(g.summits.peaks), hosts=len(g.summits.hosts))
         print(name, json.dumps(stats[name]), flush=True)
@@ -766,7 +917,11 @@ def run(args):
     path = args.out / f"geology-{args.seed}{suffix}.png"
     report = path.with_suffix(".json")
     files = []
-    if args.layer:
+    if args.layer == "pressure":
+        files.extend(pressure.review(levels, path.with_stem(path.stem + "-pressure")))
+    elif args.layer == "aurora":
+        files.extend(aurora_review(levels, path.with_stem(path.stem + "-aurora")))
+    elif args.layer:
         review = path.with_stem(path.stem + "-" + args.layer)
         overlay = review.with_stem(review.stem + "-overlay")
         files.extend(magic_overlay(levels, source.subject.id, overlay, args.layer))

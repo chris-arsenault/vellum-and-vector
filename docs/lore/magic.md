@@ -8,17 +8,15 @@ offer beliefs and customs that a world author can adapt without adopting a parti
 Peoples, gods, places and events are left to the author. "Practitioner" means anyone who works with
 a system, regardless of species.
 
-All seven are implemented as described in the
-[product contract](../product-spec.md#103-magical-generation--the-seven-systems); the model
-they share, materials with origins, stocks and carriers whose meetings are processes of their
-own, is [ADR 0007](../adr/0007-magic-systems-are-materials.md).
+The [product contract](../product-spec.md#103-magical-generation--the-seven-systems) describes
+where each magic comes from, what carries it and how it shapes the map.
 
 ## The seven
 
 | System                          | Medium                           | Epigraph                                                            |
 | ------------------------------- | -------------------------------- | ------------------------------------------------------------------- |
 | [Fire](magic/fire.md)           | stone, including fallen cores    | _The hearth that can be carried._                                   |
-| [Aurora](magic/aurora.md)       | ice                              | _The light withdrew. Its sparks remain in the ice._                 |
+| [Aurora](magic/aurora.md)       | ice and crystal                  | _The light withdrew. Its sparks remain in the ice._                 |
 | [Pressure](magic/pressure.md)   | deep water                       | _The river that had to be caught before it could reach the ground._ |
 | [Greenwood](magic/greenwood.md) | sap and groundwater              | _The seed is the same everywhere. The ground decides._              |
 | [Salt](magic/salt.md)           | brine                            | _A garden in the bed of a vanished lake._                           |
@@ -29,12 +27,13 @@ own, is [ADR 0007](../adr/0007-magic-systems-are-materials.md).
 
 ## The shape of the seven
 
-Each system acts through its own medium. Fire stores heat in stone; Aurora holds charge in ice;
-Pressure travels through deep water and drives weather above it. Greenwood moves through sap and
-groundwater, Salt through brine. Veil occupies tears formed where other systems clash. Hallowed
-follows the routes and boundaries that people maintain. None serves as fuel for another. Where
-systems meet, their interference changes the landscape: cracked ground along a thermal rim, steam
-fractures, a line of dying trees or a tear in space.
+Each system acts through its own medium. Fire stores heat in stone. Aurora shapes crystal as it
+grows, and ice under its light remembers what happens there. Whole towns can be cut from that ice,
+their walls holding the memories of the people who live inside. Pressure travels through deep water
+and drives weather above it. Greenwood moves through sap and groundwater, Salt through brine. Veil
+occupies tears formed where other systems clash. Hallowed follows the routes and boundaries that
+people maintain. None serves as fuel for another. Where systems meet, their interference can leave
+cracked ground along a thermal rim, steam fractures, a line of dying trees or a tear in space.
 
 Each practice also has a cost. Fire burns its users. Aurora readers lose track of which memories are
 their own. Pressure users become slow to respond and feel partly absent, as though still in the
@@ -52,7 +51,7 @@ maintenance of the boundaries they protect.
 | Fire / Salt          | burnt-clean ground, the one way to end a Barrow heath                                                                                              |
 | Aurora / Pressure    | breached coast, Veil where fields change sharply                                                                                                   |
 | Aurora / Greenwood   | frozen forest front                                                                                                                                |
-| Aurora / Salt        | undeath: preserved dead on the Barrow heath                                                                                                        |
+| Aurora / Salt        | undeath on the Barrow heath, where a body keeps the imprint of its life                                                                            |
 | Pressure / Greenwood | salted coastal springs                                                                                                                             |
 | Pressure / Salt      | brine shore: fog and poisoned ground where a Pressure coast meets Salt land                                                                        |
 | Greenwood / Salt     | dying trees, Veil where fields change sharply                                                                                                      |

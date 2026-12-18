@@ -136,6 +136,14 @@ def talus(
     controls: tuple[float, float, float],
     iters: int,
 ) -> bytes: ...
+def transport(
+    shape: tuple[int, int],
+    cells: memoryview[float],
+    interfaces: memoryview[float] | None,
+    launches: memoryview[float],
+    periodic: bool,
+    tolerance: float,
+) -> bytes: ...
 def raster_segments(shape: tuple[int, int], data: memoryview[float]) -> bytes: ...
 def project_profile(
     shape: tuple[int, int], field: memoryview[float], normals: tuple[memoryview[float], memoryview[float]],

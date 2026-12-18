@@ -8,11 +8,13 @@ from uuid import UUID
 import numpy as np
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.arrays import XY, Field
 from atlas.generation.copperhead.catalogues.magic.fire import FireSystem
 from atlas.generation.copperhead.families.magic import Occurrence, Source
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.products.provinces import Indices
+from atlas.generation.copperhead.transport import Arrivals
 
 
 @dataclass(frozen=True)
@@ -66,8 +68,44 @@ class FireLayer(Layer):
 
 
 @dataclass(frozen=True)
+class Aurora:
+    """A continuous sky and its bedrock record. The axis is modulo half a turn."""
+
+    grid: Grid
+    wraps: bool
+    incident: Field
+    exposure: Field
+    retained: Field
+    crystal: Field
+    axis: Field
+    rock: Indices
+
+
+@dataclass(frozen=True)
+class Locus:
+    id: UUID
+    centre: XY
+    strength: float
+    width_m: float
+    bearings: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class Pressure:
+    sources: tuple[Locus, ...]
+    arrivals: Arrivals
+    intensity: Field
+    flux_x: Field
+    flux_y: Field
+    opposition: Field
+    absorption: Field
+
+
+@dataclass(frozen=True)
 class Magic:
     fire: FireLayer
     greenwood: Layer
     salt: Layer
     hallowed: Layer
+    aurora: Aurora
+    pressure: Pressure

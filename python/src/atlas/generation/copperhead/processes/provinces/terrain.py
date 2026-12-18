@@ -8,14 +8,14 @@ from atlas.generation.copperhead.catalogues.substrate import Spectra
 from atlas.generation.copperhead.catalogues.tectonics import Role
 from atlas.generation.copperhead.grid import smoothstep
 from atlas.generation.copperhead.processes.continents.terrain import Coast
-from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Structure
+from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Samples, Structure
 from atlas.generation.copperhead.products.terrain import Surface, Window
 from atlas.generation.copperhead.spatial import copies
 from atlas.generation.materials.crust import CRUSTS, Crust
 from atlas.generation.materials.rock import ROCKS
 
 
-def develop(coast: Coast, st: Structure, seed: int, roughness: float) -> Surface:
+def develop(coast: Coast, st: Structure, seed: int, roughness: float) -> tuple[Surface, Samples]:
     grid = coast.surface.grid
     fields = Spectra(seed, st.chart, grid)
     xy = np.column_stack((fields.x.ravel(), fields.y.ravel()))
@@ -83,4 +83,5 @@ def develop(coast: Coast, st: Structure, seed: int, roughness: float) -> Surface
         to_break,
     )
     target = np.where(shore > 0, land * smoothstep(0.0, wavelength * 0.02, shore), sea)
-    return coast.surface.apply([Window(grid).edit("blend", target, 1.0 - coast.coverage)])
+    surface = coast.surface.apply([Window(grid).edit("blend", target, 1.0 - coast.coverage)])
+    return surface, samples

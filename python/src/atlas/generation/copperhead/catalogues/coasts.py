@@ -3,7 +3,15 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from atlas.generation.copperhead.shapes import Bodies, Character, Curve, Motif, Profile, Roughness
+from atlas.generation.copperhead.shapes import (
+    CRYSTAL_CLEAVAGE,
+    Bodies,
+    Character,
+    Curve,
+    Motif,
+    Profile,
+    Roughness,
+)
 
 from .coastal_margins import CoastStyle4D
 from .coastal_systems import CoastalSystemStyle
@@ -922,7 +930,7 @@ COASTS: tuple[Coast, ...] = (
                 ),
                 cusp=((1.0, 0.3),),
                 facet=((1.0, 1.0),),
-                facets=(0.0, 1.309),
+                facets=CRYSTAL_CLEAVAGE,
                 grain=((1.0, 1.0),),
                 patchiness=((1.0, 0.3),),
                 skew=((1.0, 0.0),),

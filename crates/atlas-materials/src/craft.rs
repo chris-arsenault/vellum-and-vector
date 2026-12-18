@@ -72,8 +72,10 @@ pub static CRAFTS: Catalogue<CraftFacts> = Catalogue {
             epigraph: "The hearth that can be carried.",
         },
         CraftFacts {
-            entry: Entry::new(Craft::Aurora, "Aurora").about("Aurora holds charge in ice."),
-            medium: "ice",
+            entry: Entry::new(Craft::Aurora, "Aurora").about(
+                "Aurora shapes crystal and lets ice remember what happens on and within it.",
+            ),
+            medium: "ice and crystal",
             epigraph: "The light withdrew. Its sparks remain in the ice.",
         },
         CraftFacts {

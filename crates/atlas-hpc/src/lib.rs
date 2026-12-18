@@ -23,6 +23,7 @@
 mod flood;
 pub mod grid;
 pub mod surface;
+pub mod transport;
 pub use flood::compete;
 mod groups;
 mod heap;

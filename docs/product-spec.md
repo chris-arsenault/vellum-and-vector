@@ -701,9 +701,8 @@ individual or lower one.
 Seven distinct authored systems, not examples of interchangeable source/effect
 combinations: Fire, Aurora, Pressure, Greenwood, Salt, Hallowed and Veil. The
 [magic lore bible](lore/magic.md) carries each system's setting-neutral
-character, practice and cost; [ADR 0007](adr/0007-magic-systems-are-materials.md)
-records the model they share. Lore explains motivations; implementation
-establishes which geographic mechanisms exist. Named gods, peoples, artifacts,
+character, practice and cost. Lore explains motivations. The generator
+determines which geographic mechanisms exist. Named gods, peoples, artifacts,
 places and events are reference context, not atlas content requirements. Social
 applications below are setting-independent adaptations.
 
@@ -743,12 +742,18 @@ history inspection alone.
   reduced strength. Fire melting ice from below joins the glacial meltwater the
   runoff cuts with, and river warmth raises evaporation, so a Fire country's closed
   lakes die sooner and become Salt sources.
-- **Aurora:** charge accumulating toward colder terrain and held in ice, ground,
-  moraine and shelf; ice carries it and dumps it where it ends, while meltwater
-  removes charge. Stored charge keeps ice from ablating, casts a cold shadow, stills the
-  life within and cuts deeper under charged sliding ice; thawing ground settles,
-  within a bound each cell carries. Held ground charge acts without ice at a
-  reduced relict strength, so a deglaciated valley stays cold and still.
+- **Aurora:** the light follows the world's magnetic field. Repeated exposure
+  guides crystal growth along existing grain. The resulting faces and cleavage
+  remain after the charge drains. In the [lore](lore/magic/aurora.md), ice
+  records impressions of events and supplies building material for settlements
+  that thrive in the cold. A crystal's brightness measures its available charge,
+  separate from the memories in the ice and the strength of a structure.
+  Charge accumulates toward colder terrain in ice, ground, moraine and shelf.
+  Ice carries it and deposits it where it ends, while meltwater removes charge.
+  Stored charge slows ablation, cools nearby ground, slows growth and decay
+  and deepens the cuts made by sliding ice. Thawing ground settles within a
+  bound each cell carries. Residual ground charge keeps a deglaciated valley
+  cold at reduced strength.
 - **Pressure:** a deep-ocean locus whose rays, reflections and wakes crush,
   stress coasts and move water: upwelling and a cold sea surface where a ray
   shoals, fog on the coast it faces, warm still water in its wakes, and storms

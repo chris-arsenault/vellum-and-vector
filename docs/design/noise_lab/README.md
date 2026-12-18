@@ -73,10 +73,28 @@ The PNG and JSON under `.artifacts/noise-lab/out/geology/` share the
 seed in their filenames. The JSON includes elapsed time, CPU time, stage timings, physical
 bounds, sampling distance, extrema, summit counts and shoreline conflicts.
 
-Greenwood runs after landforms on the weathered grade. Inspect the most
-extensive dissolution on that map or supply `--focus X_M Y_M` to follow
-the nearest spring. Fire, Hallowed, Greenwood and Salt run in ordinary generation.
+Fire, Hallowed, Aurora, Greenwood and Salt run in ordinary generation.
 The inspection flags choose which one the harness follows.
+
+To follow Aurora through the three maps, run
+
+```sh
+scripts/science geology --seed 7 --aurora
+scripts/science geology --seed 7 --aurora --before-coherence
+```
+
+The automatic crops favour visible cleavage near contrasts in stored
+charge. Use `--focus X_M Y_M` to hold the same location across runs.
+The `-aurora.png` sheet separates incident light, retained charge, crystal
+growth, signed displacement and terrain. Gold rectangles locate the next
+crop. The field colour scales stay fixed across maps. The displacement
+scale uses the local 99.5th percentile of nonzero magnitudes. The JSON
+records the full extremes. The `-aurora-terrain.png` sheet shows the
+same grade immediately before and after Aurora, then after later processes.
+
+Greenwood runs on the weathered grade after Aurora. Inspect the most
+extensive dissolution on that map or supply `--focus X_M Y_M` to follow
+the nearest spring.
 
 ```sh
 scripts/science geology --seed 7 --greenwood --before-coherence
@@ -123,6 +141,23 @@ The comparison sheet separates first precipitation, dissolved stock, solid
 residue and the latest front from the signed terrain edit. The JSON records
 the deposit and basin IDs and whether the source lies inside each selection.
 The NPZ files include the unspent reserve, released material and bed expansion.
+
+To inspect Pressure on the constructed seabed and the finished map, run
+
+```sh
+scripts/science geology --seed 7 --pressure --before-coherence
+scripts/science geology --seed 7 --pressure
+```
+
+The automatic view follows a receiving coast at each refinement.
+Use `--focus X_M Y_M` to centre both cuts on one point. The
+`-pressure.png` sheet shows intensity with travel arrows, opposition,
+absorption, signed bed change and terrain. Gold dots locate sources.
+Each panel labels its own colour limit. Blue indicates a deeper cut
+and red a shallower correction to inherited terrain. The JSON lists
+source positions, bearings, arriving source IDs and stage timings.
+The `-pressure-shelf.png` sheet isolates an island shadow, opposing
+fronts and a narrowing strait on an otherwise flat shelf.
 
 Fire runs during normal geological construction. To follow a source
 through both refinements, run the comparison on a specific mountain belt.
