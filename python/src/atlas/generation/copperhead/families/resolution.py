@@ -2,15 +2,17 @@
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
-from math import hypot
+from math import hypot, sqrt
 from typing import Protocol
 from uuid import UUID
 
+import numpy as np
+import shapely as geo
 from shapely import Point
 from shapely.affinity import translate
 
 from atlas.generation.copperhead.arrays import key
-from atlas.generation.copperhead.chance import ranked
+from atlas.generation.copperhead.chance import keyed, ranked
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 
@@ -103,6 +105,7 @@ class Subject[D]:
 class Family[D]:
     distributions: tuple[Distribution, ...] = ()
     subjects: tuple[Subject[D], ...] = ()
+    resolve_m: float | None = None
 
     @property
     def resolved(self) -> tuple[Subject[D], ...]:
@@ -128,7 +131,7 @@ class Family[D]:
                 line = translate(d.support, xoff=dx) if dx else d.support
                 if frame.distance(line) <= d.uncertainty_m:
                     supports.append(replace(d, support=line))
-        return Family(tuple(supports), tuple(held))
+        return replace(self, distributions=tuple(supports), subjects=tuple(held))
 
 
 @dataclass(frozen=True)
@@ -252,18 +255,58 @@ def open_distributions(
     return result
 
 
+# A lone rank has 1:9 odds in quiet ground. A dense support shares
+# the opportunity for a surprise across its ranks.
+BACKGROUND_ODDS_AGAINST = 9.0
+NEIGHBOUR_SPANS = 2.0
+
+
+def discoveries[D](
+    candidates: list[Member], parent: Family[D], period: float | None
+) -> list[Member]:
+    """Thin independent ranks using local evidence from the full parent."""
+    if not candidates:
+        return []
+    supports = {m.source.id: m.source for m in candidates}
+    background = {
+        uid: 1 / (BACKGROUND_ODDS_AGAINST + d.spacings(d.spacing_m)) for uid, d in supports.items()
+    }
+    absent = np.array([1 - background[m.source.id] for m in candidates])
+    # A sparse population leaves evidence over more ground than a tight
+    # cluster of the same physical size. Unranked hosts use their own span.
+    spacing = {uid: d.spacing_m for d in parent.distributions for uid in d.placed}
+    points = np.array([m.nominal for m in candidates], dtype=object)
+    if period is not None:
+        xy = geo.get_coordinates(points)
+        offset = np.array([period, 0.0])
+        points = np.asarray(geo.points(np.concatenate((xy, xy - offset, xy + offset))))
+    tree = geo.STRtree(points)
+    for s in parent.subjects:
+        span = sqrt(s.radii.extent_m * s.radii.localize_m)
+        reach = NEIGHBOUR_SPANS * sqrt(span * (span + spacing.get(s.id, 0.0))) + s.uncertainty_m
+        body = s.body if s.body is not None else s.centre
+        hits = tree.query(body, predicate="dwithin", distance=reach)
+        if reach > 0 and len(hits):
+            distances = body.distance(points[hits])
+            influence = (1 - (distances / reach) ** 2) ** 3
+            np.multiply.at(absent, hits % len(candidates), 1 - influence)
+    draws = keyed(0, "family discovery", [key(m.id, "admission") for m in candidates])
+    return [m for i, m in enumerate(candidates) if draws.item(i) < 1 - absent.item(i)]
+
+
 def localize[D](
     model: Population[D],
     scale: Scale,
     frame: Geometry,
     distributions: list[Distribution],
+    parent: Family[D],
+    period: float | None,
     held: dict[UUID, Subject[D]],
     occupied: Occupied,
     existing: set[UUID],
     claim: Callable[[Subject[D]], Claim] | None,
 ) -> None:
     candidates: list[Member] = []
-    searches: list[Search] = []
     for d in distributions:
         for m in model.members(d):
             span = model.largest_span(m.magnitude)
@@ -272,7 +315,18 @@ def localize[D](
             if m.id in d.placed or m.id in existing or not frame.covers(m.nominal):
                 continue
             candidates.append(m)
-            searches.append(Search(m.id, m.nominal, d.uncertainty_m, span, carrier=d.carrier))
+    if parent.resolve_m is not None and scale.resolve_m <= parent.resolve_m:
+        candidates = discoveries(candidates, parent, period)
+    searches = [
+        Search(
+            m.id,
+            m.nominal,
+            m.source.uncertainty_m,
+            model.largest_span(m.magnitude),
+            carrier=m.source.carrier,
+        )
+        for m in candidates
+    ]
     if not searches:
         return
     orders = site_orders(frame, searches, model.sites(searches))
@@ -384,7 +438,9 @@ def resolve[D, G](
         distributions = open_distributions(
             carried.distributions, population.distributions(), tuple(claims), tuple(incoming)
         )
-        localize(population, scale, frame, distributions, held, occupied, existing, claim)
+        localize(
+            population, scale, frame, distributions, parent, period, held, occupied, existing, claim
+        )
 
     ground: list[G] = []
     work: list[UUID] = list(held)
@@ -434,7 +490,7 @@ def resolve[D, G](
                     continue
                 held[child.id] = replace(child, parent=whole.id)
                 work.append(child.id)
-    return Family(tuple(distributions), tuple(held.values())), ground
+    return Family(tuple(distributions), tuple(held.values()), scale.resolve_m), ground
 
 
 def refine[D](

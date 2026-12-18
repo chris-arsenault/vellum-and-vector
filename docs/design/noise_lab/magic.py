@@ -302,6 +302,7 @@ def export(s, folder, stem):
         "step_m": o.grid.step,
         "quantity": domain.model.quantity,
         "reach": mapping(feature.effects[0].footprint),
+        "retained": {e.kind: mapping(e.footprint) for e in feature.effects[1:]},
         "features": rows,
     }
     raw, meta = folder / f"{stem}.npz", folder / f"{stem}.json"

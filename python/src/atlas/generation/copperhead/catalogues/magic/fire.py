@@ -15,14 +15,14 @@ from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.chance import Stream, noise
 from atlas.generation.copperhead.contacts import trace
 from atlas.generation.copperhead.families.population import Distribution
-from atlas.generation.copperhead.grid import Grid, gaussian, smoothstep
+from atlas.generation.copperhead.grid import gaussian, smoothstep
 from atlas.generation.copperhead.products.landforms import Feature, Group, Landforms
 from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Structure
 from atlas.generation.copperhead.spatial import Geometry, coords, parts
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
 
-from .medium import Bedrock, Frame, Model, Path, Pattern, Style, belt, path
+from .medium import Frame, Habitat, Model, Path, Pattern, Style, belt, path
 
 # Physical dimensions of the reference ore body used for the composition study.
 REFERENCE_SPAN_M = 32000.0
@@ -290,7 +290,7 @@ def supports(st: Structure, forms: Landforms) -> Iterator[Distribution]:
             yield stock(site.id, site.geometry, 0.12 + 0.24 * exposure, 0.87)
 
 
-def suitability(rock: Rock, fracture: float) -> float:
+def suitability(rock: Rock, fracture: float, height: float | None) -> float:
     return ROCKS[rock].carries_fire * (1 + 3 * fracture)
 
 
@@ -302,61 +302,16 @@ def style(seed: int, host: Feature | None, rock: Rock, fracture: float) -> Style
     return (origin, int(joints > 0.32) + int(joints > 0.61), rng.integers(0, 3))
 
 
-def bedrock(st: Structure, grid: Grid, bearing: float) -> Bedrock:
-    x, y = grid.points()
-    xy = np.column_stack((x.ravel(), y.ravel()))
-    rock = st.sample(xy, nearest=True).rock
-    faults = np.zeros_like(x)
-    # A wide deformation band varies slowly over an individual ore body.
-    # Sample each intersecting band at its own spacing and interpolate.
-    frame = box(*grid.centres)
-    tree, _, widths = st.network
-    indices = np.asarray(
-        tree.query(frame, predicate="dwithin", distance=float(np.max(widths, initial=0.0))),
-        dtype=np.int64,
-    )
-    lines = parts(tree.geometries)
-
-    def samples(axis: Field, low: float, high: float, width: float) -> tuple[slice, Field]:
-        interval = slice(
-            int(axis.searchsorted(low - width)), int(axis.searchsorted(high + width, side="right"))
-        )
-        points = axis[interval]
-        if len(points) < 2:
-            return interval, points
-        span = points.item(-1) - points.item(0)
-        count = ceil(span / (0.18 * width / 5)) + 1
-        if count < len(points):
-            points = np.linspace(points.item(0), points.item(-1), count)
-        return interval, points
-
-    for i in range(len(indices)):
-        k = indices.item(i)
-        width = widths.item(k)
-        line = lines[k]
-        sigma = 0.18 * width
-        if line.distance(frame) > width:
-            continue
-        # Narrow fractures cover only a small part of a regional grid.
-        a, b, c, d = line.bounds
-        cols, xs = samples(grid.x, a, c, width)
-        rows, ys = samples(grid.y, b, d, width)
-        target = faults[rows, cols]
-        if not target.size:
-            continue
-        xx, yy = np.meshgrid(xs, ys)
-        distance = line.distance(np.asarray(geo.points(xx, yy)))
-        if distance.shape != target.shape:
-            zoom = (target.shape[0] / len(ys), target.shape[1] / len(xs))
-            distance = ndi.zoom(distance, zoom, order=1)
-        np.maximum(target, np.exp(-((distance / sigma) ** 2)), out=target)
-    return Bedrock(
-        np.array([ROCKS[k].carries_fire for k in ROCK_KEYS])[rock].reshape(x.shape),
-        np.array([ROCKS[k].hardness for k in ROCK_KEYS])[rock].reshape(x.shape),
-        np.array([ROCKS[k].jointing for k in ROCK_KEYS])[rock].reshape(x.shape),
-        faults.reshape(x.shape),
-        bearing,
-    )
+DEPOSITS = Habitat(
+    FIRE,
+    supports,
+    suitability,
+    style,
+    "ore",
+    apron=ceil(3 * HALO_SIGMA) + ceil(3 * RADIATION_SIGMA),
+    growth=FORK_CELLS,
+    samples_per_cell=2,  # Veins can be narrower than one terrain cell.
+)
 
 
 @dataclass(frozen=True)

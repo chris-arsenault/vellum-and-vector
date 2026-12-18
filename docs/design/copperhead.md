@@ -219,6 +219,21 @@ An existing body can acquire parts without running a population model or
 creating land again. An effect can reach a crop from outside the frame,
 independently of the body's extent.
 
+For each new independent occurrence, the resolver looks at nearby members
+of the same family on the parent map. Influence fades with distance from
+their bodies, or from their centres while outlines are pending. Larger
+members and wider parent spacing extend that influence. Several nearby
+members reinforce each other. A neighbouring body outside the crop can
+influence placement without becoming part of the child.
+
+The rule applies both to ranks becoming visible on an inherited support
+and to new supports such as a subdivided province. Away from established
+members, a small chance of discovery is shared across the expected ranks
+of each support. A dense population can therefore leave quiet ground empty.
+The draw belongs to the rank, preserving its identity, size and nominal
+position. World placement, inherited features, pins and the development
+of existing features' parts bypass this draw.
+
 For a long, narrow island, length determines when `Scale.resolve_m` allows
 an independent site. Width determines when `Scale.detail` allows its banks
 to be drawn. If an established island extends into the child from outside,
@@ -498,7 +513,7 @@ Adjacent districts share a trunk endpoint. Each takes its share of the
 remaining supply according to local rock conductance. Spent reaches keep
 the mineralized path between active districts.
 
-`magic.systems` records the system ID, tectonic host and complete course.
+`magic.fire.systems` records the system ID, tectonic host and complete course.
 Each district has its own occurrence ID with the system as its parent.
 Only districts in reach are carried into a refinement, together with the
 system they belong to. A child can follow a trunk back to its origin
@@ -523,6 +538,29 @@ resistance, including after a vein is spent. Landform solvers sample this
 material change in their own coordinates before weathering, incision and
 talus movement. Rock may carry Fire without a measurable elevation change.
 Child construction applies the existing inherited relief detail rule.
+
+### Greenwood in geological construction
+
+After weathering, the [Greenwood catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/greenwood.py)
+places spring colonies on dry ground. The area and permeability of each
+province's rock suite determine its aquifer capacity. Low sites on permeable
+or fractured rock are favoured. Fire and Greenwood use the same resolver
+with separate populations, so a colony can occupy a mineralized district.
+
+The Noise Lab model grows filaments from reservoirs and advances a living
+front through neighbouring contacts. Production supplies the real beds,
+fractures and marine barriers. Spring spacing and the time available for
+growth follow the physical extent of the colony. During refinement the
+exploratory skeleton resolves at a coarser spacing than the local exchanges
+between roots. Active vitality and dormant reserves each have an independent
+footprint. Either can carry the colony into a child without the spring.
+
+`magic.greenwood` indexes the resulting fields by colony ID. Only active
+exchange through soluble, permeable beds removes rock. The terrain edit
+applies after landforms and before coherence. Inherited cuts contribute only
+finer detail, while newly resolved colonies contribute their full cut.
+`greenwood_change` records the signed change at the current scale. A positive
+residual in a refinement means the inherited depression is locally shallower.
 
 ### First editor milestone
 

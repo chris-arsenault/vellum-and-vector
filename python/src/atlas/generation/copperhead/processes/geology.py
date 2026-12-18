@@ -36,6 +36,7 @@ class Construction:
     magic: Magic
     foundation: Surface
     formed: Surface
+    greenwood_change: Field
 
 
 @dataclass(frozen=True)
@@ -138,8 +139,8 @@ def construct(
         else landforms.world(seed, land, st, controls.landforms, roll=roll)
     )
     mark("landforms")
-    sources = magic.develop(st, forms, parent.magic if parent else None)
-    hardening = sources.sample(grid, "hardening")
+    fire = magic.fire_layer(st, forms, parent.magic.fire if parent else None)
+    hardening = fire.sample(grid, "hardening")
     mark("fire")
     period = land.scale.width if land.scale.cylindrical else None
     support: Support = {}
@@ -154,9 +155,29 @@ def construct(
         parent_step=parent.formed.grid.step if parent else None,
     )
     mark("construction")
+    prior = parent.magic.greenwood if parent else None
+    colonies = magic.greenwood_layer(st, forms, formed, prior)
+    sources = Magic(fire, colonies)
+    before = formed.heights
+    formed = magic.dissolve(
+        formed, coast.distance, colonies, prior, parent.formed.grid.step if parent else None
+    )
+    greenwood_change = formed.heights - before
+    mark("greenwood")
     return (
         Construction(
-            seed, controls, constraints, land, coast, st, substrate, forms, sources, base, formed
+            seed,
+            controls,
+            constraints,
+            land,
+            coast,
+            st,
+            substrate,
+            forms,
+            sources,
+            base,
+            formed,
+            greenwood_change,
         ),
         support,
         inherited,
@@ -201,6 +222,7 @@ def run(
         raw.magic,
         raw.foundation,
         raw.formed,
+        raw.greenwood_change,
         terrain,
         summits,
     )

@@ -7,14 +7,16 @@ from math import pi
 import numpy as np
 from shapely import LineString, Point, box
 
-from atlas.generation.copperhead.arrays import identity
+from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues.landforms import settings
 from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
 from atlas.generation.copperhead.catalogues.landforms.mountains import MountainStyle
 from atlas.generation.copperhead.catalogues.landforms.volcanics import VolcanicStyle
+from atlas.generation.copperhead.catalogues.magic.medium import bedrock
 from atlas.generation.copperhead.catalogues.tectonics import FAULTING, SPREADING, SUBDUCTION, Role
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.families.landforms import feature
+from atlas.generation.copperhead.families.magic import compose
 from atlas.generation.copperhead.families.provinces import province
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.families.systems import route
@@ -28,9 +30,10 @@ from atlas.generation.copperhead.products.landforms import (
     Landforms,
     Section,
 )
-from atlas.generation.copperhead.products.magic import Magic
+from atlas.generation.copperhead.products.magic import FireLayer
 from atlas.generation.copperhead.products.provinces import Structure
 from atlas.generation.copperhead.products.relief import Relief
+from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.materials.crust import Crust
 from atlas.generation.materials.rock import Rock
@@ -317,7 +320,7 @@ def test_retreat_leaves_physical_buttes_on_one_exposed_face() -> None:
         assert part in w.formations and 0 < part.domain.relief < f.relief
 
 
-def mineralized_range() -> tuple[Feature, Structure, Magic]:
+def mineralized_range() -> tuple[Feature, Structure, FireLayer]:
     _, st = plain(WORLD)
     form = Formation(
         Group.OROGEN,
@@ -336,7 +339,7 @@ def mineralized_range() -> tuple[Feature, Structure, Magic]:
         body=box(420000, 450000, 580000, 550000),
     )
     forms = Landforms(1, WORLD, EMPTY, {Group.OROGEN: Family(subjects=(site,))})
-    return site, st, magic.develop(st, forms)
+    return site, st, magic.fire_layer(st, forms)
 
 
 def test_fire_protects_weathered_rock_inside_a_real_formation() -> None:
@@ -355,7 +358,7 @@ def test_spent_ore_survives_a_crop_without_its_source_or_host() -> None:
     site, st, deposits = mineralized_range()
     old = next(
         o
-        for o in deposits.fire.values()
+        for o in deposits.values()
         if o.subject.domain.style[2] == 2 and o.subject.domain.host == site.id
     )
     strand = max(old.pattern.paths, key=lambda p: p.geometry.length)
@@ -368,8 +371,8 @@ def test_spent_ore_survives_a_crop_without_its_source_or_host() -> None:
         adaptive=1,
     )
     assert not child.frame.covers(old.subject.centre)
-    local = magic.develop(replace(st, scale=child), Landforms(1, child, EMPTY, {}), deposits)
-    item = local.fire[old.subject.id]
+    local = magic.fire_layer(replace(st, scale=child), Landforms(1, child, EMPTY, {}), deposits)
+    item = local[old.subject.id]
     assert item.subject.domain.host == site.id
     ids = {path.id for path in item.pattern.paths}
     assert strand.id in ids and len(ids) == len(item.pattern.paths)
@@ -380,8 +383,8 @@ def test_spent_ore_survives_a_crop_without_its_source_or_host() -> None:
 
 def test_fire_finishes_inside_its_work_grid() -> None:
     _, _, deposits = mineralized_range()
-    assert deposits.fire
-    for o in deposits.fire.values():
+    assert deposits
+    for o in deposits.values():
         edge = box(*o.grid.centres).boundary
         assert edge.disjoint(o.subject.geometry)
         reach = o.subject.effects[0].footprint
@@ -398,10 +401,10 @@ def test_connected_fire_crosses_provinces_and_retains_its_lineage_in_a_crop() ->
         for x in (1e5, 5e5)
     )
     st = Structure(1, WORLD, WORLD, Family(subjects=(west, east)), Family(subjects=traces))
-    parent = magic.develop(st, Landforms(1, WORLD, EMPTY, {}))
+    parent = magic.fire_layer(st, Landforms(1, WORLD, EMPTY, {}))
     (system,) = parent.systems
     assert system.host == fault
-    districts = [o for o in parent.fire.values() if o.subject.parent == system.id]
+    districts = [o for o in parent.values() if o.subject.parent == system.id]
     trunks = [next(p for p in o.pattern.paths if p.domain.kind == "trunk") for o in districts]
     assert len(trunks) > 2
     assert west.geometry.contains(districts[0].subject.centre)
@@ -415,9 +418,99 @@ def test_connected_fire_crosses_provinces_and_retains_its_lineage_in_a_crop() ->
     child = Scale(
         bounds=tip.centre.buffer(30000).bounds, latitudes=None, cylindrical=False, adaptive=1
     )
-    local = magic.develop(
+    local = magic.fire_layer(
         replace(st, scale=child, systems=Family()), Landforms(1, child, EMPTY, {}), parent
     )
-    assert districts[0].subject.id not in local.fire
-    assert local.systems[0].id == local.fire[tip.id].subject.parent == system.id
-    assert trunks[-1].id in {p.id for p in local.fire[tip.id].pattern.paths}
+    assert districts[0].subject.id not in local
+    assert local.systems[0].id == local[tip.id].subject.parent == system.id
+    assert trunks[-1].id in {p.id for p in local[tip.id].pattern.paths}
+
+
+def flat_ground(scale: Scale, cells: int) -> Surface:
+    grid = Grid.cover(scale.bounds, scale.width / cells)
+    return Surface(grid, np.full((cells, cells), 500.0))
+
+
+def test_greenwood_needs_living_exchange_and_soluble_ground_to_lower_terrain() -> None:
+    _, st = plain(WORLD, Crust.SEDIMENTARY)
+    ground = flat_ground(WORLD, 500)
+    colonies = magic.greenwood_layer(st, Landforms(1, WORLD, EMPTY, {}), ground)
+    colony = max(colonies.values(), key=lambda o: o.pattern.fields["dissolution_m"].max())
+    fields = colony.pattern.fields
+    assert fields["dissolution_m"].max() > 10
+    assert not np.any(fields["dissolution_m"][fields["connections"] == 0])
+    rock = bedrock(st, colony.grid, colony.subject.domain.bearing)
+    sealed = replace(rock, solubility=np.zeros_like(rock.solubility))
+    other = compose(colony.subject, colony.grid, (), None, sealed)
+    assert other.pattern.fields["vitality"].max() > 0.5
+    assert not np.any(other.pattern.fields["dissolution_m"])
+
+    lowered = magic.dissolve(ground, ground.heights, colonies)
+    assert (ground.heights - lowered.heights).max() > 5
+    # The parent grade already includes this cut. With no finer resolution
+    # there is no new material to remove.
+    held = magic.dissolve(lowered, ground.heights, colonies, colonies, ground.grid.step)
+    assert np.max(np.abs(held.heights - lowered.heights)) < 1
+    ocean = magic.dissolve(ground, -ground.heights, colonies)
+    assert not np.any(ocean.heights < ground.heights)
+
+
+def test_greenwood_refines_a_living_front_without_its_spring() -> None:
+    _, st = plain(WORLD, Crust.SEDIMENTARY)
+    colonies = magic.greenwood_layer(st, Landforms(1, WORLD, EMPTY, {}), flat_ground(WORLD, 500))
+    colony = max(colonies.values(), key=lambda o: o.subject.geometry.area)
+    spring = colony.subject.centre
+    x, y = colony.grid.points()
+    distance: Field = np.hypot(x - spring.x, y - spring.y)
+    tip = int(np.argmax(distance * colony.pattern.fields["connections"]))
+    cx, cy, radius = x.item(tip), y.item(tip), distance.item(tip) / 2
+    child = Scale(
+        bounds=(cx - radius, cy - radius, cx + radius, cy + radius),
+        cylindrical=False,
+        latitudes=None,
+        adaptive=1,
+    )
+    assert not child.frame.covers(spring)
+    ground = flat_ground(child, 128)
+    local = magic.greenwood_layer(
+        replace(st, scale=child), Landforms(1, child, EMPTY, {}), ground, colonies
+    )
+    assert local[colony.subject.id].subject.domain.host == HOST
+    for channel in ("connections", "age", "dormant"):
+        assert local.sample(ground.grid, channel, ids={colony.subject.id}).max() > 0.3
+
+
+def test_parent_neighbourhood_biases_new_sources_on_the_same_ground() -> None:
+    from atlas.generation.copperhead.catalogues.magic import fire, greenwood
+    from atlas.generation.copperhead.families.magic import Population, Source
+    from atlas.generation.copperhead.families.resolution import Radii, Subject, resolve
+
+    child = Scale(bounds=(0, 0, 100000, 100000), cylindrical=False, latitudes=None)
+    _, st = plain(child, Crust.SEDIMENTARY)
+    forms = Landforms(1, child, EMPTY, {})
+    for habitat in (fire.DEPOSITS, greenwood.AQUIFERS):
+        source = Source(habitat.model, 1, (0, 0, 0), ())
+        # Keep the parent body outside the frame. Every source counted is new.
+        counts: list[list[int]] = []
+        for gap in (None, 100000, 10000):
+            sites: tuple[Subject[Source], ...] = ()
+            if gap is not None:
+                sites = (
+                    Subject(
+                        identity(HOST, "neighbour"),
+                        Point(-gap - 50000, 50000),
+                        Radii(100000, 100000),
+                        source,
+                        body=box(-gap - 100000, 0, -gap, 100000),
+                    ),
+                )
+            prior = Family(subjects=sites, resolve_m=WORLD.resolve_m)
+            totals: list[int] = []
+            for seed in range(32):
+                model = Population(replace(st, seed=seed), forms, habitat)
+                family = resolve(child, child.frame, prior, population=model)[0]
+                totals.append(len(family.subjects))
+            counts.append(totals)
+        quiet, intermediate, close = counts
+        assert 0 < sum(quiet) < sum(intermediate) < sum(close)
+        assert quiet.count(0) > close.count(0) + 12

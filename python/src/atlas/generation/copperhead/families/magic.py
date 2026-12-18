@@ -14,6 +14,7 @@ from atlas.generation.copperhead.catalogues.magic import fire
 from atlas.generation.copperhead.catalogues.magic.medium import (
     Bedrock,
     Frame,
+    Habitat,
     Influence,
     Model,
     Path,
@@ -24,9 +25,11 @@ from atlas.generation.copperhead.catalogues.magic.medium import (
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.landforms import Landforms
-from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Structure
+from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Structure
+from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import coords
+from atlas.generation.materials.crust import CRUSTS
 
 from .population import Distribution, Member, members
 from .resolution import Articulation, Effect, Family, Radii, Search, Site, Subject, resolve
@@ -91,8 +94,11 @@ def compose(
     model = source.model
     pattern = model.develop(frame)
     amount = pattern.fields[model.quantity]
-    effect = Effect(0, model.quantity, grid.above(amount, model.reach))
-    realized = replace(subject, body=grid.above(amount, model.boundary), effects=(effect,))
+    effects = tuple(
+        Effect(0, channel, grid.above(pattern.fields[channel], model.reach))
+        for channel in (model.quantity, *model.retained)
+    )
+    realized = replace(subject, body=grid.above(amount, model.boundary), effects=effects)
     return Occurrence(realized, grid, pattern)
 
 
@@ -129,12 +135,14 @@ def refine(
 
 
 @dataclass(frozen=True)
-class FirePopulation:
+class Population:
     structure: Structure
     forms: Landforms
+    habitat: Habitat
+    ground: Surface | None = None
 
     def distributions(self) -> list[Distribution]:
-        return list(fire.supports(self.structure, self.forms))
+        return list(self.habitat.supports(self.structure, self.forms))
 
     def members(self, distribution: Distribution) -> Iterator[Member]:
         if self.largest_span(distribution.budget) >= self.structure.scale.resolve_m:
@@ -150,11 +158,16 @@ class FirePopulation:
         for s in searches:
             probes.append(
                 s.at.buffer(s.within_m * 0.5).exterior.interpolate(
-                    Stream(key(s.id, "ore")).unit(), normalized=True
+                    Stream(key(s.id, self.habitat.probe)).unit(), normalized=True
                 )
             )
         xy = np.array([(p.x, p.y) for p in probes])
         samples = st.sample(xy)
+        heights = (
+            self.ground.sample(xy[:, 0], xy[:, 1], wraps=st.scale.cylindrical)
+            if self.ground is not None
+            else np.zeros(len(xy))
+        )
         rows, cols, distances = st.influences(xy)
         fault = np.zeros(len(probes))
         if len(rows):
@@ -165,7 +178,11 @@ class FirePopulation:
             if samples.rock.item(j) < 0:
                 continue
             rock = ROCK_KEYS[samples.rock.item(j)]
-            weight = fire.suitability(rock, fault.item(j))
+            crust = CRUSTS[CRUST_KEYS[samples.crust.item(j)]]
+            height = None if crust.marine else heights.item(j) / crust.relief.base_m
+            weight = self.habitat.suitability(rock, fault.item(j), height)
+            if weight <= 0:
+                continue
             groups[j % len(groups)].append(
                 Site(p, weight, samples.grain.item(j), junction=fault.item(j))
             )
@@ -180,10 +197,10 @@ class FirePopulation:
         result: list[Subject[Source]] = []
         for i, (member, site) in enumerate(choices):
             host = hosts.get(member.source.carrier)
-            seed = key(member.id, "fire")
-            style = fire.style(seed, host, ROCK_KEYS[rocks.item(i)], site.junction)
+            seed = key(member.id, self.habitat.model.name.lower())
+            style = self.habitat.style(seed, host, ROCK_KEYS[rocks.item(i)], site.junction)
             source = Source(
-                fire.FIRE,
+                self.habitat.model,
                 seed,
                 style,
                 (),

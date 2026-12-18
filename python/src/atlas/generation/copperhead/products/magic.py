@@ -1,6 +1,8 @@
 """Realized magical occurrences and their contributions at terrain resolution."""
 
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
+from typing import override
 from uuid import UUID
 
 import numpy as np
@@ -14,17 +16,29 @@ from atlas.generation.copperhead.grid import Grid
 
 
 @dataclass(frozen=True)
-class Magic:
+class Layer(Mapping[UUID, Occurrence]):
     family: Family[Source]
-    fire: dict[UUID, Occurrence]
+    occurrences: dict[UUID, Occurrence]
     period: float | None
-    systems: tuple[FireSystem, ...] = ()
 
-    def sample(self, grid: Grid, quantity: str) -> Field:
-        """Area-filter narrow veins before sampling. A crop never extends a boundary cell."""
+    @override
+    def __getitem__(self, uid: UUID) -> Occurrence:
+        return self.occurrences[uid]
+
+    @override
+    def __iter__(self) -> Iterator[UUID]:
+        return iter(self.occurrences)
+
+    @override
+    def __len__(self) -> int:
+        return len(self.occurrences)
+
+    def sample(self, grid: Grid, quantity: str, *, ids: Collection[UUID] | None = None) -> Field:
+        """Area-filter narrow features before sampling. A crop never extends a boundary cell."""
         result = np.zeros((len(grid.y), len(grid.x)))
         offsets = (0.0,) if self.period is None else (0.0, -self.period, self.period)
-        for item in self.fire.values():
+        for uid in self if ids is None else ids:
+            item = self[uid]
             local = item.grid
             values = item.pattern.fields[quantity]
             if grid.step > local.step:
@@ -44,3 +58,14 @@ class Magic:
                 )
                 np.maximum(target, samples, out=target)
         return result
+
+
+@dataclass(frozen=True)
+class FireLayer(Layer):
+    systems: tuple[FireSystem, ...]
+
+
+@dataclass(frozen=True)
+class Magic:
+    fire: FireLayer
+    greenwood: Layer

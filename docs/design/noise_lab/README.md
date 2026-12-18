@@ -73,6 +73,23 @@ The PNG and JSON under `.artifacts/noise-lab/out/geology/` share the
 seed in their filenames. The JSON includes elapsed time, CPU time, stage timings, physical
 bounds, sampling distance, extrema, summit counts and shoreline conflicts.
 
+Greenwood runs after landforms on the weathered grade. Inspect the most
+extensive dissolution on that map or supply `--focus X_M Y_M` to follow
+the nearest spring. Both magic layers run in ordinary generation. The
+inspection flags choose which one the harness follows.
+
+```sh
+scripts/science geology --seed 7 --greenwood --before-coherence
+```
+
+The `-greenwood-overlay.png` map shows vitality in green, connections in
+yellow and dormant stock in violet. The comparison sheet follows the same
+colony through all three maps. Dissolution potential is local to the colony.
+The signed change shows the actual terrain edit for all colonies in the
+window, including finer detail on the inherited grade. The JSON and NPZ
+exports retain the host, active and dormant footprints, exchange, front,
+age and reservoirs.
+
 Fire runs during normal geological construction. To follow a source
 through both refinements, run the comparison on a specific mountain belt.
 

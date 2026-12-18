@@ -101,29 +101,29 @@ def build(
     for model in populations(seed, st, controls):
         group = model.law.group
         prior = parent.families[group] if parent else Family[Formation]()
+        inherited: list[Feature] = []
         if parent:
             carried = prior.within(land.domain, period)
             revised = shape(seed, land, list(carried.resolved), parent.scale.detail)
-            inherited: list[Feature] = []
             for site in revised:
                 graph = site.domain.crests
                 domain = replace(site.domain, crests=replace(graph, windows=graph.windows.copy()))
                 inherited.append(replace(site, domain=domain))
-            prior = Family(carried.distributions, (*inherited, *carried.pending))
         known = [replace(p, pinned=True) for p in pins if p.domain.group == group]
         family, _ = resolve(
             land.scale,
             land.domain,
             prior,
-            known=tuple(known),
+            known=(*inherited, *known),
+            period=period,
             population=model,
             claim=model.claim,
             articulate=articulate,
             decompose=lambda wholes: [constituents(s, controls, land.scale.detail) for s in wholes],
         )
-        families[group] = Family(
-            family.distributions,
-            tuple(s for s in family.subjects if s.body is None or not s.body.is_empty),
+        families[group] = replace(
+            family,
+            subjects=tuple(s for s in family.subjects if s.body is None or not s.body.is_empty),
         )
     # These are signed sections through an existing axis, with no population or rank.
     held = Family(subjects=parent.sections).within(land.domain, period).resolved if parent else ()

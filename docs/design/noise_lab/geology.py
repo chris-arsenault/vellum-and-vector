@@ -20,9 +20,19 @@ def register(sub, out):
         action="store_true",
         help="Stop every level after construction and draw raw topography",
     )
-    p.add_argument(
+    layer = p.add_mutually_exclusive_group()
+    layer.add_argument(
+        "--greenwood",
+        dest="layer",
+        action="store_const",
+        const="greenwood",
+        help="Inspect connected vitality, dormant reservoirs and local dissolution",
+    )
+    layer.add_argument(
         "--fire",
-        action="store_true",
+        dest="layer",
+        action="store_const",
+        const="fire",
         help="Map Fire over terrain and compare local weathering on the same ground",
     )
     p.add_argument("--out", type=Path, default=out)
@@ -118,15 +128,20 @@ def raw_topography(levels, path):
     return draw_overview(maps[0], maps[1:], path, "Copperhead · before coherence")
 
 
-def select_fire(g, focus):
+def select_source(g, focus, layer):
     """Track one source ID through both crops, even if a newly visible core is brighter."""
     from shapely import Point
 
-    items = g.magic.fire.values()
+    items = getattr(g.magic, layer).values()
     if not items:
-        raise ValueError("No Fire sources resolved on this map")
+        raise ValueError(f"No {layer} sources resolved on this map")
     if focus:
         return min(items, key=lambda o: o.subject.centre.distance(Point(focus)))
+    if layer == "greenwood":
+        return max(
+            items,
+            key=lambda o: o.pattern.fields["dissolution_m"].sum() * o.grid.step**2,
+        )
     hosts = {s.id: s for s in g.forms.formations}
 
     def exposure(item):
@@ -136,12 +151,41 @@ def select_fire(g, focus):
     return max(items, key=exposure)
 
 
-def fire_overlay(levels, source, path):
-    """Draw the resolved Fire fields in map coordinates at their native spacing."""
+def fire_color(fields):
+    # The same response curves apply across all occurrences and zooms.
+    energy = fields["energy"]
+    glow = (energy / (energy + 1.8)) ** 1.65
+    veins = fields["veins"]
+    flow = veins / (veins + 0.4)
+    cores = fields["cores"]
+    stock = cores**2 / (cores**2 + 2.0**2)
+    rgb = np.stack(
+        (0.93 + 0.07 * glow, 0.075 + 0.33 * glow, 0.1 - 0.06 * glow), axis=-1
+    )
+    rgb += (np.array([1.0, 0.88, 0.27]) - rgb) * flow[..., None]
+    rgb += (np.array([1.0, 1.0, 0.93]) - rgb) * stock[..., None]
+    alpha = 1 - (1 - glow) * (1 - flow) * (1 - stock)
+    return np.dstack((rgb, alpha))
+
+
+def greenwood_color(fields):
+    active = np.clip(fields["vitality"] / 2.2, 0, 1)
+    roots = np.clip(fields["connections"] / 1.55, 0, 1) ** 5
+    sleeping = np.tanh(fields["dormant"] * 0.85)
+    rgb = np.array([0.01, 0.30, 0.24]) + active[..., None] * [0.09, 0.57, 0.16]
+    rgb += (np.array([0.93, 1.0, 0.52]) - rgb) * roots[..., None]
+    rgb += (np.array([0.71, 0.46, 1.0]) - rgb) * sleeping[..., None]
+    return np.dstack((rgb, np.maximum(np.sqrt(active), sleeping) * 0.84))
+
+
+def magic_overlay(levels, source, path, layer):
+    """Draw the resolved fields in map coordinates at their native spacing."""
     from matplotlib.patches import Rectangle
 
     from . import magic, topo
     from .sheets import plt
+
+    color = greenwood_color if layer == "greenwood" else fire_color
 
     def extent(grid):
         a, b, c, d = grid.centres
@@ -152,13 +196,15 @@ def fire_overlay(levels, source, path):
         terrain = getattr(g, "terrain", g.formed)
         step = terrain.grid.step
         base, _ = topo.shade_elevation(terrain.heights[::-1], step, step)
-        # Keep terrain legible under a separate, warm emission layer.
+        # Keep terrain legible under the emission layer.
         grey = base[..., :3] @ [0.25, 0.60, 0.15]
         cool = grey[..., None] * [0.46, 0.61, 0.68] + [0.015, 0.045, 0.075]
         ax.imshow(
             cool, extent=extent(terrain.grid), origin="upper", interpolation="bilinear"
         )
-        for occurrence in members if members is not None else g.magic.fire.values():
+        for occurrence in (
+            members if members is not None else getattr(g.magic, layer).values()
+        ):
             west, east, south, north = extent(occurrence.grid)
             if (
                 east < bounds[0]
@@ -168,21 +214,8 @@ def fire_overlay(levels, source, path):
             ):
                 continue
             fields = occurrence.pattern.fields
-            # The same response curves apply across all occurrences and zooms.
-            energy = fields["energy"]
-            glow = (energy / (energy + 1.8)) ** 1.65
-            veins = fields["veins"]
-            flow = veins / (veins + 0.4)
-            cores = fields["cores"]
-            stock = cores**2 / (cores**2 + 2.0**2)
-            rgb = np.stack(
-                (0.93 + 0.07 * glow, 0.075 + 0.33 * glow, 0.1 - 0.06 * glow), axis=-1
-            )
-            rgb += (np.array([1.0, 0.88, 0.27]) - rgb) * flow[..., None]
-            rgb += (np.array([1.0, 1.0, 0.93]) - rgb) * stock[..., None]
-            alpha = 1 - (1 - glow) * (1 - flow) * (1 - stock)
             ax.imshow(
-                np.dstack((rgb, alpha)),
+                color(fields),
                 extent=extent(occurrence.grid),
                 origin="lower",
                 interpolation="bilinear",
@@ -207,17 +240,19 @@ def fire_overlay(levels, source, path):
         )
 
     # Use the finest level that still intersects the selected body.
-    g = next(g for _, g in reversed(levels) if source in g.magic.fire)
-    site = g.magic.fire[source]
+    g = next(g for _, g in reversed(levels) if source in getattr(g.magic, layer))
+    site = getattr(g.magic, layer)[source]
     left, right, bottom, top = extent(site.grid)
     span = 1.5 * site.subject.radii.extent_m
+    if layer == "greenwood":
+        span = right - left
     x, y = (left + right) / 2, (bottom + top) / 2
     detail = focus_box(g.land.scale.bounds, x, y, span)
     fig = plt.figure(figsize=(13.6, 9.9), facecolor=magic.BG)
     fig.text(
         0.038,
         0.942,
-        "Fire   /   Magical geography",
+        f"{layer.title()}   /   Magical geography",
         fontsize=21,
         weight="bold",
         color=magic.INK,
@@ -230,11 +265,20 @@ def fire_overlay(levels, source, path):
         fontsize=12,
         color=magic.MUTED,
     )
-    for left, colour, label in (
-        (0.04, "#ff5331", "Fire energy"),
-        (0.205, "#ffca37", "Conducting veins"),
-        (0.397, "#ffffdd", "Stored cores"),
-    ):
+    legend = (
+        (
+            (0.04, "#ff5331", "Fire energy"),
+            (0.205, "#ffca37", "Conducting veins"),
+            (0.397, "#ffffdd", "Stored cores"),
+        )
+        if layer == "fire"
+        else (
+            (0.04, "#39e56a", "Vitality"),
+            (0.205, "#ecff85", "Root connections"),
+            (0.397, "#b676ff", "Dormant reserves"),
+        )
+    )
+    for left, colour, label in legend:
         fig.text(left, 0.895, "●", color=colour, fontsize=13)
         fig.text(left + 0.019, 0.895, label, fontsize=11, color=magic.INK)
     main = fig.add_axes((0.038, 0.045, 0.601, 0.826))
@@ -259,8 +303,10 @@ def fire_overlay(levels, source, path):
             levels[2][1].land.scale.bounds if index == 0 else detail,
         )
     files = [magic.save(fig, path)]
+    if layer != "fire":
+        return files
     world = levels[0][1]
-    systems = sorted(world.magic.systems, key=lambda s: -s.axis.length)
+    systems = sorted(world.magic.fire.systems, key=lambda s: -s.axis.length)
     if systems:
         cols = min(2, len(systems))
         rows = (len(systems) + cols - 1) // cols
@@ -337,7 +383,7 @@ def focus_box(bounds, x, y, span):
     return left, bottom, left + size, bottom + size
 
 
-def fire_review(levels, source, stats, path):
+def magic_review(levels, source, stats, path, layer):
     """Compare weathering on the identical foundation, including inherited grade."""
     from atlas.generation.copperhead.processes.landforms.terrain import build
 
@@ -346,15 +392,17 @@ def fire_review(levels, source, stats, path):
     fig, axes = magic.sheet(
         len(levels),
         6,
-        f"Fire    /    Seed {levels[0][1].seed}    ·    {source}",
-        "One ore body at successive resolutions    /    Change in raw height from local weathering",
+        f"{layer.title()}    /    Seed {levels[0][1].seed}    ·    {source}",
+        "One ore body at successive resolutions    /    Change in raw height from local weathering"
+        if layer == "fire"
+        else "One colony at successive resolutions    /    Change in raw height from dissolution",
     )
     folder = path.parent / path.stem
     folder.mkdir(parents=True, exist_ok=True)
     files = []
     parent = None
     for row, (name, g) in enumerate(levels):
-        occurrence = g.magic.fire.get(source)
+        occurrence = getattr(g.magic, layer).get(source)
         if occurrence is None:
             for ax in axes[row]:
                 ax.set_axis_off()
@@ -370,29 +418,40 @@ def fire_review(levels, source, stats, path):
                 ("energy", "Fire energy"),
                 ("spent", "Spent veins"),
                 ("hardening", "Mineral hardening"),
+            )
+            if layer == "fire"
+            else (
+                ("vitality", f"{name}  /  Vitality"),
+                ("connections", "Root connections"),
+                ("dormant", "Dormant reserves"),
+                ("dissolution_m", "Dissolution potential (m)"),
             ),
             strict=True,
         ):
             magic.plot(ax, item, channel, caption)
-        control = build(
-            g.foundation,
-            g.coast.distance,
-            g.forms.formations,
-            g.magic.period,
-            support={},
-            inherited=frozenset(s.id for s in parent.forms.formations)
-            if parent
-            else frozenset(),
-            parent_step=parent.formed.grid.step if parent else None,
-        )
+        if layer == "fire":
+            control = build(
+                g.foundation,
+                g.coast.distance,
+                g.forms.formations,
+                g.magic.fire.period,
+                support={},
+                inherited=frozenset(s.id for s in parent.forms.formations)
+                if parent
+                else frozenset(),
+                parent_step=parent.formed.grid.step if parent else None,
+            )
+            change = g.formed.heights - g.greenwood_change - control.heights
+        else:
+            change = g.greenwood_change
         surface = getattr(g, "terrain", g.formed)
         a, b, c, d = occurrence.grid.centres
         window = surface.window((a, b, c, d), surface.grid.step)
         if window is None:
-            raise ValueError("Fire window missed the sampled terrain")
-        delta = window.read(g.formed.heights - control.heights)
+            raise ValueError("Magic window missed the sampled terrain")
+        delta = window.read(change)
         maximum = float(np.abs(delta).max())
-        stats[name]["fire_detail"] = {
+        stats[name][layer + "_detail"] = {
             "source": str(source),
             "host": str(occurrence.subject.domain.host),
             "min_change_m": float(delta.min()),
@@ -477,8 +536,8 @@ def run(args):
                 args.focus
                 or (host.centre if host else g.land.domain.centroid).coords[0]
             )
-            if args.fire:
-                source = select_fire(g, args.focus)
+            if args.layer:
+                source = select_source(g, args.focus, args.layer)
                 point = args.focus or source.subject.centre.coords[0]
         seconds = perf_counter() - start
         surface = g.formed if args.before_coherence else g.terrain
@@ -492,6 +551,7 @@ def run(args):
             "grid": z.shape,
             "heights_m": [float(z.min()), float(z.max())],
             "formations": len(g.forms.formations),
+            "greenwood_sources": len(g.magic.greenwood),
             "fire_sources": len(g.magic.fire),
             "fire_systems": [
                 {
@@ -504,7 +564,7 @@ def run(args):
                         if o.subject.parent == system.id
                     ],
                 }
-                for system in g.magic.systems
+                for system in g.magic.fire.systems
             ],
             "conflicts": {
                 key: int(np.count_nonzero(stage.heights * g.coast.distance < 0))
@@ -524,11 +584,11 @@ def run(args):
     path = args.out / f"geology-{args.seed}{suffix}.png"
     report = path.with_suffix(".json")
     files = []
-    if args.fire:
-        fire_path = path.with_stem(path.stem + "-fire")
-        overlay = path.with_stem(path.stem + "-fire-overlay")
-        files.extend(fire_overlay(levels, source.subject.id, overlay))
-        files.extend(fire_review(levels, source.subject.id, stats, fire_path))
+    if args.layer:
+        review = path.with_stem(path.stem + "-" + args.layer)
+        overlay = review.with_stem(review.stem + "-overlay")
+        files.extend(magic_overlay(levels, source.subject.id, overlay, args.layer))
+        files.extend(magic_review(levels, source.subject.id, stats, review, args.layer))
     report.write_text(json.dumps(stats, indent=2) + "\n")
     if args.before_coherence:
         raw_topography(levels, path)

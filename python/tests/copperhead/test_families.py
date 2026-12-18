@@ -14,7 +14,14 @@ from atlas.generation.copperhead.families.islands import Islands, Isle, Shelf, o
 from atlas.generation.copperhead.families.population import members
 from atlas.generation.copperhead.families.resolution import Effect, Family, Occupied
 from atlas.generation.copperhead.planet import Planet
-from atlas.generation.copperhead.processes.continents import Controls, region, resolve
+from atlas.generation.copperhead.processes.continents import (
+    Controls,
+    Declaration,
+    Instructions,
+    declare,
+    region,
+    resolve,
+)
 from atlas.generation.copperhead.products.continents import Continents, Landmass
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.shapes import Frame, realize
@@ -26,17 +33,25 @@ PIN = Landmass(MAIN, box(50000, 50000, 250000, 350000), pinned=True)
 
 
 def test_shelf_population_survives_direct_and_nested_refinement() -> None:
-    # Make the same physical shelf unresolved at world scale.
-    coarse = PLAIN.model_copy(update={"bounds": (0.0, 0.0, 2e6, 1e6)})
-    root = resolve(Continents(7, coarse, (PIN,)), Controls())
+    # A long shelf is unresolved on the parent. A nearby island outside
+    # both crops makes it more likely that smaller peers appear along it.
+    coarse = PLAIN.model_copy(update={"bounds": (0.0, 0.0, 8e6, 4e6)})
+    pin = replace(PIN, geometry=box(100000, 100000, 140000, 1700000))
+    world = Continents(7, coarse, (pin,))
+    neighbour = Declaration(identity(7, "neighbour"), Point(510000, 800000), 200000)
+    root = resolve(declare(world, Instructions(declarations=(neighbour,))), Controls())
     d = root.islands.distributions[0]
     sequence = list(members(d))
     assert sequence[0].magnitude > sequence[-1].magnitude
     assert sum(m.magnitude for m in sequence) <= d.budget * 1.01
     assert len(sequence) > len(root.islands.subjects)
-    crop = (230000.0, 130000.0, 310000.0, 280000.0)
+    assert not d.placed
+    crop = (130000.0, 300000.0, 220000.0, 1200000.0)
     direct = region(root, crop)
-    intermediate = region(root, (190000, 95000, 370000, 320000))
+    quiet = region(resolve(world, Controls()), crop)
+    assert len(direct.islands.resolved) > 5 + len(quiet.islands.resolved)
+    intermediate = region(root, (90000, 120000, 240000, 1450000))
+    assert not root.islands.within(intermediate.domain).subjects
     nested = region(intermediate, crop)
     for parent, child in ((root, direct), (root, intermediate), (intermediate, nested)):
         prior = parent.islands.distributions[0]

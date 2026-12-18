@@ -71,6 +71,18 @@ def test_an_older_colony_recruits_reservoirs_and_leaves_dormant_stock() -> None:
     assert mature.pattern.fields["connections"].max() > 0.5
 
 
+def test_refining_a_full_reservoir_does_not_grow_a_second_colony_on_top() -> None:
+    mature = site("greenwood", (0, 0, 2))
+    # Already richer than these roots can produce, even at full occupancy.
+    mature.pattern.fields["reservoirs"].fill(4.0)
+    child = Scale(bounds=(-4000, -4000, 4000, 4000), cylindrical=False, latitudes=None)
+    local = refine(mature, child, Grid.cover(child.bounds, child.width / 96))
+    assert local is not None
+    fields = local.pattern.fields
+    assert fields["connections"].max() > 0.5
+    assert fields["reservoirs"].max() < 4.1
+
+
 def test_a_wet_cycle_remobilizes_part_of_the_old_salt_and_opens_a_new_front() -> None:
     first = site("salt", (2, 1, 0)).pattern.fields
     later = site("salt", (2, 1, 2)).pattern.fields
