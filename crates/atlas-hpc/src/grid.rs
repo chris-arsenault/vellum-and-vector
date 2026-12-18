@@ -262,6 +262,7 @@ pub fn vector_ridge_hardness(
         .fold(1.0, f64::max)
         .sqrt();
     let mut order: Vec<_> = segs_world.iter().collect();
+    // hpc-exempt: sparse source segments ordered by strength for tile pruning.
     order.sort_unstable_by(|a, b| b.2.max(b.3).total_cmp(&a.2.max(a.3)));
     for &(a, b, wa, wb) in order {
         let wmax = wa.max(wb);
@@ -903,10 +904,10 @@ pub fn evolve_stream_power(
             sub.clear();
             sub.extend(scratch.sp_buf.iter().copied().filter(|&v| v > 1e-12));
         }
-        // hpc-exempt: small (~2048 element) subsampled percentile normalization.
         let reference = if sub.is_empty() {
             1.0
         } else {
+            // hpc-exempt: percentile scratch holds a sample of active slopes, not grid state.
             sub.sort_unstable_by(f64::total_cmp);
             sub[((sub.len().saturating_sub(1) as f64 * quantile).round() as usize)
                 .min(sub.len().saturating_sub(1))]

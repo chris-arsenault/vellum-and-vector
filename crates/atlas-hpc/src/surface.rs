@@ -110,6 +110,7 @@ pub fn prominence(heights: &[f64], cols: usize, wraps: bool) -> Vec<[f64; 2]> {
             .filter(|&i| roots.is_root(i))
             .map(|i| (i, heights[i])),
     );
+    // hpc-exempt: order only the surviving summits by height and cell identity.
     peaks.sort_unstable_by_key(|&(i, _)| (!heights[i].to_bits(), i));
     peaks.into_iter().map(|(i, p)| [i as f64, p]).collect()
 }

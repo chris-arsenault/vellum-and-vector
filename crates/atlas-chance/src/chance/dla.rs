@@ -21,7 +21,33 @@ pub struct DlaTree {
     pub junctions: Vec<usize>,
 }
 
+fn spawn_distribution(spawn_weights: &[f64]) -> Vec<f64> {
+    let total_cells = spawn_weights.len();
+    let mut cdf = Vec::with_capacity(total_cells);
+    let mut running = 0.0_f64;
+    for &w in spawn_weights {
+        if w.is_finite() && w > 0. {
+            running += w;
+        }
+        cdf.push(running);
+    }
+    if running <= 1e-15 {
+        running = total_cells as f64;
+        for (i, slot) in cdf.iter_mut().enumerate() {
+            *slot = (i + 1) as f64;
+        }
+    }
+    for slot in &mut cdf {
+        *slot /= running;
+    }
+    cdf
+}
+
 /// Grow a field-biased DLA tree on an `n × n` lattice.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Separate lattice fields and walk limits match the native and V2 callers"
+)]
 pub fn dla_tree(
     chance: Chance,
     n: usize,
@@ -40,23 +66,7 @@ pub fn dla_tree(
         return Err("DLA grid requires n >= 4, matching n*n field slices, and at least one seed");
     }
 
-    let mut cdf = Vec::with_capacity(total_cells);
-    let mut running = 0.0_f64;
-    for &w in spawn_weights {
-        if w.is_finite() && w > 0. {
-            running += w;
-        }
-        cdf.push(running);
-    }
-    if running <= 1e-15 {
-        running = total_cells as f64;
-        for (i, slot) in cdf.iter_mut().enumerate() {
-            *slot = (i + 1) as f64;
-        }
-    }
-    for slot in &mut cdf {
-        *slot /= running;
-    }
+    let cdf = spawn_distribution(spawn_weights);
 
     // -2 = empty, -1 = seed root, >= 0 = parent cell index
     let mut cell_parent = vec![-2_i32; total_cells];

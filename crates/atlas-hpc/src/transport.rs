@@ -193,6 +193,7 @@ pub fn transport(
     for &start in launches {
         trace(&m, start, tolerance, &mut field);
     }
+    // hpc-exempt: sparse arrivals have multiple tags and directions per visited cell.
     field.values.sort_unstable_by_key(|v| v[0] as usize);
     Ok(field.values)
 }
