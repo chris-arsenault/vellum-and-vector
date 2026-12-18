@@ -1,22 +1,37 @@
 """V2 ground spectra and continental-slope profiles, in physical metres."""
 
+from dataclasses import dataclass, field
 from math import pi
 
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.grid import Grid, fractal2d, gabor2d, smoothstep, worley2d
+from atlas.generation.copperhead.grid import (
+    GaborKernel,
+    Grid,
+    Spectrum,
+    fractal2d,
+    gabor2d,
+    smoothstep,
+    worley2d,
+)
 from atlas.generation.copperhead.products.terrain import accommodate
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.materials.crust import Crust
 
 
+@dataclass(frozen=True)
 class Spectra:
-    def __init__(self, seed: int, chart: Scale, grid: Grid) -> None:
-        self.seed = seed
-        self.chart = chart
-        self.grid = grid
-        self.x, self.y = grid.points()
+    seed: int
+    chart: Scale
+    grid: Grid
+    x: Field = field(init=False)
+    y: Field = field(init=False)
+
+    def __post_init__(self) -> None:
+        x, y = self.grid.points()
+        object.__setattr__(self, "x", x)
+        object.__setattr__(self, "y", y)
 
     def field(
         self,
@@ -37,10 +52,7 @@ class Spectra:
                 x,
                 self.y,
                 self.seed + index,
-                length,
-                octaves,
-                hurst=hurst,
-                mode=mode,
+                Spectrum(length, octaves, hurst=hurst, mode=mode),
                 pixel_span=spacing,
             )
 
@@ -85,10 +97,9 @@ class Spectra:
                 (len(self.grid.y), len(self.grid.x)),
                 self.grid.centres,
                 self.seed + 12,
-                sigma,
+                GaborKernel(sigma, impulses_per_kernel=1.1),
                 grain + pi / 2 + 0.34 * jitter,
                 wavelength * np.exp(jitter),
-                impulses_per_kernel=1.1,
             )
             ribs = ribs * smoothstep(1.0, 2.0, wavelength / (2 * step))
         return {

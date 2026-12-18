@@ -181,14 +181,7 @@ def sample(name, seed, style=(1, 1, 1)):
         model = replace(model, develop=incident_force)
     return Sample(
         family.establish(
-            model,
-            identity(seed, name),
-            seed,
-            style,
-            site,
-            scale,
-            grid,
-            inputs,
+            model, family.Origin(identity(seed, name), seed, site), style, scale, grid, inputs
         ),
         sources,
     )

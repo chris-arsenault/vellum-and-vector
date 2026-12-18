@@ -10,8 +10,7 @@ import atlas_native
 from pydantic import TypeAdapter
 
 from atlas.contracts import MapId, MapRef, RevisionId, identifier
-from atlas.generation.manifest import manifest_key
-from atlas.generation.packs import Bucket, Disk
+from atlas.generation.packs import Bucket, Disk, manifest_key
 from atlas.gis.batches import Asset, PackedBatch
 from atlas.gis.database import NIL, PAGE, Maps
 from atlas.gis.layout import Catalog, Layer, PackedDescriptor, Raster, RasterData
@@ -126,8 +125,7 @@ class Rasters:
             ),
             source=Raster(kind="raster", data=source),
         )
-        self.writer.maps.storage.put(asset.location, body, asset.media_type)
-        self.writer.add_layers(ref, [layer], asset)
+        self.writer.add_raster(ref, layer, asset, body)
 
 
 # Arconis: docs/architecture/subsystems.arconis#item=j_publish

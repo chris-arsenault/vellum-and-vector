@@ -63,15 +63,13 @@ class Strategies:
     ground: str | None = None
 
     def choose(self, local: Local | None, *, regional: bool, district: bool = False) -> str | None:
-        match local:
-            case None:
-                return self.region if regional else self.world
-            case "city":
-                return self.city
-            case "street":
-                return (self.district_street or self.street) if district else self.street
-            case "ground":
-                return self.ground
+        if local is None:
+            return self.region if regional else self.world
+        return {
+            "city": self.city,
+            "street": (self.district_street or self.street) if district else self.street,
+            "ground": self.ground,
+        }[local]
 
 
 @dataclass(frozen=True)
@@ -83,12 +81,13 @@ class Process:
     strategies: Strategies
     earthworks: bool = False
     on_worked_ground: bool = False
+    parent_product: Owner | None = None
 
     @property
     def parent_read(self) -> Owner | None:
         """Minimum published parent product needed to run this owner on a child."""
-        if self.stage in ("Urban composition", "Street composition"):
-            return Owner.SETTLEMENTS
+        if self.parent_product is not None:
+            return self.parent_product
         if self.strategies.world or self.strategies.region:
             return self.owner
         return None
@@ -1001,6 +1000,7 @@ PROCESSES: Final = (
         ),
         Strategies(city="district-intent"),
         on_worked_ground=True,
+        parent_product=Owner.SETTLEMENTS,
     ),
     Process(
         Owner.CITY_LAYOUT,
@@ -1033,6 +1033,7 @@ PROCESSES: Final = (
         ),
         Strategies(city="city-network-and-partition"),
         earthworks=True,
+        parent_product=Owner.SETTLEMENTS,
     ),
     Process(
         Owner.STREET_LAYOUT,
@@ -1071,6 +1072,7 @@ PROCESSES: Final = (
             street="standalone-streets",
         ),
         earthworks=True,
+        parent_product=Owner.SETTLEMENTS,
     ),
     Process(
         Owner.LOCAL_HOLDINGS,
@@ -1111,6 +1113,7 @@ PROCESSES: Final = (
         ),
         earthworks=True,
         on_worked_ground=True,
+        parent_product=Owner.SETTLEMENTS,
     ),
     Process(
         Owner.PREMISES,
@@ -1150,6 +1153,7 @@ PROCESSES: Final = (
             ground="standalone-buildings",
             street="standalone-buildings",
         ),
+        parent_product=Owner.SETTLEMENTS,
     ),
     Process(
         Owner.LOCAL_WORKS,
@@ -1193,5 +1197,6 @@ PROCESSES: Final = (
         ),
         earthworks=True,
         on_worked_ground=True,
+        parent_product=Owner.SETTLEMENTS,
     ),
 )

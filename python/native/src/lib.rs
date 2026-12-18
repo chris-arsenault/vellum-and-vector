@@ -22,20 +22,10 @@ mod regions;
 mod science;
 mod surface;
 mod vector;
+use crate::science::vector;
 use atlas_chance::chance::Chance;
 use atlas_hpc::PrefixProfile;
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
-
-fn vector(py: Python<'_>, data: PyBuffer<f64>) -> PyResult<Vec<f64>> {
-    if data.dimensions() != 1 || !data.is_c_contiguous() {
-        return Err(PyValueError::new_err("Expected a contiguous vector"));
-    }
-    let values = data.to_vec(py)?;
-    if values.is_empty() || values.iter().any(|x| !x.is_finite()) {
-        return Err(PyValueError::new_err("Expected finite samples"));
-    }
-    Ok(values)
-}
 
 /// Draw all owner streams for one candidate. A continental geology stream uses
 /// the world seed directly. Later groups also include the captured area identity.

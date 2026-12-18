@@ -1,6 +1,6 @@
 """Project a signed, coverage-weighted contribution onto a physical grid."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -11,21 +11,19 @@ from atlas.generation.copperhead.products.landforms import Feature
 from atlas.generation.copperhead.spatial import GroundIndex
 from atlas.generation.materials.rock import ROCKS
 
+from .terrain import Patch
+
 
 @dataclass(frozen=True)
-class Patch:
-    relief_m: Field
-    hardness: Field
-    coverage: Field
-    heat: Field
-
-
 class Relief:
-    def __init__(self, subject: Feature) -> None:
+    subject: Feature
+    edge: GroundIndex = field(init=False)
+
+    def __post_init__(self) -> None:
+        subject = self.subject
         if subject.domain.embedded:
             raise ValueError("Sample the host for constituent relief")
-        self.subject = subject
-        self.edge = GroundIndex([subject.geometry])
+        object.__setattr__(self, "edge", GroundIndex([subject.geometry]))
 
     def sample(self, grid: Grid, hardening: Field | None = None) -> Patch:
         s = self.subject

@@ -100,7 +100,8 @@ def test_displaced_peak_tracks_its_host_axis_and_support() -> None:
     assert ore.ravel()[moved.heights.argmax()] > ore[row, col]
     crest = realized.sections[0]
     assert crest.centre.x > x + GRID.step
-    assert crest.domain.axis is not None and crest.domain.axis.distance(Point(0, 0)) < GRID.step
+    assert crest.domain.axis is not None
+    assert crest.domain.axis.distance(Point(0, 0)) < GRID.step
     i, j = np.unravel_index(moved.heights.argmax(), X.shape)
     assert crest.centre.distance(Point(GRID.x.item(int(j)), GRID.y.item(int(i)))) < 2 * GRID.step
     assert int(moved.heights.argmax()) in support[uid][0]

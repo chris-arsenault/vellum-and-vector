@@ -20,12 +20,12 @@ def render_field_gallery(out_dir: Path, seed: int = 42) -> list[Path]:
     lin = np.linspace(0.0, 100.0, n)
     X, Y = np.meshgrid(lin, lin)
 
-    grad = native.fractal2d(X, Y, seed, wavelength=26.0, octaves=1, mode="fbm")
+    grad = native.fractal2d(X, Y, seed, native.Spectrum(wavelength=26.0, octaves=1, mode="fbm"))
     fbm = native.fractal2d(
-        X, Y, seed, wavelength=32.0, octaves=7, hurst=0.82, mode="fbm"
+        X, Y, seed, native.Spectrum(wavelength=32.0, octaves=7, hurst=0.82, mode="fbm")
     )
     ridges = native.fractal2d(
-        X, Y, seed, wavelength=32.0, octaves=7, hurst=0.85, mode="ridged"
+        X, Y, seed, native.Spectrum(wavelength=32.0, octaves=7, hurst=0.85, mode="ridged")
     )
     f1, f2 = native.worley2d(X, Y, seed + 3, spacing=18.0)
     cells = f2 - f1
@@ -35,7 +35,7 @@ def render_field_gallery(out_dir: Path, seed: int = 42) -> list[Path]:
         (n, n),
         (0.0, 0.0, 100.0, 100.0),
         seed + 5,
-        sigma=11.0,
+        native.GaborKernel(11.0),
         bearing=bearing,
         wavelength=wl,
     )

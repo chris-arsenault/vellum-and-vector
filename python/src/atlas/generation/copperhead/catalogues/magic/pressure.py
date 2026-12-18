@@ -11,12 +11,14 @@ from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.families.population import Distribution, members
 from atlas.generation.copperhead.grid import Grid, gradient, smoothstep
 from atlas.generation.copperhead.products.continents import Continents
-from atlas.generation.copperhead.products.magic import Locus, Pressure
+from atlas.generation.copperhead.products.fields import Locus, Pressure
 from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Indices
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.spatial import segments
 from atlas.generation.copperhead.transport import Arrivals, transport
 from atlas.generation.materials.rock import ROCKS
+
+SLOPE_EPSILON = 1e-12
 
 # V2's beam falls exponentially along its course and as a Gaussian across it.
 FADE_M = 900_000.0
@@ -104,7 +106,7 @@ def emit(sites: tuple[Locus, ...], grid: Grid, period: float | None) -> Field:
             # the source and need only the outer shoulder of one beam.
             lo, hi = -radius, radius
             for centre, slope, left, right in ((x, -dy, x0_clip, x1_clip), (y, dx, y0, y1)):
-                if abs(slope) > 1e-12:
+                if abs(slope) > SLOPE_EPSILON:
                     a, b = (
                         (left - 0.5 * step - centre) / slope,
                         (right + 0.5 * step - centre) / slope,
@@ -187,10 +189,10 @@ def propagate(
     # Use the original beam as the reference at every scale. Resetting
     # tolerance at each crop repeatedly revives spent reflected branches.
     resolution = max((s.strength for s in sites), default=1.0) * 0.005 / LANES_PER_CELL
-    paths = transport(grid, wraps, medium, interfaces(land, surface), starts, resolution)
+    paths = transport(grid, medium, interfaces(land, surface), starts, resolution, wraps=wraps)
     # Incoming lanes are known only to within the parent footprint.
     # Integrate over that uncertainty, up to the scale of a beam fold.
-    aperture = min(WIDTH_M * 0.06, 0.65 * parent.arrivals.grid.step) if parent else 0.0
+    aperture = min(WIDTH_M * 0.06, 0.65 * parent.arrivals.step) if parent else 0.0
     return field(sites, paths, z, hypot(1.2, aperture / grid.step))
 
 

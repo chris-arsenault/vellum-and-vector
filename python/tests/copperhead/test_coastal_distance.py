@@ -24,7 +24,9 @@ QUIET = Controls(roughness=0, fragmentation=0)
 def test_inland_and_offshore_children_retain_the_nearest_external_shore() -> None:
     inland = region(PARENT, (237500, 197500, 242500, 202500), QUIET)
     sea = region(PARENT, (257500, 197500, 262500, 202500), QUIET)
-    assert inland.coast.is_empty and sea.coast.is_empty and not sea.land
+    assert inland.coast.is_empty
+    assert sea.coast.is_empty
+    assert not sea.land
     assert 9000 < inland.distance(np.array([[240000.0, 200000.0]])).item() < 11000
     assert -11000 < sea.distance(np.array([[260000.0, 200000.0]])).item() < -9000
     nested = region(sea, (259900, 199900, 260100, 200100), QUIET)
@@ -35,9 +37,11 @@ def test_island_clearance_and_bearing_see_offscreen_ground() -> None:
     sea = region(PARENT, (250100, 197500, 255100, 202500), QUIET)
     model = Islands(sea, 0.55, 0.36, lambda land: land)
     p = Point(250500, 200000)
-    assert not model.clear(p, 800) and model.clear(p, 300)
+    assert not model.clear(p, 800)
+    assert model.clear(p, 300)
     normal = model.normal(p, 200)
-    assert normal and normal[0] > 0.9
+    assert normal
+    assert normal[0] > 0.9
 
 
 def test_peninsula_uses_both_visible_and_external_banks() -> None:
@@ -46,7 +50,8 @@ def test_peninsula_uses_both_visible_and_external_banks() -> None:
     child = region(parent, (235000, 180000, 249800, 220000), QUIET)
     assert not child.coast.is_empty
     distances = child.distance(np.array([[242000.0, 200000.0], [249500.0, 200000.0]]))
-    assert 1500 < distances.item(0) < 2500 and 400 < distances.item(1) < 600
+    assert 1500 < distances.item(0) < 2500
+    assert 400 < distances.item(1) < 600
 
 
 def test_island_appears_in_the_child_and_becomes_an_external_shore_for_its_child() -> None:

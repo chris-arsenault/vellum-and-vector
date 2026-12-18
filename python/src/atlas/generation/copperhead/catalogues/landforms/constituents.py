@@ -9,9 +9,9 @@ from shapely.affinity import rotate, scale, translate
 from atlas.generation.copperhead.arrays import identity, key
 from atlas.generation.copperhead.catalogues.landforms import impacts, volcanics
 from atlas.generation.copperhead.chance import Stream
+from atlas.generation.copperhead.controls import Landforms as Controls
 from atlas.generation.copperhead.families.resolution import Radii, Subject
 from atlas.generation.copperhead.spatial import Geometry, area, union
-from atlas.generation.requests import Landforms as Controls
 
 from .definition import Formation, Group
 from .mountains import Crests, MountainStyle
@@ -64,10 +64,15 @@ def constituents(s: Feature, controls: Controls, detail: float) -> list[Feature]
     return children
 
 
+# A terminal constituent cannot seed another generation of foothills.
+TERMINAL_FORMS = frozenset(("outcrop", "foothill spur", "upland dome"))
+LINEAR_ESCARPMENTS = frozenset(("rim scarp", "cuesta"))
+
+
 def flanks(s: Feature, controls: Controls) -> list[Feature]:
     """Resolve subordinate relief along a spine or one exposed retreat sector."""
     f = s.domain
-    if f.kind in ("outcrop", "foothill spur", "upland dome"):
+    if f.kind in TERMINAL_FORMS:
         return []
     rng = Stream(key(s.id, "flanks"))
     mountain = f.group == Group.OROGEN
@@ -76,30 +81,7 @@ def flanks(s: Feature, controls: Controls) -> list[Feature]:
     if line is None:
         x, y = cos(f.bearing) * f.length / 2, sin(f.bearing) * f.length / 2
         line = LineString([(-x, -y), (x, y)])
-    spacing = (0.72 if mountain else 1.55) * hw
-    places: list[tuple[float, float, float]] = []
-    if mountain or f.kind in ("rim scarp", "cuesta"):
-        count = ceil(line.length / spacing)
-        for i in range(count):
-            start = line.interpolate(i / count, normalized=True)
-            end = line.interpolate((i + 1) / count, normalized=True)
-            mid = line.interpolate((i + 0.5) / count, normalized=True)
-            along = atan2(end.y - start.y, end.x - start.x)
-            for side in (-1, 1) if mountain else (1,):
-                angle = along + side * (rng.uniform(1.05, 1.48) if mountain else pi / 2)
-                r = hw * (rng.uniform(0.55, 1.85) if mountain else rng.uniform(0.95, 1.4))
-                places.append(
-                    (mid.x + r * cos(angle), mid.y + r * sin(angle), angle if mountain else along)
-                )
-    else:
-        face = f.bearing + pi / 2 + rng.uniform(-0.75, 0.75)
-        sweep = rng.uniform(0.95, 1.75)
-        for i in range(5):
-            angle = face + (i / 4 - 0.5) * sweep
-            theta = angle - f.bearing
-            r = rng.uniform(1.18, 1.54) / hypot(2 * cos(theta) / f.length, sin(theta) / hw)
-            places.append((r * cos(angle), r * sin(angle), f.bearing))
-
+    spacing, places = flank_sites(f, line, rng)
     children: list[Feature] = []
     for i in rng.permutation(len(places)):
         x, y, bearing = places[i]
@@ -133,3 +115,35 @@ def flanks(s: Feature, controls: Controls) -> list[Feature]:
         )
         children.append(Subject(identity(s.id, f"{kind}/{i}"), at, Radii(width, length), domain))
     return children
+
+
+def flank_sites(
+    f: Formation, line: LineString, rng: Stream
+) -> tuple[float, list[tuple[float, float, float]]]:
+    hw = f.width / 2
+    mountain = f.group == Group.OROGEN
+    spacing = (0.72 if mountain else 1.55) * hw
+    places: list[tuple[float, float, float]] = []
+    if mountain or f.kind in LINEAR_ESCARPMENTS:
+        count = ceil(line.length / spacing)
+        for i in range(count):
+            start = line.interpolate(i / count, normalized=True)
+            end = line.interpolate((i + 1) / count, normalized=True)
+            mid = line.interpolate((i + 0.5) / count, normalized=True)
+            along = atan2(end.y - start.y, end.x - start.x)
+            for side in (-1, 1) if mountain else (1,):
+                angle = along + side * (rng.uniform(1.05, 1.48) if mountain else pi / 2)
+                r = hw * (rng.uniform(0.55, 1.85) if mountain else rng.uniform(0.95, 1.4))
+                places.append(
+                    (mid.x + r * cos(angle), mid.y + r * sin(angle), angle if mountain else along)
+                )
+    else:
+        face = f.bearing + pi / 2 + rng.uniform(-0.75, 0.75)
+        sweep = rng.uniform(0.95, 1.75)
+        for i in range(5):
+            angle = face + (i / 4 - 0.5) * sweep
+            theta = angle - f.bearing
+            r = rng.uniform(1.18, 1.54) / hypot(2 * cos(theta) / f.length, sin(theta) / hw)
+            places.append((r * cos(angle), r * sin(angle), f.bearing))
+
+    return spacing, places

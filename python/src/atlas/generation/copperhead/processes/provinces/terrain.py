@@ -1,13 +1,14 @@
 """Develop the substrate on established coastal ground."""
 
 import numpy as np
+import shapely as geo
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.substrate import Spectra
 from atlas.generation.copperhead.catalogues.tectonics import Role
 from atlas.generation.copperhead.grid import smoothstep
-from atlas.generation.copperhead.processes.continents.terrain import Coast
+from atlas.generation.copperhead.processes.continents import Coast
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Samples, Structure
 from atlas.generation.copperhead.products.terrain import Surface, Window
 from atlas.generation.copperhead.spatial import copies
@@ -59,8 +60,6 @@ def develop(coast: Coast, st: Structure, seed: int, roughness: float) -> tuple[S
 
     young = np.zeros(shape)
     if any(t.domain.role == Role.RIDGE for t in st.paths):
-        import shapely as geo
-
         paths = [
             g for t in st.paths if t.domain.role == Role.RIDGE for g in copies(t.geometry, st.scale)
         ]

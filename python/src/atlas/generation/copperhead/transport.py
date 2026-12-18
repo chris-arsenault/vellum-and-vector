@@ -17,6 +17,10 @@ class Arrivals:
     # x and y flux, and the losses along the path and at an interface.
     rows: Field
 
+    @property
+    def step(self) -> float:
+        return self.grid.step
+
     def inflow(self, target: Grid) -> Field:
         """Sample only inward travelling lanes across the four faces of a cut."""
         if not len(self.rows):
@@ -76,11 +80,12 @@ class Arrivals:
 
 def transport(
     grid: Grid,
-    wraps: bool,
     medium: Field,
     edges: Field,
     launches: Field,
     tolerance: float,
+    *,
+    wraps: bool,
 ) -> Arrivals:
     """Use cell coordinates and integrated flux across the sampled lane width."""
     if not len(launches):

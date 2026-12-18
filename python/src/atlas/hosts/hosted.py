@@ -89,9 +89,10 @@ class Gateway:
 
 
 def is_sfn(client: object) -> TypeGuard[SFNClient]:
-    return (
-        isinstance(client, BaseClient) and client.meta.service_model.service_name == "stepfunctions"
-    )
+    if not isinstance(client, BaseClient):
+        return False
+    service = client.meta.service_model
+    return service.service_name == "stepfunctions"
 
 
 def workflow(client: object, arn: str) -> StateMachine:

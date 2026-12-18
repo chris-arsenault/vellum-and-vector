@@ -2,21 +2,14 @@ from dataclasses import dataclass
 from math import isfinite
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
 from shapely import LineString
 
-from atlas.generation.copperhead.families.provinces import Block
-from atlas.generation.copperhead.families.systems import Trace
+from atlas.generation.copperhead.controls import Tectonics as Controls
+from atlas.generation.copperhead.products.provinces import Block, Trace
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.materials.crust import Crust
 
-
-class Controls(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    orientation: float = 0.4
-    activity: float = Field(default=0.5, ge=0, le=1)
-    diversity: float = Field(default=0.75, ge=0, le=1)
-    spacing: float = Field(default=0.3, ge=0.05, le=1)
+__all__ = ["Controls", "Declaration", "Instructions"]
 
 
 @dataclass(frozen=True)

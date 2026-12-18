@@ -193,7 +193,9 @@ def run(args):
     for level in ("world", "region", "nested"):
         if prev is not None:
             bounds = focus(land.scale, point)
-            land = continents.region(land, bounds, grain_at=st.grain)
+            land = continents.region(
+                land, bounds, context=continents.CoastContext(grain_at=st.grain)
+            )
             st = provinces.region(st, land)
         t = perf_counter()
         w = (

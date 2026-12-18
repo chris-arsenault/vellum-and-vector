@@ -15,6 +15,17 @@ from atlas.generation.copperhead.arrays import Field, buffer, unpack
 from atlas.generation.copperhead.grid import Grid, talus
 from atlas.generation.copperhead.scale import Bounds
 
+LAND_MAJORITY = 0.5
+
+
+@dataclass(frozen=True)
+class Patch:
+    relief_m: Field
+    hardness: Field
+    coverage: Field
+    heat: Field
+
+
 type Operation = Literal["add", "blend", "raise", "lower"]
 type Packed = tuple[tuple[int, int], int, str, memoryview[float], memoryview[float]]
 
@@ -67,6 +78,10 @@ class Surface:
         if self.heights.shape != (len(self.grid.y), len(self.grid.x)):
             raise ValueError("Heights must cover the terrain grid")
 
+    @property
+    def step(self) -> float:
+        return self.grid.step
+
     def window(self, bounds: Bounds, pad: float = 0.0) -> Window | None:
         a, b, c, d = bounds
         x, y = self.grid.x, self.grid.y
@@ -99,7 +114,7 @@ class Surface:
 
         # Pick the parent side by area, independent of the relative heights.
         # Opposite-side samples contribute sea level at the transition.
-        land = sample((z >= 0).astype(float)) >= 0.5
+        land = sample((z >= 0).astype(float)) >= LAND_MAJORITY
         return np.where(land, sample(np.maximum(z, 0)), sample(np.minimum(z, 0)))
 
     def refine(
@@ -127,7 +142,7 @@ class Surface:
         mixed = (1 - weight) * self.heights + weight * carried
         return Surface(self.grid, np.where(old * distance > 0.0, mixed, self.heights))
 
-    def peaks(self, wraps: bool = False) -> Field:
+    def peaks(self, *, wraps: bool = False) -> Field:
         """Descending cell, height drop pairs for positive connected maxima."""
         raw = atlas_native.grid_prominence(
             (len(self.grid.y), len(self.grid.x)), buffer(self.heights), wraps

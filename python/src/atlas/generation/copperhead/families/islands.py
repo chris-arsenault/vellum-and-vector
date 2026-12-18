@@ -9,8 +9,8 @@ import numpy as np
 from shapely import LineString, Point, Polygon, STRtree
 from shapely.geometry.polygon import orient
 
-from atlas.generation.copperhead import forms
 from atlas.generation.copperhead.arrays import XY, identity, key
+from atlas.generation.copperhead.catalogues import forms
 from atlas.generation.copperhead.catalogues import islands as catalogue
 from atlas.generation.copperhead.catalogues.chains import BY_KEY as CHAINS
 from atlas.generation.copperhead.catalogues.coasts import BY_KEY as COASTS
@@ -34,6 +34,12 @@ from atlas.generation.copperhead.spatial import Geometry, area, union
 
 from .population import Distribution, Member, members
 from .resolution import Articulation, Radii, Search, Site, Subject
+
+DIRECTION_EPSILON_M = 1e-3
+MIN_SPAN_M = 200
+MIN_SHELF_M = 50
+TANGENT_EPSILON_M = 1e-4
+LOWLAND_REACH_M = 80000
 
 type Isle = Subject[IslandDomain]
 type Shape = Callable[[list[Landmass]], list[Landmass]]
@@ -119,17 +125,17 @@ class Shelf:
         b, v = self.sample(mid + step)
         m = self.line.interpolate(mid)
         dx, dy = m.x - (a.x + b.x) * 0.5, m.y - (a.y + b.y) * 0.5
-        if hypot(dx, dy) <= 1e-3 or dx * (p.x - m.x) + dy * (p.y - m.y) <= 0:
+        if hypot(dx, dy) <= DIRECTION_EPSILON_M or dx * (p.x - m.x) + dy * (p.y - m.y) <= 0:
             return 0.0
         return unit(1.45 * abs(sin(0.5 * (u - v))))
 
 
 def shelf(m: Landmass, world: Continents) -> Shelf | None:
-    if m.origin.kind in ("shelf", "oceanic"):
+    if not m.origin.continental:
         return None
     pieces = [p for p, detached in m.components() if not detached]
     span = sqrt(sum(p.area for p in pieces))
-    if span <= 200:
+    if span <= MIN_SPAN_M:
         return None
     width = min(span * 0.05, world.scale.span * 0.14)
 
@@ -141,7 +147,7 @@ def shelf(m: Landmass, world: Continents) -> Shelf | None:
     line = union(
         orient(p).exterior.difference(world.domain.boundary).simplify(width * 0.22) for p in main
     )
-    return Shelf(m.id, line, width) if line.length > 50 else None
+    return Shelf(m.id, line, width) if line.length > MIN_SHELF_M else None
 
 
 def smooth(x: float) -> float:
@@ -175,13 +181,13 @@ class Islands:
         dx = self.ground.distance(Point(p.x + h, p.y)) - self.ground.distance(Point(p.x - h, p.y))
         dy = self.ground.distance(Point(p.x, p.y + h)) - self.ground.distance(Point(p.x, p.y - h))
         length = hypot(dx, dy)
-        return (dx / length, dy / length) if length > 1e-4 else None
+        return (dx / length, dy / length) if length > TANGENT_EPSILON_M else None
 
     def lowland(self, p: Point) -> float:
         d = p.distance(self.lines[int(self.traces.nearest(p))])
-        if d > 80000:
+        if d > LOWLAND_REACH_M:
             return 1.0
-        reach = max(d + 1.0, min(80000.0, d * 1.55 + 0.38 * 2000))
+        reach = max(d + 1.0, min(LOWLAND_REACH_M, d * 1.55 + 0.38 * 2000))
         total = value = 0.0
         indices = self.traces.query(p, predicate="dwithin", distance=reach)
         for pos in range(len(indices)):
@@ -225,9 +231,7 @@ class Islands:
     def largest_span(self, magnitude: float) -> float:
         return 2 * axes(magnitude, max(item.aspect(1) for item in ISLANDS))[0]
 
-    def sites(self, searches: list[Search]) -> list[list[Site]]:
-        result: list[list[Site]] = [[] for _ in searches]
-        clearance = max(2.6 * self.scale.detail, 24.0)
+    def stations(self, searches: list[Search]) -> list[tuple[int, Point, float, float]]:
         stations: list[tuple[int, Point, float, float]] = []
         for i, q in enumerate(searches):
             for s in self.shores:
@@ -239,6 +243,13 @@ class Islands:
                 for step in (-1, 0, 1):
                     p, b = s.sample(nearest + step * 0.28 * q.within_m)
                     stations.append((i, p, b, s.width))
+        return stations
+
+    def sites(self, searches: list[Search]) -> list[list[Site]]:
+        result: list[list[Site]] = [[] for _ in searches]
+        clearance = max(2.6 * self.scale.detail, 24.0)
+        stations = self.stations(searches)
+        for i, q in enumerate(searches):
             if self.clear(q.at, clearance):
                 result[i].append(Site(q.at, 0.3, q.bearing))
         character = self.ruggedness([p for _, p, _, _ in stations])
@@ -286,8 +297,8 @@ class Islands:
         )
         rolls = keyed(self.world.seed, "island.occurrence", [g.key for g in settings], 2)
         result: list[Isle] = []
-        for i, ((m, site), item) in enumerate(zip(choices, items, strict=True)):
-            item = item or BY_KEY["outerIslet"]
+        for i, ((m, site), selected) in enumerate(zip(choices, items, strict=True)):
+            item = selected or BY_KEY["outerIslet"]
             radii = axes(m.magnitude, item.aspect(rolls.item(i, 0)))
             strike = site.bearing + item.jitter * (2 * rolls.item(i, 1) - 1)
             result.append(

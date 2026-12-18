@@ -1,6 +1,5 @@
 """Material regions persist by area. A split inherits the rock layout until the suite changes."""
 
-from dataclasses import dataclass
 from math import sqrt
 from uuid import UUID
 
@@ -10,51 +9,39 @@ from atlas.generation.copperhead.arrays import identity, key
 from atlas.generation.copperhead.catalogues.tectonics import FAULTING, Setting
 from atlas.generation.copperhead.chance import draws
 from atlas.generation.copperhead.contacts import band, carve, site, trace
+from atlas.generation.copperhead.controls import Tectonics
 from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.provinces import Block, Province, Trace
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.materials.crust import CRUSTS, Crust
 
 from .resolution import Radii, Subject
-from .systems import Trace, route
-
-
-@dataclass(frozen=True)
-class Province:
-    crust: Crust
-    strike: float
-    length: float
-    layout: UUID
-    bedding: float
-    setting: Setting | None = None
-
-
-type Block = Subject[Province]
+from .systems import PathSystem, route
 
 
 def province(
     uid: UUID,
-    parent: UUID,
+    parent: UUID | Block,
     shape: Geometry,
     crust: Crust,
     strike: float,
     setting: Setting | None = None,
     *,
-    host: Block | None = None,
     pinned: bool = False,
 ) -> Block:
     marine = CRUSTS[crust].marine
     span = sqrt(shape.area)
     length = span * (0.4 if marine else 0.43)
     layout, bedding = uid, strike
-    if host is not None and host.domain.crust == crust:
-        layout, bedding = host.domain.layout, host.domain.bedding
+    if not isinstance(parent, UUID) and parent.domain.crust == crust:
+        layout, bedding = parent.domain.layout, parent.domain.bedding
     facts = Province(crust, strike, length, layout, bedding, setting)
     return Subject(
         uid,
         shape.representative_point(),
         Radii(span, span, None if marine else length * 0.5),
         facts,
-        parent=parent,
+        parent=parent if isinstance(parent, UUID) else parent.id,
         pinned=pinned,
         body=shape,
     )
@@ -65,12 +52,10 @@ def subdivide(
     land: Continents,
     seed: int,
     paths: list[Trace],
-    *,
-    activity: float,
-    spacing: float,
-    diversity: float,
-    orientation: float,
+    controls: Tectonics,
 ) -> tuple[Geometry, list[Block]]:
+    activity, spacing = controls.activity, controls.spacing
+    diversity, orientation = controls.diversity, controls.orientation
     host = p.geometry
     s = land.scale
     source = p.domain
@@ -102,10 +87,10 @@ def subdivide(
         crust = source.crust
         if roll.item(1) < diversity:
             crust = kind.response(crust, activity, roll.item(2))
-        children.append(province(uid, p.id, patch, crust, strike, kind, host=p))
+        children.append(province(uid, p, patch, crust, strike, kind))
         if kind.active(activity, roll.item(3)):
             paths.extend(
-                route(identity(uid, "structure"), uid, FAULTING, line, width, str(j))
+                route(PathSystem(identity(uid, "structure"), uid, FAULTING), line, width, str(j))
                 for j, line in enumerate(arms)
             )
         host = rest

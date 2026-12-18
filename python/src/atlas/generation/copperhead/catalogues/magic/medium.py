@@ -15,7 +15,7 @@ from shapely import LineString, Point, box
 from atlas.generation.copperhead.arrays import XY, Field, identity, key
 from atlas.generation.copperhead.families.population import Distribution
 from atlas.generation.copperhead.families.resolution import Effect, Family, Radii, Subject
-from atlas.generation.copperhead.grid import Grid, fractal2d, smoothstep
+from atlas.generation.copperhead.grid import Grid, Spectrum, fractal2d, smoothstep
 from atlas.generation.copperhead.products.landforms import Feature, Landforms
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Structure
 from atlas.generation.copperhead.products.terrain import Surface
@@ -23,6 +23,8 @@ from atlas.generation.copperhead.skeletons import Segment, rasterize_segments
 from atlas.generation.copperhead.spatial import parts
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
+
+MIN_PATH_POINTS = 2
 
 type Style = tuple[int, int, int]
 type Axis = tuple[str, str, str]
@@ -33,6 +35,10 @@ class Course:
     width: float
     force: float
     kind: str
+
+    @property
+    def role(self) -> str:
+        return self.kind.partition("/")[0]
 
 
 type Path = Subject[Course]
@@ -130,7 +136,7 @@ class Frame:
 
     def noise(self, label: str, length: float, octaves: int = 5) -> Field:
         return fractal2d(
-            self.x, self.y, key(self.seed, label), length, octaves, pixel_span=self.step
+            self.x, self.y, key(self.seed, label), Spectrum(length, octaves), pixel_span=self.step
         )
 
     def axes(self, angle: float) -> tuple[Field, Field]:
@@ -224,7 +230,7 @@ def bedrock(st: Structure, grid: Grid, bearing: float, ground: Surface | None = 
             int(axis.searchsorted(low - width)), int(axis.searchsorted(high + width, side="right"))
         )
         points = axis[interval]
-        if len(points) < 2:
+        if len(points) < MIN_PATH_POINTS:
             return interval, points
         span = points.item(-1) - points.item(0)
         count = ceil(span / (0.18 * width / 5)) + 1

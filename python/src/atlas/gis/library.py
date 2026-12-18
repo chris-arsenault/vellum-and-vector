@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-import psycopg
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
@@ -331,7 +330,7 @@ def delete_map(maps: Maps, map_id: MapId) -> None:
                 ).fetchall()
             }
             retired = [loc for loc in candidates if loc not in still_used]
-    if maps.db.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
+    if maps.idle:
         for loc in retired:
             try:
                 maps.storage.remove(loc)

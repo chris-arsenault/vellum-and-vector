@@ -186,6 +186,11 @@ class Raster(Contract):
 
 
 class Layer(Contract):
+    @property
+    def asset_id(self) -> Name:
+        source = self.source
+        return source.data.asset_id
+
     id: Name
     name: Name
     space_id: Identity

@@ -1,8 +1,5 @@
 //! Scalar grid adapters.
-use crate::{
-    science::{dimensions, records, samples},
-    vector,
-};
+use crate::science::{dimensions, records, samples, vector};
 use atlas_hpc::surface::{apply, prominence, Op, Patch};
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
 

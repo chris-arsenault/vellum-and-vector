@@ -7,11 +7,11 @@ import shapely as geo
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.tectonics import OCEANIC
 from atlas.generation.copperhead.contacts import carve
-from atlas.generation.copperhead.families.provinces import Block, province, subdivide
+from atlas.generation.copperhead.families.provinces import province, subdivide
 from atlas.generation.copperhead.families.resolution import refine
-from atlas.generation.copperhead.families.systems import Trace, branch, route
+from atlas.generation.copperhead.families.systems import PathSystem, branch, route
 from atlas.generation.copperhead.products.continents import Continents
-from atlas.generation.copperhead.products.provinces import Structure
+from atlas.generation.copperhead.products.provinces import Block, Structure, Trace
 from atlas.generation.copperhead.spatial import Geometry, area, polygons, union
 from atlas.generation.materials.crust import CRUSTS, Crust
 
@@ -51,16 +51,7 @@ def develop(parent: Structure, land: Continents, c: Controls) -> tuple[list[Bloc
         land.domain,
         period,
         local,
-        lambda p: subdivide(
-            p,
-            land,
-            parent.seed,
-            paths,
-            activity=c.activity,
-            spacing=c.spacing,
-            diversity=c.diversity,
-            orientation=c.orientation,
-        ),
+        lambda p: subdivide(p, land, parent.seed, paths, c),
     )
     blocks = list(family.resolved)
     # Reuse the nearest surviving onshore layout on new headlands. Newly
@@ -78,7 +69,7 @@ def develop(parent: Structure, land: Continents, c: Controls) -> tuple[list[Bloc
         if ground.is_empty:
             continue
         origin = m.origin
-        if dry and (m.id in existing or origin.kind in ("continental", "rifted")):
+        if dry and (m.id in existing or origin.continental):
             pieces = polygons(ground)
             nearest = tree.nearest(pieces)
             for i, part in enumerate(pieces):
@@ -91,7 +82,9 @@ def develop(parent: Structure, land: Continents, c: Controls) -> tuple[list[Bloc
         )
         system = origin.chain_id or m.id
         if oceanic and origin.track is not None and system not in tracks:
-            paths.append(route(system, m.id, OCEANIC, origin.track, origin.radius * 3.4, "track"))
+            paths.append(
+                route(PathSystem(system, m.id, OCEANIC), origin.track, origin.radius * 3.4, "track")
+            )
             tracks.add(system)
     additions = {dry[i].id: pieces for i, pieces in extensions.items()}
     blocks = [
@@ -105,8 +98,8 @@ def develop(parent: Structure, land: Continents, c: Controls) -> tuple[list[Bloc
         s,
         land.domain,
         period,
-        lambda t, g: g,
-        lambda t: branch(t, free, land, parent.seed, activity=c.activity, spacing=c.spacing),
+        lambda _t, g: g,
+        lambda t: branch(t, free, land, parent.seed, c),
     )
     paths.extend(network.resolved)
     return blocks, paths

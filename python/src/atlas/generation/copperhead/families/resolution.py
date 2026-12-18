@@ -14,7 +14,7 @@ from shapely.affinity import translate
 from atlas.generation.copperhead.arrays import key
 from atlas.generation.copperhead.chance import keyed, ranked
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import Geometry
+from atlas.generation.copperhead.spatial import Geometry, union
 
 from .population import Distribution, Member
 
@@ -294,68 +294,80 @@ def discoveries[D](
     return [m for i, m in enumerate(candidates) if draws.item(i) < 1 - absent.item(i)]
 
 
-def localize[D](
-    model: Population[D],
-    scale: Scale,
-    frame: Geometry,
-    distributions: list[Distribution],
-    parent: Family[D],
-    period: float | None,
-    held: dict[UUID, Subject[D]],
-    occupied: Occupied,
-    existing: set[UUID],
-    claim: Callable[[Subject[D]], Claim] | None,
-) -> None:
-    candidates: list[Member] = []
-    for d in distributions:
-        for m in model.members(d):
-            span = model.largest_span(m.magnitude)
-            if span < scale.resolve_m:
-                break  # The population supplies descending magnitudes.
-            if m.id in d.placed or m.id in existing or not frame.covers(m.nominal):
-                continue
-            candidates.append(m)
-    if parent.resolve_m is not None and scale.resolve_m <= parent.resolve_m:
-        candidates = discoveries(candidates, parent, period)
-    searches = [
-        Search(
-            m.id,
-            m.nominal,
-            m.source.uncertainty_m,
-            model.largest_span(m.magnitude),
-            carrier=m.source.carrier,
-        )
-        for m in candidates
-    ]
-    if not searches:
-        return
-    orders = site_orders(frame, searches, model.sites(searches))
-    # Prepare common choices across all members. Grow batches of alternatives
-    # only for blocked sites, preserving rank priority even on long fractures.
-    options = [(m, site) for m, order in zip(candidates, orders, strict=True) for site in order[:2]]
-    first = iter(model.localize(options))
-    placed: dict[UUID, set[UUID]] = {}
-    for m, order in zip(candidates, orders, strict=True):
-        if not order:
-            continue
-        prepared = [next(first) for _ in order[:2]]
-        for j in range(len(order)):
-            if j == len(prepared):
-                prepared.extend(model.localize([(m, alt) for alt in order[j : 2 * j]]))
-            subject = prepared[j]
-            reservation = claim(subject) if claim else None
-            if occupied.blocked(m.id, subject.centre, subject.radii.extent_m, reservation):
-                continue
-            if subject.radii.localize_m >= scale.resolve_m:
-                placed.setdefault(m.source.id, set()).add(m.id)
-                held[m.id] = replace(
-                    subject, uncertainty_m=min(scale.detail, m.source.uncertainty_m)
-                )
-                occupied.hold(m.id, subject.centre, subject.radii.extent_m, reservation)
-            break
-    for i, d in enumerate(distributions):
-        if d.id in placed:
-            distributions[i] = replace(d, placed=d.placed | placed[d.id])
+@dataclass
+class Placement[D]:
+    """The shared occupancy and identity index for one pass over a family."""
+
+    scale: Scale
+    frame: Geometry
+    held: dict[UUID, Subject[D]]
+    existing: set[UUID]
+    occupied: Occupied
+    claim: Callable[[Subject[D]], Claim] | None
+
+    def candidates(self, model: Population[D], distributions: list[Distribution]) -> list[Member]:
+        candidates: list[Member] = []
+        for d in distributions:
+            for m in model.members(d):
+                span = model.largest_span(m.magnitude)
+                if span < self.scale.resolve_m:
+                    break  # The population supplies descending magnitudes.
+                if m.id in d.placed or m.id in self.existing or not self.frame.covers(m.nominal):
+                    continue
+                candidates.append(m)
+        return candidates
+
+    def localize(
+        self,
+        model: Population[D],
+        distributions: list[Distribution],
+        parent: Family[D],
+        period: float | None,
+    ) -> None:
+        candidates = self.candidates(model, distributions)
+        scale, frame = self.scale, self.frame
+        occupied, claim, held = self.occupied, self.claim, self.held
+        if parent.resolve_m is not None and scale.resolve_m <= parent.resolve_m:
+            candidates = discoveries(candidates, parent, period)
+        searches = [
+            Search(
+                m.id,
+                m.nominal,
+                m.source.uncertainty_m,
+                model.largest_span(m.magnitude),
+                carrier=m.source.carrier,
+            )
+            for m in candidates
+        ]
+        if not searches:
+            return
+        orders = site_orders(frame, searches, model.sites(searches))
+        # Prepare common choices across all members. Grow batches of alternatives
+        # only for blocked sites, preserving rank priority even on long fractures.
+        options = [
+            (m, site) for m, order in zip(candidates, orders, strict=True) for site in order[:2]
+        ]
+        first = iter(model.localize(options))
+        placed: dict[UUID, set[UUID]] = {}
+        for m, order in zip(candidates, orders, strict=True):
+            prepared = [next(first) for _ in order[:2]]
+            for j in range(len(order)):
+                if j == len(prepared):
+                    prepared.extend(model.localize([(m, alt) for alt in order[j : 2 * j]]))
+                subject = prepared[j]
+                reservation = claim(subject) if claim else None
+                if occupied.blocked(m.id, subject.centre, subject.radii.extent_m, reservation):
+                    continue
+                if subject.radii.localize_m >= scale.resolve_m:
+                    placed.setdefault(m.source.id, set()).add(m.id)
+                    held[m.id] = replace(
+                        subject, uncertainty_m=min(scale.detail, m.source.uncertainty_m)
+                    )
+                    occupied.hold(m.id, subject.centre, subject.radii.extent_m, reservation)
+                break
+        for i, d in enumerate(distributions):
+            if d.id in placed:
+                distributions[i] = replace(d, placed=d.placed | placed[d.id])
 
 
 def settle[D](
@@ -392,6 +404,81 @@ def settle[D](
             break
 
 
+@dataclass(frozen=True)
+class Realization[D, G]:
+    """Optional independent operations on established subjects and their children."""
+
+    articulate: Callable[[list[Subject[D]]], list[Articulation[D, G]]] | None = None
+    decompose: Callable[[list[Subject[D]]], list[list[Subject[D]]]] | None = None
+    footprint: Callable[[Subject[D], Effect], Geometry | None] | None = None
+
+    def effects(self, work: list[UUID], held: dict[UUID, Subject[D]], scale: Scale) -> None:
+        if (footprint := self.footprint) is not None:
+            for uid in work:
+                s = held[uid]
+                held[uid] = replace(
+                    s,
+                    effects=tuple(
+                        replace(e, footprint=footprint(s, e))
+                        if e.footprint is None and e.reach_m >= scale.detail
+                        else e
+                        for e in s.effects
+                    ),
+                )
+
+    def apply(
+        self, scale: Scale, frame: Geometry, held: dict[UUID, Subject[D]], existing: set[UUID]
+    ) -> list[G]:
+        articulate, decompose = self.articulate, self.decompose
+        ground: list[G] = []
+        work: list[UUID] = list(held)
+        while work:
+            ready = [
+                s
+                for uid in work
+                if (s := held[uid]).body is None
+                and s.radii.extent_m >= scale.detail
+                and s.body_reaches(frame)
+            ]
+            if ready and articulate is not None:
+                for made in articulate(ready):
+                    held[made.subject.id] = made.subject
+                    ground.append(made.ground)
+            self.effects(work, held, scale)
+            if decompose is None:
+                break
+            wholes = [
+                s
+                for uid in work
+                if (s := held[uid]).body is not None
+                and not s.decomposed
+                and s.radii.constituent_m is not None
+                and s.radii.constituent_m >= scale.resolve_m
+                and (s.body_reaches(frame) or s.parts_reach(frame))
+            ]
+            if not wholes:
+                break
+            work = []
+            for whole, children in zip(wholes, decompose(wholes), strict=True):
+                held[whole.id] = replace(whole, decomposed=True)
+                for child in children:
+                    # A slot belongs to the original layout, before any crop or clearance filter.
+                    if child.id in existing or child.id in held:
+                        continue
+                    held[child.id] = replace(child, parent=whole.id)
+                    work.append(child.id)
+        return ground
+
+
+@dataclass(frozen=True)
+class Localization[D]:
+    """Policies for discovering subjects and settling their positions."""
+
+    population: Population[D] | None = None
+    claim: Callable[[Subject[D]], Claim] | None = None
+    settlement: Settlement[D] | None = None
+
+
 def resolve[D, G](
     scale: Scale,
     frame: Geometry,
@@ -399,18 +486,16 @@ def resolve[D, G](
     *,
     known: tuple[Subject[D], ...] = (),
     period: float | None = None,
-    population: Population[D] | None = None,
-    claim: Callable[[Subject[D]], Claim] | None = None,
-    settlement: Settlement[D] | None = None,
-    articulate: Callable[[list[Subject[D]]], list[Articulation[D, G]]] | None = None,
-    decompose: Callable[[list[Subject[D]]], list[list[Subject[D]]]] | None = None,
-    footprint: Callable[[Subject[D], Effect], Geometry | None] | None = None,
+    localization: Localization[D] | None = None,
+    realization: Realization[D, G] | None = None,
 ) -> tuple[Family[D], list[G]]:
     """Refine established geography. Each operation is independently supplied.
 
     Known subjects can come directly from authors or from delineated ground.
     A population is needed only to discover additional occurrences.
     """
+    policies = localization or Localization[D]()
+    population, claim, settlement = policies.population, policies.claim, policies.settlement
     carried = parent.within(frame, period)
     held = {s.id: s for s in carried.subjects}
     existing = {s.id for s in parent.subjects}
@@ -438,58 +523,10 @@ def resolve[D, G](
         distributions = open_distributions(
             carried.distributions, population.distributions(), tuple(claims), tuple(incoming)
         )
-        localize(
-            population, scale, frame, distributions, parent, period, held, occupied, existing, claim
-        )
+        placement = Placement(scale, frame, held, existing, occupied, claim)
+        placement.localize(population, distributions, parent, period)
 
-    ground: list[G] = []
-    work: list[UUID] = list(held)
-    while work:
-        ready = [
-            s
-            for uid in work
-            if (s := held[uid]).body is None
-            and s.radii.extent_m >= scale.detail
-            and s.body_reaches(frame)
-        ]
-        if ready and articulate is not None:
-            for made in articulate(ready):
-                held[made.subject.id] = made.subject
-                ground.append(made.ground)
-        if footprint is not None:
-            for uid in work:
-                s = held[uid]
-                held[uid] = replace(
-                    s,
-                    effects=tuple(
-                        replace(e, footprint=footprint(s, e))
-                        if e.footprint is None and e.reach_m >= scale.detail
-                        else e
-                        for e in s.effects
-                    ),
-                )
-        if decompose is None:
-            break
-        wholes = [
-            s
-            for uid in work
-            if (s := held[uid]).body is not None
-            and not s.decomposed
-            and s.radii.constituent_m is not None
-            and s.radii.constituent_m >= scale.resolve_m
-            and (s.body_reaches(frame) or s.parts_reach(frame))
-        ]
-        if not wholes:
-            break
-        work = []
-        for whole, children in zip(wholes, decompose(wholes), strict=True):
-            held[whole.id] = replace(whole, decomposed=True)
-            for child in children:
-                # A slot belongs to the original layout, before any crop or clearance filter.
-                if child.id in existing or child.id in held:
-                    continue
-                held[child.id] = replace(child, parent=whole.id)
-                work.append(child.id)
+    ground: list[G] = realization.apply(scale, frame, held, existing) if realization else []
     return Family(tuple(distributions), tuple(held.values()), scale.resolve_m), ground
 
 
@@ -506,7 +543,6 @@ def refine[D](
     A new part may take area from its host or leave the original trace intact.
     A crop can see several images of one body across the chart cut.
     """
-    from atlas.generation.copperhead.spatial import union
 
     result: list[Subject[D]] = []
     offsets = (0.0,) if period is None else (0.0, -period, period)

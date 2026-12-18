@@ -5,6 +5,7 @@ from typing import LiteralString
 from uuid import UUID
 
 from psycopg import Connection
+from psycopg.pq import TransactionStatus
 from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import MapId, MapRef
@@ -36,6 +37,11 @@ class Maps:
     db: Database
     access: Lan | Hosted
     storage: Storage
+
+    @property
+    def idle(self) -> bool:
+        connection = self.db
+        return connection.info.transaction_status == TransactionStatus.IDLE
 
     def allows(self, identity: MapId) -> bool:
         if isinstance(self.access, Lan):

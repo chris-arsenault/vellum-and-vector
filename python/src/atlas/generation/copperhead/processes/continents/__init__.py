@@ -1,6 +1,5 @@
 """Produce landmass topology independently of the world scheduler or GIS."""
 
-from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from time import perf_counter
 from uuid import UUID
@@ -21,8 +20,31 @@ from atlas.generation.copperhead.scale import Bounds, Scale
 from atlas.generation.copperhead.spatial import Geometry, area, copies, crop, union
 
 from . import breakup, coast, growth
-from .controls import Conditions as Conditions
-from .controls import Controls as Controls
+from .coast import CoastContext
+from .controls import Conditions, Controls
+from .terrain import Coast, ground
+
+__all__ = [
+    "DEFAULT_CONTROLS",
+    "DEFAULT_SCALE",
+    "Coast",
+    "CoastContext",
+    "Conditions",
+    "Controls",
+    "Declaration",
+    "Instructions",
+    "Trace",
+    "adopt",
+    "declare",
+    "finish",
+    "ground",
+    "pinned",
+    "process_seed",
+    "region",
+    "resolve",
+    "settle",
+    "world",
+]
 
 DEFAULT_SCALE = Scale()
 DEFAULT_CONTROLS = Controls()
@@ -155,7 +177,9 @@ def resolve(
     chains: tuple[islands.Isle, ...] = (),
 ) -> Continents:
     def shape(masses: list[Landmass]) -> list[Landmass]:
-        return coast.shape(world.seed, world.scale, c, masses, None, union([]), conditions)
+        return coast.shape(
+            world.seed, world.scale, c, masses, None, union([]), CoastContext(conditions=conditions)
+        )
 
     model = islands.Islands(world, c.roughness, c.fragmentation, shape)
     # Warp and coast refinement can change a known body's outline. The producer
@@ -180,10 +204,8 @@ def resolve(
         world.islands,
         period=period,
         known=known,
-        population=model,
-        settlement=model,
-        articulate=model.articulate,
-        decompose=model.decompose,
+        localization=resolution.Localization(population=model, settlement=model),
+        realization=resolution.Realization(articulate=model.articulate, decompose=model.decompose),
     )
     subjects = tuple(
         replace(s, body=m.geometry, pinned=m.pinned or s.pinned)
@@ -192,6 +214,54 @@ def resolve(
         for s in family.subjects
     )
     return replace(world, islands=replace(family, subjects=subjects), land=(*world.land, *ground))
+
+
+def split_masses(
+    land: list[Landmass], s: Scale, controls: Controls, cell: float, fixed: Geometry
+) -> None:
+    for i, mass in enumerate(land):
+        excluded = union(
+            [
+                fixed,
+                *(
+                    image
+                    for other in land
+                    if other.id != mass.id
+                    for image in copies(other.geometry, s)
+                ),
+            ]
+        )
+        land[i] = breakup.split(mass, excluded, controls.fragmentation, cell, s)
+
+
+def warp_masses(
+    seed: int, s: Scale, controls: Controls, land: list[Landmass], fixed: Geometry
+) -> None:
+    for i, warped in enumerate(coast.warp(seed, s, controls, land)):
+        if fixed.intersects(warped.geometry):
+            continue
+        if not any(
+            other.id != warped.id and image.intersects(other.geometry)
+            for image in copies(warped.geometry, s)
+            for other in land
+        ):
+            land[i] = warped
+
+
+def outlines(
+    m: growth.Mesh, fronts: list[growth.Front], protected: Geometry, seed: int, trace: Trace | None
+) -> tuple[list[Landmass], Geometry]:
+    if trace:
+        trace.mark("competition")
+        for f in fronts:
+            trace.skeletons[f.id] = f.body.limbs[:, :4].reshape(-1, 2, 2) + m.sites[f.core, :]
+    channels = growth.passages(m, seed)
+    fixed = union([protected, *copies(channels, m.scale)])
+    land = growth.outlines(m, fronts)
+    if trace:
+        trace.passages = channels
+        trace.mark("growth", land)
+    return land, fixed
 
 
 def world(
@@ -217,29 +287,8 @@ def world(
         trace.mark("mesh")
     fronts = growth.plan(seed, m, controls, budget / m.cell**2, pins)
     growth.flood(m, fronts)
-    if trace:
-        trace.mark("competition")
-        for f in fronts:
-            trace.skeletons[f.id] = f.body.limbs[:, :4].reshape(-1, 2, 2) + m.sites[f.core, :]
-    channels = growth.passages(m, seed)
-    fixed = union([protected, *copies(channels, s)])
-    land = growth.outlines(m, fronts)
-    if trace:
-        trace.passages = channels
-        trace.mark("growth", land)
-    for i, mass in enumerate(land):
-        excluded = union(
-            [
-                fixed,
-                *(
-                    image
-                    for other in land
-                    if other.id != mass.id
-                    for image in copies(other.geometry, s)
-                ),
-            ]
-        )
-        land[i] = breakup.split(mass, excluded, controls.fragmentation, m.cell, s)
+    land, fixed = outlines(m, fronts, protected, seed, trace)
+    split_masses(land, s, controls, m.cell, fixed)
     if trace:
         trace.mark("rift", land)
     chains: list[tuple[Landmass, islands.Isle]] = []
@@ -249,15 +298,7 @@ def world(
         land.extend(m for m, _ in chains)
     if trace:
         trace.mark("chains", land)
-    for i, warped in enumerate(coast.warp(seed, s, controls, land)):
-        if fixed.intersects(warped.geometry):
-            continue
-        if not any(
-            other.id != warped.id and image.intersects(other.geometry)
-            for image in copies(warped.geometry, s)
-            for other in land
-        ):
-            land[i] = warped
+    warp_masses(seed, s, controls, land, fixed)
     # The mesh covers the full globe, but children inherit the requested map's detail.
     land = coast.shape(seed, scale, controls, land, 2 * m.cell, fixed)
     if trace:
@@ -290,20 +331,7 @@ def adopt(seed: int, scale: Scale, instructions: Instructions) -> Continents:
     return finish(declare(base, instructions), instructions)
 
 
-def region(
-    parent: Continents,
-    bounds: Bounds,
-    controls: Controls = DEFAULT_CONTROLS,
-    instructions: Instructions = Instructions(),
-    *,
-    footprint: Geometry | None = None,
-    conditions: tuple[Conditions, ...] = (),
-    parent_detail: float | None = None,
-    sampling: Scale | None = None,
-    grain_at: Callable[[Field], Field] | None = None,
-) -> Continents:
-    """Inherit physical identities and resolve the finer band within a parent footprint."""
-    s = parent.scale
+def child_scale(s: Scale, bounds: Bounds, sampling: Scale | None) -> Scale:
     left, bottom, right, top = bounds
     if (
         bottom < s.bounds[1]
@@ -314,7 +342,7 @@ def region(
         raise ValueError("Region lies outside parent")
     lo, hi = s.latitude(bottom), s.latitude(top)
     latitudes = (lo, hi) if lo is not None and hi is not None else None
-    child = Scale(
+    return Scale(
         bounds=bounds,
         quality=(sampling or s).quality,
         planet=s.planet,
@@ -323,6 +351,22 @@ def region(
         equal_area=s.equal_area,
         cylindrical=False,
     )
+
+
+def region(
+    parent: Continents,
+    bounds: Bounds,
+    controls: Controls = DEFAULT_CONTROLS,
+    instructions: Instructions = Instructions(),
+    *,
+    context: CoastContext = coast.DEFAULT_CONTEXT,
+    parent_detail: float | None = None,
+    sampling: Scale | None = None,
+) -> Continents:
+    """Inherit physical identities and resolve the finer band within a parent footprint."""
+    s = parent.scale
+    child = child_scale(s, bounds, sampling)
+    footprint = context.domain
     domain = child.frame if footprint is None else area(child.frame.intersection(footprint))
     if parent.footprint is not None:
         domain = area(domain.intersection(parent.footprint))
@@ -375,9 +419,7 @@ def region(
         free,
         parent_detail or s.detail,
         fixed,
-        conditions,
-        domain,
-        grain_at,
+        replace(context, domain=domain),
     )
     shaped = coasts.form(
         shaped,
@@ -398,7 +440,10 @@ def region(
     )
     return finish(
         resolve(
-            declare(result, instructions), controls, s.width if s.cylindrical else None, conditions
+            declare(result, instructions),
+            controls,
+            s.width if s.cylindrical else None,
+            context.conditions,
         ),
         instructions,
     )

@@ -6,8 +6,16 @@ import atlas_native
 import numpy as np
 from atlas.generation.copperhead.arrays import buffer as _buffer, points_buffer as _points
 from atlas.generation.copperhead.grid import (
-    branches as branches, gabor2d as gabor2d, fractal2d as fractal2d, incise as incise, talus as talus,
-    vector_ridge_hardness as vector_ridge_hardness, worley2d as worley2d,
+    Spectrum as Spectrum,
+    GaborKernel as GaborKernel,
+    RidgeProfile as RidgeProfile,
+    branches as branches,
+    gabor2d as gabor2d,
+    fractal2d as fractal2d,
+    incise as incise,
+    talus as talus,
+    vector_ridge_hardness as vector_ridge_hardness,
+    worley2d as worley2d,
 )
 
 

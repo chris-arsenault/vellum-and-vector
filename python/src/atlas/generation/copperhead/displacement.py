@@ -53,7 +53,7 @@ class Flow(NamedTuple):
     reverse: Displacement
 
 
-def flow(grid: Grid, wraps: bool, east: Field, north: Field) -> Flow:
+def flow(grid: Grid, east: Field, north: Field, *, wraps: bool) -> Flow:
     """Integrate a stationary velocity and its reverse by scaling and squaring.
 
     Moving in small steps keeps neighbouring points in order even where the

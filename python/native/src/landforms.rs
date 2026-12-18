@@ -1,8 +1,5 @@
 //! Each call runs a complete grid operation with native iteration buffers.
-use crate::{
-    science::{dimensions, optional_vector, records, samples},
-    vector,
-};
+use crate::science::{dimensions, optional_vector, records, samples, vector};
 use atlas_hpc::grid::{self as physical_grid, GridScratch};
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
 

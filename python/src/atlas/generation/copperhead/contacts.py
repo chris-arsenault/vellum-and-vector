@@ -11,6 +11,8 @@ from atlas.generation.copperhead.arrays import Field, buffer, key, unpack
 from atlas.generation.copperhead.chance import bands, draws, fields
 from atlas.generation.copperhead.spatial import Geometry, area, segments
 
+SEGMENT_ENDPOINTS = 2
+
 
 def breadths(points: Field, base: float, spread: float, seed: int) -> Field:
     broad = fields("breadth", [seed], points, base * 5, 3).ravel()
@@ -96,7 +98,7 @@ def trace(
     if not splay:
         roots.append(((start.x, start.y, heading + pi), steps(1)))
     paths = walk(roots)
-    if len(paths[0]) > 2 and not splay:
+    if len(paths[0]) > SEGMENT_ENDPOINTS and not splay:
         p = paths[0]
         paths += walk(
             [((p.item(2, 0), p.item(2, 1), p.item(2, 2) + 0.65 + 0.8 * rolls.item(3)), steps(2))]

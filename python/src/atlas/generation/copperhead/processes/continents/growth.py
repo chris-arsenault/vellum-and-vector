@@ -9,14 +9,20 @@ import numpy as np
 import shapely as geo
 from shapely import LineString, MultiPoint
 
-from atlas.generation.copperhead import forms
 from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.catalogues import forms
 from atlas.generation.copperhead.chance import draws, fields, noise
 from atlas.generation.copperhead.products.continents import Landmass, Origin
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, area, delaunay, union
 
 from .controls import Controls
+
+MIN_BUDGET = 0.5
+PASSAGE_REACH = 1.3
+FLOOD_FLOOR = -3.0
+MIN_BASINS = 2
+WIDEN_THRESHOLD = 0.1
 
 
 @dataclass
@@ -31,9 +37,7 @@ class Mesh:
     room: Field
     owners: list[int]
 
-    @property
-    def cell(self) -> float:
-        return sqrt(self.dx * self.dy)
+    cell: float
 
     def distance(self, a: int, b: int) -> float:
         x = self.sites.item(a, 0) - self.sites.item(b, 0)
@@ -101,7 +105,16 @@ def mesh(seed: int, s: Scale, c: Controls, protected: Geometry) -> Mesh:
     if not protected.is_empty:
         owners[geo.intersects_xy(protected.buffer(s.step), x, y)] = PIN
     return Mesh(
-        s, sites, cols, dx, dy, links, points, margin - inset, [owners.item(i) for i in range(n)]
+        s,
+        sites,
+        cols,
+        dx,
+        dy,
+        links,
+        points,
+        margin - inset,
+        [owners.item(i) for i in range(n)],
+        sqrt(dx * dy),
     )
 
 
@@ -117,7 +130,7 @@ class Front:
     queue: list[tuple[float, int]] = field(default_factory=list[tuple[float, int]])
 
 
-def components(m: Mesh, water: bool = False) -> list[list[int]]:
+def components(m: Mesh, *, water: bool = False) -> list[list[int]]:
     free = {i for i, v in enumerate(m.owners) if v == FREE or (water and v == SEA)}
     groups: list[list[int]] = []
     while free:
@@ -153,7 +166,7 @@ def plan(seed: int, m: Mesh, c: Controls, budget: float, pins: tuple[Landmass, .
     fronts: list[Front] = []
     ocean = 3 * (1 - c.land_fraction)
     for i in sorted(choices, key=lambda i: -weights.item(i)):
-        if not available.any() or budget < 0.5:
+        if not available.any() or budget < MIN_BUDGET:
             break
         share = weights.item(i) / total
         target = budget * share
@@ -188,12 +201,14 @@ def plan(seed: int, m: Mesh, c: Controls, budget: float, pins: tuple[Landmass, .
             (share, c.fragmentation, 0.35 if lat is None else abs(lat) / 90),
             (x0, y0),
             target * m.cell**2,
-            ((left, bottom, m.dx, m.dy), m.columns, s.cylindrical),
-            m.sites,
-            np.where(ground, np.maximum(0, m.room), -1.0),
+            forms.GrowthMesh(
+                ((left, bottom, m.dx, m.dy), m.columns, s.cylindrical),
+                m.sites,
+                np.where(ground, np.maximum(0, m.room), -1.0),
+            ),
         )
         claimed += np.maximum(0, 2.5 - body.reach) ** 2
-        ground &= body.reach > 1.3
+        ground &= body.reach > PASSAGE_REACH
         available[core] = False
         available[m.links[core]] = False
         value = body.score - ocean * (1 - np.clip(m.room / radius, 0.0, 1.0)) ** 2
@@ -219,36 +234,40 @@ def near_other(m: Mesh, site: int, owner: int, gap: float) -> bool:
     return False
 
 
+def compete(m: Mesh, fronts: list[Front], spent: set[int], gap: float, floor: float) -> None:
+    active: list[tuple[float, int]] = []
+    for i, f in enumerate(fronts):
+        if f.queue and i not in spent and len(f.cells) < f.target:
+            heappush(active, (len(f.cells) / f.target, i))
+    while active:
+        _, i = heappop(active)
+        f = fronts[i]
+        while f.queue:
+            _, a = f.queue[0]
+            if m.owners[a] != FREE or near_other(m, a, i, gap):
+                heappop(f.queue)
+                continue
+            if f.cells and f.body.below(a, floor):
+                spent.add(i)
+                break
+            heappop(f.queue)
+            m.owners[a] = i
+            f.cells.append(a)
+            for b in m.links[a]:
+                if m.owners[b] == FREE:
+                    touch = sum(m.owners[j] == i for j in m.links[b])
+                    heappush(f.queue, (-f.score.item(b) - touch * m.cell / f.radius, b))
+            if len(f.cells) < f.target:
+                heappush(active, (len(f.cells) / f.target, i))
+            break
+
+
 def flood(m: Mesh, fronts: list[Front]) -> None:
     gap = min(36000.0, max(4000.0, min(m.scale.width, m.scale.height) * 0.0045))
     floor = -1.5
     spent: set[int] = set()
     while True:
-        active: list[tuple[float, int]] = []
-        for i, f in enumerate(fronts):
-            if f.queue and i not in spent and len(f.cells) < f.target:
-                heappush(active, (len(f.cells) / f.target, i))
-        while active:
-            _, i = heappop(active)
-            f = fronts[i]
-            while f.queue:
-                _, a = f.queue[0]
-                if m.owners[a] != FREE or near_other(m, a, i, gap):
-                    heappop(f.queue)
-                    continue
-                if f.cells and f.body.score.item(a) < floor:
-                    spent.add(i)
-                    break
-                heappop(f.queue)
-                m.owners[a] = i
-                f.cells.append(a)
-                for b in m.links[a]:
-                    if m.owners[b] == FREE:
-                        touch = sum(m.owners[j] == i for j in m.links[b])
-                        heappush(f.queue, (-f.score.item(b) - touch * m.cell / f.radius, b))
-                if len(f.cells) < f.target:
-                    heappush(active, (len(f.cells) / f.target, i))
-                break
+        compete(m, fronts, spent, gap, floor)
         # Transfer only the unplaced share, in proportion to original physical area.
         unplaced = 0.0
         recipients: list[Front] = []
@@ -262,7 +281,7 @@ def flood(m: Mesh, fronts: list[Front]) -> None:
             return
         if not recipients:
             floor -= 0.25
-            if floor < -3.0:
+            if floor < FLOOD_FLOOR:
                 return
             spent.clear()
             recipients = [f for f in fronts if f.queue]
@@ -271,6 +290,45 @@ def flood(m: Mesh, fronts: list[Front]) -> None:
             return
         for f in recipients:
             f.target += unplaced * f.radius**2 / total
+
+
+def open_banks(m: Mesh, path: list[int], width: float, widen: Field) -> None:
+    for j in path:
+        m.owners[j] = SEA
+        neighbors = set(m.links[j])
+        neighbors.update(v for k in m.links[j] for v in m.links[k])
+        for n in neighbors:
+            if m.owners[n] >= 0 and m.distance(j, n) < width and widen.item(n) > WIDEN_THRESHOLD:
+                m.owners[n] = SEA
+
+
+def crossing(
+    m: Mesh, basin: list[int], ocean: set[int], costs: dict[tuple[int, int], float]
+) -> list[int]:
+    frontier = [(0.0, i) for i in sorted(basin)]
+    distance = dict.fromkeys(basin, 0.0)
+    prev: dict[int, int] = {}
+    while frontier:
+        d, i = heappop(frontier)
+        if d > distance[i]:
+            continue
+        if i in ocean:
+            path = [i]
+            while i in prev:
+                i = prev[i]
+                path.append(i)
+            return path
+        for j in m.links[i]:
+            if m.owners[j] == PIN:
+                continue
+            proposal = d + m.distance(i, j) * (
+                costs[min(i, j), max(i, j)] if m.owners[j] >= 0 else 0.05
+            )
+            if proposal < distance.get(j, inf):
+                prev[j] = i
+                distance[j] = proposal
+                heappush(frontier, (proposal, j))
+    return []
 
 
 def passages(m: Mesh, seed: int) -> Geometry:
@@ -284,8 +342,8 @@ def passages(m: Mesh, seed: int) -> Geometry:
     widen: Field | None = None
     # A cut may join several seas. Label the water again before spending another crossing.
     while True:
-        basins = sorted(components(m, True), key=len, reverse=True)
-        if len(basins) < 2:
+        basins = sorted(components(m, water=True), key=len, reverse=True)
+        if len(basins) < MIN_BASINS:
             break
         ocean = {
             i
@@ -309,45 +367,13 @@ def passages(m: Mesh, seed: int) -> Geometry:
             widen = s.sample(
                 m.sites, lambda q: fields("passage banks", [seed], q, 60000.0, 3).ravel()
             )
-        frontier = [(0.0, i) for i in sorted(basin)]
-        distance = dict.fromkeys(basin, 0.0)
-        prev: dict[int, int] = {}
-        while frontier:
-            d, i = heappop(frontier)
-            if d > distance[i]:
-                continue
-            if i in ocean:
-                path = [i]
-                while i in prev:
-                    i = prev[i]
-                    path.append(i)
-                if len(path) > 1:
-                    line = unroll(m.sites[path], m.scale)
-                    paths.append(LineString(line).buffer(half))
-                    for j in path:
-                        m.owners[j] = SEA
-                        neighbors = set(m.links[j])
-                        neighbors.update(v for k in m.links[j] for v in m.links[k])
-                        for n in neighbors:
-                            if (
-                                m.owners[n] >= 0
-                                and m.distance(j, n) < width
-                                and widen.item(n) > 0.1
-                            ):
-                                m.owners[n] = SEA
-                break
-            for j in m.links[i]:
-                if m.owners[j] == PIN:
-                    continue
-                proposal = d + m.distance(i, j) * (
-                    costs[min(i, j), max(i, j)] if m.owners[j] >= 0 else 0.05
-                )
-                if proposal < distance.get(j, inf):
-                    prev[j] = i
-                    distance[j] = proposal
-                    heappush(frontier, (proposal, j))
-        else:
+        path = crossing(m, basin, ocean, costs)
+        if not path:
             break
+        if len(path) > 1:
+            line = unroll(m.sites[path], m.scale)
+            paths.append(LineString(line).buffer(half))
+            open_banks(m, path, width, widen)
     return union(paths)
 
 

@@ -17,16 +17,17 @@ from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.landforms import settings as rules
 from atlas.generation.copperhead.catalogues.tectonics import Role
 from atlas.generation.copperhead.chance import Stream, keyed
+from atlas.generation.copperhead.controls import Landforms as Controls
 from atlas.generation.copperhead.products.landforms import Feature, Formation, Group
-from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Structure
+from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Structure, Trace
 from atlas.generation.copperhead.spatial import Geometry, parts
 from atlas.generation.materials.crust import CRUSTS, Crust
 from atlas.generation.materials.rock import ROCKS
-from atlas.generation.requests import Landforms as Controls
 
 from .population import Distribution, Member, members
 from .resolution import Claim, Effect, Radii, Search, Site, Subject
-from .systems import Trace
+
+JUNCTION_DEGREE = 3
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,7 @@ class Law:
     constituent: float
     routes: tuple[Role, ...]
     fertility: Callable[[Crust], float]
-    activity: Callable[[Controls, bool], float] = lambda controls, deformed: 1.0
+    activity: Callable[[Controls, bool], float] = lambda _controls, _deformed: 1.0
     follows_axis: bool = False
 
 
@@ -94,7 +95,7 @@ VOLCANICS = Law(
 )
 IMPACTS = Law(
     group=Group.IMPACT,
-    aspect=lambda c: 1.26,
+    aspect=lambda _c: 1.26,
     activity=lambda c, deformed: (
         (0.20 + 1.55 * c.rarity) / (0.20 + 1.55 * USUAL.rarity) * (0.52 if deformed else 1.0)
     ),
@@ -288,10 +289,11 @@ class Population:
             rock = ROCK_KEYS[samples.rock.item(i)]
             block = st.blocks[samples.province.item(i)].domain
             belt = neighbours[i]
-            compression = max((w * t.domain.setting.compression for w, t in belt), default=0.0)
-            extension = max((w * t.domain.setting.extension for w, t in belt), default=0.0)
+            settings = [(w, t.domain.setting) for w, t in belt]
+            compression = max((w * rule.compression for w, rule in settings), default=0.0)
+            extension = max((w * rule.extension for w, rule in settings), default=0.0)
             a, b = (ROCKS[ROCK_KEYS[samples.rock.item(i + j * len(choices))]] for j in (1, 2))
-            air = st.scale.planet.glacial_air(st.scale.latitude(p.y))
+            air = st.scale.glacial_air(p.y)
             g = rules.Ground(
                 site.route or m.source.carrier,
                 m.magnitude,
@@ -320,8 +322,31 @@ class Population:
         return result
 
 
+def stations_along(line: LineString, q: Search, step: float) -> Iterator[tuple[Point, float]]:
+    station = line.project(q.at)
+    start = max(0.0, station - q.within_m)
+    stop = min(line.length, station + q.within_m)
+    stations: Field = np.unique(np.append(np.arange(start, stop, step), [station, stop]))
+    for k in range(len(stations)):
+        at = float(stations.item(k))
+        point = line.interpolate(at)
+        if point.distance(q.at) > q.within_m:
+            continue
+        a = line.interpolate(max(0.0, at - step / 2))
+        b = line.interpolate(min(line.length, at + step / 2))
+        yield point, atan2(b.y - a.y, b.x - a.x)
+
+
 class VolcanicPopulation(Population):
     """Look along every local fracture, preferring junctions to isolated openings."""
+
+    def junctions(self, eligible: set[UUID]) -> geo.STRtree:
+        st = self.structure
+        degree = Counter(node for e in st.edges if e.trace in eligible for node in (e.start, e.end))
+        return geo.STRtree(
+            [Point(e.axis.coords[0]) for e in st.edges if degree[e.start] >= JUNCTION_DEGREE]
+            + [Point(e.axis.coords[-1]) for e in st.edges if degree[e.end] >= JUNCTION_DEGREE]
+        )
 
     @override
     def sites(self, searches: list[Search]) -> list[list[Site]]:
@@ -333,11 +358,7 @@ class VolcanicPopulation(Population):
             for t in paths.values()
             if t.domain.role in self.law.routes or t.domain.role == Role.FAULT
         }
-        degree = Counter(node for e in st.edges if e.trace in eligible for node in (e.start, e.end))
-        junctions = geo.STRtree(
-            [Point(e.axis.coords[0]) for e in st.edges if degree[e.start] >= 3]
-            + [Point(e.axis.coords[-1]) for e in st.edges if degree[e.end] >= 3]
-        )
+        junctions = self.junctions(eligible)
         result: list[list[Site]] = [[] for _ in searches]
         tree, ids, _ = st.network
         geometries = parts(tree.geometries)
@@ -355,20 +376,10 @@ class VolcanicPopulation(Population):
                 for line in parts(geo.get_parts(geometries[int(ix)])):
                     if not isinstance(line, LineString) or line.distance(q.at) > q.within_m:
                         continue
-                    station = line.project(q.at)
-                    start = max(0.0, station - q.within_m)
-                    stop = min(line.length, station + q.within_m)
-                    stations: Field = np.unique(
-                        np.append(np.arange(start, stop, step), [station, stop])
+                    probes.extend(
+                        (i, point, t.id, angle, favour)
+                        for point, angle in stations_along(line, q, step)
                     )
-                    for k in range(len(stations)):
-                        at = float(stations.item(k))
-                        point = line.interpolate(at)
-                        if point.distance(q.at) > q.within_m:
-                            continue
-                        a = line.interpolate(max(0.0, at - step / 2))
-                        b = line.interpolate(min(line.length, at + step / 2))
-                        probes.append((i, point, t.id, atan2(b.y - a.y, b.x - a.x), favour))
         xy = np.asarray([(p.x, p.y) for _, p, _, _, _ in probes])
         samples = st.sample(xy)
         for j, (i, pt, uid, angle, favour) in enumerate(probes):

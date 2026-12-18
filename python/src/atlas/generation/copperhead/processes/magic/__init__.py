@@ -26,7 +26,14 @@ from atlas.generation.copperhead.families.magic import (
     compose,
     linked_sources,
 )
-from atlas.generation.copperhead.families.resolution import Articulation, Family, Subject, resolve
+from atlas.generation.copperhead.families.resolution import (
+    Articulation,
+    Family,
+    Localization,
+    Realization,
+    Subject,
+    resolve,
+)
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import Landforms
@@ -83,7 +90,7 @@ def needs_room(item: Occurrence, selection: Scale | None, habitat: Habitat) -> b
         check = (True, True, True, True)
     if not any(check):
         return False
-    model = item.subject.domain.model
+    model = item.model
     for channel in (model.quantity, *model.retained):
         field = item.pattern.fields[channel]
         edges = (field[:, 0], field[0, :], field[:, -1], field[-1, :])
@@ -127,8 +134,8 @@ def layer(
         held,
         known=known,
         period=parent.period if parent is not None else None,
-        population=population,
-        articulate=articulate,
+        localization=Localization(population=population),
+        realization=Realization(articulate=articulate),
     )
     for site in family.subjects:
         prior = parent.get(site.id) if parent is not None else None
@@ -217,7 +224,8 @@ def displace(
     fresh = sources.sample(grid, channel, ids=sources.keys() - carried)
     change = direction * fresh
     if carried:
-        assert parent_step is not None
+        if parent_step is None:
+            raise ValueError("Inherited displacement needs the parent grid spacing")
         depth = sources.sample(grid, channel, ids=carried)
         coverage = (depth > 0).astype(float)
         change += finer(direction * depth, grid.step, parent_step, coverage)
@@ -243,7 +251,7 @@ class Protection:
         self.land = (distance > 0).astype(float)
         self.patches: list[tuple[Window, Field, float, bool, bool]] = []
         for uid, item in wards.items():
-            width = flank_width(item.subject.radii.extent_m, grid.step)
+            width = flank_width(item.extent_m, grid.step)
             pad = 4 * width * grid.step
             bounds = item.grid.centres
             wraps = wards.period is not None and (
@@ -253,12 +261,12 @@ class Protection:
             if w is None:
                 continue
             sanctity = wards.sample(w.grid, "sanctity", ids=(uid,))
-            local = obstacle_strength(sanctity, width, wraps) * w.read(self.land)
+            local = obstacle_strength(sanctity, width, wraps=wraps) * w.read(self.land)
             self.patches.append((w, local, width, wraps, parent is not None and uid in parent))
-        self.strength, self.share = self.coverage(False)
-        self.established = self.coverage(True) if parent else None
+        self.strength, self.share = self.coverage(inherited_only=False)
+        self.established = self.coverage(inherited_only=True) if parent else None
 
-    def coverage(self, inherited_only: bool) -> tuple[Field, Field]:
+    def coverage(self, *, inherited_only: bool) -> tuple[Field, Field]:
         """Overlapping circuits share a single load at the strongest local sanctity."""
         strength = np.zeros_like(self.land)
         total = np.zeros_like(self.land)
@@ -294,7 +302,7 @@ class Protection:
             load = w.read(full if refine else incoming) * local * w.read(share)
             if not np.any(load):
                 continue
-            diverted = flanks(load, w.read(strength), w.read(self.land), width, wraps)
+            diverted = flanks(load, w.read(strength), w.read(self.land), width, wraps=wraps)
             if refine:
                 if carried is None:
                     carried = np.zeros_like(incoming)

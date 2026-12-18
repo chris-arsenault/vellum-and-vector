@@ -1,15 +1,16 @@
 """Construction rules for a site on the accepted rock and tectonic network."""
 
 from dataclasses import dataclass
-from math import log, pi, pow, sqrt
+from math import log, pi, sqrt
+from math import pow as power
 from uuid import UUID
 
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.tectonics import Role
 from atlas.generation.copperhead.chance import Stream
+from atlas.generation.copperhead.controls import Landforms as Controls
 from atlas.generation.materials.crust import Crust
 from atlas.generation.materials.rock import ROCKS, Rock
-from atlas.generation.requests import Landforms as Controls
 
 from . import profiles
 from .definition import Formation, Group, Section
@@ -18,6 +19,14 @@ from .mountains import MountainStyle
 from .plateaus import PlateauStyle
 from .profiles import Profile
 from .volcanics import VolcanicStyle
+
+FRIABLE_COMPETENCE = 0.3
+STEPPED_BEDDING = 0.55
+COMPLEX_DIAMETER_M = 4800
+INFILL_PRESERVATION = 0.4
+INFILLED_RIM = 2
+HOLOCENE_YEARS = 11_700
+RECENT_YEARS = 100_000
 
 
 @dataclass(frozen=True)
@@ -60,11 +69,13 @@ def size(area: float, ratio: float) -> tuple[float, float]:
 
 
 def world_relief_scale(span: float) -> float:
-    return pow(span / (span + 240_000), 0.38)
+    return power(span / (span + 240_000), 0.38)
 
 
 def uplift(width: float, wall: float, controls: Controls) -> float:
-    return 4.35 * pow(width / 2, 0.58) * (0.62 + 1.06 * wall**2) * sqrt(controls.prominence / 2200)
+    return (
+        4.35 * power(width / 2, 0.58) * (0.62 + 1.06 * wall**2) * sqrt(controls.prominence / 2200)
+    )
 
 
 def orogen(g: Ground, c: Controls, rng: Stream) -> Formation:
@@ -182,7 +193,13 @@ def platform(g: Ground, c: Controls, rng: Stream) -> Formation:
     relief = uplift(width, wall, c) * gain
     setting = {"basin": "basin", "lava plateau": "lava_plateau"}.get(kind, "plateau")
     profile = margin(rng, profiles.RIMS, setting, relief=relief)
-    beds = "friable" if rock.competence < 0.3 else "stepped" if b > 0.55 else "massive"
+    beds = (
+        "friable"
+        if rock.competence < FRIABLE_COMPETENCE
+        else "stepped"
+        if b > STEPPED_BEDDING
+        else "massive"
+    )
     style = PlateauStyle(dip, unit(retreat + 0.15 * rock.jointing), beds)
     basin = kind == "basin"
     return Formation(
@@ -219,7 +236,7 @@ def impact(g: Ground, c: Controls, rng: Stream) -> Formation:
         diameter=diameter,
         preservation=preservation,
     )
-    complex_form = diameter >= 4800 and profile.key != "fresh-ejecta"
+    complex_form = diameter >= COMPLEX_DIAMETER_M and profile.key != "fresh-ejecta"
     form = (
         "peak_ring"
         if complex_form and profile.key == "peak-ring-basin"
@@ -227,9 +244,11 @@ def impact(g: Ground, c: Controls, rng: Stream) -> Formation:
         if complex_form
         else "simple_bowl"
     )
-    rim = 2 if g.marine or preservation < 0.4 else 1 if complex_form else 0
+    rim = (
+        INFILLED_RIM if g.marine or preservation < INFILL_PRESERVATION else 1 if complex_form else 0
+    )
     style = ImpactStyle(rim, 1 - preservation, form)
-    length, width = size(g.area, rng.uniform(1.0, 1.26 if rim == 2 else 1.16))
+    length, width = size(g.area, rng.uniform(1.0, 1.26 if rim == INFILLED_RIM else 1.16))
     scale = {
         "fresh-ejecta": 1.05,
         "terraced-complex": 0.92,
@@ -238,7 +257,7 @@ def impact(g: Ground, c: Controls, rng: Stream) -> Formation:
     }[profile.key]
     depth = (
         18.5
-        * pow(diameter / 2, 0.38)
+        * power(diameter / 2, 0.38)
         * sqrt(c.prominence / 2200)
         * scale
         * (0.55 + 0.55 * preservation)
@@ -278,9 +297,9 @@ EDIFICES = {
 
 def waning(years: float) -> tuple[float, float]:
     """Power and reach since the last eruption, by glacial epoch."""
-    if years < 11_700:
+    if years < HOLOCENE_YEARS:
         return 1.0, float("inf")
-    if years < 100_000:
+    if years < RECENT_YEARS:
         return 0.65, 1.9
     return 0.18, 0.85
 

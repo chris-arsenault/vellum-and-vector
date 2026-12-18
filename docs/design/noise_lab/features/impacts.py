@@ -54,11 +54,11 @@ def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
     rows_data = []
     hmax = 0.0
     for st in exemplars:
-        r1 = run(st, seed, window=(-0.5, -0.5, 0.5, 0.5))
+        r1 = vars(run(st, seed, window=(-0.5, -0.5, 0.5, 0.5)))
         # Zoom onto the rim-to-terrace-wall scarp (or peak-ring block) where multi-scale detail is richest!
         cx, cy = (0.19, 0.08) if st.form != "peak_ring" else (0.14, -0.06)
-        r5 = run(st, seed, window=(cx - 0.10, cy - 0.10, cx + 0.10, cy + 0.10))
-        r25 = run(st, seed, window=(cx - 0.02, cy - 0.02, cx + 0.02, cy + 0.02))
+        r5 = vars(run(st, seed, window=(cx - 0.10, cy - 0.10, cx + 0.10, cy + 0.10)))
+        r25 = vars(run(st, seed, window=(cx - 0.02, cy - 0.02, cx + 0.02, cy + 0.02)))
         hmax = max(hmax, float(np.percentile(r1["h2"], 99.95)))
         rows_data.append((st.label(), r1, r5, r25, (cx, cy)))
 
@@ -94,7 +94,7 @@ def render_all(
     )
     if stages_cell is not None:
         ri, rj = stages_cell
-        r = run(sq[ri][rj], seed)
+        r = vars(run(sq[ri][rj], seed))
         return [
             sheets.save_stage_sheet(
                 r,
@@ -104,7 +104,7 @@ def render_all(
             )
         ]
 
-    res = [[run(sq[i][j], seed) for j in range(3)] for i in range(3)]
+    res = [[vars(run(sq[i][j], seed)) for j in range(3)] for i in range(3)]
     hmax = max(
         max(float(np.percentile(r["h2"], 99.95)) for row in res for r in row), 0.78
     )

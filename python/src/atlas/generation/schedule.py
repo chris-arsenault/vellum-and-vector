@@ -10,8 +10,8 @@ from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, MapRef
 from atlas.generation.geology import GEOLOGY
-from atlas.generation.manifest import live_head, manifest_key, read
-from atlas.generation.packs import Store
+from atlas.generation.manifest import live_head, read
+from atlas.generation.packs import Store, manifest_key
 from atlas.generation.processes import PROCESSES, Local, Owner, Process
 from atlas.generation.requests import Source
 
@@ -110,6 +110,7 @@ class Schedule:
         """Use the same parent revision for planning and opening the lazy slice."""
         if source.map:
             checkpoint = read(store, source.map)
+            settings = checkpoint.settings
             parent_id = checkpoint.parent
             if override and parent_id != override.map_id:
                 raise ValueError("Choose another revision of the same parent")
@@ -117,14 +118,15 @@ class Schedule:
             if parent_id and (not parent or not store.exists(manifest_key(parent))):
                 parent = live_head(store, parent_id)
             return cls.build(
-                checkpoint.settings.local.kind if checkpoint.settings.local else None,
+                settings.local.kind if settings.local else None,
                 set(read(store, parent).products) if parent else None,
-                adopted_region=checkpoint.settings.instructions.adopted_region,
+                adopted_region=settings.instructions.adopted_region,
             ), parent
         if source.selection:
-            ref = live_head(store, source.selection.parent.map_id)
+            ref = live_head(store, source.selection.parent_id)
             checkpoint = read(store, ref)
-            inherited = checkpoint.settings.local.kind if checkpoint.settings.local else None
+            settings = checkpoint.settings
+            inherited = settings.local.kind if settings.local else None
             child = (
                 source.local.kind
                 if source.local

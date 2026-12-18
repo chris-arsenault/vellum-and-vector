@@ -13,6 +13,7 @@ import matplotlib.pyplot as plt
 from atlas.generation.copperhead.catalogues.landforms.mountains import (
     MountainStyle,
     to_pixel,
+    Refinement,
     refine_window,
     N,
     PLANS,
@@ -25,7 +26,7 @@ from atlas.generation.copperhead.catalogues.landforms.mountains import run as _r
 
 
 def run(st, seed):
-    return _run(st, seed, n=N)
+    return vars(_run(st, seed, n=N))
 
 
 def latin_square() -> list[list[MountainStyle]]:
@@ -41,7 +42,7 @@ def latin_square() -> list[list[MountainStyle]]:
 def sections(
     r: dict, us: tuple[float, ...] = (-0.24, -0.12, 0.0, 0.12, 0.24), n_pts: int = 300
 ):
-    v_div = r["base"]["P"]["v_div"]
+    v_div = r["base"].P.v_div
     da = np.linspace(-0.42, 0.42, n_pts)
     out = []
     for u in us:
@@ -70,11 +71,11 @@ def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
         score = np.zeros_like(r1["h2"])
         score[150:362, 150:362] = sheets.flank_score(r1["h2"])[150:362, 150:362]
         iy, ix = np.unravel_index(int(np.argmax(score)), r1["h2"].shape)
-        w0 = r1["base"]["window"]
+        w0 = r1["base"].window
         cx = w0[0] + (ix + 0.5) / N * (w0[2] - w0[0])
         cy = w0[1] + (iy + 0.5) / N * (w0[3] - w0[1])
-        r5 = refine_window(st, r1["network"], (cx, cy), step_zoom=5.0, seed=seed)
-        r25 = refine_window(st, r5["network"], (cx, cy), step_zoom=5.0, seed=seed)
+        r5 = vars(refine_window(st, r1["network"], Refinement((cx, cy), 5.0), seed=seed))
+        r25 = vars(refine_window(st, r5["network"], Refinement((cx, cy), 5.0), seed=seed))
         hmax = max(hmax, float(np.percentile(r1["h2"], 99.95)))
         rows_data.append((st, r1, r5, r25, (cx, cy)))
 
@@ -88,7 +89,7 @@ def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
         for j, (r, zoom_total) in enumerate([(r1, 1.0), (r5, 5.0), (r25, 25.0)]):
             ax = axs[i, j]
             ax.imshow(sheets.shade_abs(r["h2"], hmax, vx=140.0, dx=1.0 / zoom_total))
-            win = r["base"]["window"]
+            win = r["base"].window
             span = win[2] - win[0]
             if j < 2:
                 # Draw child 1/5 zoom box

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import atlas_native
 import numpy as np
 from scipy import ndimage as ndi
@@ -12,22 +14,25 @@ from . import grid as native
 from .arrays import Field, buffer
 from .chance import Stream
 
+ROOT_COVERAGE = 0.25
+CANDIDATE_WEIGHT = 0.22
+
 type Segment = tuple[float, float, float, float, float, float]
 
 
-def sample_grid(F: Field, px: float, py: float) -> float:
+def sample_grid(field: Field, px: float, py: float) -> float:
     """Fast scalar bilinear lookup (avoids per-step scipy.ndimage.map_coordinates overhead)."""
-    H, W = len(F), len(F[0, :])
-    x = 0.0 if px < 0.0 else (W - 1.000001 if px >= W - 1 else float(px))
-    y = 0.0 if py < 0.0 else (H - 1.000001 if py >= H - 1 else float(py))
+    height, width = len(field), len(field[0, :])
+    x = 0.0 if px < 0.0 else (width - 1.000001 if px >= width - 1 else float(px))
+    y = 0.0 if py < 0.0 else (height - 1.000001 if py >= height - 1 else float(py))
     ix = int(x)
     iy = int(y)
     fx = x - ix
     fy = y - iy
-    v00 = F.item(iy, ix)
-    v10 = F.item(iy, ix + 1)
-    v01 = F.item(iy + 1, ix)
-    v11 = F.item(iy + 1, ix + 1)
+    v00 = field.item(iy, ix)
+    v10 = field.item(iy, ix + 1)
+    v01 = field.item(iy + 1, ix)
+    v11 = field.item(iy + 1, ix + 1)
     return float((v00 + fx * (v10 - v00)) * (1.0 - fy) + (v01 + fx * (v11 - v01)) * fy)
 
 
@@ -55,12 +60,12 @@ def dla_skeleton(
     """DLA on a coarse grid draped preferentially onto high base_field values."""
     n = len(base_field)
     sc = n // nc
-    Bc = base_field.reshape(nc, sc, nc, sc).mean((1, 3))
-    Mc = envelope.reshape(nc, sc, nc, sc).mean((1, 3))
-    Rc = root_mask.reshape(nc, sc, nc, sc).mean((1, 3)) > 0.25
-    stickp = 0.04 + 0.96 * np.clip(Bc, 0.0, 1.0) ** stick_exp
-    spawn = np.clip(Mc, 0.0, None) ** 1.5
-    root = int(np.argmax(np.where(Rc, Bc, -1.0)))
+    coarse_base = base_field.reshape(nc, sc, nc, sc).mean((1, 3))
+    coarse_envelope = envelope.reshape(nc, sc, nc, sc).mean((1, 3))
+    coarse_root = root_mask.reshape(nc, sc, nc, sc).mean((1, 3)) > ROOT_COVERAGE
+    stickp = 0.04 + 0.96 * np.clip(coarse_base, 0.0, 1.0) ** stick_exp
+    spawn = np.clip(coarse_envelope, 0.0, None) ** 1.5
+    root = int(np.argmax(np.where(coarse_root, coarse_base, -1.0)))
     edges, nodes = native.branches(stickp, spawn, root, particles, 40000, seed)
     # Tree coordinates are normalized. The gallery uses zero-based cell centers.
     segs = np.column_stack((edges[:, :4] * n - 0.5, edges[:, 4:]))
@@ -71,25 +76,30 @@ def dla_skeleton(
     ], junctions
 
 
+@dataclass(frozen=True)
+class SummitProfile:
+    lam0: float
+    col_delta: float
+    summit_f: float
+    alpha: float = 0.8
+    blur_sigma: float = 10.0
+
+
 def summits_and_cols(
     base_field: Field,
     segs: list[Segment],
     junctions: Field,
     seed: int,
-    lam0: float,
-    col_delta: float,
-    summit_f: float,
-    alpha: float = 0.8,
-    blur_sigma: float = 10.0,
+    profile: SummitProfile,
 ) -> tuple[Field, Field]:
     """Summit accordance w = B_smooth^alpha * (0.45 + 0.55 * hier), junction+Poisson-disk summits, sagging cols."""
     n = len(base_field)
     rng = Stream(seed + 11)
-    Bs = norm01(ndi.gaussian_filter(base_field, blur_sigma))
+    smooth_base = norm01(ndi.gaussian_filter(base_field, profile.blur_sigma))
     hier = rasterize_segments(segs, n)
     on = hier > 0
     w = np.zeros((n, n), dtype=np.float64)
-    w[on] = (Bs[on] ** alpha) * (0.45 + 0.55 * hier[on])
+    w[on] = (smooth_base[on] ** profile.alpha) * (0.45 + 0.55 * hier[on])
 
     if len(junctions):
         jx = np.clip(np.round(junctions[:, 0]).astype(int), 0, n - 1)
@@ -101,13 +111,13 @@ def summits_and_cols(
     pw = w[ys, xs]
     cx, cy, cw = np.concatenate((jx, xs)), np.concatenate((jy, ys)), np.concatenate((jw, pw))
     pri = np.concatenate((2.0 + jw, pw * (0.7 + 0.3 * rng.units(len(pw)))))
-    cand = np.where(cw > 0.22)[0]
+    cand = np.where(cw > CANDIDATE_WEIGHT)[0]
     cand = cand[np.argsort(-pri[cand])]
     ax_, ay_, al_ = np.empty(len(cand)), np.empty(len(cand)), np.empty(len(cand))
     ns = 0
     for i in range(len(cand)):
         k = cand.item(i)
-        lam = lam0 * (0.55 + 0.45 * cw.item(k))
+        lam = profile.lam0 * (0.55 + 0.45 * cw.item(k))
         if ns and np.any(
             np.hypot(ax_[:ns] - cx.item(k), ay_[:ns] - cy.item(k)) < 0.5 * (al_[:ns] + lam)
         ):
@@ -125,21 +135,26 @@ def summits_and_cols(
     lam_map[sy, sx] = sl
     d_s, nearest = ndi.distance_transform_edt(~smask, return_indices=True)
     iy, ix = nearest[0, :, :], nearest[1, :, :]
-    w_crest = w * (1.0 - col_delta * smoothstep(0.0, 0.5 * lam_map[iy, ix], d_s))
-    peaks[sy, sx] = w[sy, sx] * (1.0 + summit_f * (rng.units(ns) ** 1.5))
+    w_crest = w * (1.0 - profile.col_delta * smoothstep(0.0, 0.5 * lam_map[iy, ix], d_s))
+    peaks[sy, sx] = w[sy, sx] * (1.0 + profile.summit_f * (rng.units(ns) ** 1.5))
     return w_crest, peaks
+
+
+@dataclass(frozen=True)
+class CrossSection:
+    scale: float
+    base: float
+    shoulder: float = 0.0
+    power: float = 1.0
+    exponential: bool = False
 
 
 def profile_max(
     field: Field,
     nx: Field,
     ny: Field,
+    profile: CrossSection,
     *,
-    scale: float,
-    base: float,
-    shoulder: float = 0.0,
-    power: float = 1.0,
-    exponential: bool = False,
     buckets: int = 12,
 ) -> Field:
     """Project a weighted smooth shoulder or exponential profile over distance."""
@@ -149,7 +164,7 @@ def profile_max(
         buffer(field),
         (buffer(nx), buffer(ny)),
         buckets,
-        (scale, base, shoulder, power),
-        exponential,
+        (profile.scale, profile.base, profile.shoulder, profile.power),
+        profile.exponential,
     )
     return np.frombuffer(values).reshape(shape)

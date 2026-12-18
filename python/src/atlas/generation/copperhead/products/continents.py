@@ -8,12 +8,14 @@ from shapely.affinity import translate
 
 from atlas.generation.copperhead.arrays import XY, Field, identity
 from atlas.generation.copperhead.catalogues.coasts import Construction
+from atlas.generation.copperhead.catalogues.forms import Margin, Reach
 from atlas.generation.copperhead.catalogues.island_bank import Site, Style
 from atlas.generation.copperhead.catalogues.margins import Margin as CoastalTerrain
 from atlas.generation.copperhead.families.resolution import Family
-from atlas.generation.copperhead.forms import Margin, Reach
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, GroundIndex, copies, polygons
+
+CONTINENTAL_MARGINS: frozenset[Margin] = frozenset(("continental", "rifted"))
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,10 @@ class Origin:
     radius: float = 0.0
     form: str | None = None
     chain_id: UUID | None = None
+
+    @property
+    def continental(self) -> bool:
+        return self.kind in CONTINENTAL_MARGINS
 
 
 @dataclass(frozen=True)

@@ -9,23 +9,35 @@ from shapely import LineString
 from atlas.generation.copperhead.arrays import identity, key
 from atlas.generation.copperhead.catalogues.tectonics import SUBDUCTION
 from atlas.generation.copperhead.contacts import band
-from atlas.generation.copperhead.families.provinces import Block, province
+from atlas.generation.copperhead.families.provinces import province
 from atlas.generation.copperhead.families.resolution import Family
-from atlas.generation.copperhead.families.systems import Trace, route
+from atlas.generation.copperhead.families.systems import PathSystem, route
 from atlas.generation.copperhead.products.continents import Continents
-from atlas.generation.copperhead.products.provinces import Structure
+from atlas.generation.copperhead.products.provinces import Block, Structure, Trace
 from atlas.generation.copperhead.spatial import area, crop, union
 from atlas.generation.materials.crust import CRUSTS
 
 from . import continental, marine
-from .controls import Controls as Controls
-from .controls import Declaration as Declaration
-from .controls import Instructions as Instructions
+from .controls import Controls, Declaration, Instructions
+from .regional import develop
+from .terrain import develop as substrate
+
+__all__ = [
+    "DEFAULT_CONTROLS",
+    "EMPTY",
+    "Controls",
+    "Declaration",
+    "Instructions",
+    "apply",
+    "region",
+    "substrate",
+    "world",
+]
 
 
-def apply(
-    land: Continents, seed: int, blocks: list[Block], paths: list[Trace], instructions: Instructions
-) -> None:
+def declarations(
+    land: Continents, seed: int, instructions: Instructions
+) -> tuple[list[Block], list[Trace]]:
     pins = list(instructions.pins)
     courses = list(instructions.courses)
     for d in instructions.declarations:
@@ -37,7 +49,13 @@ def apply(
             a, b = g.coords[0], g.coords[-1]
             strike = atan2(b[1] - a[1], b[0] - a[0])
             courses.append(
-                route(identity(d.id, "guided"), d.id, SUBDUCTION, g, d.width, "guide", pinned=True)
+                route(
+                    PathSystem(identity(d.id, "guided"), d.id, SUBDUCTION),
+                    g,
+                    d.width,
+                    "guide",
+                    pinned=True,
+                )
             )
             g = area(
                 band(g, d.width, 0.55, key(d.id, str(seed)), land.scale.detail).intersection(
@@ -45,6 +63,13 @@ def apply(
                 )
             )
         pins.append(province(d.id, d.id, g, d.crust, strike, pinned=True))
+    return pins, courses
+
+
+def apply(
+    land: Continents, seed: int, blocks: list[Block], paths: list[Trace], instructions: Instructions
+) -> None:
+    pins, courses = declarations(land, seed, instructions)
     if not pins and not courses:
         return
     locked = [p for p in blocks if p.pinned]
@@ -78,8 +103,13 @@ def apply(
         if any(t.pinned and t.domain.system in displaced for t in paths):
             raise ValueError("Conflicting protected course")
         paths[:] = [t for t in paths if t.domain.system not in displaced]
+    apply_courses(land, paths, courses)
+
+
+def apply_courses(land: Continents, paths: list[Trace], courses: list[Trace]) -> None:
     for t in courses:
-        domain = land.domain.difference(land.surface) if t.domain.role.submerged else land.surface
+        role = t.domain.role
+        domain = land.domain.difference(land.surface) if role.submerged else land.surface
         if (
             t.geometry.length <= 0
             or not domain.covers(t.geometry)
@@ -109,7 +139,9 @@ def world(
     for m in land.land:
         g = marine.chart(m.geometry, s)
         start = len(blocks)
-        continental.compose(replace(m, geometry=g), source, s, controls, blocks, paths)
+        provinces, routes = continental.compose(replace(m, geometry=g), source, s, controls)
+        blocks.extend(provinces)
+        paths.extend(routes)
         if g is not m.geometry:
             for i in range(start, len(blocks)):
                 part = crop(blocks[i].geometry, s)
@@ -125,7 +157,6 @@ def region(
     controls: Controls = DEFAULT_CONTROLS,
     instructions: Instructions = EMPTY,
 ) -> Structure:
-    from .regional import develop
 
     blocks, paths = develop(parent, land, controls)
     apply(land, parent.seed, blocks, paths, instructions)

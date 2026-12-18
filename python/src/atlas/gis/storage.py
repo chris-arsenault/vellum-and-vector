@@ -109,7 +109,10 @@ class PrivateAssets:
 def is_s3(value: object) -> TypeGuard[S3Client]:
     from botocore.client import BaseClient
 
-    return isinstance(value, BaseClient) and value.meta.service_model.service_name == "s3"
+    if not isinstance(value, BaseClient):
+        return False
+    service = value.meta.service_model
+    return service.service_name == "s3"
 
 
 def s3_client(value: object) -> S3Client:
@@ -143,19 +146,22 @@ class Staged:
     def remove(self, name: str) -> None:
         self.retired.add(name)
 
+    def cleanup(self, *, committed: bool) -> None:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        for name in self.retired if committed else self.new:
+            try:
+                self.store.remove(name)
+            except (OSError, BotoCoreError, ClientError):
+                logging.exception("Could not remove unreferenced asset %s", name)
+
 
 @contextmanager
 def staged_assets(store: Storage) -> Generator[Staged]:
-    from botocore.exceptions import BotoCoreError, ClientError
-
     changes = Staged(store)
     committed = False
     try:
         yield changes
         committed = True
     finally:
-        for name in changes.retired if committed else changes.new:
-            try:
-                store.remove(name)
-            except (OSError, BotoCoreError, ClientError):
-                logging.exception("Could not remove unreferenced asset %s", name)
+        changes.cleanup(committed=committed)

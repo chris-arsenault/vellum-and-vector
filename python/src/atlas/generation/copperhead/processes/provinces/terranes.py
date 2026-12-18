@@ -70,17 +70,7 @@ def partition(
     inside = np.flatnonzero(geo.contains_xy(host, sites[:, 0], sites[:, 1]))
     if not len(inside):
         return [(host, 1.0, bearing)]
-    chosen: list[int] = []
-    choices = inside[(draws(seed, "dispersal", count, 6) * len(inside)).astype(int)]
-    for j in range(len(choices)):
-        picks = choices[j, :]
-        if not chosen:
-            chosen.append(picks.item(0))
-            continue
-        delta = sites[picks, None, :] - sites[chosen]
-        room = np.sum(delta**2, axis=2).min(axis=1)
-        if room.max() > 0:
-            chosen.append(picks.item(int(np.argmax(room))))
+    chosen = disperse(sites, inside, seed, count)
     if len(chosen) == 1:
         return [(host, 1.0, bearing)]
     state = np.full((len(sites), 2), -1.0)
@@ -129,10 +119,16 @@ def partition(
         depth += 1
         current *= 0.5
 
+    return polygons(host, mesh, current, shares, strikes)
+
+
+def polygons(
+    host: Geometry, mesh: Mesh, current: float, shares: Field, strikes: Field
+) -> list[tuple[Geometry, float, float]]:
     cells = geo.get_parts(
         geo.voronoi_polygons(geo.MultiPoint(mesh.sites), extend_to=host.envelope, ordered=True)
     )
-    blocks = [geo.coverage_union_all(cells[mesh.state[:, 0] == i]) for i in range(len(chosen))]
+    blocks = [geo.coverage_union_all(cells[mesh.state[:, 0] == i]) for i in range(len(shares))]
     # Round each contact, then hand unclaimed remnants back to their original owner.
     rest = host
     reach = current * 0.75
@@ -150,3 +146,18 @@ def partition(
         if shape.area > 0:
             result.append((shape, shares.item(i) / float(np.sum(shares)), strikes.item(i)))
     return result
+
+
+def disperse(sites: Field, inside: np.typing.NDArray[np.intp], seed: int, count: int) -> list[int]:
+    chosen: list[int] = []
+    choices = inside[(draws(seed, "dispersal", count, 6) * len(inside)).astype(int)]
+    for j in range(len(choices)):
+        picks = choices[j, :]
+        if not chosen:
+            chosen.append(picks.item(0))
+            continue
+        delta = sites[picks, None, :] - sites[chosen]
+        room = np.sum(delta**2, axis=2).min(axis=1)
+        if room.max() > 0:
+            chosen.append(picks.item(int(np.argmax(room))))
+    return chosen

@@ -39,12 +39,12 @@ def test_paired_fields_and_tree():
     assert np.mean(abs(grid - native.fractal2d(x, y, 7))) > 0.01
     first, second = native.worley2d(x, y, 8)
     assert (second >= first).all()
-    guide = native.gabor2d(x.shape, (0.0, 0.0, 1.0, 1.0), 7, 0.2, y, x + 1)
+    guide = native.gabor2d(x.shape, (0.0, 0.0, 1.0, 1.0), 7, native.GaborKernel(0.2), y, x + 1)
     assert guide.shape == x.shape and np.std(guide) > 0.01
     with pytest.raises(ValueError):
         native.fractal2d(x, y[0], 6)
     with pytest.raises(ValueError):
-        native.gabor2d(x.shape, (0.0, 0.0, 1.0, 1.0), 7, 0.2, y, -1.0)
+        native.gabor2d(x.shape, (0.0, 0.0, 1.0, 1.0), 7, native.GaborKernel(0.2), y, -1.0)
     edges, nodes = native.branches(np.ones((12, 12)), np.ones((12, 12)), 76, 45, 120, 7)
     assert len(edges) > 10 and nodes.shape[1] == 3
     assert (edges[:, :4] >= 0).all() and (edges[:, :4] <= 1).all()
@@ -102,11 +102,7 @@ def test_ridge_segment():
         np.empty((0, 3)),
         np.zeros(shape),
         np.ones(shape),
-        3.0,
-        2.0,
-        1.0,
-        0.5,
-        0.0,
+        native.RidgeProfile(3.0, 2.0, 1.0, 0.5, 0.0),
     )
     assert ridge[6, 8] > ridge[0, 8] and rock[6, 8] > rock[0, 8]
 

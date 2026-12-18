@@ -356,7 +356,7 @@ impl NativeDraft {
         points: pyo3::buffer::PyBuffer<f64>,
         fidelity: f64,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let points = crate::vector(py, points)?;
+        let points = crate::science::vector(py, points)?;
         let points = crate::science::records::<2>(&points)?;
         let values = py.detach(|| {
             self.draft
@@ -386,7 +386,7 @@ impl NativeDraft {
         py: Python<'py>,
         points: pyo3::buffer::PyBuffer<f64>,
     ) -> PyResult<Option<Bound<'py, PyBytes>>> {
-        let points = crate::vector(py, points)?;
+        let points = crate::science::vector(py, points)?;
         let points = crate::science::records::<2>(&points)?;
         let values = py.detach(|| self.draft.climate_at(points).map_err(invalid))?;
         values

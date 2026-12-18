@@ -20,10 +20,43 @@ QUANTITY = (
 )
 
 
+def replay(g, parent, effects):
+    """Replay the relief pass on the same inherited terrain as production."""
+    from atlas.generation.copperhead.processes.landforms import InheritedRelief, apply_relief
+
+    inherited = None
+    if parent:
+        inherited = InheritedRelief(
+            frozenset(s.id for s in parent.original_forms.formations),
+            parent.formed.grid.step,
+        )
+    return apply_relief(
+        g.foundation,
+        g.coast.distance,
+        g.original_forms.formations,
+        g.magic.fire.period,
+        support={},
+        effects=effects,
+        inherited=inherited,
+    ).heights
+
+
+def without_fire(g, parent):
+    from atlas.generation.copperhead.processes.landforms import TerrainEffects
+    from atlas.generation.copperhead.processes.magic import Protection
+
+    protection = Protection(
+        g.magic.hallowed,
+        g.foundation,
+        g.coast.distance,
+        parent.magic.hallowed if parent else None,
+    )
+    return replay(g, parent, TerrainEffects(deform=protection))
+
+
 def construction_effects(g, parent):
     """Marginal effect through the end of construction with the other system active."""
-    from atlas.generation.copperhead.processes.landforms.terrain import build
-    from atlas.generation.copperhead.processes.magic import Protection
+    from atlas.generation.copperhead.processes.landforms import TerrainEffects
 
     grid = g.formed.grid
     current = (
@@ -34,34 +67,9 @@ def construction_effects(g, parent):
         - g.pressure_change
     )
     hard = g.magic.fire.sample(grid, "hardening")
-    inherited = (
-        frozenset(s.id for s in parent.original_forms.formations)
-        if parent
-        else frozenset()
-    )
-
-    def replay(hardening, protect):
-        return build(
-            g.foundation,
-            g.coast.distance,
-            g.original_forms.formations,
-            g.magic.fire.period,
-            support={},
-            hardening=hardening,
-            deform=protect,
-            inherited=inherited,
-            parent_step=parent.formed.grid.step if parent else None,
-        ).heights
-
-    protection = Protection(
-        g.magic.hallowed,
-        g.foundation,
-        g.coast.distance,
-        parent.magic.hallowed if parent else None,
-    )
-    fire = current - replay(None, protection) if hard.any() else np.zeros_like(current)
+    fire = current - without_fire(g, parent) if hard.any() else np.zeros_like(current)
     ward = (
-        current - replay(hard, None)
+        current - replay(g, parent, TerrainEffects(hardening=hard))
         if g.hallowed_change.any()
         else np.zeros_like(current)
     )

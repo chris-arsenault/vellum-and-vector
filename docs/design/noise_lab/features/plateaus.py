@@ -57,7 +57,7 @@ def render_all(
     )
     if stages_cell is not None:
         ri, rj = stages_cell
-        r = run(sq[ri][rj], seed)
+        r = vars(run(sq[ri][rj], seed))
         return [
             sheets.save_stage_sheet(
                 r,
@@ -67,7 +67,7 @@ def render_all(
             )
         ]
 
-    res = [[run(sq[i][j], seed) for j in range(3)] for i in range(3)]
+    res = [[vars(run(sq[i][j], seed)) for j in range(3)] for i in range(3)]
     hmax = max(float(np.percentile(r["h2"], 99.95)) for row in res for r in row)
     cell_titles = [[sq[i][j].bedding for j in range(3)] for i in range(3)]
     row_labels = [

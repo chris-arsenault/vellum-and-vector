@@ -106,8 +106,7 @@ def run(st: Style, seed: int = 7,
     if parent is None:
         bank = develop(st, _island_nodes(st, seed), grid, seed)
     else:
-        bank = refine(parent.style, parent.nodes, parent.seed, grid,
-                      parent.grid.above(parent.shore), parent.grid.step)
+        bank = refine(parent, grid, parent.grid.above(parent.shore), parent.grid.step)
     heights = relief(bank)
     print(f"  {label(st):54s} {time.time() - t0:.2f}s")
     return dict(

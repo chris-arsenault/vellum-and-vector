@@ -14,6 +14,11 @@ from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.skeletons import sample_grid
 
 from .medium import Frame, Influence, Model, Path, Pattern, Style, belt, path
+from .pressure import WIDTH_M
+
+STRONG_CONTACT = 0.10
+DRIVE_FLOOR = -0.071
+MIN_SEPARATION_SQUARED = 1.3
 
 
 def interference(a: Field, b: Field, step: float) -> Field:
@@ -61,7 +66,7 @@ def style(load: Field, step: float) -> Style:
     peak = load.max().item()
     width = np.count_nonzero(load > peak / 2) * step**2
     duration = 2 if width > 6200.0**2 else 1
-    return (2, 0 if peak > 0.10 else 1, duration)
+    return (2, 0 if peak > STRONG_CONTACT else 1, duration)
 
 
 def stability(openings: Field, charge: Field, ward: Field) -> Field:
@@ -70,7 +75,6 @@ def stability(openings: Field, charge: Field, ward: Field) -> Field:
 
 def coastal(intensity: Field, shore: Field) -> Field:
     """The receiving coast, within a beam width of the waterline."""
-    from .pressure import WIDTH_M
 
     return intensity * np.exp(-((shore / WIDTH_M) ** 2))
 
@@ -154,7 +158,8 @@ def fracture(
             break
         tangent = atan2(dy.item(i, j), dx.item(i, j)) + pi / 2
         points = [(float(j), float(i))]
-        for direction_side, direction in enumerate((tangent, tangent + pi)):
+        for direction_side, heading in enumerate((tangent, tangent + pi)):
+            direction = heading
             x, y = float(j), float(i)
             arm: list[tuple[float, float]] = []
             while 1 <= x < n - 1 and 1 <= y < n - 1:
@@ -162,8 +167,8 @@ def fracture(
                 direction += turn + rng.uniform(-0.17, 0.17)
                 x += 1.45 * cos(direction)
                 y += 1.45 * sin(direction)
-                if sample_grid(drive, x, y) < -0.071 or any(
-                    (x - a) ** 2 + (y - b) ** 2 < 1.3 for a, b in arm[:-2]
+                if sample_grid(drive, x, y) < DRIVE_FLOOR or any(
+                    (x - a) ** 2 + (y - b) ** 2 < MIN_SEPARATION_SQUARED for a, b in arm[:-2]
                 ):
                     break
                 arm.append((x, y))

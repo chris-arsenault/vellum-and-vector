@@ -1,6 +1,7 @@
 """A finite stock moves with brine and leaves successive crystallization fronts."""
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from math import sqrt
 
 import numpy as np
@@ -35,7 +36,21 @@ def redistribute(mobile: Field, attraction: Field, pace: Field, span: float) -> 
     return mobile - share + attraction * gaussian(density, span)
 
 
-def salt(f: Frame) -> Pattern:
+@dataclass(frozen=True)
+class SaltBasin:
+    permeability: Field
+    seep: Field
+    travel: float
+    pulses: tuple[float, ...]
+    margins: Field
+    crystal: Field
+    brine: Field
+    reserve: Field
+    head: Field
+    old: Field
+
+
+def salt_basin(f: Frame) -> SaltBasin:
     source, carrier, history = f.style
     bed = f.bedrock
     scale = f.extent_m / REFERENCE_M
@@ -96,6 +111,22 @@ def salt(f: Frame) -> Pattern:
     if bed is not None:
         reserve *= bed.land
         brine *= bed.land
+    return SaltBasin(
+        permeability, seep, travel, pulses, margins, crystal, brine, reserve, head, old
+    )
+
+
+def salt(f: Frame) -> Pattern:
+    b = salt_basin(f)
+    bed = f.bedrock
+    permeability, seep, travel, pulses, margins = (
+        b.permeability,
+        b.seep,
+        b.travel,
+        b.pulses,
+        b.margins,
+    )
+    crystal, brine, reserve, head, old = b.crystal, b.brine, b.reserve, b.head, b.old
     capacity = np.ones_like(head)
     mobilized = np.zeros_like(head)
     previous = crystal.copy()

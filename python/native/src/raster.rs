@@ -109,7 +109,7 @@ pub fn field_raster<'py>(
     let grid: RasterGrid =
         serde_json::from_str(grid).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let band = serde_json::from_str(band).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    let values = crate::vector(py, values)?;
+    let values = crate::science::vector(py, values)?;
     if values.len() != grid.count()? {
         return Err(PyValueError::new_err("Expected one value per grid cell"));
     }

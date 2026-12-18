@@ -1,5 +1,5 @@
 //! Numerical samplers. Python supplies the fields and experiment design.
-use crate::{science::samples, vector};
+use crate::science::{samples, vector};
 use atlas_chance::chance::*;
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
 

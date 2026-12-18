@@ -12,6 +12,9 @@ from atlas.generation.copperhead.planet import Planet
 
 from .arrays import Field as Samples
 
+SOUTH_POLE = -90
+NORTH_POLE = 90
+
 type Bounds = tuple[float, float, float, float]
 
 
@@ -29,7 +32,7 @@ class Scale(BaseModel):
     def valid(self) -> Self:
         if self.width <= 0 or self.height <= 0:
             raise ValueError("Expected an increasing frame")
-        if self.latitudes and not -90 <= self.latitudes[0] < self.latitudes[1] <= 90:
+        if self.latitudes and not SOUTH_POLE <= self.latitudes[0] < self.latitudes[1] <= NORTH_POLE:
             raise ValueError("Invalid latitude limits")
         if self.cylindrical and self.latitudes is None:
             raise ValueError("Cylindrical maps need latitude limits")
@@ -89,6 +92,9 @@ class Scale(BaseModel):
 
     def ordinate(self, lat: float) -> float:
         return sin(radians(lat)) if self.equal_area else lat / 90
+
+    def glacial_air(self, y: float) -> float | None:
+        return self.planet.glacial_air(self.latitude(y))
 
     def latitude(self, y: float) -> float | None:
         if not self.latitudes:

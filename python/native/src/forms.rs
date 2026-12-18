@@ -1,5 +1,5 @@
 //! Batched adapters for parameterized shapes. All choices and draw names come from Python.
-use crate::{science::records, vector};
+use crate::science::{records, vector};
 use atlas_catalogue::Span;
 use atlas_chance::{
     chance::Chance,

@@ -1,6 +1,7 @@
 """Binary atlas protocol shared by HTTP adapters. The host resolves the caller."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated
 from urllib.parse import unquote
@@ -61,65 +62,72 @@ def error(status: int, message: str) -> Reply:
     return Reply(status, "application/json", json.dumps({"message": message}).encode())
 
 
+def read(maps: Maps, body: bytes) -> object:
+    query = decode_cbor(body, COMMAND)
+    match query:
+        case assets.AssetRead(method="asset"):
+            return assets.lookup(maps, *query.args).download(maps.storage)
+        case assets.AssetRead(method="source"):
+            return assets.source(maps, *query.args)
+        case assets.AssetRead():
+            return assets.export(maps, *query.args)
+        case assets.Illustration():
+            return assets.illustrations(maps, *query.args)
+        case Open():
+            return describe(maps, query.args[0])
+        case Layers():
+            return describe(maps, query.args[0])["layers"]
+        case Inspect():
+            return inspect(maps, *query.args)
+        case Registry():
+            return registry(maps, *query.args)
+        case search.Settlement():
+            return search.settlement(maps, *query.args)
+        case search.FindAddress():
+            return search.find_address(maps, *query.args)
+        case structures.Site():
+            return structures.site(maps, *query.args)
+        case structures.Connections():
+            return structures.connections(maps, *query.args)
+        case q.Features():
+            return q.features(maps, *query.args)
+        case q.Entities():
+            return q.entities(maps, *query.args)
+        case q.History():
+            return q.history(maps, *query.args)
+        case sp.Geometries():
+            return sp.geometries(maps, *query.args)
+        case sp.Coverage():
+            return sp.coverage(maps, *query.args)
+        case sp.Areas():
+            return sp.areas(maps, *query.args)
+        case sp.SelectRegion():
+            return sp.select_region(maps, *query.args)
+
+
+def navigate(maps: Maps, body: bytes) -> object:
+    operation = decode_cbor(body, NAVIGATION)
+    if isinstance(operation, (Choices, Draw)):
+        return select(maps, *operation.args)
+    if isinstance(operation, Commit):
+        return commit(maps, *operation.args)
+    return navigation(maps, operation.args[0])
+
+
+OPERATIONS: dict[str, Callable[[Maps, bytes], object]] = {
+    "/api/maps/read": read,
+    "/api/contexts": index,
+    "/api/maps/editing": editing,
+    "/api/maps/library": library,
+    "/api/maps/navigation": navigate,
+}
+
+
 # Arconis: docs/architecture/subsystems.arconis#item=j_aws_store — Published GIS records.
 def dispatch(maps: Maps, path: str, body: bytes) -> bytes:
-    match path:
-        case "/api/maps/read":
-            query = decode_cbor(body, COMMAND)
-            match query:
-                case assets.AssetRead(method="asset"):
-                    return cbor2.dumps(assets.lookup(maps, *query.args).download(maps.storage))
-                case assets.AssetRead(method="source"):
-                    return cbor2.dumps(assets.source(maps, *query.args))
-                case assets.AssetRead():
-                    return cbor2.dumps(assets.export(maps, *query.args))
-                case assets.Illustration():
-                    return cbor2.dumps(assets.illustrations(maps, *query.args))
-                case Open():
-                    return cbor2.dumps(describe(maps, query.args[0]))
-                case Layers():
-                    return cbor2.dumps(describe(maps, query.args[0])["layers"])
-                case Inspect():
-                    return cbor2.dumps(inspect(maps, *query.args))
-                case Registry():
-                    return cbor2.dumps(registry(maps, *query.args))
-                case search.Settlement():
-                    return cbor2.dumps(search.settlement(maps, *query.args))
-                case search.FindAddress():
-                    return cbor2.dumps(search.find_address(maps, *query.args))
-                case structures.Site():
-                    return cbor2.dumps(structures.site(maps, *query.args))
-                case structures.Connections():
-                    return cbor2.dumps(structures.connections(maps, *query.args))
-                case q.Features():
-                    return cbor2.dumps(q.features(maps, *query.args))
-                case q.Entities():
-                    return cbor2.dumps(q.entities(maps, *query.args))
-                case q.History():
-                    return cbor2.dumps(q.history(maps, *query.args))
-                case sp.Geometries():
-                    return cbor2.dumps(sp.geometries(maps, *query.args))
-                case sp.Coverage():
-                    return cbor2.dumps(sp.coverage(maps, *query.args))
-                case sp.Areas():
-                    return cbor2.dumps(sp.areas(maps, *query.args))
-                case sp.SelectRegion():
-                    return cbor2.dumps(sp.select_region(maps, *query.args))
-        case "/api/contexts":
-            return cbor2.dumps(index(maps, body))
-        case "/api/maps/editing":
-            return cbor2.dumps(editing(maps, body))
-        case "/api/maps/library":
-            return cbor2.dumps(library(maps, body))
-        case "/api/maps/navigation":
-            operation = decode_cbor(body, NAVIGATION)
-            if isinstance(operation, (Choices, Draw)):
-                return cbor2.dumps(select(maps, *operation.args))
-            if isinstance(operation, Commit):
-                return cbor2.dumps(commit(maps, *operation.args))
-            return cbor2.dumps(navigation(maps, operation.args[0]))
-        case _:
-            raise LookupError("Unknown map operation")
+    if path not in OPERATIONS:
+        raise LookupError("Unknown map operation")
+    return cbor2.dumps(OPERATIONS[path](maps, body))
 
 
 def request(maps: Maps, path: str, body: bytes) -> Reply:

@@ -56,7 +56,8 @@ def choose(maps: Maps, source: Ground) -> Generator:
         if target:
             version = stored_version(maps, target)
         else:
-            assert source.selection
+            if not source.selection:
+                raise ValueError("Parent selection is required")
             version = stored_version(maps, source.selection.parent, current=True)
         if version is None:
             raise ValueError("This map has no generator. Adopt authored coasts to start a new map.")
@@ -71,6 +72,6 @@ def choose(maps: Maps, source: Ground) -> Generator:
     engine = GENERATORS[version]
     if engine.unavailable_reason:
         raise NotImplementedError(engine.unavailable_reason)
-    if version == 3 and (source.adopt or source.local):
+    if version == copperhead.VERSION and (source.adopt or source.local):
         raise ValueError("Copperhead supports world and regional geology only")
     return engine

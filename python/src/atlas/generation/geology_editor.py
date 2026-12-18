@@ -1,7 +1,11 @@
 """Translate atlas controls into the existing geological instructions."""
 
+from __future__ import annotations
+
+import json
 from dataclasses import replace
 from math import atan2, copysign
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import shapely as geo
@@ -9,15 +13,15 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from shapely.affinity import translate
 
 from atlas.contracts import MapRef
-from atlas.generation.candidates import CopperDraft, Settings
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.landforms.mountains import Crests
 from atlas.generation.copperhead.families.landforms import feature, outline
-from atlas.generation.copperhead.processes import provinces
-from atlas.generation.copperhead.processes.coherence import Anchor
-from atlas.generation.copperhead.processes.geology import Geology
+from atlas.generation.copperhead.families.resolution import Subject
+from atlas.generation.copperhead.processes.geology import Anchor, Geology
+from atlas.generation.copperhead.processes.provinces import Declaration
+from atlas.generation.copperhead.products.continents import Landmass
 from atlas.generation.copperhead.products.landforms import Feature
-from atlas.generation.copperhead.spatial import Geometry
+from atlas.generation.copperhead.products.provinces import Province
 from atlas.generation.geology_features import clipped, kind
 from atlas.generation.geology_rasters import coverage
 from atlas.generation.materials.crust import Crust
@@ -25,56 +29,57 @@ from atlas.generation.requests import Controls, Source
 from atlas.generation.schedule import GEOLOGY_OWNERS, Schedule
 from atlas.gis.database import RECORD, Record
 
+MIN_LINE_POINTS = 2
+
+if TYPE_CHECKING:
+    from atlas.generation.candidates import CopperDraft, Settings
+
 
 def preview(draft: CopperDraft, published: MapRef | None) -> Record:
     g = draft.result
-    assert g is not None
+    if g is None:
+        raise ValueError("Compute the geology before previewing it")
     features: list[JsonValue] = []
 
     def add(
-        uid: UUID,
+        feature: Landmass | Subject[Province] | Feature,
         owner: int,
         label: str,
-        shape: Geometry,
-        pinned: bool,
         dims: list[JsonValue] | None = None,
     ) -> None:
-        area = clipped(g, shape)
+        area = clipped(g, feature.geometry)
         if not area.is_empty:
             features.append(
                 {
-                    "id": str(uid),
+                    "id": str(feature.id),
                     "owner": str(GEOLOGY_OWNERS[owner]),
                     "kind": label,
                     "geometry": RECORD.validate_json(geo.to_geojson(area)),
-                    "pinned": pinned,
+                    "pinned": feature.pinned,
                     "dimensions": dims,
                 }
             )
 
     for m in g.land.land:
         add(
-            m.id,
+            m,
             0,
             "landmass" if m.origin.kind == "continental" else "island",
-            m.geometry,
-            m.pinned,
         )
     for b in g.structure.blocks:
-        add(b.id, 1, b.domain.crust.value, b.geometry, b.pinned)
+        add(b, 1, b.domain.crust)
     for f in g.forms.formations:
         add(
-            f.id,
+            f,
             2,
             kind(f.domain.kind),
-            f.geometry,
-            f.pinned,
-            [abs(f.domain.relief), f.domain.width],
+            dims=[abs(f.domain.relief), f.domain.width],
         )
     s = g.land.scale
     terrain = g.terrain.heights
     mask = coverage(g)
-    parent = draft.settings.parent
+    settings = draft.settings
+    parent = settings.parent
     lineage: list[JsonValue] = []
     strategies = (
         "regional-coast" if parent else "continental-coast",
@@ -83,7 +88,7 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
         "coherence",
     )
     for i, owner in enumerate(GEOLOGY_OWNERS):
-        uid = str(identity(g.seed, f"{owner}/{draft.settings.edits.rolls[i]}"))
+        uid = str(identity(g.seed, f"{owner}/{settings.edits.rolls[i]}"))
         lineage.append(
             {
                 "id": uid,
@@ -105,7 +110,7 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
             "controls": g.controls.model_dump(mode="json"),
             "published": published.model_dump(mode="json") if published else None,
             "stages": draft.schedule.stages(0),
-            "scale": {"quality": s.quality, "level": draft.settings.level, "adaptive": s.adaptive},
+            "scale": {"quality": s.quality, "level": settings.level, "adaptive": s.adaptive},
             "bounds": list(s.bounds),
             "height": terrain.shape[0],
             "width": terrain.shape[1],
@@ -152,7 +157,7 @@ def reshape(original: Feature, change: ShapeEdit) -> Feature:
     f = replace(f, width=change.width or f.width, relief=copysign(change.height, f.relief))
     centre = original.centre
     if change.points:
-        if len(change.points) < 2:
+        if len(change.points) < MIN_LINE_POINTS:
             raise ValueError("Click at least two points")
         line = geo.LineString(change.points)
         if line.length <= 0:
@@ -175,9 +180,30 @@ def reshape(original: Feature, change: ShapeEdit) -> Feature:
     return replace(new, body=outline(new), pinned=True, parent=original.parent)
 
 
+def reroll(s: Settings, change: Record, op: str) -> Settings:
+    edits = s.edits
+    schedule = Schedule(None, bool(s.parent), (), 0)
+    name = str(change.get({"reroll": "owner", "rerollStage": "stage"}.get(str(op), "from")))
+    if change.get("through"):
+        schedule.group(str(change["through"]))
+    if name in GEOLOGY_OWNERS:
+        first = GEOLOGY_OWNERS.index(name)
+    elif op == "reroll":
+        raise ValueError("Choose a geology process")
+    else:
+        schedule.group(name)
+        first = 0
+    if op == "rerun" and not change.get("reroll"):
+        return s
+    a, b, c, d = edits.rolls
+    rolls = [a, b, c, d]
+    for i in range(first, first + 1 if op == "reroll" else 4):
+        rolls[i] += 1
+    return replace(s, edits=replace(edits, rolls=(rolls[0], rolls[1], rolls[2], rolls[3])))
+
+
 def edit(s: Settings, g: Geology, change: Record) -> Settings:
     op = change.get("kind")
-    edits = s.edits
     if op == "seed":
         seed = Source.model_validate({"seed": change.get("seed")}).seed
         if seed is None or s.parent:
@@ -187,47 +213,41 @@ def edit(s: Settings, g: Geology, change: Record) -> Settings:
         controls = Controls.model_validate({k: v for k, v in change.items() if k != "kind"})
         return replace(s, controls=controls)
     if op in ("reroll", "rerollStage", "rerun"):
-        schedule = Schedule(None, bool(s.parent), (), 0)
-        name = str(change.get({"reroll": "owner", "rerollStage": "stage"}.get(str(op), "from")))
-        if change.get("through"):
-            schedule.group(str(change["through"]))
-        if name in GEOLOGY_OWNERS:
-            first = GEOLOGY_OWNERS.index(name)
-        elif op == "reroll":
-            raise ValueError("Choose a geology process")
-        else:
-            schedule.group(name)
-            first = 0
-        if op == "rerun" and not change.get("reroll"):
-            return s
-        a, b, c, d = edits.rolls
-        rolls = [a, b, c, d]
-        for i in range(first, first + 1 if op == "reroll" else 4):
-            rolls[i] += 1
-        return replace(s, edits=replace(edits, rolls=(rolls[0], rolls[1], rolls[2], rolls[3])))
+        return reroll(s, change, str(op))
     if op == "height":
         h = Height.model_validate(change)
         point = geo.Point(h.point)
-        if not g.land.domain.covers(point):
+        if not g.domain.covers(point):
             raise ValueError("Choose a point on this map")
         anchors = (*s.constraints.anchors, Anchor(point, h.height, h.radius))
         return replace(s, constraints=replace(s.constraints, anchors=anchors))
     if op not in ("pin", "coast", "structure", "landform", "keepHeight"):
         raise ValueError("Copperhead supports continental geology only")
     request = ShapeEdit.model_validate(change)
-    uid = request.feature
-    for m in g.land.land:
+    for apply in (edit_coast, edit_block, edit_landform):
+        if result := apply(s, g, request, str(op)):
+            return result
+    raise ValueError("Choose a feature from the matching geology step")
+
+
+def edit_coast(s: Settings, g: Geology, request: ShapeEdit, op: str) -> Settings | None:
+    edits, uid = s.edits, request.feature
+    for original in g.land.land:
+        m = original
         if m.id != uid or op not in ("coast", "pin"):
             continue
         if op == "coast":
-            import json
-
             shape = geo.from_geojson(json.dumps(request.geometry))
-            if not shape.is_valid or shape.area <= 0 or not g.land.domain.covers(shape):
+            if not shape.is_valid or shape.area <= 0 or not g.domain.covers(shape):
                 raise ValueError("Draw a valid coast on this map")
             m = replace(m, geometry=shape, reaches=(), margins=(), detached=None)
         pins = (*(p for p in edits.coasts.pins if p.id != uid), replace(m, pinned=True))
         return replace(s, edits=replace(edits, coasts=replace(edits.coasts, pins=pins)))
+    return None
+
+
+def edit_block(s: Settings, g: Geology, request: ShapeEdit, op: str) -> Settings | None:
+    edits, uid = s.edits, request.feature
     for block in g.structure.blocks:
         if block.id != uid or op not in ("structure", "pin"):
             continue
@@ -239,19 +259,24 @@ def edit(s: Settings, g: Geology, change: Record) -> Settings:
                 block.geometry.covers(geo.Point(p)) for p in request.points
             ):
                 raise ValueError("Place a hotspot or course inside the province")
-            width = g.terrain.grid.step
+            width = g.terrain.step
             shape = (
                 geo.LineString(request.points)
                 if len(request.points) > 1
                 else geo.Point(request.points[0]).buffer(width).intersection(block.geometry)
             )
-            dec = provinces.Declaration(uuid4(), Crust.VOLCANIC, shape, width)
+            dec = Declaration(uuid4(), Crust.VOLCANIC, shape, width)
             structure = replace(structure, declarations=(*structure.declarations, dec))
         return replace(s, edits=replace(edits, structure=structure))
+    return None
+
+
+def edit_landform(s: Settings, g: Geology, request: ShapeEdit, op: str) -> Settings | None:
+    edits, uid = s.edits, request.feature
     for original in g.original_forms.formations:
         if original.id != uid or op not in ("landform", "keepHeight", "pin"):
             continue
         pinned = original if op == "pin" else reshape(original, request)
         forms = (*(p for p in edits.formations if p.id != uid), pinned)
         return replace(s, edits=replace(edits, formations=forms))
-    raise ValueError("Choose a feature from the matching geology step")
+    return None

@@ -2,12 +2,12 @@
 
 from dataclasses import dataclass
 
-from atlas.generation.copperhead.catalogues.landforms.definition import Formation as Formation
-from atlas.generation.copperhead.catalogues.landforms.definition import Group as Group
-from atlas.generation.copperhead.catalogues.landforms.definition import Section as Section
+from atlas.generation.copperhead.catalogues.landforms.definition import Formation, Group, Section
+from atlas.generation.copperhead.controls import Landforms as Controls
 from atlas.generation.copperhead.families.resolution import Family, Subject
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.requests import Landforms as Controls
+
+__all__ = ["Feature", "Formation", "Group", "Landforms", "Section"]
 
 type Feature = Subject[Formation]
 

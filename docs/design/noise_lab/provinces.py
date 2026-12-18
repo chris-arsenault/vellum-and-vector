@@ -256,7 +256,9 @@ def run(args):
     maps = [land]
     for level in ("region", "nested"):
         parent = products[-1]
-        child = continents.region(maps[-1], focus(parent), grain_at=parent.grain)
+        child = continents.region(
+            maps[-1], focus(parent), context=continents.CoastContext(grain_at=parent.grain)
+        )
         start = perf_counter()
         product = provinces.region(parent, child, controls)
         stats[level] = perf_counter() - start

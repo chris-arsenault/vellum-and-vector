@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BeforeValidator, Field, TypeAdapter
 
 from atlas.contracts import Contract, MapId, MapRef, decode_cbor, identifier
-from atlas.generation.packs import Pack, Store
+from atlas.generation.packs import Pack, Store, manifest_key
 from atlas.generation.requests import Coasts, Geography, Landforms, LocalScale, Structure
 from atlas.gis.database import Record
 
@@ -102,10 +102,6 @@ class Manifest(Contract):
 
 MANIFEST = TypeAdapter(Manifest)
 HEAD = TypeAdapter(MapRef)
-
-
-def manifest_key(ref: MapRef) -> str:
-    return f"{ref.map_id}/manifests/{ref.revision}.avpk"
 
 
 def live_head(store: Store, map_id: MapId) -> MapRef:

@@ -7,6 +7,7 @@ import type { GeologyAction, GeologyReply } from "./geology";
 /** Real-scale and authored-map authoring runs on the host that owns the map catalogue
  * (ADR 0016, ADR 0019). */
 export interface MapEditing {
+  // Arconis: docs/architecture/subsystems.arconis#item=j_facade
   geology<A extends GeologyAction>(action: A, options?: ReadOptions): Promise<GeologyReply<A>>;
   /** A blank all-ocean map to author (ADR 0019). */
   newMap(request: NewMapRequest, options?: ReadOptions): Promise<MapRef>;

@@ -555,10 +555,7 @@ def focus_box(bounds, x, y, span):
 
 def magic_review(levels, source, stats, path, layer):
     """Compare physical quantities to the actual terrain edit on the inherited grade."""
-    from atlas.generation.copperhead.processes.landforms.terrain import build
-    from atlas.generation.copperhead.processes.magic import Protection
-
-    from . import magic
+    from . import magic, magic_atlas
 
     _, _, description, channels = VIEWS[layer]
     fig, axes = magic.sheet(
@@ -591,30 +588,14 @@ def magic_review(levels, source, stats, path, layer):
                 f"{name}  /  {caption}" if ax is axes[row, 0] else caption,
             )
         if layer == "fire":
-            control = build(
-                g.foundation,
-                g.coast.distance,
-                g.original_forms.formations,
-                g.magic.fire.period,
-                support={},
-                deform=Protection(
-                    g.magic.hallowed,
-                    g.foundation,
-                    g.coast.distance,
-                    parent.magic.hallowed if parent else None,
-                ),
-                inherited=frozenset(s.id for s in parent.original_forms.formations)
-                if parent
-                else frozenset(),
-                parent_step=parent.formed.grid.step if parent else None,
-            )
+            control = magic_atlas.without_fire(g, parent)
             change = (
                 g.before_veil.heights
                 - g.pressure_change
                 - g.salt_change
                 - g.greenwood_change
                 - g.aurora_change
-                - control.heights
+                - control
             )
         else:
             change = getattr(g, layer + "_change")
@@ -849,12 +830,8 @@ def run(args):
             )
         generate = geology.construct if args.before_coherence else geology.run
         result = generate(
-            args.seed,
-            scale,
-            controls,
-            geology.EMPTY,
+            geology.Foundation(args.seed, scale, controls, geology.EMPTY, roll=args.roll),
             parent=parent,
-            roll=args.roll,
             timings=timings,
         )
         g = result[0] if args.before_coherence else result

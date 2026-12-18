@@ -8,10 +8,10 @@ import shapely as geo
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.coastal_margins import CoastStyle4D
 from atlas.generation.copperhead.catalogues.coastal_systems import CoastalSystemStyle
+from atlas.generation.copperhead.catalogues.forms import Causes, Reach
 from atlas.generation.copperhead.catalogues.margins import margin_grid
 from atlas.generation.copperhead.families import coasts
-from atlas.generation.copperhead.forms import Causes, Reach
-from atlas.generation.copperhead.processes.continents import Controls, region
+from atlas.generation.copperhead.processes.continents import CoastContext, Controls, region
 from atlas.generation.copperhead.products.continents import Continents, Landmass
 from atlas.generation.copperhead.scale import Scale
 
@@ -50,7 +50,8 @@ def test_bay_floods_established_land_and_reaches_a_child_outside_its_centre() ->
     land = coasts.form([mass], SCALE, 1, geo.Polygon())
     parent = Continents(7, SCALE, tuple(land))
     (site,) = land[0].margins
-    assert isinstance(site.model, CoastalSystemStyle) and site.model.system == "bottleneck_bay"
+    assert isinstance(site.model, CoastalSystemStyle)
+    assert site.model.system == "bottleneck_bay"
     assert mass.geometry.difference(parent.surface).area > 0.05 * site.span**2
 
     child = region(parent, (405000, 203000, 440000, 238000))
@@ -85,7 +86,7 @@ def test_new_reaches_follow_parent_geological_grain() -> None:
             parent,
             (340000, 140000, 460000, 260000),
             Controls(fragmentation=0),
-            grain_at=lambda points: np.full(len(points), strike),
+            context=CoastContext(grain_at=lambda points: np.full(len(points), strike)),
         )
         return {
             site.model.fabric

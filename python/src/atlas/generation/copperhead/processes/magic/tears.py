@@ -6,7 +6,8 @@ from uuid import UUID
 
 import numpy as np
 from scipy import ndimage as ndi
-from shapely import Point
+from shapely import LineString, Point
+from shapely.affinity import translate
 
 from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.magic import veil
@@ -17,15 +18,17 @@ from atlas.generation.copperhead.families.resolution import (
     Articulation,
     Family,
     Radii,
+    Realization,
     Subject,
     resolve,
 )
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes.landforms.terrain import Support
+from atlas.generation.copperhead.processes.landforms import Support
 from atlas.generation.copperhead.products.landforms import Feature, Landforms
 from atlas.generation.copperhead.products.magic import Layer, Opening, VeilLayer
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
+from atlas.generation.copperhead.spatial import area
 
 from . import square
 
@@ -37,7 +40,7 @@ class Contacts:
     fields: dict[str, Field]
     wards: Layer
 
-    def sample(self, grid: Grid, active: Field, wraps: bool) -> tuple[Influence, ...]:
+    def sample(self, grid: Grid, active: Field, *, wraps: bool) -> tuple[Influence, ...]:
         """Keep the owners of contributions at this contact, including remote bodies."""
         x, y = grid.points()
         signals: list[Influence] = []
@@ -122,7 +125,7 @@ def tears(seed: int, scale: Scale, data: Contacts, parent: VeilLayer | None) -> 
         for site in sites:
             _, grid, active = windows[site.id]
             prior = parent.get(site.id) if parent else None
-            inputs = data.sample(grid, active, scale.cylindrical)
+            inputs = data.sample(grid, active, wraps=scale.cylindrical)
             if prior:
                 prior = prior.shifted(site)
             elif not inputs:
@@ -136,7 +139,12 @@ def tears(seed: int, scale: Scale, data: Contacts, parent: VeilLayer | None) -> 
 
     known = tuple(site for site, _, _ in windows.values() if site.body is None)
     _, made = resolve(
-        scale, scale.frame, existing, known=known, period=period, articulate=articulate
+        scale,
+        scale.frame,
+        existing,
+        known=known,
+        period=period,
+        realization=Realization(articulate=articulate),
     )
     made.extend(r.ground for r in articulate([s for s in held.subjects if s.id in windows]))
     family = Family(subjects=tuple(item.subject for item in made), resolve_m=scale.resolve_m)
@@ -170,10 +178,6 @@ def openings(
 
 def move_forms(forms: Landforms, shift: Displacement) -> Landforms:
     """Keep the generator's reference geometry separate from the realized map."""
-    from shapely import LineString
-    from shapely.affinity import translate
-
-    from atlas.generation.copperhead.spatial import area
 
     extent = shift.grid.above(np.hypot(shift.east, shift.north), 0.01).buffer(2 * shift.grid.step)
 
@@ -181,7 +185,8 @@ def move_forms(forms: Landforms, shift: Displacement) -> Landforms:
         if site.body is None or not site.body.intersects(extent):
             return site
         centre = shift.geometry(site.centre)
-        assert isinstance(centre, Point)
+        if not isinstance(centre, Point):
+            raise TypeError("Expected a tear centre")
         body = shift.geometry(site.body)
         if not body.is_valid:
             body = area(body)
@@ -189,7 +194,8 @@ def move_forms(forms: Landforms, shift: Displacement) -> Landforms:
         if d.axis is not None:
             absolute = translate(d.axis, site.centre.x, site.centre.y)
             line = translate(shift.geometry(absolute), -centre.x, -centre.y)
-            assert isinstance(line, LineString)
+            if not isinstance(line, LineString):
+                raise ValueError("Expected a tear course")
             d = replace(d, axis=line)
         return replace(site, body=body, centre=centre, domain=d)
 
@@ -207,7 +213,7 @@ def dislocate(
         return surface, forms, None
     east, north = layer.signed(grid, "east"), layer.signed(grid, "north")
     weight = veil.mobility(shore, grid.step)
-    motion = flow(grid, forms.scale.cylindrical, east * weight, north * weight)
+    motion = flow(grid, east * weight, north * weight, wraps=forms.scale.cylindrical)
     forward, reverse = motion
     # Keep the two sides of the established shoreline independent.
     z = surface.heights

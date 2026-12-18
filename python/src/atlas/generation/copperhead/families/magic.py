@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from math import atan2, ceil, sqrt
+from math import atan2, sqrt
 from uuid import UUID
 
 import numpy as np
@@ -17,14 +17,13 @@ from atlas.generation.copperhead.catalogues.magic.medium import (
     Habitat,
     Influence,
     Model,
-    Path,
-    Pattern,
     Style,
     path,
 )
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.landforms import Landforms
+from atlas.generation.copperhead.products.magic import Occurrence, Source
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Structure
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
@@ -32,47 +31,17 @@ from atlas.generation.copperhead.spatial import coords
 from atlas.generation.materials.crust import CRUSTS
 
 from .population import Distribution, Member, members
-from .resolution import Articulation, Effect, Family, Radii, Search, Site, Subject, resolve
-
-
-@dataclass(frozen=True)
-class Source:
-    model: Model
-    seed: int
-    style: Style
-    causes: tuple[UUID | str, ...]
-    bearing: float = 0.0
-    host: UUID | None = None
-    trunk: Path | None = None
-
-
-@dataclass(frozen=True)
-class Occurrence:
-    subject: Subject[Source]
-    grid: Grid
-    pattern: Pattern
-
-    def shifted(self, site: Subject[Source]) -> "Occurrence":
-        dx = site.centre.x - self.subject.centre.x
-        if not dx:
-            return self
-        return replace(
-            self,
-            subject=site,
-            grid=replace(self.grid, x=self.grid.x + dx),
-            pattern=replace(self.pattern, paths=tuple(p.shifted(dx) for p in self.pattern.paths)),
-        )
-
-    def influence(self) -> Influence:
-        return Influence(self.subject.id, self.pattern.fields[self.subject.domain.model.quantity])
-
-    def focus(self, fraction: float) -> XY:
-        """Keep the next window inside this one, following the active structure."""
-        h = self.pattern.focus
-        margin = ceil(fraction * len(self.grid.x) / 2)
-        inside = h[margin:-margin, margin:-margin]
-        i, j = np.unravel_index(inside.argmax(), inside.shape)
-        return self.grid.x.item(int(j) + margin), self.grid.y.item(int(i) + margin)
+from .resolution import (
+    Articulation,
+    Effect,
+    Family,
+    Radii,
+    Realization,
+    Search,
+    Site,
+    Subject,
+    resolve,
+)
 
 
 def compose(
@@ -85,7 +54,7 @@ def compose(
 ) -> Occurrence:
     source = subject.domain
     site = subject.centre
-    carried = parent.subject.domain.causes if parent else ()
+    carried = parent.source.causes if parent else ()
     if tuple(dict.fromkeys((*carried, *(i.source for i in inputs)))) != source.causes:
         raise ValueError("The contributing occurrences must follow the tear into the child")
     if bedrock is not None and source.trunk is not None:
@@ -116,25 +85,36 @@ def compose(
     return Occurrence(realized, grid, pattern)
 
 
+@dataclass(frozen=True)
+class Origin:
+    uid: UUID
+    seed: int
+    point: XY
+
+
 def establish(
     model: Model,
-    uid: UUID,
-    seed: int,
+    origin: Origin,
     style: Style,
-    origin: XY,
     scale: Scale,
     grid: Grid,
     inputs: tuple[Influence, ...] = (),
 ) -> Occurrence:
     """Lab sites are supplied, so the normal resolver needn't discover a population."""
-    source = Source(model, seed, style, tuple(i.source for i in inputs))
-    known = Subject(uid, Point(origin), Radii(scale.width, scale.detail), source)
+    source = Source(model, origin.seed, style, tuple(i.source for i in inputs))
+    known = Subject(origin.uid, Point(origin.point), Radii(scale.width, scale.detail), source)
 
     def articulate(sites: list[Subject[Source]]) -> list[Articulation[Source, Occurrence]]:
         products = [compose(s, grid, inputs, None) for s in sites]
         return [Articulation(p.subject, p) for p in products]
 
-    _, made = resolve(scale, scale.frame, Family[Source](), known=(known,), articulate=articulate)
+    _, made = resolve(
+        scale,
+        scale.frame,
+        Family[Source](),
+        known=(known,),
+        realization=Realization(articulate=articulate),
+    )
     return made[0]
 
 
@@ -169,12 +149,12 @@ class Population:
     def sites(self, searches: list[Search]) -> list[list[Site]]:
         st = self.structure
         probes = [s.at for s in searches]
-        for s in searches:
-            probes.append(
-                s.at.buffer(s.within_m * 0.5).exterior.interpolate(
-                    Stream(key(s.id, self.habitat.probe)).unit(), normalized=True
-                )
+        probes.extend(
+            s.at.buffer(s.within_m * 0.5).exterior.interpolate(
+                Stream(key(s.id, self.habitat.probe)).unit(), normalized=True
             )
+            for s in searches
+        )
         xy = np.array([(p.x, p.y) for p in probes])
         samples = st.sample(xy)
         heights = (
@@ -211,10 +191,11 @@ class Population:
         result: list[Subject[Source]] = []
         for i, (member, site) in enumerate(choices):
             host = hosts.get(member.source.carrier)
-            seed = key(member.id, self.habitat.model.name.lower())
+            model = self.habitat.model
+            seed = key(member.id, model.name.lower())
             style = self.habitat.style(seed, host, ROCK_KEYS[rocks.item(i)], site.junction)
             source = Source(
-                self.habitat.model,
+                model,
                 seed,
                 style,
                 (),

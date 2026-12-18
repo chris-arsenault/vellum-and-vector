@@ -41,6 +41,9 @@ MAP: Record = {
 }
 
 
+MAP_EXISTS = True
+
+
 class Replay(Atlas):
     def __init__(self, root: Path, *replies: JsonValue) -> None:
         super().__init__(root, root, "localhost", 1)
@@ -89,7 +92,7 @@ def test_world_uses_selected_engine_then_reopens_saved_head(tmp_path: Path) -> N
     assert first.calls[3]["method"] == "save"
     assert (first.folder(f"{ENGINE} world") / "map.png").exists()
     head: Record = {**REF, "revision": "00000000-0000-0000-0000-000000000003"}
-    reopened = Replay(tmp_path, {"reference": head}, True)
+    reopened = Replay(tmp_path, {"reference": head}, MAP_EXISTS)
     run(reopened, parse(["world"]))
     assert reopened.calls[-1] == {"action": "available", "map": head}
 
@@ -110,7 +113,7 @@ def test_stage_advance_discards_failed_candidate(tmp_path: Path) -> None:
 
 
 def test_region_and_rerun_use_the_selected_parent(tmp_path: Path) -> None:
-    atlas = Replay(tmp_path, None, True, MAP)
+    atlas = Replay(tmp_path, None, MAP_EXISTS, MAP)
     write(atlas.world, {"reference": REF})
     options = parse(
         ["region", "--at", "-5,7", "--width", "8", "--level", "street", "--name", "Trial"]
@@ -122,11 +125,12 @@ def test_region_and_rerun_use_the_selected_parent(tmp_path: Path) -> None:
     assert Polygon.model_validate(selection["geometry"]).coordinates[0][0] == [-9, 4]
     new = RECORD.validate_python({**REF, "revision": "00000000-0000-0000-0000-000000000004"})
     child: Record = {**MAP, "parent": REF}
-    atlas = Replay(tmp_path, None, True, child, {"reference": new})
+    atlas = Replay(tmp_path, None, MAP_EXISTS, child, {"reference": new})
     write(atlas.folder("Trial") / "map.json", child)
     options = parse(["rerun", "Trial", "--from", "geology", "--name", "Copy"])
     action = start(atlas, options, "Copy")
-    assert action["copy"] and action["parent"] == new
+    assert action["copy"]
+    assert action["parent"] == new
 
 
 def test_frame_and_polygon_are_north_up(tmp_path: Path) -> None:
@@ -173,21 +177,27 @@ def test_street_reports_show_addresses_roofs_and_district_detail(tmp_path: Path)
 
 
 def test_region_outline_uses_the_selected_geometry_and_region_path(tmp_path: Path) -> None:
-    atlas = Replay(tmp_path, None, True, MAP, {"candidates": [{"name": "Bay", "geometry": SQUARE}]})
+    atlas = Replay(
+        tmp_path, None, MAP_EXISTS, MAP, {"candidates": [{"name": "Bay", "geometry": SQUARE}]}
+    )
     write(atlas.world, {"reference": REF})
     options = parse(["region", "--at", "2,7", "--outline", "--choice", "0", "--name", "Child"])
     selection = RECORD.validate_python(start(atlas, options, "Child")["selection"])
     path = selection["regionPath"]
-    assert isinstance(path, list) and len(path) == 1
+    assert isinstance(path, list)
+    assert len(path) == 1
     region = RECORD.validate_python(path[0])
-    assert region["name"] == "Bay" and region["geometry"] == selection["geometry"] == SQUARE
+    assert region["name"] == "Bay"
+    assert region["geometry"] == selection["geometry"] == SQUARE
 
 
 def test_comparison_reads_every_page(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     empty: Record = {"items": [], "next": None}
     first: Record = {"items": [{"kind": "house", "layerId": "street"}], "next": "p2"}
     last: Record = {"items": [{"kind": "house", "layerId": "street"}], "next": None}
-    atlas = Replay(tmp_path, None, True, MAP, empty, first, last, None, True, MAP, empty, last)
+    atlas = Replay(
+        tmp_path, None, MAP_EXISTS, MAP, empty, first, last, None, MAP_EXISTS, MAP, empty, last
+    )
     for name in ("A", "B"):
         write(atlas.folder(name) / "map.json", MAP)
     run(atlas, parse(["compare", "A", "B"]))

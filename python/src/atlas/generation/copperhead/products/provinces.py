@@ -1,23 +1,85 @@
 """Queryable material mosaic and connected tectonic systems."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from math import cos, sin
+from uuid import UUID
 
 import atlas_native
 import numpy as np
 import shapely as geo
+from shapely import LineString
 from shapely.ops import linemerge
 
-from atlas.generation.copperhead.arrays import Field, buffer, key
+from atlas.generation.copperhead.arrays import XY, Field, buffer, identity, key
+from atlas.generation.copperhead.catalogues.tectonics import Role, Setting
 from atlas.generation.copperhead.chance import fields
-from atlas.generation.copperhead.families.provinces import Block, Province
-from atlas.generation.copperhead.families.resolution import Family
-from atlas.generation.copperhead.families.systems import Edge, Route, Trace, edges
+from atlas.generation.copperhead.families.resolution import Family, Subject
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import BoundaryIndex, Geometry, copies, parts, union
+from atlas.generation.copperhead.spatial import (
+    BoundaryIndex,
+    Geometry,
+    coords,
+    copies,
+    parts,
+    union,
+)
 from atlas.generation.materials.crust import CRUSTS, Bodies, Crust
 from atlas.generation.materials.rock import ROCKS
+
+
+@dataclass(frozen=True)
+class Province:
+    crust: Crust
+    strike: float
+    length: float
+    layout: UUID
+    bedding: float
+    setting: Setting | None = None
+
+
+type Block = Subject[Province]
+
+
+@dataclass(frozen=True)
+class Route:
+    system: UUID
+    setting: Setting
+    role: Role
+    width: float
+    host: UUID
+    breadth_seed: int | None = None
+
+
+type Trace = Subject[Route]
+
+
+@dataclass(frozen=True)
+class Edge:
+    id: UUID
+    start: UUID
+    end: UUID
+    axis: LineString
+    trace: UUID
+
+
+def edges(paths: tuple[Trace, ...], period: float | None) -> Iterator[Edge]:
+    """The same junction on two arms of a system is one node."""
+
+    def node(system: UUID, point: XY) -> UUID:
+        x, y = point
+        return identity(system, f"{x % period if period else x:.6f}/{y:.6f}")
+
+    for path in paths:
+        for line in parts(geo.get_parts(path.geometry)):
+            p = coords(line)
+            for i in range(1, len(p)):
+                a, b = p[i - 1, :], p[i, :]
+                u = node(path.domain.system, (a.item(0), a.item(1)))
+                v = node(path.domain.system, (b.item(0), b.item(1)))
+                yield Edge(identity(path.id, f"{u}/{v}"), u, v, LineString([a, b]), path.id)
+
 
 type Indices = np.typing.NDArray[np.int64]
 CRUST_KEYS = tuple(CRUSTS)

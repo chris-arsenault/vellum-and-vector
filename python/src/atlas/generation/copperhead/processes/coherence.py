@@ -1,5 +1,7 @@
 """Shared boundary conditions and measurements on the finished geological surface."""
 
+from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -38,11 +40,20 @@ class Summits:
     peaks: Field
     hosts: dict[UUID, int]
 
+    def established(self) -> Iterator[tuple[list[UUID], tuple[float, float, float, float]]]:
+        """Group host ids for each addressable summit, omitting local maxima."""
+        groups: dict[int, list[UUID]] = defaultdict(list)
+        for host, index in self.hosts.items():
+            groups[index].append(host)
+        for index, ids in groups.items():
+            x, y, z, prominence = (self.peaks.item(index, j) for j in range(4))
+            yield ids, (x, y, z, prominence)
+
 
 def measure(
-    surface: Surface, wraps: bool, support: dict[UUID, list[np.typing.NDArray[np.int64]]]
+    surface: Surface, *, wraps: bool, support: dict[UUID, list[np.typing.NDArray[np.int64]]]
 ) -> Summits:
-    pairs = surface.peaks(wraps)
+    pairs = surface.peaks(wraps=wraps)
     cells = pairs[:, 0].astype(np.int64)
     row, col = np.divmod(cells, len(surface.grid.x))
     peaks = np.column_stack(

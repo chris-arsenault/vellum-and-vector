@@ -16,8 +16,15 @@ from atlas.generation.copperhead.catalogues.landforms.profiles import MOUNTAINS
 from atlas.generation.copperhead.catalogues.landforms.sections import SECTIONS
 from atlas.generation.copperhead.catalogues.landforms.settings import world_relief_scale
 from atlas.generation.copperhead.contacts import band, breadths
+from atlas.generation.copperhead.controls import Landforms as Controls
 from atlas.generation.copperhead.families.landforms import feature, populations
-from atlas.generation.copperhead.families.resolution import Articulation, Family, resolve
+from atlas.generation.copperhead.families.resolution import (
+    Articulation,
+    Family,
+    Localization,
+    Realization,
+    resolve,
+)
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import (
     Feature,
@@ -27,9 +34,22 @@ from atlas.generation.copperhead.products.landforms import (
 )
 from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Structure
 from atlas.generation.copperhead.spatial import parts
-from atlas.generation.requests import Landforms as Controls
 
 from .outline import shape
+from .terrain import InheritedRelief, Support, TerrainEffects
+from .terrain import build as apply_relief
+
+__all__ = [
+    "DEFAULT",
+    "InheritedRelief",
+    "Support",
+    "TerrainEffects",
+    "apply_relief",
+    "build",
+    "region",
+    "structural",
+    "world",
+]
 
 DEFAULT = Controls()
 
@@ -116,10 +136,13 @@ def build(
             prior,
             known=(*inherited, *known),
             period=period,
-            population=model,
-            claim=model.claim,
-            articulate=articulate,
-            decompose=lambda wholes: [constituents(s, controls, land.scale.detail) for s in wholes],
+            localization=Localization(population=model, claim=model.claim),
+            realization=Realization(
+                articulate=articulate,
+                decompose=lambda wholes: [
+                    constituents(s, controls, land.scale.detail) for s in wholes
+                ],
+            ),
         )
         families[group] = replace(
             family,

@@ -13,6 +13,15 @@ from atlas.generation.copperhead.spatial import area, union
 from .island_bank import Developed, Style, outlines
 from .selection import Entry, unit
 
+RING_POINTS = 3
+NOTCH_RUGGEDNESS = 0.58
+NOTCH_CHANCE = 0.72
+SIDE_SPLIT = 0.5
+BAR_WARMTH = 0.52
+BAR_RUGGEDNESS = 0.62
+SHOAL_RUGGEDNESS = 0.52
+CROSS_FRACTION = 0.62
+
 # One row per outline. Keys use three layout draws, three per bar (up to
 # ten bars) and a separate bearing for each of up to five shoals.
 OUTLINE_DRAWS = 3 + 3 * 10 + 5
@@ -43,7 +52,7 @@ def develop(plans: list[Outline]) -> list[Developed]:
     return [
         outlines([(p.seed, p.frame)], p.style)[0]
         if p.style is not None
-        else (area(union(area(Polygon(r)) for r in next(rings) if len(r) >= 3)), None)
+        else (area(union(area(Polygon(r)) for r in next(rings) if len(r) >= RING_POINTS)), None)
         for p in plans
     ]
 
@@ -68,17 +77,17 @@ class Island(Entry):
     def clearance(self, radii: XY, detail: float) -> float:
         return max(max(radii) * 1.35, detail * 2.0)
 
-    def orient(self, bearing: float, sea: XY | None, roll: Field) -> float:
+    def orient(self, bearing: float, _sea: XY | None, _roll: Field, /) -> float:
         return bearing
 
     def outline(self, seed: int, f: Frame, warmth: float, rugged: float, roll: Field) -> Outline:
         style = self.bank(f, warmth, rugged, roll.item(0))
         return Outline(seed, f, style, [] if style else self.compose(f, warmth, rugged, roll))
 
-    def bank(self, f: Frame, warmth: float, rugged: float, draw: float) -> Style | None:
+    def bank(self, _f: Frame, _warmth: float, rugged: float, _draw: float, /) -> Style | None:
         return Style("single_skerries", 1.0 - rugged, "ridge_orogen")
 
-    def compose(self, f: Frame, warmth: float, rugged: float, roll: Field) -> list[Primitive]:
+    def compose(self, f: Frame, _warmth: float, _rugged: float, _roll: Field, /) -> list[Primitive]:
         return [Primitive(f)]
 
 
@@ -124,9 +133,13 @@ class Foreland(Parallel):
 
     @override
     def compose(self, f: Frame, warmth: float, rugged: float, roll: Field) -> list[Primitive]:
-        notch = 0.34 + 0.2 * roll.item(1) if rugged < 0.58 and roll.item(0) < 0.72 else 0.0
-        bend = (0.14 + 0.2 * roll.item(2)) * (1 if roll.item(3) < 0.5 else -1)
-        return [Primitive(f, "bowed", (bend, 1.0 if roll.item(4) < 0.5 else -1.0, notch))]
+        notch = (
+            0.34 + 0.2 * roll.item(1)
+            if rugged < NOTCH_RUGGEDNESS and roll.item(0) < NOTCH_CHANCE
+            else 0.0
+        )
+        bend = (0.14 + 0.2 * roll.item(2)) * (1 if roll.item(3) < SIDE_SPLIT else -1)
+        return [Primitive(f, "bowed", (bend, 1.0 if roll.item(4) < SIDE_SPLIT else -1.0, notch))]
 
 
 class Keys(Parallel):
@@ -148,9 +161,9 @@ class Keys(Parallel):
     def compose(self, f: Frame, warmth: float, rugged: float, roll: Field) -> list[Primitive]:
         rx, ry = f.radii
         step = f.step
-        bow = rx * (0.22 + 0.2 * roll.item(0)) * (1 if roll.item(1) < 0.5 else -1)
-        bars = warmth > 0.52 and rugged < 0.62
-        shoals = rugged < 0.52
+        bow = rx * (0.22 + 0.2 * roll.item(0)) * (1 if roll.item(1) < SIDE_SPLIT else -1)
+        bars = warmth > BAR_WARMTH and rugged < BAR_RUGGEDNESS
+        shoals = rugged < SHOAL_RUGGEDNESS
         n = (
             6 + int(roll.item(2) * 5)
             if bars
@@ -166,7 +179,7 @@ class Keys(Parallel):
             y = bow * (1 - u * u)
             if bars:
                 # Long ribbons turn into transverse bars at the far end of the arc.
-                cross = s > 0.62
+                cross = s > CROSS_FRACTION
                 angle = (
                     f.bearing
                     + atan2(-2 * bow * u, rx)

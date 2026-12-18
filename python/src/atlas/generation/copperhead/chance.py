@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import atlas_native as native
 import numpy as np
 
@@ -19,32 +21,32 @@ def draws(seed: int, purpose: str, rows: int, count: int = 1) -> Field:
 def noise(
     seed: int, purpose: str, points: Field, wavelength: float, spacing: float, *, octaves: int = 6
 ) -> Field:
-    return fractal(
-        key(seed, purpose), buffer(points), wavelength, octaves, 2.0, 0.5, "fbm", 0.0, 0.0, spacing
-    )
+    spectrum = Spectrum(wavelength, octaves, hurst=0.5, ridge_offset=0.0, ridge_gain=0.0)
+    return spectrum.sample(key(seed, purpose), buffer(points), spacing)
 
 
-def fractal(
-    seed: int,
-    points: memoryview[float],
-    wavelength: float,
-    octaves: int,
-    lacunarity: float,
-    hurst: float,
-    mode: str,
-    ridge_offset: float,
-    ridge_gain: float,
-    pixel_span: float,
-) -> Field:
-    raw = native.fractal(
-        signed(seed),
-        points,
-        (wavelength, octaves, lacunarity, hurst),
-        mode,
-        (ridge_offset, ridge_gain),
-        pixel_span,
-    )
-    return np.frombuffer(raw, dtype=np.float64)
+@dataclass(frozen=True)
+class Spectrum:
+    """Fractal shape parameters, independent of seed and sampling resolution."""
+
+    wavelength: float = 1.0
+    octaves: int = 6
+    lacunarity: float = 2.0
+    hurst: float = 0.85
+    mode: str = "fbm"
+    ridge_offset: float = 1.0
+    ridge_gain: float = 1.6
+
+    def sample(self, seed: int, points: memoryview[float], pixel_span: float) -> Field:
+        raw = native.fractal(
+            signed(seed),
+            points,
+            (self.wavelength, self.octaves, self.lacunarity, self.hurst),
+            self.mode,
+            (self.ridge_offset, self.ridge_gain),
+            pixel_span,
+        )
+        return np.frombuffer(raw, dtype=np.float64)
 
 
 def keyed(

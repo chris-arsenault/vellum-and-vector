@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from typing import Final, Literal
 from uuid import UUID
 
-import psycopg
 from botocore.exceptions import BotoCoreError, ClientError
 
 from atlas.contracts import Contract, GeneratorVersion, MapId, MapRef, RevisionId
@@ -219,9 +218,14 @@ class Publisher:
             pending(self.maps, r)
             write_batch(self.maps, r, batch)
 
+    def add_raster(self, ref: MapRef, layer: Layer, asset: Asset, body: bytes) -> None:
+        storage = self.maps.storage
+        storage.put(asset.location, body, asset.media_type)
+        self.add_layers(ref, [layer], asset)
+
     def add_layers(self, r: MapRef, layers: list[Layer], asset: Asset) -> None:
         m = self._require(r)
-        if any(layer.source.data.asset_id != asset.id for layer in layers):
+        if any(layer.asset_id != asset.id for layer in layers):
             raise ValueError("Layer and asset identities differ")
         extended = type(m).model_validate(m.model_copy(update={"layers": [*m.layers, *layers]}))
         with self.maps.db.transaction():
@@ -260,7 +264,7 @@ class Publisher:
             if guard:
                 advance_job(maps, r, guard)
             retired = prune_revisions(maps, r)
-        if maps.db.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
+        if maps.idle:
             for loc in retired:
                 try:
                     maps.storage.remove(loc)

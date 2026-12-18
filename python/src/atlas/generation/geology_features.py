@@ -49,6 +49,12 @@ class Mark:
 
 
 def physical(g: Geology) -> Iterator[Mark]:
+    yield from coastlines(g)
+    yield from structure(g)
+    yield from formations(g)
+
+
+def coastlines(g: Geology) -> Iterator[Mark]:
     chains: dict[UUID, list[Geometry]] = defaultdict(list)
     for m in g.land.land:
         o = m.origin
@@ -85,6 +91,9 @@ def physical(g: Geology) -> Iterator[Mark]:
         yield Mark(
             water.id, "oceans", "ocean" if water.open else "inland-sea", "Water", water.geometry
         )
+
+
+def structure(g: Geology) -> Iterator[Mark]:
     for block in g.structure.blocks:
         yield Mark(
             block.id,
@@ -92,7 +101,7 @@ def physical(g: Geology) -> Iterator[Mark]:
             "province",
             "Geological structure",
             block.geometry,
-            {"crust": block.domain.crust.value, "strike": block.domain.strike},
+            {"crust": block.domain.crust, "strike": block.domain.strike},
         )
     for trace in g.structure.paths:
         route = trace.domain
@@ -106,6 +115,9 @@ def physical(g: Geology) -> Iterator[Mark]:
             (route.host,),
             (("Host province", route.host),),
         )
+
+
+def formations(g: Geology) -> Iterator[Mark]:
     for feature in g.forms.formations:
         f = feature.domain
         yield Mark(
@@ -124,11 +136,7 @@ def physical(g: Geology) -> Iterator[Mark]:
             (f.source,),
             (("Source", f.source),),
         )
-    hosts: dict[int, list[UUID]] = defaultdict(list)
-    for host, index in g.summits.hosts.items():
-        hosts[index].append(host)
-    for index, ids in hosts.items():
-        x, y, z, p = (g.summits.peaks.item(index, j) for j in range(4))
+    for ids, (x, y, z, p) in g.summits.established():
         yield Mark(
             identity(min(ids), "summit"),
             "geology",
@@ -153,6 +161,12 @@ def magical(g: Geology) -> Iterator[Mark]:
             {"width": system.width},
             (system.host,),
         )
+    yield from magic_bodies(g)
+    yield from magic_sites(g)
+
+
+def magic_bodies(g: Geology) -> Iterator[Mark]:
+    m = g.magic
     for layer, name, course in (
         (m.fire, "fire-core", "active-vein"),
         (m.greenwood, "greenwood-colony", "greenwood-course"),
@@ -179,10 +193,11 @@ def magical(g: Geology) -> Iterator[Mark]:
             # belong to the same body and are drawn together.
             segments: dict[str, list[geo.LineString]] = defaultdict(list)
             for path in occ.pattern.paths:
-                role = path.domain.kind.split("/")[0]
+                role = path.domain.role
                 if role in ("fork", "link"):
                     line = path.geometry
-                    assert isinstance(line, geo.LineString)
+                    if not isinstance(line, geo.LineString):
+                        raise ValueError("Expected a geological course")
                     segments[role].append(line)
                 else:
                     yield Mark(
@@ -206,6 +221,10 @@ def magical(g: Geology) -> Iterator[Mark]:
                     (uid,),
                     (("Part of", uid),),
                 )
+
+
+def magic_sites(g: Geology) -> Iterator[Mark]:
+    m = g.magic
     for locus in m.pressure.sources:
         yield Mark(
             locus.id,

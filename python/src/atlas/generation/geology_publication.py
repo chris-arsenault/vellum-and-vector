@@ -11,8 +11,7 @@ from atlas.contracts import MapId, MapRef, RevisionId
 from atlas.generation import checkpoint
 from atlas.generation.candidates import CopperDraft, Saved
 from atlas.generation.geology_features import clipped, magical, physical
-from atlas.generation.manifest import manifest_key
-from atlas.generation.packs import Bucket, Disk
+from atlas.generation.packs import Bucket, Disk, manifest_key
 from atlas.generation.publication import Superseded
 from atlas.gis.assets import geojson
 from atlas.gis.authored import SUBDIVISION
@@ -34,12 +33,15 @@ from atlas.gis.vectors import Vocabulary, catalog, columns, values, vector_asset
 
 from .geology_rasters import rasters
 
+GROUPED_LAYERS = frozenset(("magic", "provinces", "faults"))
 
+
+# Arconis: docs/architecture/subsystems.arconis#item=extraction
 def vectors(
     saved: Saved, ref: MapRef, name: str, storage: Storage
 ) -> tuple[PackedDescriptor, PackedBatch]:
     s, g = saved.settings, saved.geology
-    bounds = list(g.land.scale.bounds)
+    bounds = list(g.scale.bounds)
     profile = "region" if s.level else "world"
     space = MapSpace(
         id=s.space,
@@ -70,11 +72,12 @@ def vectors(
     types: dict[str, dict[str, FeatureType]] = defaultdict(dict)
     rows: dict[str, list[PackedFeature]] = defaultdict(list)
     shapes: dict[str, list[Record]] = defaultdict(list)
-    for (m, shape), t in zip(marks, vocab.described, strict=True):
+    for (m, shape), original in zip(marks, vocab.described, strict=True):
+        t = original
         attrs = m.attrs.copy()
         updates: dict[str, object] = {}
         label = names[m.id]
-        if "Other" in t.path or m.layer in ("magic", "provinces", "faults"):
+        if "Other" in t.path or m.layer in GROUPED_LAYERS:
             updates.update(label=label, path=[layers[m.layer].name, m.group, label])
         if m.layer == "magic":
             attrs.update(system=m.group.lower(), rule=m.kind)
@@ -149,11 +152,11 @@ def vectors(
         primary_space_id=s.space,
         profile=profile,
         bounds=bounds,
-        footprint=g.land.domain.wkb,
+        footprint=g.domain.wkb,
         spaces=[space],
         region_scale=Scale(
             level=s.level,
-            next_area=g.land.domain.area / SUBDIVISION,
+            next_area=g.domain.area / SUBDIVISION,
             subdivision=SUBDIVISION,
             minimum_width=space.precision,
             enabled=True,
@@ -177,7 +180,7 @@ def save(
     with staged_assets(maps.storage) as assets:
         header, batch = vectors(saved, ref, name, assets)
         writer = Publisher(Maps(maps.db, maps.access, assets))
-        writer.begin(header, base, False)
+        writer.begin(header, base, progressive=False)
         try:
             writer.append(ref, batch)
             rasters(writer, header, saved.geology)

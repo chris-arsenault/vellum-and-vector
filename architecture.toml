@@ -98,11 +98,13 @@ max_chain_depth = 2
 may_depend_on_roles = ["foundation", "catalogue", "resolver", "product", "family", "process", "gis", "host"]
 
 [components."atlas.contracts"]
+forbid_depend_on = ["copperhead.primitives", "native.kernels", "native.gis"]
 role = "foundation"
 responsibility = "Shared wire and map contracts across GIS, hosts, and generation."
 paths = ["python/src/atlas/*.py"]
 
 [components."native.kernels"]
+forbid_depend_on = ["native.gis", "native.registration", "native.v2"]
 role = "foundation"
 responsibility = "Batched PyO3 numerical, chance, contour, surface, and form-growth kernels shared with Python."
 paths = [
@@ -117,7 +119,7 @@ authorities = ["docs/adr/0035-generation-domain-ownership.md", "docs/design/copp
 
 [components."copperhead.primitives"]
 role = "foundation"
-responsibility = "Arrays, deterministic chance streams, scale/globe geometry, grids, generic shapes/forms shaper, contacts, and spatial indexes."
+responsibility = "Domain-neutral arrays, chance, scale, grids, shape operations, contacts and spatial indexes. Typed controls are shared across layers."
 paths = ["python/src/atlas/generation/copperhead/*.py"]
 authorities = [
     "docs/process-noise.md",
@@ -133,7 +135,7 @@ authorities = ["docs/adr/0027-catalogue-contract.md"]
 
 [components."copperhead.catalogues"]
 role = "catalogue"
-responsibility = "Calibrated body plans, bays, coasts, coastal margins/systems, offshore chains, and polymorphic island forms."
+responsibility = "Coastlines, island and chain constructions, tectonic settings, and calibrated selection policies."
 paths = ["python/src/atlas/generation/copperhead/catalogues/**/*.py"]
 authorities = [
     "docs/adr/0027-catalogue-contract.md",
@@ -156,13 +158,13 @@ authorities = ["docs/adr/0031-library-owned-scale-resolution.md", "docs/design/c
 
 [components."copperhead.products"]
 role = "product"
-responsibility = "Typed immutable geographic products (`Continents`, `Structure`) answering spatial, distance, grain, and lithology queries."
+responsibility = "Realized land, crust, tectonic topology, formations and continuous fields used as inputs by subsequent processes."
 paths = ["python/src/atlas/generation/copperhead/products/**/*.py"]
 authorities = ["docs/adr/0034-living-parent-boundary-and-multiscale-refinement.md", "docs/design/copperhead.md"]
 
 [components."copperhead.families"]
 role = "family"
-responsibility = "Scale-persistent feature families: offshore islands, coastal margin terrain, geological provinces, and linked tectonic path systems."
+responsibility = "Scale-persistent islands, coastal margins, provinces, tectonic paths, landforms and discrete magic. Family policies localize and articulate subjects through the shared resolver."
 paths = ["python/src/atlas/generation/copperhead/families/*.py"]
 exclude_paths = [
     "python/src/atlas/generation/copperhead/families/resolution.py",
@@ -171,6 +173,7 @@ exclude_paths = [
 authorities = ["docs/adr/0031-library-owned-scale-resolution.md", "docs/design/copperhead.md"]
 
 [components."copperhead.processes.continents"]
+forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
 role = "process"
 responsibility = "Continental formation outcome: land allocation, competitive growth, rifting, coast shaping, and island family resolution."
 paths = ["python/src/atlas/generation/copperhead/processes/continents/**/*.py"]
@@ -181,6 +184,7 @@ public_contracts = [
 authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
 
 [components."copperhead.processes.provinces"]
+forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
 role = "process"
 responsibility = "Geological structure outcome: continental/marine crust partitions, deformation bands, and linked tectonic path systems."
 paths = ["python/src/atlas/generation/copperhead/processes/provinces/**/*.py"]
@@ -191,6 +195,7 @@ public_contracts = [
 authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
 
 [components."copperhead.processes.landforms"]
+forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
 role = "process"
 responsibility = "Landform family outline and terrain synthesis outcome."
 paths = ["python/src/atlas/generation/copperhead/processes/landforms/**/*.py"]
@@ -198,15 +203,17 @@ public_contracts = ["atlas.generation.copperhead.processes.landforms"]
 authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
 
 [components."copperhead.processes.geology"]
+forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
 role = "process"
-responsibility = "Composite geology stage composing continents, provinces, landforms, and multiscale terrain coherence."
+responsibility = "Compose physical and magical geology, then apply terrain coherence and summit measurement."
 paths = ["python/src/atlas/generation/copperhead/processes/*.py"]
 public_contracts = ["atlas.generation.copperhead.processes.geology"]
 authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
 
 [components."atlas.generation"]
+forbid_depend_on = ["atlas.generation.adapters"]
 role = "process"
-responsibility = "Engine registry, draft sessions, stage planning, and publication orchestration above generation engines."
+responsibility = "Generation scheduling vocabulary, private checkpoints and packed storage. No GIS access."
 paths = ["python/src/atlas/generation/*.py"]
 authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
 
@@ -214,7 +221,7 @@ authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
 role = "gis"
 responsibility = "Published-map PostGIS reading, inspection, vector/raster editing, and asset storage with generation absent."
 paths = ["python/src/atlas/gis/**/*.py"]
-forbid_depend_on = ["atlas.generation", "atlas.hosts"]
+forbid_depend_on = ["atlas.generation", "atlas.hosts", "copperhead.primitives", "atlas.generation.adapters", "atlas.worker"]
 authorities = ["docs/adr/0015-finished-maps-and-execution-hosts.md", "docs/adr/0017-gis-native-storage-and-rust-native-data.md"]
 
 [components."atlas.hosts"]
@@ -222,6 +229,111 @@ role = "host"
 responsibility = "Outer LAN HTTP server, AWS Lambda handlers, RDS adapters, and MCP endpoints."
 paths = ["python/src/atlas/hosts/**/*.py"]
 authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
+
+[components."atlas.generation.adapters"]
+role = "process"
+responsibility = "Map requests, draft sessions, persistence, and publication. These adapters translate between GIS and pure scientific processes."
+paths = [
+    "python/src/atlas/generation/candidates.py",
+    "python/src/atlas/generation/catalogues.py",
+    "python/src/atlas/generation/controls.py",
+    "python/src/atlas/generation/drafts.py",
+    "python/src/atlas/generation/engines.py",
+    "python/src/atlas/generation/geography.py",
+    "python/src/atlas/generation/geology.py",
+    "python/src/atlas/generation/geology_editor.py",
+    "python/src/atlas/generation/geology_features.py",
+    "python/src/atlas/generation/geology_publication.py",
+    "python/src/atlas/generation/geology_rasters.py",
+    "python/src/atlas/generation/manifest.py",
+    "python/src/atlas/generation/planning.py",
+    "python/src/atlas/generation/publication.py",
+    "python/src/atlas/generation/requests.py",
+    "python/src/atlas/generation/schedule.py",
+    "python/src/atlas/generation/workspace.py",
+]
+may_depend_on = ["atlas.gis"]
+forbid_depend_on = ["atlas.hosts", "atlas.worker"]
+authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
+
+[components."atlas.worker"]
+role = "host"
+responsibility = "Lambda stage entry point, RDS connections and job coordination."
+paths = ["python/src/atlas/generation/worker.py"]
+
+[components."copperhead.landforms"]
+role = "catalogue"
+responsibility = "Landform constructions and their terrain treatments. Recipes use physical windows and the shared subject contract."
+paths = [
+    "python/src/atlas/generation/copperhead/catalogues/landforms/**/*.py",
+    "python/src/atlas/generation/copperhead/catalogues/substrate.py",
+]
+may_depend_on = ["copperhead.terrain", "copperhead.resolution"]
+
+[components."copperhead.magic.layers"]
+role = "product"
+responsibility = "Realized discrete magical occurrences, their lineage, sampleable layers and combined magic product."
+paths = ["python/src/atlas/generation/copperhead/products/magic.py"]
+
+[components."copperhead.magic.models"]
+role = "catalogue"
+responsibility = "Physical magic recipes read geological substrates, field values, and resolution contracts. They never run generation or own family policies."
+paths = ["python/src/atlas/generation/copperhead/catalogues/magic/**/*.py"]
+may_depend_on = ["copperhead.products", "copperhead.terrain", "copperhead.resolution"]
+
+[components."copperhead.processes.magic"]
+role = "process"
+responsibility = "Compose all seven magic systems on realized geology. Resolve contact tears and apply displacement."
+paths = ["python/src/atlas/generation/copperhead/processes/magic/**/*.py"]
+public_contracts = [
+    "atlas.generation.copperhead.processes.magic",
+    "atlas.generation.copperhead.processes.magic.tears",
+]
+forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
+authorities = ["docs/design/copperhead.md"]
+
+[components."copperhead.terrain"]
+role = "product"
+responsibility = "Physical terrain windows, field patches, edits and surface operations, independent of feature policies."
+paths = ["python/src/atlas/generation/copperhead/products/terrain.py"]
+forbid_depend_on = [
+    "copperhead.catalogues",
+    "copperhead.products",
+    "copperhead.magic.models",
+    "copperhead.magic.layers",
+    "copperhead.landforms",
+    "copperhead.resolution",
+]
+
+[components."native.gis"]
+role = "foundation"
+responsibility = "Batched map-local editing, topology checks, raster reads and publication encoding. No access to private generator state."
+paths = [
+    "python/native/src/authoring.rs",
+    "python/native/src/overlays.rs",
+    "python/native/src/raster.rs",
+    "python/native/src/regions.rs",
+    "python/native/src/vector.rs",
+]
+forbid_depend_on = ["native.v2", "native.registration", "copperhead.primitives"]
+authorities = ["docs/adr/0017-gis-native-storage-and-rust-native-data.md"]
+
+[components."native.registration"]
+role = "host"
+responsibility = "PyO3 module registration and shared wheel entry points for the installed engine."
+paths = ["python/native/src/lib.rs"]
+
+[components."native.v2"]
+role = "host"
+responsibility = "Optional V2 wheel bindings and legacy callbacks, isolated from Copperhead numerical kernels."
+paths = [
+    "python/native/src/catalogues.rs",
+    "python/native/src/contracts.rs",
+    "python/native/src/drafts.rs",
+    "python/native/src/planning.rs",
+    "python/native/src/profiles.rs",
+    "python/native/src/publication.rs",
+]
 
 [patterns.family-population-occurrence]
 role = "family"

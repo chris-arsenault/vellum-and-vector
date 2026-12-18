@@ -1,7 +1,8 @@
 """Build signed coastal ground using the same banks and reaches that shaped the map."""
 
 from dataclasses import dataclass
-from math import cos, pow, sin
+from math import cos, sin
+from math import pow as power
 
 import numpy as np
 
@@ -10,6 +11,8 @@ from atlas.generation.copperhead.catalogues import island_bank, island_relief
 from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.terrain import Edit, Surface, Window
+
+MIN_WINDOW_CELLS = 2
 
 
 @dataclass(frozen=True)
@@ -48,14 +51,14 @@ def ground(land: Continents, grid: Grid, wavelength: float) -> Coast:
                 a, b = reach.centre
                 a += shift
                 win = surface.window((a, b, a, b), 0.48 * span)
-                if win is None or min(len(win.grid.x), len(win.grid.y)) < 2:
+                if win is None or min(len(win.grid.x), len(win.grid.y)) < MIN_WINDOW_CELLS:
                     continue
                 xx, yy = win.grid.points()
                 dx, dy = (xx - a) / span, (yy - b) / span
                 u, v = dx * c + dy * s, dy * c - dx * s
                 shore = reach.model.sample(reach.terrain, u, v, grid.step / span)
                 h, _ = shore.relief()
-                apply(win, h * pow(span, 0.58), smoothstep(0.48, 0.32, np.hypot(u, v)))
+                apply(win, h * power(span, 0.58), smoothstep(0.48, 0.32, np.hypot(u, v)))
 
     # A group shares one bank and its submerged apron even if only one member is visible.
     seen: set[int] = set()
@@ -75,10 +78,10 @@ def ground(land: Continents, grid: Grid, wavelength: float) -> Coast:
                 oy + unit * max(b + 1.85 * r for _, b, r, *_ in site.nodes),
             )
             win = surface.window(bounds, grid.step)
-            if win is None or min(len(win.grid.x), len(win.grid.y)) < 2:
+            if win is None or min(len(win.grid.x), len(win.grid.y)) < MIN_WINDOW_CELLS:
                 continue
             local = Grid((win.grid.x - ox) / unit, (win.grid.y - oy) / unit, grid.step / unit)
             bank = island_bank.develop(site.style, list(site.nodes), local, site.seed)
             z = island_relief.relief(bank).heights
-            apply(win, z * pow(unit, 0.58), bank.potential)
+            apply(win, z * power(unit, 0.58), bank.potential)
     return Coast(surface.apply(edits), distance, coverage)

@@ -28,7 +28,7 @@ def _formation(seed):
     y, x = np.mgrid[-48:49, -64:65] * SPACING_M
     grade = np.maximum(0.0, 1 - np.abs(x) / 5200.0)
     noise = native.fractal2d(
-        x, y, seed, wavelength=1600.0, octaves=4, pixel_span=SPACING_M
+        x, y, seed, native.Spectrum(wavelength=1600.0, octaves=4), pixel_span=SPACING_M
     )
     return grade * (800.0 + 100.0 * noise), x[0]
 

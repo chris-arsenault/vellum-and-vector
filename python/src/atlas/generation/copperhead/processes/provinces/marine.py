@@ -16,13 +16,13 @@ from atlas.generation.copperhead.catalogues.tectonics import (
     SPREADING,
     SUBDUCTION,
     Role,
-    Setting,
 )
 from atlas.generation.copperhead.chance import draws, fields
 from atlas.generation.copperhead.contacts import band, carve
-from atlas.generation.copperhead.families.provinces import Block, province
-from atlas.generation.copperhead.families.systems import Trace, route
+from atlas.generation.copperhead.families.provinces import province
+from atlas.generation.copperhead.families.systems import PathSystem, route
 from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.provinces import Block, Trace
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import (
     Geometry,
@@ -36,6 +36,9 @@ from atlas.generation.copperhead.spatial import (
 from atlas.generation.materials.crust import Crust
 
 from .controls import Controls
+
+MIN_PATH_POINTS = 2
+MIN_SHORE_POINTS = 3
 
 
 def chart(shape: Geometry, s: Scale) -> Geometry:
@@ -52,9 +55,7 @@ def chart(shape: Geometry, s: Scale) -> Geometry:
 
 def clipped(
     paths: list[Trace],
-    system: UUID,
-    host: UUID,
-    setting: Setting,
+    system: PathSystem,
     role: Role,
     axis: Geometry,
     width: float,
@@ -63,7 +64,7 @@ def clipped(
 ) -> None:
     for j, line in enumerate(parts(geo.get_parts(axis.intersection(mask)))):
         if isinstance(line, LineString) and line.length > 0:
-            paths.append(route(system, host, setting, line, width, f"{slot}/{j}", role=role))
+            paths.append(route(system, line, width, f"{slot}/{j}", role=role))
 
 
 def shelves(land: Continents, paths: list[Trace], water: Geometry) -> Geometry:
@@ -87,15 +88,18 @@ def shelves(land: Continents, paths: list[Trace], water: Geometry) -> Geometry:
             system = origin.chain_id or m.id
             if system not in tracks:
                 paths.append(
-                    route(system, m.id, OCEANIC, origin.track, origin.radius * 3.4, "track")
+                    route(
+                        PathSystem(system, m.id, OCEANIC),
+                        origin.track,
+                        origin.radius * 3.4,
+                        "track",
+                    )
                 )
                 tracks.add(system)
         if origin.kind == "rifted" and origin.axis is not None:
             clipped(
                 paths,
-                m.id,
-                m.id,
-                RIFTING,
+                PathSystem(m.id, m.id, RIFTING),
                 RIFTING.paired,
                 origin.axis,
                 origin.half_opening,
@@ -118,7 +122,7 @@ def trench(land: Continents, arc: Trace, water: Geometry, paths: list[Trace]) ->
     norm = np.linalg.norm(tangents, axis=1)
     use = norm > 0
     a = trend[use]
-    if len(a) < 2:
+    if len(a) < MIN_PATH_POINTS:
         return
     normal = tangents[use, ::-1] * [-1, 1] / norm[use, None]
     delta = normal * (np.abs(land.distance(a)) + width * 1.65)[:, None]
@@ -132,9 +136,7 @@ def trench(land: Continents, arc: Trace, water: Geometry, paths: list[Trace]) ->
         if len(keep) > 1:
             clipped(
                 paths,
-                d.system,
-                d.host,
-                SUBDUCTION,
+                PathSystem(d.system, d.host, SUBDUCTION),
                 SUBDUCTION.paired,
                 LineString(offshore[keep]),
                 width,
@@ -148,7 +150,7 @@ def heading(g: Geometry, bearing: float) -> float:
     p = np.indices((16, 16)).reshape(2, -1).T
     q = (p + 0.5) / 16 * [u - x, v - y] + [x, y]
     wet = q[geo.contains_xy(g, q[:, 0], q[:, 1])]
-    if len(wet) < 3:
+    if len(wet) < MIN_SHORE_POINTS:
         return bearing
     centered = wet - wet.mean(axis=0)
     cov = centered.T @ centered
@@ -194,9 +196,7 @@ def spreading(land: Continents, p: Block, seed: int, paths: list[Trace]) -> None
         if len(guide) > 1:
             clipped(
                 paths,
-                system,
-                p.id,
-                SPREADING,
+                PathSystem(system, p.id, SPREADING),
                 SPREADING.primary,
                 LineString(np.asarray(guide)),
                 width,
@@ -220,9 +220,7 @@ def spreading(land: Continents, p: Block, seed: int, paths: list[Trace]) -> None
             offset = (0.032 + 0.041 * roll.item(i, 2)) * (-1 if offset > 0 else 1)
             clipped(
                 paths,
-                system,
-                p.id,
-                SPREADING,
+                PathSystem(system, p.id, SPREADING),
                 SPREADING.paired,
                 LineString([end, station + offset * across]),
                 width * SPREADING.companion_width,

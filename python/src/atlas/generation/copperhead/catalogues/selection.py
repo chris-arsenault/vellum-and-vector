@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from atlas.generation.copperhead.arrays import key
+from atlas.generation.copperhead.chance import ranked
 from atlas.generation.copperhead.shapes import Curve
 
 
@@ -38,7 +39,6 @@ def choose[T: Entry, S](
     identifier: Callable[[S], int],
     weight: Callable[[T, S], float],
 ) -> list[T | None]:
-    from atlas.generation.copperhead.chance import ranked
 
     choices = {key(0, item.key): item for item in items}
     rows = [

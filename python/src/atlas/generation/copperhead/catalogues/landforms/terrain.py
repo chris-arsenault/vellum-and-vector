@@ -13,8 +13,7 @@ from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.products.terrain import accommodate
 
 if TYPE_CHECKING:
-    from atlas.generation.copperhead.products.relief import Patch
-    from atlas.generation.copperhead.products.terrain import Edit, Window
+    from atlas.generation.copperhead.products.terrain import Edit, Patch, Window
 
 
 class Stage(IntEnum):

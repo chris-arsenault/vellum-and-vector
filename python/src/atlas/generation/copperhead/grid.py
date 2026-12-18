@@ -14,9 +14,11 @@ from scipy import ndimage as ndi
 from shapely import Polygon, contains_xy, prepare
 
 from .arrays import Field, buffer, points_buffer
-from .chance import fractal, signed
+from .chance import Spectrum, signed
 from .scale import Bounds
 from .spatial import Geometry, area, union
+
+GRID_DIMENSIONS = 2
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,15 @@ def smoothstep(e0: float | Field, e1: float | Field, x: Field | float) -> Field 
     return t * t * (3.0 - 2.0 * t)
 
 
+@dataclass(frozen=True)
+class RidgeProfile:
+    radius: float
+    peak_radius: float
+    decay: float
+    smooth_age: float
+    asymmetry: float
+
+
 def vector_ridge_hardness(
     shape: tuple[int, int],
     window: tuple[float, float, float, float],
@@ -141,11 +152,7 @@ def vector_ridge_hardness(
     peaks_world: Field,
     nx: Field,
     ny: Field,
-    r0_world: float,
-    rp0_world: float,
-    lam_world: float,
-    smooth_age: float,
-    asym_r: float,
+    profile: RidgeProfile,
 ) -> tuple[Field, Field]:
     """Exact continuous vector-segment & summit cross-profile S and rock hardness Rh in world coordinates."""
     if (
@@ -161,53 +168,40 @@ def vector_ridge_hardness(
         buffer(segs_world),
         buffer(peaks_world),
         (buffer(nx), buffer(ny)),
-        (r0_world, rp0_world, lam_world, smooth_age, asym_r),
+        (profile.radius, profile.peak_radius, profile.decay, profile.smooth_age, profile.asymmetry),
     )
     return np.frombuffer(ridge).reshape(shape), np.frombuffer(rock).reshape(shape)
 
 
+DEFAULT_SPECTRUM = Spectrum()
+
+
 def fractal2d(
-    x: Field,
-    y: Field,
-    seed: int,
-    wavelength: float = 1.0,
-    octaves: int = 6,
-    lacunarity: float = 2.0,
-    hurst: float = 0.85,
-    mode: str = "fbm",
-    ridge_offset: float = 1.0,
-    ridge_gain: float = 1.6,
-    pixel_span: float = 0.0,
+    x: Field, y: Field, seed: int, spectrum: Spectrum = DEFAULT_SPECTRUM, *, pixel_span: float = 0.0
 ) -> Field:
-    return fractal(
-        seed,
-        points_buffer(x, y),
-        wavelength,
-        octaves,
-        lacunarity,
-        hurst,
-        mode,
-        ridge_offset,
-        ridge_gain,
-        pixel_span,
-    ).reshape(x.shape)
+    return spectrum.sample(seed, points_buffer(x, y), pixel_span).reshape(x.shape)
+
+
+@dataclass(frozen=True)
+class GaborKernel:
+    sigma: float
+    impulses_per_kernel: float = 6.0
 
 
 def gabor2d(
     shape: tuple[int, int],
     bounds: Bounds,
     seed: int,
-    sigma: float,
+    kernel: GaborKernel,
     bearing: Field | float,
     wavelength: Field | float,
     amplitude: Field | float = 1.0,
-    impulses_per_kernel: float = 6.0,
 ) -> Field:
     controls = np.stack(
         [np.broadcast_to(v, shape) for v in (bearing, wavelength, amplitude)], axis=-1
     )
     data = atlas_native.gabor(
-        signed(seed), shape, bounds, sigma, impulses_per_kernel, buffer(controls)
+        signed(seed), shape, bounds, kernel.sigma, kernel.impulses_per_kernel, buffer(controls)
     )
     return np.frombuffer(data).reshape(shape)
 
@@ -221,9 +215,25 @@ def worley2d(x: Field, y: Field, seed: int, spacing: float = 1.0) -> tuple[Field
 def _grids(
     h: Field, hardness: Field
 ) -> tuple[tuple[int, int], memoryview[float], memoryview[float]]:
-    if h.ndim != 2 or hardness.shape != h.shape:
+    if h.ndim != GRID_DIMENSIONS or hardness.shape != h.shape:
         raise ValueError("Height and hardness must have the same 2D shape")
     return (h.shape[0], h.shape[1]), buffer(h), buffer(hardness)
+
+
+@dataclass(frozen=True)
+class IncisionLaw:
+    """Drainage response and smoothing shared across incision steps."""
+
+    area_exponent: float = 0.5
+    quantile: float = 0.995
+    limit: float = 3.0
+    resistance: float = 0.8
+    diffusion_sigma: float = 1.8
+    erosion_sigma: float = 1.6
+    spread: float = 0.60
+
+
+DEFAULT_INCISION = IncisionLaw()
 
 
 def incise(
@@ -233,25 +243,19 @@ def incise(
     diffusion: float,
     iters: int = 8,
     *,
-    area_exponent: float = 0.5,
-    quantile: float = 0.995,
-    limit: float = 3.0,
-    resistance: float = 0.8,
-    diffusion_sigma: float = 1.8,
-    erosion_sigma: float = 1.6,
-    spread: float = 0.60,
+    law: IncisionLaw = DEFAULT_INCISION,
 ) -> tuple[Field, Field]:
     """Return heights and drainage area at the end of the last incision step."""
     controls = (
         kappa,
         diffusion,
-        area_exponent,
-        quantile,
-        limit,
-        resistance,
-        diffusion_sigma,
-        erosion_sigma,
-        spread,
+        law.area_exponent,
+        law.quantile,
+        law.limit,
+        law.resistance,
+        law.diffusion_sigma,
+        law.erosion_sigma,
+        law.spread,
     )
     z, a = atlas_native.incise(*_grids(h, hardness), controls, iters)
     return np.frombuffer(z).reshape(h.shape), np.frombuffer(a).reshape(h.shape)
@@ -277,7 +281,11 @@ def branches(
     steps: int,
     seed: int,
 ) -> tuple[Field, Field]:
-    if stick.shape != spawn.shape or stick.ndim != 2 or stick.shape[0] != stick.shape[1]:
+    if (
+        stick.shape != spawn.shape
+        or stick.ndim != GRID_DIMENSIONS
+        or stick.shape[0] != stick.shape[1]
+    ):
         raise ValueError("Expected square stick and spawn fields of equal shape")
     seg, junc = atlas_native.branches(
         signed(seed), len(stick), buffer(stick), buffer(spawn), root, (particles, steps)

@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Literal
 
+import atlas_native as native
+
 from .arrays import XY, Field, unpack
 
 type Curve = tuple[XY, ...]
@@ -129,7 +131,6 @@ class Primitive:
 
 
 def realize(groups: list[list[Primitive]]) -> list[list[Field]]:
-    import atlas_native as native
 
     rings = iter(native.planar_rings([p.to_packed() for group in groups for p in group]))
     return [[unpack(next(rings), 2) for _ in group] for group in groups]
@@ -146,7 +147,6 @@ class Lobe:
 def lobes(
     stream: str, items: list[tuple[int, Lobe]], spectrum: tuple[int, int, float]
 ) -> list[Field]:
-    import atlas_native as native
 
     return [
         unpack(data, 2)

@@ -1,7 +1,17 @@
 //! Bulk numerical operations for Python callers. Borrow Python memory only while attached.
-use super::vector;
 use atlas_chance::chance::{Chance, GaussianSpectrum, Observation};
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
+
+pub(super) fn vector(py: Python<'_>, data: PyBuffer<f64>) -> PyResult<Vec<f64>> {
+    if data.dimensions() != 1 || !data.is_c_contiguous() {
+        return Err(PyValueError::new_err("Expected a contiguous vector"));
+    }
+    let values = data.to_vec(py)?;
+    if values.is_empty() || values.iter().any(|x| !x.is_finite()) {
+        return Err(PyValueError::new_err("Expected finite samples"));
+    }
+    Ok(values)
+}
 
 pub(super) fn samples<'py>(py: Python<'py>, values: &[f64]) -> PyResult<Bound<'py, PyBytes>> {
     if !values.iter().all(|v| v.is_finite()) {

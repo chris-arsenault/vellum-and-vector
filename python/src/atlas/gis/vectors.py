@@ -52,7 +52,8 @@ def columns(features: Sequence[Feature | PackedFeature]) -> list[Column]:
     headings = {"name": "Name", "type": "Type", "population": "Settlement residents"}
     numeric = {key: key == "population" for key in headings}
     for f in features:
-        for key, value in f.catalog.values.items():
+        values = f.catalog.values
+        for key, value in values.items():
             if isinstance(value, (str, int, float)):
                 numeric.setdefault(key, type(value) in (float, int))
     return [Column(key=k, label=headings.get(k, k), numeric=v) for k, v in sorted(numeric.items())]

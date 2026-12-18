@@ -28,7 +28,8 @@ def test_the_same_sky_charges_different_beds_and_leaves_dark_crystal() -> None:
     quartz = deposit(7, WORLD, GRID, bed(GRID), None)
     basalt = deposit(7, WORLD, GRID, bed(GRID, Rock.BASALT), None)
     lit = quartz.incident > 0.4
-    assert lit.any() and np.any(quartz.incident < 0.001)
+    assert lit.any()
+    assert np.any(quartz.incident < 0.001)
     assert basalt.incident[lit].mean() > 0.4
     assert quartz.retained[lit].mean() > 3 * basalt.retained[lit].mean()
     assert quartz.crystal.mean() > 2 * basalt.crystal.mean()

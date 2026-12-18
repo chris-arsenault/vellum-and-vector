@@ -6,12 +6,14 @@ from shapely import Polygon
 from shapely.geometry.polygon import orient
 
 from atlas.generation.copperhead import forms
-from atlas.generation.copperhead.arrays import key
+from atlas.generation.copperhead.arrays import Field, key
 from atlas.generation.copperhead.catalogues.landforms.profiles import Profile
 from atlas.generation.copperhead.families.landforms import outline
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import Feature, Group, Section
 from atlas.generation.copperhead.spatial import Geometry, area, coords, polygons, union
+
+RING_POINTS = 3
 
 
 def shape(
@@ -21,10 +23,10 @@ def shape(
     bands: list[tuple[int, float, float]] = []
     profiles: dict[str, Profile] = {}
     indices: dict[str, int] = {}
-    owners: list[int] = []
+    indices_by_ring: list[tuple[int, int]] = []
     originals: list[Geometry] = []
     components: list[list[Polygon]] = []
-    ring_ids: list[int] = []
+
     detail = land.scale.detail
     for i, s in enumerate(features):
         body = s.geometry if s.body is not None else outline(s)
@@ -56,8 +58,7 @@ def shape(
                 )
             )
             bands.append((1, detail, upper))
-            ring_ids.append(j)
-            owners.append(i)
+            indices_by_ring.append((i, j))
     if courses:
         lines, detached = forms.shape(
             seed,
@@ -67,27 +68,45 @@ def shape(
             courses,
             [],
         )
-        replacements: dict[tuple[int, int], Geometry] = {}
-        for i, j, line in zip(owners, ring_ids, lines, strict=True):
-            if len(line) >= 3:
-                holes = [coords(h) for h in components[i][j].interiors]
-                replacements[i, j] = area(Polygon(line, holes))
-        additions: dict[int, list[Geometry]] = {}
-        for j, line in detached:
-            if len(line) >= 3:
-                additions.setdefault(owners[j], []).append(area(Polygon(line)))
-        for i in set(owners):
-            body = union(replacements.get((i, j), p) for j, p in enumerate(components[i]))
-            if i in additions:
-                extra = union(additions[i])
-                body = (
-                    area(body.difference(extra))
-                    if features[i].domain.model == Section.BASIN
-                    else union((body, extra))
-                )
-            originals[i] = body
+        assemble(features, originals, components, indices_by_ring, (lines, detached))
+    return constrain(features, originals, land, prior)
+
+
+def assemble(
+    features: list[Feature],
+    originals: list[Geometry],
+    components: list[list[Polygon]],
+    indices: list[tuple[int, int]],
+    shaped: tuple[list[Field], list[tuple[int, Field]]],
+) -> None:
+    lines, detached = shaped
+    replacements: dict[tuple[int, int], Geometry] = {}
+    for (i, j), line in zip(indices, lines, strict=True):
+        if len(line) >= RING_POINTS:
+            holes = [coords(h) for h in components[i][j].interiors]
+            replacements[i, j] = area(Polygon(line, holes))
+    additions: dict[int, list[Geometry]] = {}
+    for j, line in detached:
+        if len(line) >= RING_POINTS:
+            additions.setdefault(indices[j][0], []).append(area(Polygon(line)))
+    for i in {i for i, _ in indices}:
+        body = union(replacements.get((i, j), p) for j, p in enumerate(components[i]))
+        if i in additions:
+            extra = union(additions[i])
+            body = (
+                area(body.difference(extra))
+                if features[i].domain.model == Section.BASIN
+                else union((body, extra))
+            )
+        originals[i] = body
+
+
+def constrain(
+    features: list[Feature], originals: list[Geometry], land: Continents, prior: float | None
+) -> list[Feature]:
     result: list[Feature] = []
-    for s, body in zip(features, originals, strict=True):
+    for s, original in zip(features, originals, strict=True):
+        body = original
         if not s.pinned and not s.domain.embedded and s.domain.group != Group.IMPACT:
             if s.domain.marine:
                 body = area(body.difference(land.surface))

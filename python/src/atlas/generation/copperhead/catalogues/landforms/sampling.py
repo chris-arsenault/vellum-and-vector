@@ -11,10 +11,13 @@ from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.grid import fractal2d, incise, smoothstep
+from atlas.generation.copperhead.grid import Spectrum, fractal2d, incise, smoothstep
 from atlas.generation.copperhead.scale import Bounds
 from atlas.generation.copperhead.spatial import path_frame
 from atlas.generation.materials.rock import ROCKS
+
+DETAIL_SPAN = 0.5
+MIN_STRENGTH_SAMPLES = 2
 
 if TYPE_CHECKING:
     from atlas.generation.copperhead.families.resolution import Subject
@@ -45,7 +48,7 @@ ROOT: Bounds = (-0.5, -0.5, 0.5, 0.5)
 def window(x: Field, y: Field) -> Bounds:
     a, b, c, d = float(x.min()), float(y.min()), float(x.max()), float(y.max())
     span = max(c - a, d - b)
-    if not 0 < span < 0.5:
+    if not 0 < span < DETAIL_SPAN:
         return ROOT
     return (a + c - span) / 2, (b + d - span) / 2, (a + c + span) / 2, (b + d + span) / 2
 
@@ -67,6 +70,12 @@ class Strength:
     a: Field
     b: Field
     fraction: Field
+
+    @classmethod
+    def project(cls, hardening: Field | None, a: Field, b: Field) -> Strength | None:
+        if hardening is None or not np.any(hardening) or hardening.size < MIN_STRENGTH_SAMPLES:
+            return None
+        return cls(a, b, hardening)
 
     def apply(self, resistance: Field, x: Field, y: Field) -> Field:
         # A curving belt has no single affine inverse. Interpolate from nearby
@@ -92,15 +101,15 @@ class Frame:
     step: float
     hardening: Field | None = None
 
-    def strength(self, a: Field, b: Field) -> Strength | None:
-        if self.hardening is None or not np.any(self.hardening) or self.hardening.size < 2:
-            return None
-        return Strength(a, b, self.hardening)
+    @property
+    def width(self) -> float:
+        formation = self.subject.domain
+        return formation.width
 
     def cells(self, reference: int, *, minimum: int = 64) -> int:
         # Two samples per output cell. The model specifies how many samples
         # its internal geometry needs when seen from far away.
-        samples = max(minimum, ceil(2 * self.subject.domain.width / self.step))
+        samples = max(minimum, ceil(2 * self.width / self.step))
         return min(reference, 1 << (samples - 1).bit_length())
 
     def coverage(self) -> Field:
@@ -114,7 +123,9 @@ class Frame:
         f = self.subject.domain
         step = self.step / (f.width * span)
         if step < 1 / len(heights) and min(z.shape) > 1:
-            fine = fractal2d(a, b, self.seed, wavelength=4 / len(heights), pixel_span=step)
+            fine = fractal2d(
+                a, b, self.seed, Spectrum(wavelength=4 / len(heights)), pixel_span=step
+            )
             z = z + fine * (1 - hard) * ROCKS[f.rock].jointing / len(heights)
             z, _ = incise(z, hard, kappa=0.6 * step, diffusion=0.01, iters=3)
         return z, hard
@@ -124,11 +135,11 @@ class Model:
     """A local contribution, with optional effects extending beyond the body."""
 
     @staticmethod
-    def effects(f: Formation) -> tuple[tuple[str, float], ...]:
+    def effects(_f: Formation, /) -> tuple[tuple[str, float], ...]:
         return ()
 
     @staticmethod
-    def coastal_run(f: Formation) -> float:
+    def coastal_run(_f: Formation, /) -> float:
         return 0.0
 
     @staticmethod

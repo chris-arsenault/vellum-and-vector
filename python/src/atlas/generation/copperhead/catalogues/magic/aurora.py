@@ -9,7 +9,7 @@ from atlas.generation.copperhead.arrays import Field, key
 from atlas.generation.copperhead.catalogues.substrate import Spectra
 from atlas.generation.copperhead.chance import draws
 from atlas.generation.copperhead.grid import Grid, smoothstep
-from atlas.generation.copperhead.products.magic import Aurora
+from atlas.generation.copperhead.products.fields import Aurora
 from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Samples
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.shapes import CRYSTAL_CLEAVAGE
@@ -67,7 +67,7 @@ def capture(incident: Field, hold: Field) -> tuple[Field, Field]:
     return caught * hold, caught * (1 - hold)
 
 
-def migration(grid: Grid, drained: Field, wraps: bool, parent: Aurora | None) -> Field:
+def migration(grid: Grid, drained: Field, *, wraps: bool, parent: Aurora | None) -> Field:
     """Resolve exchange among neighbouring beds within this band of detail."""
     # The parent already transported the broad component. Resolve a smaller
     # catchment, reading mobile charge beyond the cut for the entire kernel.
@@ -94,7 +94,8 @@ def deposit(seed: int, chart: Scale, grid: Grid, samples: Samples, parent: Auror
     wraps = parent is None and chart.cylindrical
 
     def inherit(values: Field) -> Field:
-        assert parent is not None
+        if parent is None:
+            raise ValueError("Aurora inheritance needs a parent")
         return parent.grid.linear(values, fields.x, fields.y, wraps=parent.wraps)
 
     if parent is None:
@@ -105,7 +106,7 @@ def deposit(seed: int, chart: Scale, grid: Grid, samples: Samples, parent: Auror
         incident = inherit(parent.incident) * (1 + 0.65 * np.tanh(2 * anomaly))
         exposure = inherit(parent.exposure)
     kept, drained = capture(incident, hold)
-    retained = kept + hold * migration(grid, drained, wraps, parent)
+    retained = kept + hold * migration(grid, drained, wraps=wraps, parent=parent)
     # Repeated deposition fills receptive sites even where the sky is now dark.
     crystal = 1 - np.exp(-4 * exposure * hold**2)
     axis = grain

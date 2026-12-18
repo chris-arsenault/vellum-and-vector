@@ -11,7 +11,9 @@ from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.tectonics import FAULTING, SUBDUCTION, Role
 from atlas.generation.copperhead.families.provinces import province
 from atlas.generation.copperhead.families.resolution import Family
-from atlas.generation.copperhead.families.systems import route
+from atlas.generation.copperhead.families.systems import PathSystem, route
+from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.processes.continents.terrain import Coast
 from atlas.generation.copperhead.processes.provinces import (
     Controls,
     Declaration,
@@ -19,9 +21,11 @@ from atlas.generation.copperhead.processes.provinces import (
     region,
     world,
 )
+from atlas.generation.copperhead.processes.provinces.terrain import develop
 from atlas.generation.copperhead.processes.provinces.terranes import partition
 from atlas.generation.copperhead.products.continents import Continents, Landmass, Origin
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, Structure
+from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.materials.crust import Crust
 
@@ -44,7 +48,8 @@ def test_active_margin_and_offset_spreading_share_their_sources() -> None:
     )
     host = next(p for p in active.blocks if p.id == arc.domain.host)
     passive = next(p for p in quiet.blocks if p.id == host.id)
-    assert passive.domain.crust == Crust.SEDIMENTARY and host.domain.crust == Crust.VOLCANIC
+    assert passive.domain.crust == Crust.SEDIMENTARY
+    assert host.domain.crust == Crust.VOLCANIC
     assert passive.geometry.intersection(host.geometry).area > 0.99 * host.geometry.area
     # The inland axis is represented once, including in the influence query.
     assert (
@@ -161,14 +166,15 @@ def test_regional_subdivisions_use_the_interior_of_the_host() -> None:
 def test_crossing_grows_connected_branch_and_retains_offscreen_influence() -> None:
     b = province(identity(1, "p"), MAIN.id, PLAIN.frame, Crust.SHIELD, 0.0)
     fault = route(
-        identity(1, "f"), b.id, FAULTING, LineString([(1e4, 5e5), (1.99e6, 5e5)]), 1e5, "main"
+        PathSystem(identity(1, "f"), b.id, FAULTING),
+        LineString([(10000.0, 500000.0), (1990000.0, 500000.0)]),
+        100000.0,
+        "main",
     )
     outside = route(
-        identity(1, "arc"),
-        b.id,
-        SUBDUCTION,
-        LineString([(1e4, 6.2e5), (1.99e6, 6.2e5)]),
-        5e4,
+        PathSystem(identity(1, "arc"), b.id, SUBDUCTION),
+        LineString([(10000.0, 620000.0), (1990000.0, 620000.0)]),
+        50000.0,
         "outside",
     )
     parent = Structure(1, PLAIN, PLAIN, Family(subjects=(b,)), Family(subjects=(fault, outside)))
@@ -201,7 +207,8 @@ def test_declared_area_and_guided_course_survive_refinement() -> None:
             (replace(MAIN, geometry=box(3.2e5, 3.2e5, 4.7e5, 4.7e5)),),
         ),
     )
-    assert child.blocks and all(b.id == shield.id and b.pinned for b in child.blocks)
+    assert child.blocks
+    assert all(b.id == shield.id and b.pinned for b in child.blocks)
     with pytest.raises(ValueError, match="Conflicting"):
         world(1, LAND, instructions=Instructions(declarations=(shield, shield)))
     with pytest.raises(ValueError, match="shield or volcanic"):
@@ -230,7 +237,8 @@ def test_wrapping_basin_is_one_host_on_both_sides_of_the_cut() -> None:
     land = Continents(1, s, (Landmass(MAIN.id, box(8e5, 0, 1.2e6, 1e6), Origin("shelf")),))
     p = world(2, land, ACTIVE)
     ids = p.locate(np.array([[100.0, 5e5], [s.width - 100.0, 5e5]]))
-    assert ids.item(0) == ids.item(1) and ids.item(0) >= 0
+    assert ids.item(0) == ids.item(1)
+    assert ids.item(0) >= 0
     assert any(t.domain.role == Role.RIDGE for t in p.paths)
     local = Scale(bounds=(1.95e6, 4e5, 2.05e6, 6e5), latitudes=None, cylindrical=False)
     child = region(p, Continents(1, local, ()))
@@ -238,10 +246,6 @@ def test_wrapping_basin_is_one_host_on_both_sides_of_the_cut() -> None:
 
 
 def test_seafloor_inherits_a_shelf_break_beyond_two_crops() -> None:
-    from atlas.generation.copperhead.grid import Grid
-    from atlas.generation.copperhead.processes.continents.terrain import Coast
-    from atlas.generation.copperhead.processes.provinces.terrain import develop
-    from atlas.generation.copperhead.products.terrain import Surface
 
     shelf = province(
         identity(4, "shelf"), MAIN.id, box(1e5, 0, 2e5, 1e6), Crust.SHELF_SEDIMENT, 0.0
@@ -273,4 +277,5 @@ def test_seafloor_inherits_a_shelf_break_beyond_two_crops() -> None:
     zero = np.zeros_like(x)
     surface, _ = develop(Coast(Surface(grid, zero), 100000 - x, zero), deep, deep.seed, 1.0)
     z = surface.heights
-    assert z[:, 0].mean() > -250 and z[:, -1].mean() < -2000
+    assert z[:, 0].mean() > -250
+    assert z[:, -1].mean() < -2000

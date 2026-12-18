@@ -69,6 +69,27 @@ class Band(Contract):
             "category": self.categories.get(str(int(value))) if value.is_integer() else None,
         }
 
+    def sample(
+        self, maps: Maps, ref: MapRef, points: list[Position], result: list[list[Record]]
+    ) -> None:
+        indices: list[tuple[int, int, int]] = []
+        positions: list[int] = []
+        for i, point in enumerate(points):
+            if at := self.pixel(point):
+                positions.append(i)
+                indices.append((self.value, *at))
+                if self.coverage:
+                    indices.append((self.coverage, *at))
+        if indices:
+            asset = lookup(maps, ref, self.asset)
+            values = iter(
+                raster_samples(asset.byte_length, partial(asset.read, maps.storage), indices)
+            )
+            for j in positions:
+                value = next(values)
+                if not self.coverage or next(values) > 0:
+                    result[j].append(self.reading(value))
+
 
 def readings(
     maps: Maps,
@@ -102,23 +123,7 @@ def readings(
             magic and not band.layer.startswith("raster:magic:")
         ):
             continue
-        indices: list[tuple[int, int, int]] = []
-        positions: list[int] = []
-        for i, point in enumerate(points):
-            if at := band.pixel(point):
-                positions.append(i)
-                indices.append((band.value, *at))
-                if band.coverage:
-                    indices.append((band.coverage, *at))
-        if indices:
-            asset = lookup(maps, ref, band.asset)
-            values = iter(
-                raster_samples(asset.byte_length, partial(asset.read, maps.storage), indices)
-            )
-            for j in positions:
-                value = next(values)
-                if not band.coverage or next(values) > 0:
-                    result[j].append(band.reading(value))
+        band.sample(maps, ref, points, result)
     return result
 
 

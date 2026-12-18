@@ -3,25 +3,31 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import shapely as geo
 
 from atlas.contracts import MapRef
 from atlas.generation import checkpoint
-from atlas.generation.copperhead.processes import geology
+from atlas.generation.copperhead.processes.geology import (
+    EMPTY,
+    Constraints,
+    Foundation,
+    Geology,
+    Instructions,
+    lattice,
+    run,
+)
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.packs import Store
 from atlas.generation.publication import Inputs
-from atlas.generation.requests import Controls, Defaults, Ground, Source
+from atlas.generation.requests import Controls, Defaults, Ground, Progress, Source
 from atlas.generation.schedule import Schedule
 from atlas.gis.database import Maps, Record
 from atlas.gis.publication import head
 
-if TYPE_CHECKING:
-    from .drafts import Progress
+from .geology_editor import edit, preview
 
 
 @dataclass(frozen=True)
@@ -33,21 +39,21 @@ class Settings:
     chart: Scale
     seed: int
     controls: Controls
-    constraints: geology.Constraints
-    edits: geology.Instructions
+    constraints: Constraints
+    edits: Instructions
     parent: MapRef | None
 
 
 @dataclass(frozen=True)
 class Saved:
     settings: Settings
-    geology: geology.Geology
+    geology: Geology
 
 
 def restore(store: Store, ref: MapRef) -> Saved:
     saved = checkpoint.load(store, ref)
     if not isinstance(saved, Saved):
-        raise ValueError("Expected a geology checkpoint")
+        raise TypeError("Expected a geology checkpoint")
     return saved
 
 
@@ -87,7 +93,7 @@ def frame(maps: Maps, source: Ground) -> tuple[Scale, int, MapRef | None, Geomet
 
 def estimate(maps: Maps, source: Ground) -> Record:
     scale, level, _, _ = frame(maps, source)
-    grid = geology.lattice(scale)
+    grid = lattice(scale)
     return {
         "quality": scale.quality,
         "level": level,
@@ -103,14 +109,12 @@ def estimate(maps: Maps, source: Ground) -> Record:
 class CopperDraft:
     settings: Settings
     base: MapRef | None = None
-    result: geology.Geology | None = None
-    parent: geology.Geology | None = None
+    result: Geology | None = None
+    parent: Geology | None = None
     history: tuple[tuple[UUID, Settings], ...] = ()
 
     @property
     def progress(self) -> Progress:
-        from .drafts import Progress
-
         return Progress(
             empty=self.result is None,
             through=0,
@@ -124,6 +128,7 @@ class CopperDraft:
         return Schedule(None, self.settings.parent is not None, (), 0)
 
     def target(self, *, all_stages: bool) -> int:
+        del all_stages  # Copperhead has one stage for both preview and completion.
         return 0
 
     def compute(self, through: int) -> None:
@@ -131,19 +136,17 @@ class CopperDraft:
             raise ValueError("Copperhead ends at continental geology")
         if self.result is None:
             s = self.settings
-            self.result = geology.run(
-                s.seed, s.scale, s.controls, s.constraints, parent=self.parent, edits=s.edits
+            self.result = run(
+                Foundation(s.seed, s.scale, s.controls, s.constraints, edits=s.edits),
+                parent=self.parent,
             )
 
     def preview(self, published: MapRef | None) -> Record:
-        from .geology_editor import preview
-
         return preview(self, published)
 
     def vary(self, change: Record) -> CopperDraft:
-        from .geology_editor import edit
-
-        assert self.result is not None
+        if self.result is None:
+            raise ValueError("Compute the geology before editing it")
         settings = edit(self.settings, self.result, change)
         draft = replace(
             self, settings=settings, result=None, history=(*self.history, (uuid4(), self.settings))
@@ -160,7 +163,7 @@ class CopperDraft:
         raise ValueError("Unknown checkpoint")
 
 
-def start(maps: Maps, store: Store, source: Source, independent: bool) -> CopperDraft:
+def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> CopperDraft:
     if source.map:
         Inputs(maps).frame(source.map, reopen=True)
         saved = restore(store, source.map)
@@ -171,11 +174,11 @@ def start(maps: Maps, store: Store, source: Source, independent: bool) -> Copper
             parent = restore(store, s.parent).geology
         return CopperDraft(s, None if independent else source.map, saved.geology, parent)
     scale, level, ref, shape = frame(maps, source)
-    edits = geology.Instructions(footprint=shape)
+    edits = Instructions(footprint=shape)
     if ref:
         saved = restore(store, ref)
         prior = saved.settings
-        scale = saved.geology.land.scale.model_copy(
+        scale = prior.scale.model_copy(
             update={
                 "bounds": scale.bounds,
                 "cylindrical": False,
@@ -211,7 +214,7 @@ def start(maps: Maps, store: Store, source: Source, independent: bool) -> Copper
             scale,
             source.seed or 0,
             controls,
-            geology.EMPTY,
+            EMPTY,
             edits,
             None,
         )

@@ -9,9 +9,9 @@ from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.coasts import BY_KEY
+from atlas.generation.copperhead.catalogues.forms import Reach
 from atlas.generation.copperhead.catalogues.margins import REFERENCE, SPAN, margin_grid
 from atlas.generation.copperhead.chance import keyed
-from atlas.generation.copperhead.forms import Reach
 from atlas.generation.copperhead.grid import Grid, lerp, smoothstep
 from atlas.generation.copperhead.products.continents import CoastalReach, Landmass
 from atlas.generation.copperhead.scale import Scale
@@ -120,7 +120,7 @@ def form(
     images = {m.id: copies(m.geometry, scale) for m in land}
     result = land.copy()
     for i, mass in enumerate(land):
-        if mass.pinned or mass.origin.kind not in ("continental", "rifted") or not mass.reaches:
+        if mass.pinned or not mass.origin.continental or not mass.reaches:
             continue
         obstacles = geo.STRtree(
             [fixed, *(g for uid, group in images.items() if uid != mass.id for g in group)]
@@ -146,7 +146,8 @@ def develop(
     # The reach needs room for both flanks and a resolved inlet. The
     # fault-gate throat is about four percent of the length of a system.
     rolls = keyed(0, "coastal systems", [r.causes.key for r in mass.reaches])
-    for i, r in enumerate(mass.reaches):
+    for i, reach in enumerate(mass.reaches):
+        r = reach
         span = min(r.line.length / 2, 0.4 * breadth)
         if domain is not None and previous is not None:
             # New local forms fit on the visible stretch. Only inherited
@@ -171,6 +172,10 @@ def develop(
         sites.append(site)
     if len(sites) == len(mass.margins):
         return mass
+    return attach(mass, body, sites)
+
+
+def attach(mass: Landmass, body: Geometry, sites: list[CoastalReach]) -> Landmass:
     # Keep rocks, bars and islets with the coast which created them. They
     # occupy space but do not start a second shelf population of their own.
     parts = polygons(body)

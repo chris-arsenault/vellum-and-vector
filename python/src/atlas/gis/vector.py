@@ -9,7 +9,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, MapRef
 from atlas.gis.batches import Feature, write_features
-from atlas.gis.commands import Command, Connect
+from atlas.gis.commands import Apply, Command, Connect, Create, Delete, Duplicate, Move, Reshape
 from atlas.gis.database import NIL, RECORD, Maps, Record, first, lock
 from atlas.gis.description import describe
 from atlas.gis.inspection import readings
@@ -189,14 +189,7 @@ def apply(maps: Maps, r: MapRef, action: Command | Literal["undo", "redo", "hist
         )
         change = Change.model_validate_json(raw)
         remember(maps, r, change)
-        conform = action.command in (
-            "create",
-            "reshape",
-            "transform",
-            "duplicate",
-            "delete",
-            "moveToLayer",
-        ) and any(
+        conform = isinstance(action, (Create, Reshape, Apply, Duplicate, Delete, Move)) and any(
             f.layer_id == "vector:landmasses"
             for f in (*change.before.features, *change.after.features)
         )

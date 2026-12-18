@@ -19,13 +19,15 @@ from atlas.gis.terrain import publish_raster
 def coverage(g: Geology) -> bytes | None:
     if g.land.footprint is None:
         return None
-    return geo.intersects_xy(g.land.domain, *g.terrain.grid.points())[::-1].tobytes()
+    grid = g.terrain.grid
+    return geo.intersects_xy(g.domain, *grid.points())[::-1].tobytes()
 
 
 def rasters(writer: Publisher, header: PackedDescriptor, g: Geology) -> None:
-    grid = g.terrain.grid
+    terrain, movement = g.terrain, g.movement
+    grid = terrain.grid
     m = g.magic
-    wraps = g.land.scale.cylindrical
+    wraps = g.scale.cylindrical
     height, width = len(grid.y), len(grid.x)
     if wraps:
         width, height = atlas_native.wrapping_grid(header.bounds, width)
@@ -35,7 +37,7 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology) -> None:
         south + (np.arange(height) + 0.5) * (north - south) / height,
     )
 
-    def pixels(data: Field, categorical: bool = False) -> Field:
+    def pixels(data: Field, *, categorical: bool = False) -> Field:
         if categorical:
             row = np.clip(np.rint((y - grid.y.item(0)) / grid.step).astype(int), 0, len(grid.y) - 1)
             col = np.rint((x - grid.x.item(0)) / grid.step).astype(int)
@@ -49,10 +51,10 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology) -> None:
         else None
     )
     heights = memoryview(
-        np.ascontiguousarray(pixels(g.terrain.heights), dtype=np.float32).reshape(-1)
+        np.ascontiguousarray(pixels(terrain.heights), dtype=np.float32).reshape(-1)
     )
-    terrain = atlas_native.terrain_raster(spec, heights, wraps, mask)
-    publish_raster(writer, header, "terrain", "Elevation", ["Terrain"], *terrain)
+    elevation = atlas_native.terrain_raster(spec, heights, wraps, mask)
+    publish_raster(writer, header, "terrain", "Elevation", ["Terrain"], *elevation)
 
     def field(
         key: str, label: str, data: Field, unit: str = "index", labels: tuple[str, ...] = ()
@@ -79,16 +81,16 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology) -> None:
             }
         )
         encoded = atlas_native.field_raster(
-            spec, band, buffer(pixels(data, bool(labels))), wraps, mask
+            spec, band, buffer(pixels(data, categorical=bool(labels))), wraps, mask
         )
         group = ["Magic", key.split(":")[1].title()] if key.startswith("magic:") else ["Geology"]
         publish_raster(writer, header, "raster:" + key, label, group, *encoded)
 
     samples = g.materials
     indices = (
-        g.movement.reverse.indices()
-        if g.movement
-        else np.arange(g.terrain.heights.size).reshape(g.terrain.heights.shape)
+        movement.reverse.indices()
+        if movement
+        else np.arange(terrain.heights.size).reshape(terrain.heights.shape)
     )
     field(
         "rock",
@@ -126,6 +128,6 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology) -> None:
     field("magic:pressure:east", "Pressure flux east", m.pressure.flux_x)
     field("magic:pressure:north", "Pressure flux north", m.pressure.flux_y)
     field("magic:veil:strain", "Residual strain", m.veil.sample(grid, "residual"))
-    if g.movement:
-        field("magic:veil:east", "Veil displacement east", g.movement.forward.east, "m")
-        field("magic:veil:north", "Veil displacement north", g.movement.forward.north, "m")
+    if movement:
+        field("magic:veil:east", "Veil displacement east", movement.forward.east, "m")
+        field("magic:veil:north", "Veil displacement north", movement.forward.north, "m")

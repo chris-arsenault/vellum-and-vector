@@ -13,6 +13,8 @@ from shapely.geometry.base import BaseGeometry as Geometry
 from .arrays import Field
 from .scale import Scale
 
+DIRECT_PATH_POINTS = 33
+
 
 def polygons(g: Geometry) -> list[Polygon]:
     if g.is_empty:
@@ -67,7 +69,7 @@ class BoundaryIndex:
                 if part.is_empty:
                     continue
                 line = coords(part)
-                if len(line) <= 33:
+                if len(line) <= DIRECT_PATH_POINTS:
                     edges.append(part)
                 else:
                     edges.extend(

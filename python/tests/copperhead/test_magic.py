@@ -1,14 +1,25 @@
 """Inspect magical quantities directly on a flat site."""
 
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues import magic
 from atlas.generation.copperhead.catalogues.magic.greenwood import colonize
 from atlas.generation.copperhead.catalogues.magic.hallowed import crossing, enclosure
 from atlas.generation.copperhead.catalogues.magic.medium import Influence, Style
-from atlas.generation.copperhead.families.magic import Occurrence, establish, refine
+from atlas.generation.copperhead.families.magic import (
+    Occurrence,
+    Origin,
+    compose,
+    establish,
+    refine,
+)
+from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.processes.magic import Protection, square
+from atlas.generation.copperhead.products.magic import Layer
+from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 
 REGION = Scale(bounds=(-16000, -16000, 16000, 16000), cylindrical=False, latitudes=None)
@@ -17,7 +28,9 @@ X, Y = GRID.points()
 
 
 def site(name: str, style: Style = (1, 1, 1), inputs: tuple[Influence, ...] = ()) -> Occurrence:
-    return establish(magic.MODELS[name], identity(7, name), 7, style, (0, 0), REGION, GRID, inputs)
+    return establish(
+        magic.MODELS[name], Origin(identity(7, name), 7, (0, 0)), style, REGION, GRID, inputs
+    )
 
 
 def test_spent_fire_loses_flow_but_retains_the_fractures_and_buried_stock() -> None:
@@ -43,7 +56,8 @@ def test_refinement_preserves_the_source_outside_a_window_and_branches_from_its_
     )
     assert not child.frame.contains(root.subject.centre)
     local = refine(root, child, Grid.cover(child.bounds, child.width / 96))
-    assert local is not None and local.subject.id == root.subject.id
+    assert local is not None
+    assert local.subject.id == root.subject.id
     inherited = {p.id for p in root.pattern.paths}
     assert any(p.id in inherited for p in local.pattern.paths)
     assert any(p.id not in inherited and p.parent in inherited for p in local.pattern.paths)
@@ -106,7 +120,8 @@ def test_a_tear_requires_interference_and_releases_strain_on_its_path() -> None:
     fields = tear.pattern.fields
     split = fields["seams"] > 0.3
     assert fields["residual"][split].mean() < fields["strain"][split].mean() * 0.5
-    assert fields["east"].min() < -GRID.step and fields["east"].max() > GRID.step
+    assert fields["east"].min() < -GRID.step
+    assert fields["east"].max() > GRID.step
 
     # Resolve the same contact more finely. The original tear has already
     # spent the bulk of the strain along its path.
@@ -145,12 +160,6 @@ def test_hallowed_diverts_incident_force_to_the_flanks() -> None:
 
 
 def test_a_crossing_ridge_feeds_the_exposed_perimeter_even_on_refinement() -> None:
-    from scipy.ndimage import distance_transform_edt
-
-    from atlas.generation.copperhead.families.resolution import Family
-    from atlas.generation.copperhead.processes.magic import Protection
-    from atlas.generation.copperhead.products.magic import Layer
-    from atlas.generation.copperhead.products.terrain import Surface
 
     sanctuary = site("hallowed")
     wards = Layer(Family(subjects=(sanctuary.subject,)), {sanctuary.subject.id: sanctuary}, None)
@@ -182,14 +191,13 @@ def test_partial_sanctuary_keeps_the_inside_of_an_offscreen_circuit() -> None:
     child = Scale(bounds=(x - 450, y - 450, x + 450, y + 450), cylindrical=False, latitudes=None)
     assert not child.frame.contains(root.subject.centre)
     local = refine(root, child, Grid.cover(child.bounds, child.width / 48))
-    assert local is not None and local.subject.id == root.subject.id
+    assert local is not None
+    assert local.subject.id == root.subject.id
     assert local.pattern.fields["interior"].mean() > 0.3
     assert enclosure(local.pattern.fields["boundary"]).mean() < 0.1
 
 
 def test_extra_padding_does_not_move_the_brine_front() -> None:
-    from atlas.generation.copperhead.families.magic import compose
-    from atlas.generation.copperhead.processes.magic import square
 
     pool = site("salt", (0, 1, 1))
     padded = compose(pool.subject, square(0, 0, 192, GRID.step), (), None)

@@ -366,7 +366,8 @@ from atlas.generation.copperhead.processes import continents, provinces
 
 land = continents.world(7)
 structure = provinces.world(7, land)
-crop = continents.region(land, (1e6, 1e6, 2e6, 1.6e6), grain_at=structure.grain)
+context = continents.CoastContext(grain_at=structure.grain)
+crop = continents.region(land, (1e6, 1e6, 2e6, 1.6e6), context=context)
 child = provinces.region(structure, crop)
 ```
 

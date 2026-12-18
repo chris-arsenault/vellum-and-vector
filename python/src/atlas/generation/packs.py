@@ -11,6 +11,8 @@ from uuid import uuid4
 
 from botocore.exceptions import ClientError
 
+from atlas.contracts import MapRef
+
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
 
@@ -248,3 +250,7 @@ class Pack:
         if len(result) != span.raw:
             raise ValueError("Wrong chunk length")
         return result
+
+
+def manifest_key(ref: MapRef) -> str:
+    return f"{ref.map_id}/manifests/{ref.revision}.avpk"

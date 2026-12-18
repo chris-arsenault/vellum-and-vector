@@ -68,42 +68,44 @@ class Inputs(Contract):
             seeds[process.owner] = prior.seed if prior and unchanged else draws[i]
         return seeds
 
-    def origin(self, process: Process, strategy: str, seed: int) -> Origin:
-        owner = process.owner
-        parent = self.parent or {}
-        reads = [owner]
-        if owner == Owner.LANDMASS_TOPOLOGY:
-            reads.extend((Owner.MAGIC_PRESSURE, Owner.MAGIC_AURORA))
-        return Origin(
-            owner=owner,
-            producer=owner,
-            strategy=strategy,
-            seed=seed,
-            instructions=self.instructions[owner],
-            inputs=[parent[key] for key in reads if key in parent],
-            change="Whole",
-            base=None,
-            cause=self.adopted_revision if owner == Owner.LANDMASS_TOPOLOGY else None,
-        )
 
-    def kernel(self, owner: Owner) -> Kernel:
-        if owner == Owner.LANDMASS_TOPOLOGY:
-            return Coast()
-        if owner == Owner.GEOLOGICAL_PROVINCES:
-            return Provinces()
-        if owner == Owner.LANDFORM_DEFINITIONS:
-            return Forms(
-                reference_prominence=4.0 if self.local else Landforms().prominence,
-                families=["orogens", "escarpments", "volcanics", "impacts"],
-            )
-        if owner != Owner.ELEVATION:
-            raise ValueError(f"Unknown geology owner {owner}")
-        # A region preserves the wavelength of the world it samples.
-        west, south, east, north = self.frame if self.local else self.world_frame
-        span = min(east - west, north - south)
-        return Relief(
-            wavelength=span * 0.55, belt_width=None if self.local else min(span * 0.045, 135000.0)
+def process_origin(inputs: Inputs, process: Process, strategy: str, seed: int) -> Origin:
+    owner = process.owner
+    parent = inputs.parent or {}
+    reads = [owner]
+    if owner == Owner.LANDMASS_TOPOLOGY:
+        reads.extend((Owner.MAGIC_PRESSURE, Owner.MAGIC_AURORA))
+    return Origin(
+        owner=owner,
+        producer=owner,
+        strategy=strategy,
+        seed=seed,
+        instructions=inputs.instructions[owner],
+        inputs=[parent[key] for key in reads if key in parent],
+        change="Whole",
+        base=None,
+        cause=inputs.adopted_revision if owner == Owner.LANDMASS_TOPOLOGY else None,
+    )
+
+
+def kernel(inputs: Inputs, owner: Owner) -> Kernel:
+    if owner == Owner.LANDMASS_TOPOLOGY:
+        return Coast()
+    if owner == Owner.GEOLOGICAL_PROVINCES:
+        return Provinces()
+    if owner == Owner.LANDFORM_DEFINITIONS:
+        return Forms(
+            reference_prominence=4.0 if inputs.local else Landforms().prominence,
+            families=["orogens", "escarpments", "volcanics", "impacts"],
         )
+    if owner != Owner.ELEVATION:
+        raise ValueError(f"Unknown geology owner {owner}")
+    # A region preserves the wavelength of the world it samples.
+    west, south, east, north = inputs.frame if inputs.local else inputs.world_frame
+    span = min(east - west, north - south)
+    return Relief(
+        wavelength=span * 0.55, belt_width=None if inputs.local else min(span * 0.045, 135000.0)
+    )
 
 
 class Operation(Contract):
@@ -149,7 +151,7 @@ def select(inputs: Inputs) -> Plan:
         else:
             if not ready.issuperset(process.reads):
                 raise ValueError("A stage input is missing or cyclic")
-            origin = inputs.origin(process, strategy, seeds[owner])
+            origin = process_origin(inputs, process, strategy, seeds[owner])
             if not changed.isdisjoint(process.reads) or not reusable(
                 inputs.base.get(owner), origin
             ):
@@ -158,7 +160,7 @@ def select(inputs: Inputs) -> Plan:
                     source = "adopted"
                 operations.append(
                     Operation(
-                        kernel=inputs.kernel(owner),
+                        kernel=kernel(inputs, owner),
                         owner=owner,
                         source=source,
                         reads=list(process.reads),

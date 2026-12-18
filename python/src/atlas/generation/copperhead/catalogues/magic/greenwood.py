@@ -18,6 +18,10 @@ from atlas.generation.materials.rock import ROCKS, Rock
 
 from .medium import Frame, Habitat, Model, Pattern, Style
 
+ALIGNED_SPRINGS = 3
+CONTACT_FLOOR = 0.045
+GERMINATION_FLOOR = 0.012
+
 REFERENCE_SPAN_M = 32000.0
 FRONT_STEPS = 26
 
@@ -30,7 +34,7 @@ def reservoirs(f: Frame, count: int) -> Field:
     stock = np.zeros_like(x)
     for i in range(count):
         dx, dy = (0.0, 0.0) if i == 0 else (rng.normal(0, 4300), rng.normal(0, 4900))
-        if f.bedrock and count == 3:
+        if f.bedrock and count == ALIGNED_SPRINGS:
             # Springs break through along strike.
             dy *= 0.16
         stock += np.exp(-((x - dx) ** 2 + (y - dy) ** 2) / rng.uniform(420, 1450) ** 2)
@@ -52,7 +56,7 @@ def colonize(start: Field, soil: Field, threads: Field, time: int) -> tuple[Fiel
         contact = (edge * 0.77 + supply * 0.52) * speed + 0.28 * exchange * supply
         # Growth can outrun support. A poor exploratory tip left without enough
         # neighbours withers, while a connected patch feeds back into the front.
-        born = np.where(contact > 0.045, contact, 0.0)
+        born = np.where(contact > CONTACT_FLOOR, contact, 0.0)
         gain = amount * (0.64 * soil + 0.38 * threads + 0.57 * supply - 0.23)
         amount = np.clip(amount + gain * (1 - amount) + born * (1 - amount) - 0.04 * amount, 0, 1)
         age += amount
@@ -89,31 +93,8 @@ def greenwood(f: Frame) -> Pattern:
     if f.bedrock is not None:
         springs = springs * (open_ground > 0)
         stock = stock * (open_ground > 0)
-    start = np.clip(start, 0, 1) * (substrate > 0) * (start > 0.012)
-    # Exploratory filaments adhere to wet ground. Only contacts reached by
-    # the live front can carry sap. Bare rock severs even a very dense mesh.
-    n = len(f.grid.x)
-    # Exploratory roots have a physical spacing. On a close refinement,
-    # grow the scaffold at that spacing and resolve exchange at full detail.
-    spacing = sqrt(f.step * f.extent_m / 48) if f.bedrock else f.step
-    count = max(4, round(n * f.step / max(spacing, f.step)))
-    bed = substrate if count == n else ndi.zoom(substrate, count / n, order=1)
-    roots = start if count == n else ndi.zoom(start, count / n, order=1)
-    segs, _ = dla_skeleton(
-        bed,
-        bed + 0.03,
-        roots,
-        key(f.source, "roots"),
-        nc=count,
-        particles=round(count * count * 0.095),
-        stick_exp=1.45,
-    )
-    skeleton = rasterize_segments(segs, count)
-    if count != n:
-        skeleton = ndi.zoom(skeleton, n / count, order=1)
-    if f.prior:
-        skeleton = skeleton + 0.36 * f.carried("connections")
-    threads = np.tanh(4 * skeleton) * open_ground
+    start = np.clip(start, 0, 1) * (substrate > 0) * (start > GERMINATION_FLOOR)
+    threads = filaments(f, substrate, start, open_ground)
     live, age, contact = colonize(start, substrate, threads, duration)
     if f.prior:
         age = np.maximum(age, f.carried("age") * live)
@@ -169,7 +150,7 @@ GREENWOOD = Model(
 )
 
 
-def supports(st: Structure, forms: Landforms) -> Iterator[Distribution]:
+def supports(st: Structure, _forms: Landforms) -> Iterator[Distribution]:
     """Aquifer capacity comes from the exposed area and its permeable beds."""
     for block in st.blocks:
         crust = CRUSTS[block.domain.crust]
@@ -196,7 +177,7 @@ def suitability(rock: Rock, fracture: float, height: float | None) -> float:
     return bed.permeability**2 * (1 + fracture) / (1 + height)
 
 
-def style(seed: int, host: Feature | None, rock: Rock, fracture: float) -> Style:
+def style(seed: int, _host: Feature | None, rock: Rock, fracture: float) -> Style:
     rng = Stream(seed)
     beds = ROCKS[rock]
     springs = 1 if rng.unit() < fracture else 2 * int(rng.unit() < beds.permeability)
@@ -214,3 +195,31 @@ AQUIFERS = Habitat(
     growth=FRONT_STEPS,
     samples_per_cell=1,
 )
+
+
+def filaments(f: Frame, substrate: Field, start: Field, open_ground: Field) -> Field:
+
+    # Exploratory filaments adhere to wet ground. Only contacts reached by
+    # the live front can carry sap. Bare rock severs even a very dense mesh.
+    n = len(f.grid.x)
+    # Exploratory roots have a physical spacing. On a close refinement,
+    # grow the scaffold at that spacing and resolve exchange at full detail.
+    spacing = sqrt(f.step * f.extent_m / 48) if f.bedrock else f.step
+    count = max(4, round(n * f.step / max(spacing, f.step)))
+    bed = substrate if count == n else ndi.zoom(substrate, count / n, order=1)
+    roots = start if count == n else ndi.zoom(start, count / n, order=1)
+    segs, _ = dla_skeleton(
+        bed,
+        bed + 0.03,
+        roots,
+        key(f.source, "roots"),
+        nc=count,
+        particles=round(count * count * 0.095),
+        stick_exp=1.45,
+    )
+    skeleton = rasterize_segments(segs, count)
+    if count != n:
+        skeleton = ndi.zoom(skeleton, n / count, order=1)
+    if f.prior:
+        skeleton = skeleton + 0.36 * f.carried("connections")
+    return np.tanh(4 * skeleton) * open_ground

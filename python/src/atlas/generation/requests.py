@@ -4,11 +4,29 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from atlas.contracts import Contract, GeneratorVersion, MapRef
+from atlas.contracts import Contract, GeneratorVersion, MapId, MapRef
+from atlas.generation.copperhead.controls import Coasts, Controls, Landforms, Structure
 from atlas.gis.database import Record
 from atlas.gis.layout import Outline
 from atlas.gis.navigation import Region
 from atlas.gis.queries import Bounds, Identity
+
+__all__ = [
+    "City",
+    "Coasts",
+    "Controls",
+    "Defaults",
+    "Detail",
+    "Geography",
+    "Ground",
+    "Job",
+    "Landforms",
+    "LocalScale",
+    "Progress",
+    "Selection",
+    "Source",
+    "Structure",
+]
 
 
 class City(Contract):
@@ -30,44 +48,17 @@ class Geography(Contract):
     projection: Literal["equalArea", "evenDegrees"]
 
 
-class Coasts(Contract):
-    count: int = Field(default=5, ge=0, le=65535)
-    size_variation: float = 0.65
-    land_fraction: float = 0.46
-    fragmentation: float = 0.36
-    roughness: float = 0.55
-
-
-class Structure(Contract):
-    orientation: float = 0.4
-    activity: float = 0.5
-    diversity: float = 0.75
-    spacing: float = 0.3
-
-
-class Landforms(Contract):
-    rarity: float = 0.35
-    asymmetry: float = 0.5
-    prominence: float = 2200.0
-    width: float = 0.32
-    branching: int = Field(default=3, ge=0, le=255)
-    density: float = 0.8
-
-
-class Controls(Contract):
-    coasts: Coasts
-    structure: Structure
-    landforms: Landforms
-    roughness: float
-
-
 class Defaults(Contract):
     action: Literal["defaults"]
     local: LocalScale | None = None
 
     def controls(self) -> Controls:
-        forms = Landforms(prominence=4.0) if self.local else Landforms()
-        return Controls(coasts=Coasts(), structure=Structure(), landforms=forms, roughness=0.65)
+        controls = Controls.standard()
+        return (
+            controls.model_copy(update={"landforms": Landforms(prominence=4.0)})
+            if self.local
+            else controls
+        )
 
 
 class Selection(Contract):
@@ -76,6 +67,10 @@ class Selection(Contract):
     geometry: Outline
     feature_ids: list[Identity]
     region_path: list[Region]
+
+    @property
+    def parent_id(self) -> MapId:
+        return self.parent.map_id
 
 
 class Ground(Contract):
@@ -111,3 +106,11 @@ class Job(Source):
         if self.map:
             return "advance"
         return "adopt" if self.adopt else "world"
+
+
+class Progress(Contract):
+    empty: bool
+    through: int
+    parent: MapRef | None
+    base: MapRef | None
+    active: list[str]

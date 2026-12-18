@@ -1,7 +1,8 @@
 """Realized magical occurrences and their contributions at terrain resolution."""
 
 from collections.abc import Collection, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from math import ceil
 from typing import override
 from uuid import UUID
 
@@ -10,12 +11,70 @@ from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import XY, Field
 from atlas.generation.copperhead.catalogues.magic.fire import FireSystem
-from atlas.generation.copperhead.catalogues.magic.veil import Opening as Opening
-from atlas.generation.copperhead.families.magic import Occurrence, Source
-from atlas.generation.copperhead.families.resolution import Family
+from atlas.generation.copperhead.catalogues.magic.medium import (
+    Influence,
+    Model,
+    Path,
+    Pattern,
+    Style,
+)
+from atlas.generation.copperhead.catalogues.magic.veil import Opening
+from atlas.generation.copperhead.families.resolution import Family, Subject
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.products.provinces import Indices
-from atlas.generation.copperhead.transport import Arrivals
+
+from .fields import Aurora, Locus, Pressure
+
+
+@dataclass(frozen=True)
+class Source:
+    model: Model
+    seed: int
+    style: Style
+    causes: tuple[UUID | str, ...]
+    bearing: float = 0.0
+    host: UUID | None = None
+    trunk: Path | None = None
+
+
+@dataclass(frozen=True)
+class Occurrence:
+    subject: Subject[Source]
+    grid: Grid
+    pattern: Pattern
+
+    @property
+    def source(self) -> Source:
+        return self.subject.domain
+
+    @property
+    def extent_m(self) -> float:
+        return self.subject.radii.extent_m
+
+    @property
+    def model(self) -> Model:
+        return self.source.model
+
+    def shifted(self, site: Subject[Source]) -> "Occurrence":
+        dx = site.centre.x - self.subject.centre.x
+        if not dx:
+            return self
+        return replace(
+            self,
+            subject=site,
+            grid=replace(self.grid, x=self.grid.x + dx),
+            pattern=replace(self.pattern, paths=tuple(p.shifted(dx) for p in self.pattern.paths)),
+        )
+
+    def influence(self) -> Influence:
+        return Influence(self.subject.id, self.pattern.fields[self.model.quantity])
+
+    def focus(self, fraction: float) -> XY:
+        """Keep the next window inside this one, following the active structure."""
+        h = self.pattern.focus
+        margin = ceil(fraction * len(self.grid.x) / 2)
+        inside = h[margin:-margin, margin:-margin]
+        i, j = np.unravel_index(inside.argmax(), inside.shape)
+        return self.grid.x.item(int(j) + margin), self.grid.y.item(int(i) + margin)
 
 
 @dataclass(frozen=True)
@@ -82,40 +141,6 @@ class FireLayer(Layer):
 
 
 @dataclass(frozen=True)
-class Aurora:
-    """A continuous sky and its bedrock record. The axis is modulo half a turn."""
-
-    grid: Grid
-    wraps: bool
-    incident: Field
-    exposure: Field
-    retained: Field
-    crystal: Field
-    axis: Field
-    rock: Indices
-
-
-@dataclass(frozen=True)
-class Locus:
-    id: UUID
-    centre: XY
-    strength: float
-    width_m: float
-    bearings: tuple[float, ...]
-
-
-@dataclass(frozen=True)
-class Pressure:
-    sources: tuple[Locus, ...]
-    arrivals: Arrivals
-    intensity: Field
-    flux_x: Field
-    flux_y: Field
-    opposition: Field
-    absorption: Field
-
-
-@dataclass(frozen=True)
 class VeilLayer(Layer):
     openings: tuple[Opening, ...]
 
@@ -129,3 +154,17 @@ class Magic:
     aurora: Aurora
     pressure: Pressure
     veil: VeilLayer
+
+
+__all__ = [
+    "Aurora",
+    "FireLayer",
+    "Layer",
+    "Locus",
+    "Magic",
+    "Occurrence",
+    "Opening",
+    "Pressure",
+    "Source",
+    "VeilLayer",
+]

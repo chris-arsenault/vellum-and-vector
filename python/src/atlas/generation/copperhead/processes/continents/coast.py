@@ -10,14 +10,16 @@ from shapely import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import substring
 
-from atlas.generation.copperhead import forms
 from atlas.generation.copperhead.arrays import XY, Field, key
+from atlas.generation.copperhead.catalogues import forms
 from atlas.generation.copperhead.chance import bands, fields, keyed
 from atlas.generation.copperhead.products.continents import Landmass
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, area, coords, parts, polygons, union
 
 from .controls import Conditions, Controls
+
+RING_POINTS = 3
 
 
 def warp(seed: int, s: Scale, c: Controls, land: list[Landmass]) -> list[Landmass]:
@@ -113,6 +115,18 @@ def cuts(lengths: list[tuple[int, float, float]]) -> list[list[float]]:
     return ends
 
 
+@dataclass(frozen=True)
+class CoastContext:
+    """The part of the parent being refined and the observations available there."""
+
+    domain: Geometry | None = None
+    conditions: tuple[Conditions, ...] = ()
+    grain_at: Callable[[Field], Field] | None = None
+
+
+DEFAULT_CONTEXT = CoastContext()
+
+
 def reaches(
     m: Landmass,
     j: int,
@@ -120,9 +134,9 @@ def reaches(
     s: Scale,
     ends: list[float],
     band: float,
-    conditions: tuple[Conditions, ...],
-    grain_at: Callable[[Field], Field] | None = None,
+    context: CoastContext,
 ) -> list[Arc]:
+    conditions, grain_at = context.conditions, context.grain_at
     start = 0.0
     result: list[Arc] = []
     probes: list[tuple[float, float]] = []
@@ -229,25 +243,19 @@ def exposed(seed: int, scale: Scale, bodies: list[tuple[int, Field]]) -> list[tu
     return [body for i, body in enumerate(bodies) if peaks.item(i) > 0]
 
 
-def shape(
-    seed: int,
-    s: Scale,
-    c: Controls,
-    land: list[Landmass],
-    coarsest: float | None,
-    fixed: Geometry,
-    conditions: tuple[Conditions, ...] = (),
-    domain: Geometry | None = None,
-    grain_at: Callable[[Field], Field] | None = None,
-) -> list[Landmass]:
-    rings: list[tuple[int, LineString, bool]] = []
-    fences: list[Field] = []
-    for polygon in polygons(fixed):
-        fences.extend(coords(r) for r in (polygon.exterior, *polygon.interiors))
+type Ring = tuple[int, LineString, bool]
+type Request = tuple[Landmass, int, LineString, float, list[LineString]]
+type Bands = list[tuple[int, float, float]]
+
+
+def ring_layout(
+    land: list[Landmass], s: Scale, coarsest: float | None, domain: Geometry | None
+) -> tuple[list[Ring], list[list[list[int]]], list[Request], Bands]:
+    rings: list[Ring] = []
     # For complete rings we can rebuild the polygon directly, preserving holes.
     layouts: list[list[list[int]]] = [[] for _ in land]
-    requests: list[tuple[Landmass, int, LineString, float, list[LineString]]] = []
-    bands: list[tuple[int, float, float]] = []
+    requests: list[Request] = []
+    bands: Bands = []
     for i, m in enumerate(land):
         j = 0
         start = len(rings)
@@ -277,6 +285,21 @@ def shape(
                     lines.append(line)
         if coarsest is None and len(rings) > start:
             bands.append((len(rings) - start, fine, broad))
+    return rings, layouts, requests, bands
+
+
+def shape(
+    seed: int,
+    s: Scale,
+    c: Controls,
+    land: list[Landmass],
+    coarsest: float | None,
+    fixed: Geometry,
+    context: CoastContext = DEFAULT_CONTEXT,
+) -> list[Landmass]:
+    domain = context.domain
+    rings, layouts, requests, bands = ring_layout(land, s, coarsest, domain)
+    fences = shore_fences(fixed)
     if not rings:
         return land
     endings = cuts(
@@ -284,11 +307,39 @@ def shape(
     )
     arcs: list[list[Arc]] = []
     for (m, j, ring, band, lines), ends in zip(requests, endings, strict=True):
-        parent_arcs = reaches(m, j, ring, s, ends, band, conditions, grain_at)
+        parent_arcs = reaches(m, j, ring, s, ends, band, context)
         arcs.extend(
             parent_arcs if domain is None else clipped_arcs(ring, line, parent_arcs)
             for line in lines
         )
+    courses = select_courses(seed, rings, arcs)
+    if coarsest is not None:
+        # The parent sampled at half its detail. Its shortest wavelength spans
+        # four samples. Keep reach selection at the inherited physical detail.
+        upper = 2 * coarsest if domain is not None else coarsest
+        bands = [(len(rings), s.detail, max(upper, s.detail))]
+    shaped, detached = forms.shores(seed, c.roughness / 0.55, bands, courses, fences)
+    revised = [
+        m.geometry if domain is None else area(m.geometry.intersection(domain)) for m in land
+    ]
+    additions: list[list[Geometry]] = [[] for _ in land]
+    changes, records = record_changes(len(land), rings, courses, shaped, domain)
+    for index, ring_points in exposed(seed, s, detached):
+        if len(ring_points) >= RING_POINTS:
+            additions[rings[index][0]].append(area(Polygon(ring_points)))
+    result: list[Landmass] = []
+    for i, m in enumerate(land):
+        if domain is None:
+            revised[i] = rebuild(layouts[i], shaped, courses)
+        elif changes[i]:
+            revised[i] = area(revised[i].symmetric_difference(union(changes[i])))
+        updated = update_islets(m, revised[i], additions[i], records[i])
+        if updated is not None:
+            result.append(updated)
+    return result
+
+
+def select_courses(seed: int, rings: list[Ring], arcs: list[list[Arc]]) -> list[forms.Course]:
     choices = iter(forms.coasts(seed, [a.causes for row in arcs for a in row]))
     courses: list[forms.Course] = []
     for (_, line, islet), row in zip(rings, arcs, strict=True):
@@ -303,20 +354,20 @@ def shape(
             if (form := next(choices)) is not None
         )
         courses.append(forms.Course(coords(line), line.is_closed, stretches, islet))
-    if coarsest is not None:
-        # The parent sampled at half its detail. Its shortest wavelength spans
-        # four samples. Keep reach selection at the inherited physical detail.
-        upper = 2 * coarsest if domain is not None else coarsest
-        bands = [(len(rings), s.detail, max(upper, s.detail))]
-    shaped, detached = forms.shores(seed, c.roughness / 0.55, bands, courses, fences)
-    revised = [
-        m.geometry if domain is None else area(m.geometry.intersection(domain)) for m in land
-    ]
-    additions: list[list[Geometry]] = [[] for _ in land]
-    changes: list[list[Geometry]] = [[] for _ in land]
-    records: list[list[forms.Reach]] = [[] for _ in land]
+    return courses
+
+
+def record_changes(
+    count: int,
+    rings: list[Ring],
+    courses: list[forms.Course],
+    shaped: list[Field],
+    domain: Geometry | None,
+) -> tuple[list[list[Geometry]], list[list[forms.Reach]]]:
+    changes: list[list[Geometry]] = [[] for _ in range(count)]
+    records: list[list[forms.Reach]] = [[] for _ in range(count)]
     for (i, line, _), course, points in zip(rings, courses, shaped, strict=True):
-        if len(points) < 3:
+        if len(points) < RING_POINTS:
             continue
         records[i].extend(course.runs)
         if domain is None:
@@ -329,33 +380,41 @@ def shape(
                 (course.points[0:1], points[1:-1], course.points[-1:], course.points[::-1])
             )
             changes[i].append(area(Polygon(path)))
-    for index, ring_points in exposed(seed, s, detached):
-        if len(ring_points) >= 3:
-            additions[rings[index][0]].append(area(Polygon(ring_points)))
-    result: list[Landmass] = []
-    for i, m in enumerate(land):
-        if domain is None:
-            rebuilt: list[Geometry] = []
-            for layout in layouts[i]:
-                outlines = [shaped[k] if len(shaped[k]) >= 3 else courses[k].points for k in layout]
-                rebuilt.append(area(Polygon(outlines[0], outlines[1:])))
-            revised[i] = union(rebuilt)
-        elif changes[i]:
-            revised[i] = area(revised[i].symmetric_difference(union(changes[i])))
-        # Track the new outlines of known islets, even when a crop splits one.
-        islets = list(additions[i])
-        if m.detached is not None:
-            components = geo.get_parts(revised[i])
-            islets.extend(parts(components[geo.intersects(m.detached, components)]))
-        if additions[i]:
-            revised[i] = area(geo.disjoint_subset_union_all([revised[i], *additions[i]]))
-        if not revised[i].is_empty:
-            result.append(
-                replace(
-                    m,
-                    geometry=revised[i],
-                    detached=geo.disjoint_subset_union_all(islets) if islets else None,
-                    reaches=tuple({r.causes.key: r for r in records[i]}.values()) or m.reaches,
-                )
-            )
-    return result
+    return changes, records
+
+
+def rebuild(layouts: list[list[int]], shaped: list[Field], courses: list[forms.Course]) -> Geometry:
+    rebuilt: list[Geometry] = []
+    for layout in layouts:
+        outlines = [
+            shaped[k] if len(shaped[k]) >= RING_POINTS else courses[k].points for k in layout
+        ]
+        rebuilt.append(area(Polygon(outlines[0], outlines[1:])))
+    return union(rebuilt)
+
+
+def update_islets(
+    m: Landmass, body: Geometry, additions: list[Geometry], records: list[forms.Reach]
+) -> Landmass | None:
+    # Track the new outlines of known islets, even when a crop splits one.
+    islets = list(additions)
+    if m.detached is not None:
+        components = geo.get_parts(body)
+        islets.extend(parts(components[geo.intersects(m.detached, components)]))
+    if additions:
+        body = area(geo.disjoint_subset_union_all([body, *additions]))
+    if body.is_empty:
+        return None
+    return replace(
+        m,
+        geometry=body,
+        detached=geo.disjoint_subset_union_all(islets) if islets else None,
+        reaches=tuple({r.causes.key: r for r in records}.values()) or m.reaches,
+    )
+
+
+def shore_fences(fixed: Geometry) -> list[Field]:
+    fences: list[Field] = []
+    for polygon in polygons(fixed):
+        fences.extend(coords(r) for r in (polygon.exterior, *polygon.interiors))
+    return fences

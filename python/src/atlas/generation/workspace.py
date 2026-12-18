@@ -11,8 +11,7 @@ from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, MapRef, identifier
 from atlas.generation.drafts import CandidateDraft, Session
-from atlas.generation.manifest import manifest_key
-from atlas.generation.packs import Disk
+from atlas.generation.packs import Disk, manifest_key
 from atlas.generation.requests import Ground, Source
 from atlas.gis.database import Maps, Record
 
@@ -92,6 +91,9 @@ class Workspace:
                 self.active.pop(key, None)
             return None
 
+        return self._candidate(session, action)
+
+    def _candidate(self, session: Session, action: Start | Accept | Vary | Earlier) -> JsonValue:
         published = None
         if isinstance(action, Start):
             draft = session.open(

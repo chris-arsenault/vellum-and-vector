@@ -128,7 +128,7 @@ def flank_width(extent_m: float, step: float) -> float:
     return hypot(FLANK_SAMPLES * extent_m / REFERENCE_SAMPLES / step, 0.5)
 
 
-def obstacle_strength(sanctity: Field, width: float, wraps: bool) -> Field:
+def obstacle_strength(sanctity: Field, width: float, *, wraps: bool) -> Field:
     """Stress acts across a physical wall thickness even in a very fine crop."""
     sigma = width * WALL_SAMPLES / FLANK_SAMPLES
     if wraps:
@@ -136,7 +136,7 @@ def obstacle_strength(sanctity: Field, width: float, wraps: bool) -> Field:
     return gaussian(sanctity, sigma)
 
 
-def flanks(blocked: Field, protected: Field, land: Field, width: float, wraps: bool) -> Field:
+def flanks(blocked: Field, protected: Field, land: Field, width: float, *, wraps: bool) -> Field:
     """Send signed relief along the exposed perimeter of a sanctuary."""
 
     def blur(field: Field, sigma: float) -> Field:
@@ -152,7 +152,7 @@ def flanks(blocked: Field, protected: Field, land: Field, width: float, wraps: b
 
 def crossing(incoming: Field, protected: Field) -> tuple[Field, Field]:
     """Eastward transport. The stream function gives the bend around each wall."""
-    obstacle = obstacle_strength(protected, FLANK_SAMPLES, False)
+    obstacle = obstacle_strength(protected, FLANK_SAMPLES, wraps=False)
     blocked = incoming * obstacle
     east = (
         incoming
@@ -228,7 +228,7 @@ HALLOWED = Model(
 )
 
 
-def supports(st: Structure, forms: Landforms) -> Iterator[Distribution]:
+def supports(st: Structure, _forms: Landforms) -> Iterator[Distribution]:
     """Persistent anchors favour competent ground, with no settlement prerequisite."""
     for block in st.blocks:
         crust = CRUSTS[block.domain.crust]
@@ -255,7 +255,7 @@ def suitability(rock: Rock, fracture: float, height: float | None) -> float:
     return ROCKS[rock].competence / (1 + fracture)
 
 
-def style(seed: int, host: Feature | None, rock: Rock, fracture: float) -> Style:
+def style(seed: int, _host: Feature | None, rock: Rock, fracture: float) -> Style:
     rng = Stream(seed)
     bed = ROCKS[rock]
     density = int(rng.unit() < bed.competence) + int(rng.unit() < 1 - bed.jointing)

@@ -24,6 +24,11 @@ from atlas.generation.materials.rock import ROCKS, Rock
 
 from .medium import Frame, Habitat, Model, Path, Pattern, Style, belt, path
 
+SPENT_STAGE = 2
+MODERATE_JOINTING = 0.32
+HIGH_JOINTING = 0.61
+STORED_THRESHOLD = 0.46
+
 # Physical dimensions of the reference ore body used for the composition study.
 REFERENCE_SPAN_M = 32000.0
 HALO_SIGMA = 6.5
@@ -37,12 +42,7 @@ def steer(f: Frame, points: Field, worth: Field) -> Field:
     normal = np.column_stack((-delta[:, 1], delta[:, 0]))
     offsets = normal[:, None, :] * np.linspace(-1.2, 1.2, 7)[None, :, None]
     fan = points[:, None, :] + offsets
-    score = ndi.map_coordinates(
-        worth,
-        [(fan[:, :, 1] - f.grid.y.item(0)) / f.step, (fan[:, :, 0] - f.grid.x.item(0)) / f.step],
-        order=1,
-        mode="nearest",
-    )
+    score = f.grid.linear(worth, fan[:, :, 0], fan[:, :, 1])
     score -= np.linspace(-0.3, 0.3, 7)[None, :] ** 2
     move = offsets[np.arange(len(points)), np.argmax(score, axis=1)]
     points[1:] += ndi.gaussian_filter1d(move, 1, axis=0)[1:]
@@ -108,7 +108,7 @@ def feed(f: Frame, origin: int, worth: Field) -> tuple[Field, tuple[Path, ...]]:
         trunk = f.bedrock.trunk
         routes.append(trunk)
         # Spent segments carry the old mineral skeleton between active fields.
-        if f.style[2] == 2:
+        if f.style[2] == SPENT_STAGE:
             return cores, tuple(routes)
     for i in range((1, 4, 17)[origin]):
         along = across = 0.0
@@ -123,8 +123,8 @@ def feed(f: Frame, origin: int, worth: Field) -> tuple[Field, tuple[Path, ...]]:
         px = f.origin[0] + along * cos(bearing) - across * sin(bearing)
         py = f.origin[1] + along * sin(bearing) + across * cos(bearing)
         force = 1.0 if i == 0 else rng.uniform(0.35, 0.91) * exp(-abs(along) / 17000)
-        if f.bedrock and f.bedrock.trunk:
-            force *= f.bedrock.trunk.domain.force
+        if f.bedrock and (trunk := f.bedrock.trunk):
+            force *= trunk.domain.force
         radius = unit * force * rng.uniform(520, 1600)
         cores += force * np.exp(-((f.x - px) ** 2 + (f.y - py) ** 2) / radius**2)
         arms = (8, 5, 2)[origin] if i == 0 else rng.integers(1, 4)
@@ -179,22 +179,7 @@ def fire(f: Frame) -> Pattern:
     if not f.prior:
         branches = routes[len(trunks) :]
         routes = trunks + splays(f, branches, 1400 * unit, 1250 * unit, worth)
-    flux = np.zeros_like(cores)
-    east, north = np.zeros_like(cores), np.zeros_like(cores)
-    for route in routes:
-        xy = coords(route.geometry)
-        rows, cols, line = f.stroke(xy, route.domain.force)
-        flux[rows, cols] += line
-        # Carry direction along the local tangent, including returning branches.
-        if len(rows):
-            delta = np.diff(xy, axis=0)
-            mid = (xy[1:] + xy[:-1]) * 0.5
-            where = np.column_stack((f.grid.x[cols], f.grid.y[rows]))
-            nearest = np.argmin(np.sum((where[:, None, :] - mid[None, :, :]) ** 2, axis=2), axis=1)
-            tangent = delta[nearest]
-            weights = line / (np.linalg.norm(tangent, axis=1) + 0.01 * f.step)
-            east[rows, cols] += tangent[:, 0] * weights
-            north[rows, cols] += tangent[:, 1] * weights
+    flux, east, north = conduction(f, routes, cores)
     obstruction = flux * np.maximum(0, 0.87 - conductive)
     junction = np.maximum(flux - f.lines(routes), 0)
     secondary = gaussian(1.6 * junction + 0.92 * obstruction, 1.2)
@@ -290,7 +275,7 @@ def supports(st: Structure, forms: Landforms) -> Iterator[Distribution]:
             yield stock(site.id, site.geometry, 0.12 + 0.24 * exposure, 0.87)
 
 
-def suitability(rock: Rock, fracture: float, height: float | None) -> float:
+def suitability(rock: Rock, fracture: float, _height: float | None) -> float:
     return ROCKS[rock].carries_fire * (1 + 3 * fracture)
 
 
@@ -299,7 +284,11 @@ def style(seed: int, host: Feature | None, rock: Rock, fracture: float) -> Style
     swarm = rng.unit() < 0.24 + 0.58 * fracture
     origin = 2 if host and host.domain.group == Group.IMPACT else int(swarm)
     joints = ROCKS[rock].jointing + 0.36 * fracture
-    return (origin, int(joints > 0.32) + int(joints > 0.61), rng.integers(0, 3))
+    return (
+        origin,
+        int(joints > MODERATE_JOINTING) + int(joints > HIGH_JOINTING),
+        rng.integers(0, 3),
+    )
 
 
 DEPOSITS = Habitat(
@@ -333,8 +322,9 @@ def systems(st: Structure) -> Iterator[FireSystem]:
     faults: dict[UUID, list[LineString]] = {}
     breadth: dict[UUID, float] = {}
     for t in st.paths:
-        if t.domain.role.admits_splays:
-            group = t.domain.system
+        route = t.domain
+        if route.role.admits_splays:
+            group = route.system
             faults.setdefault(group, []).extend(
                 line for line in parts(geo.get_parts(t.geometry)) if isinstance(line, LineString)
             )
@@ -414,5 +404,26 @@ def districts(system: FireSystem, st: Structure) -> Iterator[District]:
         force = supply * transmission
         supply -= stored * course.length / axis.length
         age = int(rng.unit() > force) + int(rng.unit() > force)
-        joints = int(rock.jointing > 0.32) + int(rock.jointing > 0.61)
-        yield District(centre, course, force, (int(stored > 0.46), joints, age))
+        joints = int(rock.jointing > MODERATE_JOINTING) + int(rock.jointing > HIGH_JOINTING)
+        yield District(centre, course, force, (int(stored > STORED_THRESHOLD), joints, age))
+
+
+def conduction(f: Frame, routes: tuple[Path, ...], cores: Field) -> tuple[Field, Field, Field]:
+
+    flux = np.zeros_like(cores)
+    east, north = np.zeros_like(cores), np.zeros_like(cores)
+    for route in routes:
+        xy = coords(route.geometry)
+        rows, cols, line = f.stroke(xy, route.domain.force)
+        flux[rows, cols] += line
+        # Carry direction along the local tangent, including returning branches.
+        if len(rows):
+            delta = np.diff(xy, axis=0)
+            mid = (xy[1:] + xy[:-1]) * 0.5
+            where = np.column_stack((f.grid.x[cols], f.grid.y[rows]))
+            nearest = np.argmin(np.sum((where[:, None, :] - mid[None, :, :]) ** 2, axis=2), axis=1)
+            tangent = delta[nearest]
+            weights = line / (np.linalg.norm(tangent, axis=1) + 0.01 * f.step)
+            east[rows, cols] += tangent[:, 0] * weights
+            north[rows, cols] += tangent[:, 1] * weights
+    return flux, east, north

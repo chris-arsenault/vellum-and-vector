@@ -2,7 +2,8 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from math import ceil, log, pow
+from math import ceil, log
+from math import pow as power
 from sys import float_info
 from uuid import UUID
 
@@ -103,7 +104,7 @@ def members(d: Distribution) -> Iterator[Member]:
             arrived -= log(max(ticks.item(i), float_info.min))
             if arrived >= expected or left <= 1e-6 * available:
                 return
-            magnitude = min(left, usual * (1 - tail) * pow(arrived / expected, -tail))
+            magnitude = min(left, usual * (1 - tail) * power(arrived / expected, -tail))
             left -= magnitude
             if places.item(i, 0) < d.clustering:
                 centre = d.anywhere(centres[int(places.item(i, 1) * groups), :])

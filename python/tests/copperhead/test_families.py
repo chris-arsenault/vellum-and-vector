@@ -12,7 +12,7 @@ from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.families import resolution
 from atlas.generation.copperhead.families.islands import Islands, Isle, Shelf, occurrence
 from atlas.generation.copperhead.families.population import members
-from atlas.generation.copperhead.families.resolution import Effect, Family, Occupied
+from atlas.generation.copperhead.families.resolution import Effect, Family, Occupied, Search
 from atlas.generation.copperhead.planet import Planet
 from atlas.generation.copperhead.processes.continents import (
     Controls,
@@ -56,15 +56,18 @@ def test_shelf_population_survives_direct_and_nested_refinement() -> None:
     for parent, child in ((root, direct), (root, intermediate), (intermediate, nested)):
         prior = parent.islands.distributions[0]
         current = child.islands.distributions[0]
-        assert current.id == prior.id and prior.placed <= current.placed
-        assert current.placed and current.placed.issubset(m.id for m in members(prior))
+        assert current.id == prior.id
+        assert prior.placed <= current.placed
+        assert current.placed
+        assert current.placed.issubset(m.id for m in members(prior))
         assert all(
             s.radii.localize_m >= child.scale.resolve_m
             for s in child.islands.subjects
             if s.id in current.placed - prior.placed
         )
     inherited = {s.id for s in intermediate.islands.subjects if nested.domain.covers(s.centre)}
-    assert inherited and inherited.issubset(s.id for s in nested.islands.subjects)
+    assert inherited
+    assert inherited.issubset(s.id for s in nested.islands.subjects)
     # A retained shelf cannot place one of its own members again after a crop
     # has removed the member's actual position from view.
     shelf_only = replace(direct.islands, subjects=())
@@ -85,12 +88,14 @@ def test_detail_does_not_spend_satellites_until_constituents_can_be_placed() -> 
     root = resolve(Continents(13, PLAIN, (), Family(subjects=(isle,))), Controls())
     whole = root.islands.resolved[0]
     size = whole.radii.constituent_m
-    assert size and root.scale.detail < size < root.scale.resolve_m
+    assert size
+    assert root.scale.detail < size < root.scale.resolve_m
     assert not whole.decomposed
     child = region(root, (300000, 120000, 500000, 280000))
     assert any(s.id == whole.id and s.decomposed for s in child.islands.resolved)
     parts = [s for s in child.islands.resolved if s.parent == whole.id]
-    assert parts and all(p.uncertainty_m == 0 for p in parts)
+    assert parts
+    assert all(p.uncertainty_m == 0 for p in parts)
     assert any(m.reaches for m in child.land if m.id in {s.id for s in parts})
     again = resolve(child, Controls())
     assert {s.id for s in again.islands.subjects} == {s.id for s in child.islands.subjects}
@@ -110,7 +115,8 @@ def test_established_sites_resettle_but_locked_positions_and_claims_survive() ->
     world = Continents(7, PLAIN, (PIN,), Family(subjects=(uncertain,)))
     quiet = Controls(roughness=0, fragmentation=0)
     moved = resolve(world, quiet).islands.subjects[0]
-    assert moved.id == uncertain.id and moved.centre.x > 250000
+    assert moved.id == uncertain.id
+    assert moved.centre.x > 250000
     assert moved.uncertainty_m < uncertain.uncertainty_m
     locked = replace(uncertain, pinned=True)
     kept = resolve(replace(world, islands=Family(subjects=(locked,))), quiet)
@@ -133,7 +139,8 @@ def test_planet_controls_feed_catalogue_rules_before_terrain_exists() -> None:
     fjord = COASTS["fjord"]
     normal = Causes(1, Planet().glacial_air(35.0), "continental", relief=900.0)
     ice = replace(normal, cold=Planet(glaciation=0.8).glacial_air(35.0))
-    assert fjord.weight(ice) > 0.5 and fjord.weight(normal) == 0.0
+    assert fjord.weight(ice) > 0.5
+    assert fjord.weight(normal) == 0.0
     assert Planet().glacial_air(None) is None
     unknown = Causes(1, None, "shelf")
     skerry = COASTS["skerry-strandflat"]
@@ -161,7 +168,8 @@ def test_catalogue_composes_breached_rings_and_cross_bars_from_generic_primitive
     assert any(abs(p.frame.bearing) > 1.0 for p in bars)
     rings = realize([arc, bars])
     reef = union(Polygon(r) for r in rings[0])
-    assert reef.area > 0 and reef.distance(Point(0, 0)) > 1000
+    assert reef.area > 0
+    assert reef.distance(Point(0, 0)) > 1000
     assert all(Polygon(r).is_valid for r in rings[1])
 
 
@@ -174,17 +182,18 @@ def test_foreland_forks_open_at_either_tip_and_keep_the_core_intact() -> None:
     rings = realize([item.compose(frame, 0.5, 0.2, draws[i, :]) for i in range(len(draws))])
     for direction, group in zip((1, -1), rings, strict=True):
         body = Polygon(group[0])
-        assert body.is_valid and body.contains(Point(0, 0))
+        assert body.is_valid
+        assert body.contains(Point(0, 0))
         assert body.contains(Point(-direction * 5000, 0))
         assert not body.contains(Point(direction * 5000, 0))
 
 
 def test_site_search_uses_both_sides_and_excludes_the_mainland() -> None:
-    from atlas.generation.copperhead.families.resolution import Search
 
     model = Islands(Continents(7, PLAIN, (PIN,)), 0.55, 0.36, lambda land: land)
     sites = model.sites([Search(MAIN, Point(250000, 200000), 24000.0, 600.0)])[0]
-    assert sites and all(s.point.x > 250000 for s in sites)
+    assert sites
+    assert all(s.point.x > 250000 for s in sites)
     assert max(s.point.x for s in sites) - min(s.point.x for s in sites) > 5000
 
 
@@ -194,7 +203,8 @@ def test_detached_coastal_rocks_occupy_ground_without_funding_another_shelf() ->
     world = Continents(7, PLAIN, (coast,))
     model = Islands(world, 0.55, 0.36, lambda land: land)
     assert not model.clear(rock.centroid, 500)
-    assert len(model.shores) == 1 and model.shores[0].line.disjoint(rock)
+    assert len(model.shores) == 1
+    assert model.shores[0].line.disjoint(rock)
     rocks_only = replace(world, land=(replace(coast, geometry=rock),))
     assert not Islands(rocks_only, 0.55, 0.36, lambda land: land).distributions()
 
@@ -255,22 +265,26 @@ def narrow_island() -> Isle:
 
 def test_established_narrow_island_gets_banks_when_detail_allows() -> None:
     s = narrow_island()
-    assert s.radii.localize_m > PLAIN.resolve_m and s.radii.extent_m < PLAIN.detail
+    assert s.radii.localize_m > PLAIN.resolve_m
+    assert s.radii.extent_m < PLAIN.detail
     root = resolve(Continents(13, PLAIN, (), Family(subjects=(s,))), Controls())
     assert root.islands.pending == (s,)
     child = region(root, (350000, 150000, 450000, 250000))
-    assert child.islands.resolved[0].id == s.id and child.land[0].id == s.id
+    assert child.islands.resolved[0].id == s.id
+    assert child.land[0].id == s.id
 
 
 def test_child_draws_the_visible_end_of_an_established_offscreen_island() -> None:
     island = narrow_island()
     parent = resolve(Continents(13, PLAIN, (), Family(subjects=(island,))), Controls())
-    assert parent.islands.pending == (island,) and not parent.land
+    assert parent.islands.pending == (island,)
+    assert not parent.land
     child = region(parent, (400100, 197000, 405100, 203000))
     assert not child.domain.covers(island.centre)
     visible = next(s for s in child.islands.resolved if s.id == island.id)
     assert visible.centre == island.centre
-    assert visible.body is not None and child.domain.covers(visible.body)
+    assert visible.body is not None
+    assert child.domain.covers(visible.body)
     assert visible.body.intersects(child.domain.boundary)
     assert visible.body.covers(Point(401000, 200000))
     assert any(m.id == island.id and m.geometry == visible.body for m in child.land)
@@ -286,15 +300,20 @@ def test_effect_can_be_resolved_without_population_or_body_work() -> None:
         return s.centre.buffer(e.reach_m)
 
     def articulate(
-        subjects: list[resolution.Subject[str]],
+        _subjects: list[resolution.Subject[str]],
     ) -> list[resolution.Articulation[str, object]]:
         raise AssertionError("Only the effect reaches this crop")
 
     family, ground = resolution.resolve(
-        scale, scale.frame, Family(subjects=(emitter,)), articulate=articulate, footprint=footprint
+        scale,
+        scale.frame,
+        Family(subjects=(emitter,)),
+        realization=resolution.Realization(articulate=articulate, footprint=footprint),
     )
     area = family.subjects[0].effects[0].footprint
-    assert area and area.intersects(scale.frame) and not ground
+    assert area
+    assert area.intersects(scale.frame)
+    assert not ground
     assert not family.within(box(800, 0, 850, 200)).subjects
 
 
