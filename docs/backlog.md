@@ -18,6 +18,16 @@ The reasons and findings behind platform and authoring entries live in
 
 ## World generation
 
+- [ ] **Copperhead human planning and Hallowed ground.** Consider Hallowed
+      throughout human planning, from settlement siting to street layouts
+      and individual buildings. [Communities create and sustain Hallowed](lore/magic/hallowed.md).
+      Even when generation establishes a sanctuary first, show people living
+      and building inside it, including temples and structures with strikingly
+      geometric forms. Give streets particular care. Keep the strong
+      [diversion at sanctuary boundaries](design/copperhead.md#hallowed-in-geological-construction)
+      visible while connecting the inhabited interior to the wider city.
+      Leave the planning, routing and access rules open.
+
 - [ ] **Multi-level regional refinement (depth 2–3+) and cross-scale visual acceptance.**
       Deep nested regional chains (`World -> L1 Province -> L2 Region -> L3 Subregion -> City/Street`)
       currently block end-to-end cross-scale visual acceptance on four concrete defects:

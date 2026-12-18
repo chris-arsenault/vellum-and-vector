@@ -1,29 +1,43 @@
 """Sanctity spreads along anchor links. A breach limits the whole enclosure."""
 
+from collections.abc import Callable, Iterator
+from math import hypot, sqrt
+
 import numpy as np
 from scipy import ndimage as ndi
 from shapely import box
 
-from atlas.generation.copperhead.arrays import Field, key
+from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.chance import Stream
+from atlas.generation.copperhead.families.population import Distribution
 from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
+from atlas.generation.copperhead.products.landforms import Feature, Landforms
+from atlas.generation.copperhead.products.provinces import Structure
+from atlas.generation.materials.crust import CRUSTS
+from atlas.generation.materials.rock import ROCKS, Rock
 
-from .medium import Frame, Model, Path, Pattern, path
+from .medium import Frame, Habitat, Model, Path, Pattern, Style, path
+
+REFERENCE_M = 32_000.0
+REFERENCE_SAMPLES = 192
+FLANK_SAMPLES = 13
+WALL_SAMPLES = 2
 
 
 def links(f: Frame, density: int, range_m: float) -> tuple[Field, tuple[Path, ...]]:
+    scale = f.extent_m / REFERENCE_M
     rng = Stream(key(f.source, "sanctuaries"))
     n = (13, 26, 42)[density]
     # Inhibit sites in the immediate neighbourhood of an existing anchor.
     # The intercepted links below can form several nested circuits.
     sites = [f.origin]
     for _ in range(n * 3):
-        x = rng.normal(f.origin[0], 6520)
-        y = rng.normal(f.origin[1], 5220)
+        x = rng.normal(f.origin[0], 6520 * scale)
+        y = rng.normal(f.origin[1], 5220 * scale)
         if (
-            abs(x - f.origin[0]) < 13200
-            and abs(y - f.origin[1]) < 13200
-            and all((x - a) ** 2 + (y - b) ** 2 > 9000**2 / n for a, b in sites)
+            abs(x - f.origin[0]) < 13200 * scale
+            and abs(y - f.origin[1]) < 13200 * scale
+            and all((x - a) ** 2 + (y - b) ** 2 > (9000 * scale) ** 2 / n for a, b in sites)
         ):
             sites.append((x, y))
         if len(sites) == n:
@@ -35,13 +49,13 @@ def links(f: Frame, density: int, range_m: float) -> tuple[Field, tuple[Path, ..
     for i, (x, y) in enumerate(sites):
         weight = power.item(i)
         stock = np.maximum(
-            stock, weight * np.exp(-((f.x - x) ** 2 + (f.y - y) ** 2) / (weight * 940) ** 2)
+            stock, weight * np.exp(-((f.x - x) ** 2 + (f.y - y) ** 2) / (weight * 940 * scale) ** 2)
         )
         for j in range(i):
             q = centres[j, :]
             vec = q - centres[i, :]
             length = float(np.linalg.norm(vec))
-            if length > range_m * (0.53 + 0.54 * min(weight, power.item(j))):
+            if length > range_m * scale * (0.53 + 0.54 * min(weight, power.item(j))):
                 continue
             midpoint = q - vec * 0.5
             # A closer compatible anchor intercepts the connection.
@@ -51,7 +65,9 @@ def links(f: Frame, density: int, range_m: float) -> tuple[Field, tuple[Path, ..
             offset = ndi.gaussian_filter1d(rng.units(len(t)) - 0.5, 2.8)
             normal = np.array([-vec.item(1), vec.item(0)])
             points = centres[i, :] + np.outer(t, vec) + np.outer(np.sin(np.pi * t) * offset, normal)
-            routes.append(path(f.source, f"link/{i}/{j}", points, 480, weight * power.item(j)))
+            routes.append(
+                path(f.source, f"link/{i}/{j}", points, 480 * scale, weight * power.item(j))
+            )
     return stock, tuple(routes)
 
 
@@ -65,7 +81,8 @@ def strands(f: Frame, old: tuple[Path, ...]) -> tuple[Path, ...]:
         rng = Stream(key(route.id, f"strands/{f.step}"))
         line = route.geometry
         for i, d in enumerate(np.arange(0.0, line.length, 46 * f.step)):
-            if not edges.intersects(line.interpolate(float(d))):
+            # A leg can enter the crop although its first station is outside.
+            if edges.distance(line.interpolate(float(d))) > 46 * f.step:
                 continue
             steps = np.linspace(d, min(d + 46 * f.step, line.length), 25)
             xy = np.array([(p.x, p.y) for p in (line.interpolate(float(s)) for s in steps)])
@@ -87,21 +104,65 @@ def enclosure(boundary: Field) -> Field:
     """Highest link strength at which each cell has no open route to the outside."""
     held = np.zeros_like(boundary)
     for level in np.linspace(0.06, 0.96, 16):
-        wall = boundary >= level
-        held = np.where(ndi.binary_fill_holes(wall) & ~wall, level, held)
+        regions, count = ndi.label(boundary < level)
+        inside = np.ones(count + 1, dtype=bool)
+        inside[0] = False
+        inside[regions[[0, -1], :]] = False
+        inside[regions[:, [0, -1]]] = False
+        held[inside[regions]] = level
     return held
 
 
-def divert(incoming: Field, protected: Field) -> tuple[Field, Field]:
-    # Redistribute each blocked parcel toward permeable gaps on its flanks.
-    # The stream function records how much force still passes below each point.
-    obstacle = gaussian(protected, 2)
-    diverted = incoming * obstacle
-    # A homogeneous interior cannot absorb its own diverted force. Prefer
-    # passages with a low binding strength over small internal variations.
-    capacity = (1 - obstacle) ** 2 * (1 - smoothstep(0.05, 0.38, protected))
-    density = diverted / (ndi.gaussian_filter1d(capacity, 13, axis=0) + 1e-6)
-    east = incoming - diverted + capacity * ndi.gaussian_filter1d(density, 13, axis=0)
+def openings(obstacle: Field, protected: Field) -> Field:
+    """A sealed interior cannot receive its own diverted force."""
+    return (1 - obstacle) ** 2 * (1 - smoothstep(0.05, 0.38, protected))
+
+
+def divert(blocked: Field, capacity: Field, spread: Callable[[Field], Field]) -> Field:
+    """Split each intercepted parcel between the flanks it can reach."""
+    return capacity * spread(blocked / (spread(capacity) + 1e-6))
+
+
+def flank_width(extent_m: float, step: float) -> float:
+    # Integrate the physical spreading length over a terrain sample.
+    return hypot(FLANK_SAMPLES * extent_m / REFERENCE_SAMPLES / step, 0.5)
+
+
+def obstacle_strength(sanctity: Field, width: float, wraps: bool) -> Field:
+    """Stress acts across a physical wall thickness even in a very fine crop."""
+    sigma = width * WALL_SAMPLES / FLANK_SAMPLES
+    if wraps:
+        return ndi.gaussian_filter(sanctity, sigma, mode=("nearest", "wrap"))
+    return gaussian(sanctity, sigma)
+
+
+def flanks(blocked: Field, protected: Field, land: Field, width: float, wraps: bool) -> Field:
+    """Send signed relief along the exposed perimeter of a sanctuary."""
+
+    def blur(field: Field, sigma: float) -> Field:
+        return ndi.gaussian_filter(field, sigma, mode=("constant", "wrap" if wraps else "constant"))
+
+    # The rim is permeable ground immediately beside protected ground.
+    # An open flank has room to take strain. A pinhole surrounded by
+    # strong links has very little, even when the hole itself is permeable.
+    free = land * openings(protected, protected)
+    rim = free * blur(protected, width / 2) * blur(free, width) ** 2
+    return divert(blocked, rim, lambda field: blur(field, 2 * width))
+
+
+def crossing(incoming: Field, protected: Field) -> tuple[Field, Field]:
+    """Eastward transport. The stream function gives the bend around each wall."""
+    obstacle = obstacle_strength(protected, FLANK_SAMPLES, False)
+    blocked = incoming * obstacle
+    east = (
+        incoming
+        - blocked
+        + divert(
+            blocked,
+            openings(obstacle, protected),
+            lambda field: ndi.gaussian_filter1d(field, FLANK_SAMPLES, axis=0),
+        )
+    )
     _, bend = gradient(np.cumsum(east - incoming, axis=0))
     return east, -bend
 
@@ -113,10 +174,20 @@ def hallowed(f: Frame) -> Pattern:
         network = strands(f, f.paths())
     else:
         anchors, network = links(f, population, (5100, 7850, 12500)[reach])
-    wear = f.noise("breaks", 2350) + 0.35 * f.noise("local flaws", f.step * 12)
+    wear = f.noise("breaks", 2350 * f.extent_m / REFERENCE_M) + 0.35 * f.noise(
+        "local flaws", f.step * 12
+    )
+    land = None
+    if f.bedrock is not None:
+        bed = f.bedrock
+        land = bed.land if bed.grade_m is None else bed.land * (bed.grade_m >= 0)
+        anchors *= land
+        wear += 0.24 * bed.faults + 0.12 * (bed.jointing - bed.hardness)
     integrity = 1 - smoothstep(0.63, 0.94, wear + (0.0, 0.18, 0.45)[damage])
     line = gaussian(f.lines(network), 1.12)
     edge = (1 - np.exp(-5 * line)) * integrity
+    if land is not None:
+        edge *= land
     closed = enclosure(edge)
     # Closed paths strengthen the edges supporting them. Open arms still conduct.
     binding = ndi.maximum_filter(closed, 7)
@@ -126,13 +197,10 @@ def hallowed(f: Frame) -> Pattern:
         # A partial loop in this crop can belong to a whole enclosing circuit.
         interior = np.maximum(interior, f.carried("interior"))
         wall = np.maximum(wall, 0.57 * f.carried("boundary") * integrity)
+    if land is not None:
+        interior *= land
+        wall *= land
     sanctuary = np.maximum(np.maximum(interior, wall), anchors)
-    incoming = f.carried("east") if f.prior else np.exp(-(((f.y - 900) / 7900) ** 2))
-    extra = np.maximum(0, sanctuary - f.carried("sanctity")) if f.prior else sanctuary
-    east, north = divert(incoming, extra)
-    if f.prior:
-        north += f.carried("north")
-    rim = np.hypot(east, north) - incoming
     return Pattern(
         {
             "sanctity": sanctuary,
@@ -140,12 +208,8 @@ def hallowed(f: Frame) -> Pattern:
             "boundary": wall,
             "interior": interior,
             "permeability": 1 - sanctuary,
-            "incoming": incoming,
-            "displaced": np.maximum(0, rim),
-            "east": east,
-            "north": north,
         },
-        wall * (0.35 + binding + gaussian(np.maximum(0, rim), 2)),
+        wall * (0.35 + binding),
         network,
     )
 
@@ -161,4 +225,53 @@ HALLOWED = Model(
     hallowed,
     0.18,
     0.025,
+)
+
+
+def supports(st: Structure, forms: Landforms) -> Iterator[Distribution]:
+    """Persistent anchors favour competent ground, with no settlement prerequisite."""
+    for block in st.blocks:
+        crust = CRUSTS[block.domain.crust]
+        area = block.geometry.area
+        if crust.marine or not area:
+            continue
+        stability = sum(part.share * ROCKS[part.key].competence for part in crust.suite)
+        span = sqrt(area)
+        yield Distribution(
+            identity(block.id, f"hallowed/{st.seed}"),
+            block.id,
+            block.geometry,
+            area * 0.055 * stability,
+            spacing_m=span * 0.65,
+            uncertainty_m=span * 0.15,
+            concentration=0.55,
+            clustering=0.4,
+        )
+
+
+def suitability(rock: Rock, fracture: float, height: float | None) -> float:
+    if height is None or height < 0:
+        return 0.0
+    return ROCKS[rock].competence / (1 + fracture)
+
+
+def style(seed: int, host: Feature | None, rock: Rock, fracture: float) -> Style:
+    rng = Stream(seed)
+    bed = ROCKS[rock]
+    density = int(rng.unit() < bed.competence) + int(rng.unit() < 1 - bed.jointing)
+    reach = int(rng.unit() < bed.bedding) + int(rng.unit() < bed.competence)
+    damage = int(rng.unit() < fracture) + int(rng.unit() < bed.jointing)
+    return density, reach, damage
+
+
+SANCTUARIES = Habitat(
+    HALLOWED,
+    supports,
+    suitability,
+    style,
+    "anchor",
+    apron=12,
+    growth=14,
+    samples_per_cell=1,
+    samples_per_source=REFERENCE_SAMPLES,
 )

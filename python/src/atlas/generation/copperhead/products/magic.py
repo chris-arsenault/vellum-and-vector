@@ -69,3 +69,5 @@ class FireLayer(Layer):
 class Magic:
     fire: FireLayer
     greenwood: Layer
+    salt: Layer
+    hallowed: Layer

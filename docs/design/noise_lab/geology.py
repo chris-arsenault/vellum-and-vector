@@ -22,6 +22,20 @@ def register(sub, out):
     )
     layer = p.add_mutually_exclusive_group()
     layer.add_argument(
+        "--hallowed",
+        dest="layer",
+        action="store_const",
+        const="hallowed",
+        help="Inspect sanctuary circuits and redirected tectonic displacement",
+    )
+    layer.add_argument(
+        "--salt",
+        dest="layer",
+        action="store_const",
+        const="salt",
+        help="Follow a brine deposit, its successive fronts and bed expansion",
+    )
+    layer.add_argument(
         "--greenwood",
         dest="layer",
         action="store_const",
@@ -137,6 +151,22 @@ def select_source(g, focus, layer):
         raise ValueError(f"No {layer} sources resolved on this map")
     if focus:
         return min(items, key=lambda o: o.subject.centre.distance(Point(focus)))
+    if layer == "hallowed":
+
+        def contact(o):
+            patch = g.formed.window(o.grid.centres)
+            return np.abs(patch.read(g.hallowed_change)).sum() if patch else 0
+
+        return max(items, key=contact)
+    if layer == "salt":
+        # Prefer records of several wet cycles when available.
+        return max(
+            items,
+            key=lambda o: (
+                o.pattern.fields["released"].sum() * o.grid.step**2,
+                o.pattern.fields["deposit"].sum() * o.grid.step**2,
+            ),
+        )
     if layer == "greenwood":
         return max(
             items,
@@ -178,6 +208,120 @@ def greenwood_color(fields):
     return np.dstack((rgb, np.maximum(np.sqrt(active), sleeping) * 0.84))
 
 
+def hallowed_color(fields):
+    wall = fields["boundary"]
+    anchors = np.sqrt(fields["anchors"])
+    rgb = np.array([0.47, 0.21, 0.89]) + wall[..., None] * [0.22, 0.73, 0.11]
+    rgb += (np.array([1, 0.76, 0.21]) - rgb) * anchors[..., None]
+    return np.dstack((rgb, np.maximum(np.sqrt(fields["sanctity"]), anchors)))
+
+
+def salt_color(fields):
+    liquid = np.tanh(9 * fields["dissolved"])
+    first = np.tanh(1.6 * fields["ancient"])
+    body = np.tanh(1.3 * fields["deposit"])
+    edge = np.tanh(16 * fields["front"])
+    rgb = np.array([0.04, 0.32, 0.67]) + liquid[..., None] * [0.06, 0.46, 0.24]
+    for strength, color in (
+        (body, [1.0, 0.96, 0.82]),
+        (first * 0.64, [1.0, 0.65, 0.12]),
+        (edge, [1.0, 0.33, 0.17]),
+    ):
+        rgb += (np.array(color) - rgb) * strength[..., None]
+    return np.dstack((rgb, np.maximum.reduce([liquid, body, first, edge]) ** 0.65))
+
+
+# Diagnostic choices stay in the harness. Production always realizes every layer.
+VIEWS = {
+    "fire": (
+        fire_color,
+        (
+            ("#ff5331", "Fire energy"),
+            ("#ffca37", "Conducting veins"),
+            ("#ffffdd", "Stored cores"),
+        ),
+        "One ore body at successive resolutions    /    Change in raw height from local weathering",
+        (
+            ("cores", "Core stock"),
+            ("energy", "Fire energy"),
+            ("spent", "Spent veins"),
+            ("hardening", "Mineral hardening"),
+        ),
+    ),
+    "greenwood": (
+        greenwood_color,
+        (
+            ("#39e56a", "Vitality"),
+            ("#ecff85", "Root connections"),
+            ("#b676ff", "Dormant reserves"),
+        ),
+        "One colony at successive resolutions    /    Change in raw height from dissolution",
+        (
+            ("vitality", "Vitality"),
+            ("connections", "Root connections"),
+            ("dormant", "Dormant reserves"),
+            ("dissolution_m", "Dissolution potential (m)"),
+        ),
+    ),
+    "hallowed": (
+        hallowed_color,
+        (
+            ("#ffc236", "Anchors"),
+            ("#b0efff", "Circuits"),
+            ("#7836e3", "Protected ground"),
+        ),
+        "One sanctuary    /    Fault and uplift displacement, then the signed change due to protection",
+        (
+            ("anchors", "Anchors"),
+            ("boundary", "Circuit integrity"),
+            ("interior", "Protected interior"),
+        ),
+    ),
+    "salt": (
+        salt_color,
+        (
+            ("#1ac7e8", "Mobile brine"),
+            ("#fff4d1", "Crystalline beds"),
+            ("#ffbd58", "First crust"),
+            ("#ff592d", "Drying fronts"),
+        ),
+        "One deposit at successive resolutions    /    Change in raw height from bed expansion",
+        (
+            ("ancient", "First precipitation"),
+            ("dissolved", "Mobile brine"),
+            ("deposit", "Solid residue"),
+            ("front", "Latest front"),
+        ),
+    ),
+}
+
+
+def active_margin(g, source, layer):
+    """Put the source just beyond the next cut, following a strong active edge."""
+    item = getattr(g.magic, layer)[source]
+    centre = np.array(item.subject.centre.coords[0])
+    x, y = item.grid.points()
+    dx, dy = x - centre[0], y - centre[1]
+    if layer == "hallowed":
+        from atlas.generation.copperhead.products.terrain import Surface
+
+        edge = item.pattern.fields["boundary"]
+        load = Surface(g.formed.grid, np.abs(g.hallowed_change)).sample(x, y)
+        if (load * edge).any():
+            edge = edge * load
+    else:
+        edge = item.pattern.fields["front"]
+    k = int(np.argmax(edge * np.hypot(dx, dy)))
+    tip = np.array([x.item(k), y.item(k)])
+    axis = int(np.argmax(np.abs(tip - centre)))
+    half = min(g.land.scale.width, g.land.scale.height) / 10
+    offset = tip[axis] - centre[axis]
+    tip[axis] = centre[axis] + np.sign(offset) * max(
+        abs(offset), half + abs(offset) / 4
+    )
+    return tuple(tip)
+
+
 def magic_overlay(levels, source, path, layer):
     """Draw the resolved fields in map coordinates at their native spacing."""
     from matplotlib.patches import Rectangle
@@ -185,7 +329,7 @@ def magic_overlay(levels, source, path, layer):
     from . import magic, topo
     from .sheets import plt
 
-    color = greenwood_color if layer == "greenwood" else fire_color
+    color, legend, _, _ = VIEWS[layer]
 
     def extent(grid):
         a, b, c, d = grid.centres
@@ -239,14 +383,19 @@ def magic_overlay(levels, source, path, layer):
             fontsize=10,
         )
 
-    # Use the finest level that still intersects the selected body.
-    g = next(g for _, g in reversed(levels) if source in getattr(g.magic, layer))
+    # The nested Salt map follows one edge. Show the entire deposit beside it.
+    frames = levels[:2] if layer in ("salt", "hallowed") else levels
+    g = next(g for _, g in reversed(frames) if source in getattr(g.magic, layer))
     site = getattr(g.magic, layer)[source]
     left, right, bottom, top = extent(site.grid)
     span = 1.5 * site.subject.radii.extent_m
     if layer == "greenwood":
         span = right - left
     x, y = (left + right) / 2, (bottom + top) / 2
+    if layer in ("salt", "hallowed") and not site.subject.geometry.is_empty:
+        a, b, c, d = site.subject.geometry.bounds
+        span = 1.3 * max(c - a, d - b)
+        x, y = (a + c) / 2, (b + d) / 2
     detail = focus_box(g.land.scale.bounds, x, y, span)
     fig = plt.figure(figsize=(13.6, 9.9), facecolor=magic.BG)
     fig.text(
@@ -265,20 +414,8 @@ def magic_overlay(levels, source, path, layer):
         fontsize=12,
         color=magic.MUTED,
     )
-    legend = (
-        (
-            (0.04, "#ff5331", "Fire energy"),
-            (0.205, "#ffca37", "Conducting veins"),
-            (0.397, "#ffffdd", "Stored cores"),
-        )
-        if layer == "fire"
-        else (
-            (0.04, "#39e56a", "Vitality"),
-            (0.205, "#ecff85", "Root connections"),
-            (0.397, "#b676ff", "Dormant reserves"),
-        )
-    )
-    for left, colour, label in legend:
+    for index, (colour, label) in enumerate(legend):
+        left = 0.04 + index * (0.6 / len(legend))
         fig.text(left, 0.895, "●", color=colour, fontsize=13)
         fig.text(left + 0.019, 0.895, label, fontsize=11, color=magic.INK)
     main = fig.add_axes((0.038, 0.045, 0.601, 0.826))
@@ -291,7 +428,7 @@ def magic_overlay(levels, source, path, layer):
         fig.text(
             0.679,
             bottom + 0.386,
-            f"{name}    /    {(box[2] - box[0]) / 1000:g} km",
+            f"{name}    /    {(box[2] - box[0]) / 1000:.3g} km",
             color=magic.INK,
             fontsize=12,
         )
@@ -299,8 +436,12 @@ def magic_overlay(levels, source, path, layer):
             ax,
             level,
             box,
-            100 if index == 0 else 20,
-            levels[2][1].land.scale.bounds if index == 0 else detail,
+            10 ** np.floor(np.log10((box[2] - box[0]) / 3000)),
+            levels[2][1].land.scale.bounds
+            if index == 0
+            else (
+                detail if layer not in ("salt", "hallowed") and detail != box else None
+            ),
         )
     files = [magic.save(fig, path)]
     if layer != "fire":
@@ -384,18 +525,18 @@ def focus_box(bounds, x, y, span):
 
 
 def magic_review(levels, source, stats, path, layer):
-    """Compare weathering on the identical foundation, including inherited grade."""
+    """Compare physical quantities to the actual terrain edit on the inherited grade."""
     from atlas.generation.copperhead.processes.landforms.terrain import build
+    from atlas.generation.copperhead.processes.magic import Protection
 
     from . import magic
 
+    _, _, description, channels = VIEWS[layer]
     fig, axes = magic.sheet(
         len(levels),
         6,
         f"{layer.title()}    /    Seed {levels[0][1].seed}    ·    {source}",
-        "One ore body at successive resolutions    /    Change in raw height from local weathering"
-        if layer == "fire"
-        else "One colony at successive resolutions    /    Change in raw height from dissolution",
+        description,
     )
     folder = path.parent / path.stem
     folder.mkdir(parents=True, exist_ok=True)
@@ -412,23 +553,14 @@ def magic_review(levels, source, stats, path, layer):
         item = magic.Sample(occurrence)
         files.extend(magic.export(item, folder, name.lower()))
         for ax, (channel, caption) in zip(
-            axes[row, :4],
-            (
-                ("cores", f"{name}  /  Core stock"),
-                ("energy", "Fire energy"),
-                ("spent", "Spent veins"),
-                ("hardening", "Mineral hardening"),
-            )
-            if layer == "fire"
-            else (
-                ("vitality", f"{name}  /  Vitality"),
-                ("connections", "Root connections"),
-                ("dormant", "Dormant reserves"),
-                ("dissolution_m", "Dissolution potential (m)"),
-            ),
-            strict=True,
+            axes[row, : len(channels)], channels, strict=True
         ):
-            magic.plot(ax, item, channel, caption)
+            magic.plot(
+                ax,
+                item,
+                channel,
+                f"{name}  /  {caption}" if ax is axes[row, 0] else caption,
+            )
         if layer == "fire":
             control = build(
                 g.foundation,
@@ -436,16 +568,35 @@ def magic_review(levels, source, stats, path, layer):
                 g.forms.formations,
                 g.magic.fire.period,
                 support={},
+                deform=Protection(
+                    g.magic.hallowed,
+                    g.foundation,
+                    g.coast.distance,
+                    parent.magic.hallowed if parent else None,
+                ),
                 inherited=frozenset(s.id for s in parent.forms.formations)
                 if parent
                 else frozenset(),
                 parent_step=parent.formed.grid.step if parent else None,
             )
-            change = g.formed.heights - g.greenwood_change - control.heights
+            change = (
+                g.formed.heights - g.salt_change - g.greenwood_change - control.heights
+            )
         else:
-            change = g.greenwood_change
+            change = getattr(g, layer + "_change")
         surface = getattr(g, "terrain", g.formed)
         a, b, c, d = occurrence.grid.centres
+        if layer in ("salt", "hallowed"):
+            # Inspect only the selected ground, without the numerical apron.
+            west, south, east, north = g.land.scale.bounds
+            x0, y0 = a, b
+            a, b, c, d = max(a, west), max(b, south), min(c, east), min(d, north)
+            step = occurrence.grid.step
+            for ax in axes[row, : len(channels)]:
+                ax.set(
+                    xlim=((a - x0) / step, (c - x0) / step),
+                    ylim=((b - y0) / step, (d - y0) / step),
+                )
         window = surface.window((a, b, c, d), surface.grid.step)
         if window is None:
             raise ValueError("Magic window missed the sampled terrain")
@@ -453,6 +604,7 @@ def magic_review(levels, source, stats, path, layer):
         maximum = float(np.abs(delta).max())
         stats[name][layer + "_detail"] = {
             "source": str(source),
+            "source_in_frame": bool(g.land.domain.covers(occurrence.subject.centre)),
             "host": str(occurrence.subject.domain.host),
             "min_change_m": float(delta.min()),
             "max_change_m": float(delta.max()),
@@ -462,6 +614,25 @@ def magic_review(levels, source, stats, path, layer):
         x0, y0, x1, y1 = window.grid.centres
         h = window.grid.step / 2
         extent = (x0 - h, x1 + h, y0 - h, y1 + h)
+        if layer == "hallowed":
+            incident = window.read(g.tectonic_m)
+            peak = np.abs(incident).max()
+            stats[name]["hallowed_detail"]["peak_incident_m"] = float(peak)
+            panel = axes[row, 3]
+            panel.imshow(
+                incident,
+                origin="lower",
+                extent=extent,
+                cmap="RdBu_r",
+                interpolation="nearest",
+                vmin=-peak,
+                vmax=peak,
+            )
+            panel.set(xlim=(a, c), ylim=(b, d))
+            panel.set_axis_off()
+            panel.set_title(
+                f"Incident  /  ±{peak:.1f} m", color=magic.INK, fontsize=11, loc="left"
+            )
         ax.imshow(
             delta,
             origin="lower",
@@ -501,6 +672,7 @@ def run(args):
     controls = Defaults(action="defaults").controls()
     levels = []
     point = args.focus
+    source = None
     stats = {}
     args.out.mkdir(parents=True, exist_ok=True)
     for name in ("World", "Region", "Nested"):
@@ -508,13 +680,19 @@ def run(args):
         start = perf_counter()
         cpu = process_time()
         parent = levels[-1][1] if levels else None
-        scale = (
-            parent.land.scale.model_copy(
-                update={"bounds": focus(parent.land.scale, point), "cylindrical": False}
+        scale = Scale(quality=args.quality)
+        if parent:
+            bounds = focus(parent.land.scale, point)
+            if (
+                name == "Region"
+                and args.layer in ("salt", "hallowed")
+                and not args.focus
+            ):
+                span = min(bounds[2] - bounds[0], 2 * source.subject.radii.extent_m)
+                bounds = focus_box(parent.land.scale.bounds, *point, span)
+            scale = parent.land.scale.model_copy(
+                update={"bounds": bounds, "cylindrical": False}
             )
-            if parent
-            else Scale(quality=args.quality)
-        )
         generate = geology.construct if args.before_coherence else geology.run
         result = generate(
             args.seed,
@@ -539,6 +717,8 @@ def run(args):
             if args.layer:
                 source = select_source(g, args.focus, args.layer)
                 point = args.focus or source.subject.centre.coords[0]
+        elif name == "Region" and args.layer in ("salt", "hallowed") and not args.focus:
+            point = active_margin(g, source.subject.id, args.layer)
         seconds = perf_counter() - start
         surface = g.formed if args.before_coherence else g.terrain
         z = surface.heights
@@ -552,6 +732,8 @@ def run(args):
             "heights_m": [float(z.min()), float(z.max())],
             "formations": len(g.forms.formations),
             "greenwood_sources": len(g.magic.greenwood),
+            "hallowed_sources": len(g.magic.hallowed),
+            "salt_sources": len(g.magic.salt),
             "fire_sources": len(g.magic.fire),
             "fire_systems": [
                 {

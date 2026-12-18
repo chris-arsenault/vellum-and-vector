@@ -30,7 +30,7 @@ from atlas.generation.copperhead.products.landforms import (
     Landforms,
     Section,
 )
-from atlas.generation.copperhead.products.magic import FireLayer
+from atlas.generation.copperhead.products.magic import FireLayer, Layer
 from atlas.generation.copperhead.products.provinces import Structure
 from atlas.generation.copperhead.products.relief import Relief
 from atlas.generation.copperhead.products.terrain import Surface
@@ -320,8 +320,7 @@ def test_retreat_leaves_physical_buttes_on_one_exposed_face() -> None:
         assert part in w.formations and 0 < part.domain.relief < f.relief
 
 
-def mineralized_range() -> tuple[Feature, Structure, FireLayer]:
-    _, st = plain(WORLD)
+def fold_belt(centre: Point) -> Feature:
     form = Formation(
         Group.OROGEN,
         "fold belt",
@@ -334,8 +333,13 @@ def mineralized_range() -> tuple[Feature, Structure, FireLayer]:
         MountainStyle(0.35, 0.5, "spine"),
         None,
     )
+    return feature(identity(HOST, "mountain"), centre, form)
+
+
+def mineralized_range() -> tuple[Feature, Structure, FireLayer]:
+    _, st = plain(WORLD)
     site = replace(
-        feature(identity(HOST, "mountain"), Point(5e5, 5e5), form),
+        fold_belt(Point(5e5, 5e5)),
         body=box(420000, 450000, 580000, 550000),
     )
     forms = Landforms(1, WORLD, EMPTY, {Group.OROGEN: Family(subjects=(site,))})
@@ -445,13 +449,15 @@ def test_greenwood_needs_living_exchange_and_soluble_ground_to_lower_terrain() -
     assert other.pattern.fields["vitality"].max() > 0.5
     assert not np.any(other.pattern.fields["dissolution_m"])
 
-    lowered = magic.dissolve(ground, ground.heights, colonies)
+    lowered = magic.displace(ground, ground.heights, colonies, "dissolution_m", -1)
     assert (ground.heights - lowered.heights).max() > 5
     # The parent grade already includes this cut. With no finer resolution
     # there is no new material to remove.
-    held = magic.dissolve(lowered, ground.heights, colonies, colonies, ground.grid.step)
+    held = magic.displace(
+        lowered, ground.heights, colonies, "dissolution_m", -1, colonies, ground.grid.step
+    )
     assert np.max(np.abs(held.heights - lowered.heights)) < 1
-    ocean = magic.dissolve(ground, -ground.heights, colonies)
+    ocean = magic.displace(ground, -ground.heights, colonies, "dissolution_m", -1)
     assert not np.any(ocean.heights < ground.heights)
 
 
@@ -514,3 +520,107 @@ def test_parent_neighbourhood_biases_new_sources_on_the_same_ground() -> None:
         quiet, intermediate, close = counts
         assert 0 < sum(quiet) < sum(intermediate) < sum(close)
         assert quiet.count(0) > close.count(0) + 12
+
+
+def salt_basin() -> tuple[Structure, Surface, Layer]:
+    _, st = plain(WORLD, Crust.SEDIMENTARY)
+    st = replace(st, seed=7)
+    ground = flat_ground(WORLD, 500)
+    basin = Formation(
+        Group.PLATFORM, "basin", HOST, Rock.SHALE, 0, 160000, 100000, -1000, Section.BASIN, None
+    )
+    site = replace(
+        feature(identity(HOST, "basin"), Point(500000, 500000), basin),
+        body=box(420000, 450000, 580000, 550000),
+    )
+    forms = Landforms(1, WORLD, EMPTY, {Group.PLATFORM: Family(subjects=(site,))})
+    return st, ground, magic.salt_layer(st, forms, ground)
+
+
+def test_only_confined_solid_salt_expands_the_grade_once() -> None:
+    st, ground, deposits = salt_basin()
+    deposit = max(deposits.values(), key=lambda o: o.subject.geometry.area)
+    site = deposit.subject
+    assert site.domain.host == identity(HOST, "basin")
+    bed = bedrock(st, deposit.grid, site.domain.bearing, ground)
+    fields = deposit.pattern.fields
+    assert fields["released"].max() > 0.1
+    assert fields["expansion_m"].max() > 10
+    below_capacity = fields["deposit"] < bed.porosity
+    assert fields["dissolved"][below_capacity].max() > 0.01
+    assert not np.any(fields["expansion_m"][below_capacity])
+    broken = replace(bed, jointing=np.ones_like(bed.jointing))
+    vented = compose(site, deposit.grid, (), None, broken)
+    assert vented.pattern.fields["deposit"].max() > 0.5
+    assert not np.any(vented.pattern.fields["expansion_m"])
+
+    raised = magic.displace(ground, ground.heights, deposits, "expansion_m", 1)
+    assert (raised.heights - ground.heights).max() > 10
+    inherited = magic.displace(
+        raised, ground.heights, deposits, "expansion_m", 1, deposits, ground.grid.step
+    )
+    assert np.max(np.abs(inherited.heights - raised.heights)) < 1
+
+
+def test_salt_refines_a_seep_outside_the_bed_without_the_basin() -> None:
+    from shapely import MultiPolygon, Polygon, maximum_inscribed_circle
+
+    st, _, deposits = salt_basin()
+    site = max(deposits.values(), key=lambda o: o.subject.geometry.area).subject
+    footprints = {e.kind: e.footprint for e in site.effects if e.footprint is not None}
+    seep = footprints["dissolved"].difference(footprints["deposit"].union(footprints["reserve"]))
+    assert isinstance(seep, (Polygon, MultiPolygon))
+    radius = maximum_inscribed_circle(seep)
+    centre = Point(radius.coords[0])
+    child = Scale(
+        bounds=centre.buffer(radius.length / 2).bounds,
+        cylindrical=False,
+        latitudes=None,
+        adaptive=1,
+    )
+    assert not child.frame.covers(site.centre)
+    assert not child.frame.intersects(site.geometry)
+    assert seep.covers(child.frame)
+    ground = flat_ground(child, 64)
+    local = magic.salt_layer(
+        replace(st, scale=child), Landforms(1, child, EMPTY, {}), ground, deposits
+    )
+    assert local[site.id].subject.domain.host == site.domain.host
+    assert local.sample(ground.grid, "dissolved", ids={site.id}).max() > site.domain.model.reach
+    assert not np.any(local.sample(ground.grid, "expansion_m", ids={site.id}))
+
+
+def test_sanctuary_redirects_only_new_tectonic_load_into_exposed_flanks() -> None:
+    from atlas.generation.copperhead.processes.landforms.terrain import build
+
+    land, st = plain(WORLD)
+    ground = flat_ground(WORLD, 500)
+    wards = magic.hallowed_layer(st, Landforms(1, WORLD, EMPTY, {}), ground)
+    protection = magic.Protection(wards, ground, ground.heights)
+    k = int(protection.strength.argmax())
+    assert protection.strength.item(k) > 0.6
+    assert protection(ground, np.zeros_like(ground.heights)) is ground
+
+    x, y = ground.grid.points()
+    ridge = fold_belt(Point(x.item(k), y.item(k)))
+    # Supply the position, then allow tectonic deformation as for a generated range.
+    pinned = landforms.world(7, land, st, EMPTY, pins=(ridge,)).formations[0]
+    sites = (replace(pinned, pinned=False),)
+    plain_grade = build(ground, ground.heights, sites, support={})
+    formed = build(ground, ground.heights, sites, support={}, deform=protection)
+    uplift = plain_grade.heights - ground.heights
+    assert uplift.item(k) > 100
+    assert (formed.heights - ground.heights).item(k) < 0.5 * uplift.item(k)
+    assert 50 < protection.change[protection.strength < 0.1].max() < uplift.max()
+    # At unchanged resolution the inherited grade already contains this response.
+    inherited = magic.Protection(wards, formed, ground.heights, wards)
+    build(
+        formed,
+        ground.heights,
+        sites,
+        support={},
+        deform=inherited,
+        inherited=frozenset({ridge.id}),
+        parent_step=ground.grid.step,
+    )
+    assert not np.any(inherited.change)

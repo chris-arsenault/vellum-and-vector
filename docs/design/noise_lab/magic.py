@@ -1,7 +1,7 @@
 """Controlled flat sites for the discrete Copperhead magic catalogues."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from time import perf_counter
@@ -9,8 +9,9 @@ from time import perf_counter
 import numpy as np
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues import magic
+from atlas.generation.copperhead.catalogues.magic.hallowed import crossing
 from atlas.generation.copperhead.families import magic as family
-from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.grid import Grid, gaussian
 from atlas.generation.copperhead.scale import Scale
 from matplotlib.colors import LinearSegmentedColormap, PowerNorm
 from matplotlib.patches import Rectangle
@@ -150,15 +151,37 @@ class Sample:
         return Sample(detail, sources)
 
 
+def incident_force(f):
+    """The flat study supplies its own passing current, including the parent bend."""
+    pattern = magic.HALLOWED.develop(f)
+    incoming = f.carried("east") if f.prior else np.exp(-(((f.y - 900) / 7900) ** 2))
+    strength = pattern.fields["sanctity"]
+    extra = np.maximum(0, strength - f.carried("sanctity")) if f.prior else strength
+    east, north = crossing(incoming, extra)
+    if f.prior:
+        north += f.carried("north")
+    rim = np.maximum(0, np.hypot(east, north) - incoming)
+    return replace(
+        pattern,
+        fields=dict(
+            pattern.fields, incoming=incoming, east=east, north=north, displaced=rim
+        ),
+        focus=pattern.focus + pattern.fields["boundary"] * gaussian(rim, 2),
+    )
+
+
 @lru_cache(maxsize=4)
 def sample(name, seed, style=(1, 1, 1)):
     scale, grid = window((0, 0), SPAN)
     sources = tuple(sample(source, seed) for source in STUDIES[name].inputs)
     inputs = tuple(c.occurrence.influence() for c in sources)
     site = {"greenwood": (-3100, 0), "salt": (2800, 0)}.get(name, (0, 0))
+    model = magic.MODELS[name]
+    if model is magic.HALLOWED:
+        model = replace(model, develop=incident_force)
     return Sample(
         family.establish(
-            magic.MODELS[name],
+            model,
             identity(seed, name),
             seed,
             style,

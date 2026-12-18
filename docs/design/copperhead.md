@@ -459,7 +459,10 @@ retains the ground at four checkpoints. Use `geology.world(seed)` and
    for tectonic sections, platforms, basins, ranges, volcanic edifices
    and impacts in that order. Each pass starts from the previous ground.
    Overlapping branches share a foundation. A host constructs its embedded
-   parts once. Pinned sites take precedence.
+   parts once. Pinned sites take precedence. Fire hardens rock during
+   weathering. Hallowed diverts fault movement and uplift as they occur.
+   Greenwood dissolves soluble ground on the resulting grade, then Salt
+   expands confined beds.
    Tectonic sections sample the same breadth field as their deformation
    bands. They taper along the axis at its tips and toward the coast.
    A cut in low ground or a rise in shallow water uses the available
@@ -539,6 +542,39 @@ material change in their own coordinates before weathering, incision and
 talus movement. Rock may carry Fire without a measurable elevation change.
 Child construction applies the existing inherited relief detail rule.
 
+### Hallowed in geological construction
+
+The [Hallowed catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/hallowed.py)
+places sanctuaries on continental provinces through the shared resolver.
+Competent rock favours anchors. Fractures and jointing weaken connections.
+At each link strength, a path to the exterior distinguishes an open corridor
+from a protected interior. An inner circuit can survive a breach in the
+outer one. No settlement or incident force is needed for sanctity.
+
+`magic.hallowed` retains the source and province IDs, links, anchor strength,
+boundary, enclosed interior, sanctity and permeability. A child resolves
+finer strands and inherits protection from circuits extending beyond its
+window. The flat study supplies a passing current for inspection.
+
+Each generated land fault or uplift pass supplies its signed displacement.
+Overlapping sanctuaries intercept it once at the strongest local sanctity.
+Each shares the load in proportion to its strength. The same transport
+rule as the flat study divides each blocked parcel among reachable outlets.
+For vertical motion these are permeable sites beside the actual circuit,
+weighted by the open ground around them. A narrow breach takes little.
+A rising ridge builds a rim and a subsiding fault cuts a trough. Quiet
+ground stays quiet. Pinned formations and the seafloor bypass diversion.
+
+When a child inherits both the formation and the sanctuary, the full
+ridge or fault drives diversion. The child adds only the finer detail
+of the formation and its response. This resolves the perimeter without
+repeating the parent’s broad uplift. A newly discovered sanctuary
+redirects only movement added at its own scale.
+
+`tectonic_m` sums incident displacements before detail filtering and
+`hallowed_change` sums the signed adjustments applied at this resolution.
+Later landforms act on the changed grade.
+
 ### Greenwood in geological construction
 
 After weathering, the [Greenwood catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/greenwood.py)
@@ -561,6 +597,34 @@ applies after landforms and before coherence. Inherited cuts contribute only
 finer detail, while newly resolved colonies contribute their full cut.
 `greenwood_change` records the signed change at the current scale. A positive
 residual in a refinement means the inherited depression is locally shallower.
+
+### Salt in geological construction
+
+The [Salt catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/salt.py)
+uses the area and depth of structural basins to supply a finite stock of
+ancient residue. A basin can have no deposit. The shared resolver places
+independent sources, retaining the basin ID with each occurrence. This
+stage needs no modern drainage, rainfall or history of settlement.
+
+The same model runs in Noise Lab and on the geological map. The pool,
+scattered pockets or pan follow the basin's bearing. Local relief and pore
+space modify the pressure surface. Permeability and fractures guide brine
+towards receding margins. Each drying cycle leaves crystals that seed the
+next generation. Transport distances follow the physical source and the
+scale of local exchange, independent of the work grid's padding.
+
+`magic.salt` indexes deposits by occurrence ID. The crystalline body,
+dissolved brine and unspent reserve have separate footprints. Even a
+crop containing only seepage can retain the deposit without its source
+or basin. The child inherits pressure, first precipitation and the three
+stocks, then resolves local rewetting along the earlier margins.
+
+Only solid residue exceeding pore capacity expands a buried bed. Bedding
+confines that expansion while joints and faults release pressure.
+`expansion_m` is the response of one deposit. `salt_change` is the actual
+signed terrain edit across the map. The shared displacement operation
+applies the full response for new sources and only finer detail for
+inherited ones. Negative detail locally reduces inherited expansion.
 
 ### First editor milestone
 

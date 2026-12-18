@@ -37,6 +37,9 @@ class Construction:
     foundation: Surface
     formed: Surface
     greenwood_change: Field
+    salt_change: Field
+    tectonic_m: Field
+    hallowed_change: Field
 
 
 @dataclass(frozen=True)
@@ -142,6 +145,10 @@ def construct(
     fire = magic.fire_layer(st, forms, parent.magic.fire if parent else None)
     hardening = fire.sample(grid, "hardening")
     mark("fire")
+    old_wards = parent.magic.hallowed if parent else None
+    wards = magic.hallowed_layer(st, forms, base, old_wards)
+    protection = magic.Protection(wards, base, coast.distance, old_wards)
+    mark("hallowed")
     period = land.scale.width if land.scale.cylindrical else None
     support: Support = {}
     formed = build(
@@ -151,19 +158,27 @@ def construct(
         period,
         support=support,
         hardening=hardening,
+        deform=protection,
         inherited=frozenset(s.id for s in parent.forms.formations) if parent else frozenset(),
         parent_step=parent.formed.grid.step if parent else None,
     )
     mark("construction")
     prior = parent.magic.greenwood if parent else None
     colonies = magic.greenwood_layer(st, forms, formed, prior)
-    sources = Magic(fire, colonies)
+    parent_step = parent.formed.grid.step if parent else None
     before = formed.heights
-    formed = magic.dissolve(
-        formed, coast.distance, colonies, prior, parent.formed.grid.step if parent else None
+    formed = magic.displace(
+        formed, coast.distance, colonies, "dissolution_m", -1, prior, parent_step
     )
     greenwood_change = formed.heights - before
     mark("greenwood")
+    prior = parent.magic.salt if parent else None
+    deposits = magic.salt_layer(st, forms, formed, prior)
+    sources = Magic(fire, colonies, deposits, wards)
+    before = formed.heights
+    formed = magic.displace(formed, coast.distance, deposits, "expansion_m", 1, prior, parent_step)
+    salt_change = formed.heights - before
+    mark("salt")
     return (
         Construction(
             seed,
@@ -178,6 +193,9 @@ def construct(
             base,
             formed,
             greenwood_change,
+            salt_change,
+            protection.incoming,
+            protection.change,
         ),
         support,
         inherited,
@@ -223,6 +241,9 @@ def run(
         raw.foundation,
         raw.formed,
         raw.greenwood_change,
+        raw.salt_change,
+        raw.tectonic_m,
+        raw.hallowed_change,
         terrain,
         summits,
     )

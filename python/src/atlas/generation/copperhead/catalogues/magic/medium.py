@@ -18,6 +18,7 @@ from atlas.generation.copperhead.families.resolution import Effect, Family, Radi
 from atlas.generation.copperhead.grid import Grid, fractal2d, smoothstep
 from atlas.generation.copperhead.products.landforms import Feature, Landforms
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Structure
+from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.skeletons import Segment, rasterize_segments
 from atlas.generation.copperhead.spatial import parts
 from atlas.generation.materials.crust import CRUSTS
@@ -88,6 +89,7 @@ class Habitat:
     apron: int
     growth: int
     samples_per_cell: int
+    samples_per_source: int = 48
 
 
 @dataclass(frozen=True)
@@ -97,9 +99,12 @@ class Bedrock:
     jointing: Field
     permeability: Field
     solubility: Field
+    bedding: Field
+    porosity: Field
     land: Field
     faults: Field
     bearing: float
+    grade_m: Field | None = None
     trunk: Path | None = None
 
 
@@ -192,7 +197,7 @@ def belt(distance: Field, width: float | Field) -> Field:
     return 1 - smoothstep(0.0, width, np.abs(distance))
 
 
-def bedrock(st: Structure, grid: Grid, bearing: float) -> Bedrock:
+def bedrock(st: Structure, grid: Grid, bearing: float, ground: Surface | None = None) -> Bedrock:
     x, y = grid.points()
     xy = np.column_stack((x.ravel(), y.ravel()))
     samples_at = st.sample(xy, nearest=True)
@@ -247,9 +252,12 @@ def bedrock(st: Structure, grid: Grid, bearing: float) -> Bedrock:
         np.array([ROCKS[k].jointing for k in ROCK_KEYS])[rock].reshape(x.shape),
         np.array([ROCKS[k].permeability for k in ROCK_KEYS])[rock].reshape(x.shape),
         np.array([ROCKS[k].solubility for k in ROCK_KEYS])[rock].reshape(x.shape),
+        np.array([ROCKS[k].bedding for k in ROCK_KEYS])[rock].reshape(x.shape),
+        np.array([ROCKS[k].porosity for k in ROCK_KEYS])[rock].reshape(x.shape),
         np.array([float(not CRUSTS[k].marine) for k in CRUST_KEYS])[samples_at.crust].reshape(
             x.shape
         ),
         faults,
         bearing,
+        ground.sample(x, y, wraps=st.scale.cylindrical) if ground is not None else None,
     )

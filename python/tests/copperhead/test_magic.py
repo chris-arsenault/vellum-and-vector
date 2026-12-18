@@ -5,7 +5,7 @@ import numpy as np
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues import magic
 from atlas.generation.copperhead.catalogues.magic.greenwood import colonize
-from atlas.generation.copperhead.catalogues.magic.hallowed import enclosure
+from atlas.generation.copperhead.catalogues.magic.hallowed import crossing, enclosure
 from atlas.generation.copperhead.catalogues.magic.medium import Influence, Style
 from atlas.generation.copperhead.families.magic import Occurrence, establish, refine
 from atlas.generation.copperhead.grid import Grid
@@ -137,5 +137,70 @@ def test_breaching_the_circuit_exposes_the_interior_but_leaves_the_inner_ward() 
 def test_hallowed_diverts_incident_force_to_the_flanks() -> None:
     fields = site("hallowed", (2, 2, 0)).pattern.fields
     inside = fields["interior"] > 0.4
-    assert fields["east"][inside].mean() < fields["incoming"][inside].mean() * 0.8
-    assert fields["displaced"].max() > 0.25
+    assert "incoming" not in fields
+    incoming = np.exp(-(((Y - 900) / 7900) ** 2))
+    east, north = crossing(incoming, fields["sanctity"])
+    assert east[inside].mean() < incoming[inside].mean() * 0.8
+    assert (np.hypot(east, north) - incoming).max() > 0.25
+
+
+def test_a_crossing_ridge_feeds_the_exposed_perimeter_even_on_refinement() -> None:
+    from scipy.ndimage import distance_transform_edt
+
+    from atlas.generation.copperhead.families.resolution import Family
+    from atlas.generation.copperhead.processes.magic import Protection
+    from atlas.generation.copperhead.products.magic import Layer
+    from atlas.generation.copperhead.products.terrain import Surface
+
+    sanctuary = site("hallowed")
+    wards = Layer(Family(subjects=(sanctuary.subject,)), {sanctuary.subject.id: sanctuary}, None)
+    distance = distance_transform_edt(sanctuary.pattern.fields["sanctity"] < 0.1)
+    rim = (distance > 0) & (distance < 4)
+    ridge = 200 * np.exp(-(((Y - 900) / 2700) ** 2))
+    grade = Surface(GRID, 1500 + ridge)
+    quiet = np.zeros_like(ridge)
+    fresh = Protection(wards, grade, grade.heights)
+    fresh(grade, quiet, (ridge, 7000.0))
+    assert not np.any(fresh.change)
+    for prior in (None, (ridge, 7000.0)):
+        protection = Protection(wards, grade, grade.heights, wards)
+        protection(grade, ridge if prior is None else quiet, prior)
+        rise = protection.change[rim]
+        # Most of the blocked ridge should reappear along a band of open
+        # ground. A lone spike or a diffuse halo cannot satisfy both checks.
+        assert rise.sum() > 0.55 * (ridge * protection.strength).sum()
+        assert np.median(rise) > 20
+        assert protection.change[distance > 9].max() < 10
+
+
+def test_partial_sanctuary_keeps_the_inside_of_an_offscreen_circuit() -> None:
+    root = site("hallowed", (2, 2, 0))
+    fields = root.pattern.fields
+    # Look through a small window inside a loop, away from the original anchor.
+    k = np.argmax(fields["interior"] * np.hypot(X, Y) * (1 - fields["boundary"]))
+    x, y = X.item(k), Y.item(k)
+    child = Scale(bounds=(x - 450, y - 450, x + 450, y + 450), cylindrical=False, latitudes=None)
+    assert not child.frame.contains(root.subject.centre)
+    local = refine(root, child, Grid.cover(child.bounds, child.width / 48))
+    assert local is not None and local.subject.id == root.subject.id
+    assert local.pattern.fields["interior"].mean() > 0.3
+    assert enclosure(local.pattern.fields["boundary"]).mean() < 0.1
+
+
+def test_extra_padding_does_not_move_the_brine_front() -> None:
+    from atlas.generation.copperhead.families.magic import compose
+    from atlas.generation.copperhead.processes.magic import square
+
+    pool = site("salt", (0, 1, 1))
+    padded = compose(pool.subject, square(0, 0, 192, GRID.step), (), None)
+
+    # Doubling the work area along each axis must not double the seepage range.
+    def reach(o: Occurrence) -> float:
+        x, y = o.grid.points()
+        wet = o.pattern.fields["dissolved"] > o.subject.domain.model.reach
+        radius: Field = np.hypot(x, y)[wet]
+        return radius.item(int(np.argmax(radius)))
+
+    radius = reach(pool)
+    assert radius > 4000
+    assert 0.85 * radius < reach(padded) < 1.15 * radius

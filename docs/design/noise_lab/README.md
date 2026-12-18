@@ -75,8 +75,8 @@ bounds, sampling distance, extrema, summit counts and shoreline conflicts.
 
 Greenwood runs after landforms on the weathered grade. Inspect the most
 extensive dissolution on that map or supply `--focus X_M Y_M` to follow
-the nearest spring. Both magic layers run in ordinary generation. The
-inspection flags choose which one the harness follows.
+the nearest spring. Fire, Hallowed, Greenwood and Salt run in ordinary generation.
+The inspection flags choose which one the harness follows.
 
 ```sh
 scripts/science geology --seed 7 --greenwood --before-coherence
@@ -89,6 +89,40 @@ The signed change shows the actual terrain edit for all colonies in the
 window, including finer detail on the inherited grade. The JSON and NPZ
 exports retain the host, active and dormant footprints, exchange, front,
 age and reservoirs.
+
+To inspect Hallowed on real terrain, run
+
+```sh
+scripts/science geology --seed 7 --hallowed --before-coherence
+```
+
+The automatic view follows the sanctuary window with the most redirected
+movement. The nested cut follows a section of its boundary with the source
+outside the frame. Use `--focus X_M Y_M` to follow a chosen location.
+The overlay shows gold anchors, blue links and violet protected ground.
+The comparison sheet separates anchor strength, circuit integrity and
+enclosed ground from the signed incident displacement and local change.
+Red means higher and blue means lower. For a subsiding fault, protection
+raises the interior relative to the unprotected ground. The JSON records
+the source and host IDs, the peak incident displacement and both extremes
+of the change. Omit `--before-coherence` to see the finished topography.
+
+Salt follows Greenwood. To inspect the crystalline beds and the terrain
+change before reconciliation, run
+
+```sh
+scripts/science geology --seed 7 --salt --before-coherence
+```
+
+The automatic view follows a deposit with extensive remobilization. The
+region frames the deposit and the nested crop follows an active margin
+with the source outside the cut. Supply `--focus X_M Y_M` to use the usual
+map windows around a chosen point. The overlay shows mobile brine in blue,
+solid residue in ivory, early crust in gold and recent fronts in red.
+The comparison sheet separates first precipitation, dissolved stock, solid
+residue and the latest front from the signed terrain edit. The JSON records
+the deposit and basin IDs and whether the source lies inside each selection.
+The NPZ files include the unspent reserve, released material and bed expansion.
 
 Fire runs during normal geological construction. To follow a source
 through both refinements, run the comparison on a specific mountain belt.

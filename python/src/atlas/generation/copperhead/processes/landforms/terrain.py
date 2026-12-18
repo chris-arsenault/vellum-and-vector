@@ -1,6 +1,6 @@
 """Apply physical hosts in order. Each pass sees the result of earlier passes."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from itertools import groupby
 from uuid import UUID
 
@@ -75,9 +75,11 @@ def build(
     inherited: frozenset[UUID] = frozenset(),
     parent_step: float | None = None,
     hardening: Field | None = None,
+    deform: Callable[[Surface, Field, tuple[Field, float] | None], Surface] | None = None,
 ) -> Surface:
     offsets = (0.0, -period, period) if period else (0.0,)
-    for _, batch in groupby(sorted(sites, key=order), order):
+    for (pinned, stage, marine), batch in groupby(sorted(sites, key=order), order):
+        tectonic = not pinned and not marine and stage in (Stage.FAULT, Stage.UPLIFT)
         edits: list[Edit] = []
         prior: list[Edit] = []
         coverage = None
@@ -100,6 +102,14 @@ def build(
             # displacement once, avoiding a second uplift for each carried site.
             delta = surface.apply(prior).heights - surface.heights
             detail = finer(delta, surface.grid.step, parent_step, coverage)
-            surface = Surface(surface.grid, surface.heights + accommodate(surface.heights, detail))
-        surface = surface.apply(edits)
+            detail = accommodate(surface.heights, detail)
+            surface = Surface(surface.grid, surface.heights + detail)
+            if deform and tectonic:
+                # A broad inherited ridge still drives fine deformation at its edges.
+                surface = deform(surface, detail, (delta, parent_step))
+        if edits:
+            before = surface
+            surface = surface.apply(edits)
+            if deform and tectonic:
+                surface = deform(surface, surface.heights - before.heights, None)
     return surface
