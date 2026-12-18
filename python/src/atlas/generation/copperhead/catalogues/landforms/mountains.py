@@ -33,7 +33,7 @@ from atlas.generation.copperhead.skeletons import (
 )
 
 from . import terrain
-from .sampling import ROOT, Frame, Model, read, rotate, window
+from .sampling import ROOT, Frame, Model, Strength, read, rotate, window
 
 
 class Growth(TypedDict):
@@ -248,7 +248,9 @@ class MountainStyle(Model):
         bounds = window(a, b)
         if bounds == ROOT or graph.root is None:
             cells = frame.cells(N, minimum=32)
-            root = run(self, frame.seed, cells)
+            root = run(
+                self, frame.seed, cells, strength=frame.strength(*rotate(frame.u, frame.v, TH))
+            )
             graph.root = root["network"]
             if bounds == ROOT:
                 a, b = rotate(frame.u, frame.v, TH)
@@ -267,6 +269,7 @@ class MountainStyle(Model):
             zoom / source.zoom,
             frame.seed,
             aspect=aspect,
+            strength=frame.strength(a, b),
             cells=max(2, math.ceil(f.width / (zoom * frame.step))),
         )
         graph.windows[bounds] = detail["network"]
@@ -523,7 +526,7 @@ def build_skeleton(base: Base, seed: int) -> tuple[list[Segment], Field]:
     return g.segs, np.array(g.junctions).reshape(-1, 3) if g.junctions else np.zeros((0, 3))
 
 
-def run(st: MountainStyle, seed: int, n: int = N) -> Surface:
+def run(st: MountainStyle, seed: int, n: int = N, *, strength: Strength | None = None) -> Surface:
     base = make_base(seed, st, n=n)
     P = base["P"]
     segs, junc = build_skeleton(base, seed)
@@ -587,7 +590,8 @@ def run(st: MountainStyle, seed: int, n: int = N) -> Surface:
     lith = native.fractal2d(
         (X + 0.5) * 9.0, (Y + 0.5) * 9.0, seed + 4, wavelength=1.0, octaves=4, hurst=1.0, mode="fbm"
     )
-    R = np.clip(Rh + 0.22 * lith, 0.0, 1.0)
+    hard = np.clip(Rh + 0.22 * lith, 0.0, 1.0)
+    R = hard if strength is None else strength.apply(hard, X, Y)
 
     uplift = P["relief"] * (0.5 * base["B"] + 0.85 * S)
     Xn, Yn = X + 0.5, Y + 0.5
@@ -830,6 +834,7 @@ def refine_window(
     *,
     aspect: float = 1.0,
     cells: int = N,
+    strength: Strength | None = None,
 ) -> Detail:
     """Drape inherited crests, grow finer spurs and evolve the surface in a padded window."""
     P = st.params()
@@ -937,7 +942,8 @@ def refine_window(
     lith = native.fractal2d(
         Xn * 9.0, Yn * 9.0, seed + 4, wavelength=1.0, octaves=4 + oct_extra, hurst=0.88, mode="fbm"
     )
-    R = np.clip(Rh + 0.22 * lith, 0.0, 1.0)
+    hard = np.clip(Rh + 0.22 * lith, 0.0, 1.0)
+    R = hard if strength is None else strength.apply(hard, X, Y)
 
     uplift = P["relief"] * (0.5 * base_child["B"] + 0.85 * S)
     wx = native.fractal2d(

@@ -297,6 +297,7 @@ def export(s, folder, stem):
         "style": domain.style,
         "axes": label(s),
         "causes": [str(c) for c in domain.causes],
+        "host": str(domain.host) if domain.host else None,
         "centres_m": o.grid.centres,
         "step_m": o.grid.step,
         "quantity": domain.model.quantity,

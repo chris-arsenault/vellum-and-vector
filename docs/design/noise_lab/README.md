@@ -73,6 +73,41 @@ The PNG and JSON under `.artifacts/noise-lab/out/geology/` share the
 seed in their filenames. The JSON includes elapsed time, CPU time, stage timings, physical
 bounds, sampling distance, extrema, summit counts and shoreline conflicts.
 
+Fire runs during normal geological construction. To follow a source
+through both refinements, run the comparison on a specific mountain belt.
+
+```sh
+scripts/science geology --seed 7 --fire --focus 4741224.5 2054891.5
+```
+
+Without a focus, `--fire` chooses a source on prominent relief when available.
+The `-fire-overlay.png` map places Fire energy (red), conducting veins
+(gold) and stored cores (ivory) over shaded terrain. The main map shows
+the selected source at the finest available resolution. The two locator
+maps include all Fire sources in their respective windows. White boxes
+mark the next view. Colour and opacity use the same intensity curves
+across maps.
+
+When the world has linked Fire systems, `-fire-systems.png` shows their
+districts together with a scale bar for each view. Length follows the
+mineralized trunk, including spent reaches. The geology JSON lists each
+system's ID, tectonic host, total length and the district IDs resolved
+at each level. To follow a district of the north–south system on seed 7,
+run `scripts/science geology --seed 7 --fire --focus 3464946 626185`.
+
+The first four columns of the `-fire.png` comparison show the occurrence on its own
+physical grid. The fifth shows the signed change in raw terrain height
+from Fire hardening in that window. Red means higher and blue means lower.
+The last column shows the resulting terrain. Each row uses the same
+source identity. Its JSON and NPZ files include host identity, path
+lineage, influence footprint and the resolved quantities.
+
+The comparison repeats landform construction with ordinary resistance
+on the same foundation, keeping inherited terrain in both samples. It
+measures the contribution at that level. It includes any overlapping
+Fire sources in the window. This extra diagnostic work runs outside
+the reported generation timings.
+
 Run `scripts/science geology --seed 7 --before-coherence` to draw the
 constructed heights with the topo renderer. The world, region and nested
 crop all stop before reconciliation. Each child reads its parent's raw

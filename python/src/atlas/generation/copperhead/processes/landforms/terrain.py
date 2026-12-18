@@ -27,6 +27,7 @@ def changes(
     site: Feature,
     offsets: tuple[float, ...],
     support: Support,
+    hardening: Field | None,
     coverage: Field | None = None,
 ) -> Iterator[Edit]:
     f = site.domain
@@ -36,7 +37,9 @@ def changes(
         w = surface.window((a + dx, b, c + dx, d), f.width * action.apron)
         if w is None:
             continue
-        p = Relief(site.shifted(dx)).sample(w.grid)
+        p = Relief(site.shifted(dx)).sample(
+            w.grid, w.read(hardening) if hardening is not None else None
+        )
         shore = w.read(distance)
         allowed = np.equal(shore < 0, f.marine)
         run = f.model.coastal_run(f)
@@ -71,6 +74,7 @@ def build(
     support: Support,
     inherited: frozenset[UUID] = frozenset(),
     parent_step: float | None = None,
+    hardening: Field | None = None,
 ) -> Surface:
     offsets = (0.0, -period, period) if period else (0.0,)
     for _, batch in groupby(sorted(sites, key=order), order):
@@ -81,9 +85,11 @@ def build(
             if site.id in inherited:
                 if coverage is None:
                     coverage = np.zeros_like(surface.heights)
-                prior.extend(changes(surface, distance, site, offsets, support, coverage))
+                prior.extend(
+                    changes(surface, distance, site, offsets, support, hardening, coverage)
+                )
             else:
-                edits.extend(changes(surface, distance, site, offsets, support))
+                edits.extend(changes(surface, distance, site, offsets, support, hardening))
         # Combine contemporaneous raises before cuts, independent of the
         # order in which intersecting tectonic courses were localized.
         edits.sort(key=lambda e: e.operation == "lower")

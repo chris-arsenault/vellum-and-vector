@@ -36,7 +36,7 @@ from atlas.generation.copperhead.skeletons import (
 from atlas.generation.copperhead.spatial import Geometry
 
 from . import terrain
-from .sampling import Frame, Model, rotate
+from .sampling import Frame, Model, Strength, rotate
 
 if TYPE_CHECKING:
     from .definition import Formation
@@ -138,7 +138,7 @@ class VolcanicStyle(Model):
 
     def sample(self, frame: Frame) -> tuple[Field, Field]:
         a, b = rotate(frame.u, frame.v, TH)
-        vent = run(self, frame.seed, frame.cells(N))
+        vent = run(self, frame.seed, frame.cells(N), strength=frame.strength(a, b))
         heights = vent["h2"] / self.params()["relief"] - vent["base"]["plain"]
         return frame.weather(a, b, heights, vent["R"])
 
@@ -575,7 +575,7 @@ def apply_collapse(
     return np.maximum(0.0, h), rim_hard, erase_plug
 
 
-def run(st: VolcanicStyle, seed: int, n: int = N) -> Surface:
+def run(st: VolcanicStyle, seed: int, n: int = N, *, strength: Strength | None = None) -> Surface:
     X, Y = native.unit_grid(n)
     base = make_base(seed, st, n)
     P = base["P"]
@@ -604,6 +604,8 @@ def run(st: VolcanicStyle, seed: int, n: int = N) -> Surface:
         0.98,
     )
 
+    if strength is not None:
+        resistance = strength.apply(resistance, X, Y)
     wx = native.fractal2d(
         Xn * 4.5, Yn * 4.5, seed + 61, wavelength=1.0, octaves=3, hurst=0.9, mode="fbm"
     )

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy import ndimage as ndi
+from scipy.spatial import cKDTree
 
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.grid import fractal2d, incise, smoothstep
@@ -60,6 +61,26 @@ def read(field: Field, x: Field, y: Field, bounds: Bounds = ROOT) -> Field:
 
 
 @dataclass(frozen=True)
+class Strength:
+    """Terrain cell centres expressed in the formation solver's coordinates."""
+
+    a: Field
+    b: Field
+    fraction: Field
+
+    def apply(self, resistance: Field, x: Field, y: Field) -> Field:
+        # A curving belt has no single affine inverse. Interpolate from nearby
+        # terrain samples and limit support to their local cell footprint.
+        points = np.column_stack((self.a.ravel(), self.b.ravel()))
+        tree = cKDTree(points)
+        distance, index = tree.query(np.column_stack((x.ravel(), y.ravel())), k=min(4, len(points)))
+        weights = 1.0 / (1e-16 + distance**2)
+        value = np.sum(weights * self.fraction.ravel()[index], axis=1) / np.sum(weights, axis=1)
+        value[distance[:, 0] > 1.5 * np.ptp(points, axis=0).max() / max(self.a.shape)] = 0
+        return resistance + (1 - resistance) * value.reshape(x.shape)
+
+
+@dataclass(frozen=True)
 class Frame:
     subject: Subject[Formation]
     seed: int
@@ -69,6 +90,12 @@ class Frame:
     dy: Field
     signed: Field
     step: float
+    hardening: Field | None = None
+
+    def strength(self, a: Field, b: Field) -> Strength | None:
+        if self.hardening is None or not np.any(self.hardening) or self.hardening.size < 2:
+            return None
+        return Strength(a, b, self.hardening)
 
     def cells(self, reference: int, *, minimum: int = 64) -> int:
         # Two samples per output cell. The model specifies how many samples

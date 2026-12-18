@@ -31,7 +31,7 @@ from atlas.generation.copperhead.grid import lerp, norm01, smoothstep
 from atlas.generation.copperhead.scale import Bounds
 
 from . import terrain
-from .sampling import Frame, Model, read, window
+from .sampling import Frame, Model, Strength, read, window
 
 if TYPE_CHECKING:
     from .definition import Formation
@@ -90,7 +90,7 @@ class ImpactStyle(Model):
     def sample(self, frame: Frame) -> tuple[Field, Field]:
         a, b = 0.50 * frame.u, 0.50 * frame.v
         bounds = window(a, b)
-        crater = run(self, frame.seed, bounds, n=frame.cells(N))
+        crater = run(self, frame.seed, bounds, n=frame.cells(N), strength=frame.strength(a, b))
         return read(crater["h2"] - crater["ground"], a, b, bounds) / 0.30, read(
             crater["R"], a, b, bounds
         )
@@ -232,6 +232,8 @@ def run(
     seed: int = 7,
     window: tuple[float, float, float, float] = (-0.5, -0.5, 0.5, 0.5),
     n: int = N,
+    *,
+    strength: Strength | None = None,
 ) -> Surface:
     impact, rng = event(st, seed)
     r0, ecc, cell_seed = impact.radius, impact.eccentricity, impact.seed
@@ -549,6 +551,8 @@ def run(
     rim_ring = np.exp(-(((u - 1.0) / 0.08) ** 2)) * (1.0 - breach_cut)
     R_hard = np.clip(0.22 + 0.68 * rim_ring + 0.78 * Rh_cen + 0.45 * astro_rings / 0.16, 0.08, 0.98)
 
+    if strength is not None:
+        R_hard = strength.apply(R_hard, X, Y)
     # Light post-impact stream gully & talus relaxation (stronger on degraded/breached craters, minimal on fresh/infilled floor)
     kappa = (0.016 + 0.032 * st.wear) / (math.pow(zoom, 0.18))
     diff = (0.012 + 0.045 * st.wear) / (math.pow(zoom, 0.16))

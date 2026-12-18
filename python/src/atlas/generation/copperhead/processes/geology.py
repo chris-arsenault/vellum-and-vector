@@ -10,12 +10,13 @@ from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import Landforms
+from atlas.generation.copperhead.products.magic import Magic
 from atlas.generation.copperhead.products.provinces import Structure
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Bounds, Scale
 from atlas.generation.requests import Controls, Defaults
 
-from . import coherence, continents, landforms, provinces
+from . import coherence, continents, landforms, magic, provinces
 from .coherence import Constraints, Summits
 from .continents.terrain import Coast, ground
 from .landforms.terrain import Support, build
@@ -32,6 +33,8 @@ class Construction:
     structure: Structure
     substrate: Surface
     forms: Landforms
+    magic: Magic
+    foundation: Surface
     formed: Surface
 
 
@@ -135,6 +138,9 @@ def construct(
         else landforms.world(seed, land, st, controls.landforms, roll=roll)
     )
     mark("landforms")
+    sources = magic.develop(st, forms, parent.magic if parent else None)
+    hardening = sources.sample(grid, "hardening")
+    mark("fire")
     period = land.scale.width if land.scale.cylindrical else None
     support: Support = {}
     formed = build(
@@ -143,12 +149,15 @@ def construct(
         forms.formations,
         period,
         support=support,
+        hardening=hardening,
         inherited=frozenset(s.id for s in parent.forms.formations) if parent else frozenset(),
         parent_step=parent.formed.grid.step if parent else None,
     )
     mark("construction")
     return (
-        Construction(seed, controls, constraints, land, coast, st, substrate, forms, formed),
+        Construction(
+            seed, controls, constraints, land, coast, st, substrate, forms, sources, base, formed
+        ),
         support,
         inherited,
     )
@@ -189,6 +198,8 @@ def run(
         raw.structure,
         raw.substrate,
         raw.forms,
+        raw.magic,
+        raw.foundation,
         raw.formed,
         terrain,
         summits,

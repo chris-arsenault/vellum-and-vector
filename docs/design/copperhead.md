@@ -476,6 +476,54 @@ that distance. Edge blending uses the same coastal weight so it cannot
 restore deep ocean at a newly resolved beach. A child keeps its own realized
 fields, with no chain of runtime parent queries.
 
+### Fire in geological construction
+
+After landform selection and before weathering, the
+[magic process](../../python/src/atlas/generation/copperhead/processes/magic/__init__.py)
+resolves Fire on the geological map. The
+[Fire catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/fire.py)
+uses the rock suites of continental provinces, exposure of mineralized
+formations and material deposited by impacts. The
+[family](../../python/src/atlas/generation/copperhead/families/magic.py)
+uses the shared population ranks and resolver to place sources, retain
+their geological hosts and develop finer branches from inherited veins.
+
+An independent deposit can also coexist with a longer **Fire system**.
+Connected faults, sutures, rifts and arcs can carry a deep supply. The
+chance of ignition rises with connected length. Where the host crosses
+a province contact, that contrast can trap the deposit. A persistent
+supply can follow an entire continental trace. The catalogue bends the
+course inside the fracture band before dividing it into districts.
+Adjacent districts share a trunk endpoint. Each takes its share of the
+remaining supply according to local rock conductance. Spent reaches keep
+the mineralized path between active districts.
+
+`magic.systems` records the system ID, tectonic host and complete course.
+Each district has its own occurrence ID with the system as its parent.
+Only districts in reach are carried into a refinement, together with the
+system they belong to. A child can follow a trunk back to its origin
+even when no core or trace of the original host lies in view.
+
+The same composition engine runs in the flat study and production.
+Production supplies real rock conductance, jointing, hardness, fracture
+proximity and orientation. Each source has its own physical extent.
+Refinement follows the body's reach and incoming paths even when the core
+lies outside the child. A local grid carries forward stored stock,
+altered rock and radiation while smaller fractures resolve.
+The work grid reserves room for both radiation kernels independently of
+the body's physical size. If a strand or its influence reaches a numerical
+edge, the grid grows at the same spacing. A deliberate cut outside a
+child's working margin can still cross the inherited network.
+
+Both construction and finished geology expose `magic.fire` by occurrence ID.
+The [product](../../python/src/atlas/generation/copperhead/products/magic.py)
+retains core stock, current, spent paths, buried reserves and other
+quantities independently of terrain. The baked margins of veins increase
+resistance, including after a vein is spent. Landform solvers sample this
+material change in their own coordinates before weathering, incision and
+talus movement. Rock may carry Fire without a measurable elevation change.
+Child construction applies the existing inherited relief detail rule.
+
 ### First editor milestone
 
 Use the existing continental geology checkpoint for the first full editor

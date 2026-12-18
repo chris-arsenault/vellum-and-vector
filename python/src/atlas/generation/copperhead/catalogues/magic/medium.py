@@ -67,6 +67,16 @@ class Model:
 
 
 @dataclass(frozen=True)
+class Bedrock:
+    conductance: Field
+    hardness: Field
+    jointing: Field
+    faults: Field
+    bearing: float
+    trunk: Path | None = None
+
+
+@dataclass(frozen=True)
 class Frame:
     source: UUID
     seed: int
@@ -75,8 +85,10 @@ class Frame:
     grid: Grid
     x: Field
     y: Field
+    extent_m: float
     prior: tuple[Grid, Pattern] | None = None
     inputs: tuple[Influence, ...] = ()
+    bedrock: Bedrock | None = None
 
     @property
     def step(self) -> float:
@@ -102,6 +114,36 @@ class Frame:
         if self.prior is None:
             return ()
         return Family(subjects=self.prior[1].paths).within(box(*self.grid.centres)).resolved
+
+    def stroke(
+        self, xy: Field, force: float
+    ) -> tuple[np.typing.NDArray[np.intp], np.typing.NDArray[np.intp], Field]:
+        """Rasterize a single course only on the cells its segments can touch."""
+        points = (xy - (self.grid.x.item(0), self.grid.y.item(0))) / self.step
+        lower = np.maximum(0, np.floor(points.min(axis=0))).astype(np.intp)
+        upper = np.minimum(len(self.grid.x) - 1, np.ceil(points.max(axis=0))).astype(np.intp)
+        x0, y0 = lower.item(0), lower.item(1)
+        x1, y1 = upper.item(0), upper.item(1)
+        if x0 > x1 or y0 > y1:
+            empty = np.empty(0, dtype=np.intp)
+            return empty, empty, np.empty(0)
+        points -= (x0, y0)
+        segments = [
+            (
+                points.item(i - 1, 0),
+                points.item(i - 1, 1),
+                points.item(i, 0),
+                points.item(i, 1),
+                force,
+                force,
+            )
+            for i in range(1, len(points))
+        ]
+        line = rasterize_segments(segments, int(1 + max(x1 - x0, y1 - y0)))[
+            : y1 - y0 + 1, : x1 - x0 + 1
+        ]
+        rows, cols = np.nonzero(line)
+        return rows + y0, cols + x0, line[rows, cols]
 
     def lines(self, paths: tuple[Path, ...]) -> Field:
         """Burn connected courses including segments entering from outside the frame."""

@@ -115,7 +115,14 @@ class Structure:
         return rows[keep], ids[cols[keep]], distances[keep]
 
     def locate(self, points: Field, *, nearest: bool = False) -> Indices:
-        sites = np.asarray(geo.points(wrapped(points, self.scale)))
+        xy = wrapped(points, self.scale)
+        if nearest:
+            # Provinces tile the chart. An exterior point is closest to the
+            # province covering its projection on the frame. Only project
+            # the lookup, so the rock layout continues at real coordinates.
+            a, b, c, d = self.scale.bounds
+            xy = np.clip(xy, (a, b), (c, d))
+        sites = np.asarray(geo.points(xy))
         result = np.full(len(points), -1, dtype=np.int64)
         hits = self.index.query(sites)
         keep = geo.covers(self.index.geometries[hits[1]], sites[hits[0]])

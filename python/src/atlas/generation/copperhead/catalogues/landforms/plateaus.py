@@ -36,7 +36,7 @@ from atlas.generation.copperhead.skeletons import (
 )
 
 from . import terrain
-from .sampling import Frame, Model, coordinates, rotate
+from .sampling import Frame, Model, Strength, coordinates, rotate
 
 
 class Base(TypedDict):
@@ -152,9 +152,9 @@ class PlateauStyle(Model):
         for shape in shapes:
             mask |= contains_xy(shape, x * span, y * span)
         inward = np.asarray(ndi.distance_transform_edt(mask), dtype=np.float64) / n
-        surface = run(self, frame.seed, inward=inward)
-        heights = surface["h2"] / self.params()["relief"] - surface["base"]["foreland"]
         a, b = rotate(frame.u, frame.v, TH)
+        surface = run(self, frame.seed, inward=inward, strength=frame.strength(a / span, b / span))
+        heights = surface["h2"] / self.params()["relief"] - surface["base"]["foreland"]
         return frame.weather(a / span, b / span, heights, surface["R"], span)
 
     def label(self) -> str:
@@ -479,12 +479,16 @@ def apply_stratigraphy(carved_plateau: Field, base: Base) -> tuple[Field, Field]
     return np.clip(h_shaped, 0.0, 1.2), resistance
 
 
-def run(st: PlateauStyle, seed: int, *, inward: Field | None = None) -> Surface:
+def run(
+    st: PlateauStyle, seed: int, *, inward: Field | None = None, strength: Strength | None = None
+) -> Surface:
     X, Y = native.unit_grid(N if inward is None else len(inward))
     base = make_base(seed, st, inward)
     P = base["P"]
     canyon_sk, carved_plateau, butte_markers = dissect_plateau(base, seed)
     h_strata, resistance = apply_stratigraphy(carved_plateau, base)
+    if strength is not None:
+        resistance = strength.apply(resistance, X, Y)
 
     Xn, Yn = X + 0.5, Y + 0.5
     wx = native.fractal2d(

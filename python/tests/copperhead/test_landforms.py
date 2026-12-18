@@ -1,6 +1,7 @@
 """Landform resolution on supplied structure, with no world simulation."""
 
 from dataclasses import replace
+from itertools import pairwise
 from math import pi
 
 import numpy as np
@@ -9,17 +10,25 @@ from shapely import LineString, Point, box
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.landforms import settings
 from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
+from atlas.generation.copperhead.catalogues.landforms.mountains import MountainStyle
 from atlas.generation.copperhead.catalogues.landforms.volcanics import VolcanicStyle
-from atlas.generation.copperhead.catalogues.tectonics import SPREADING, SUBDUCTION, Role
+from atlas.generation.copperhead.catalogues.tectonics import FAULTING, SPREADING, SUBDUCTION, Role
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.families.landforms import feature
 from atlas.generation.copperhead.families.provinces import province
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.families.systems import route
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes import landforms
+from atlas.generation.copperhead.processes import landforms, magic
 from atlas.generation.copperhead.products.continents import Continents, Landmass
-from atlas.generation.copperhead.products.landforms import Formation, Group, Section
+from atlas.generation.copperhead.products.landforms import (
+    Feature,
+    Formation,
+    Group,
+    Landforms,
+    Section,
+)
+from atlas.generation.copperhead.products.magic import Magic
 from atlas.generation.copperhead.products.provinces import Structure
 from atlas.generation.copperhead.products.relief import Relief
 from atlas.generation.copperhead.scale import Scale
@@ -306,3 +315,109 @@ def test_retreat_leaves_physical_buttes_on_one_exposed_face() -> None:
         assert part.parent == s.id and part.domain.kind == "butte"
         assert part.centre.y > s.centre.y
         assert part in w.formations and 0 < part.domain.relief < f.relief
+
+
+def mineralized_range() -> tuple[Feature, Structure, Magic]:
+    _, st = plain(WORLD)
+    form = Formation(
+        Group.OROGEN,
+        "fold belt",
+        HOST,
+        Rock.BASALT,
+        0.0,
+        170000,
+        100000,
+        1800,
+        MountainStyle(0.35, 0.5, "spine"),
+        None,
+    )
+    site = replace(
+        feature(identity(HOST, "mountain"), Point(5e5, 5e5), form),
+        body=box(420000, 450000, 580000, 550000),
+    )
+    forms = Landforms(1, WORLD, EMPTY, {Group.OROGEN: Family(subjects=(site,))})
+    return site, st, magic.develop(st, forms)
+
+
+def test_fire_protects_weathered_rock_inside_a_real_formation() -> None:
+    site, _, deposits = mineralized_range()
+    grid = Grid.cover((400000, 400000, 600000, 600000), 2000)
+    strength = deposits.sample(grid, "hardening")
+    normal = Relief(site).sample(grid).relief_m
+    resistant = Relief(site).sample(grid, strength).relief_m
+    gain = resistant - normal
+    assert gain[strength > 0.1].mean() > 15
+    assert gain[strength > 0.1].mean() > 5 * np.abs(gain[strength == 0]).mean()
+    assert np.max(resistant[normal == 0]) < 1
+
+
+def test_spent_ore_survives_a_crop_without_its_source_or_host() -> None:
+    site, st, deposits = mineralized_range()
+    old = next(
+        o
+        for o in deposits.fire.values()
+        if o.subject.domain.style[2] == 2 and o.subject.domain.host == site.id
+    )
+    strand = max(old.pattern.paths, key=lambda p: p.geometry.length)
+    p = strand.geometry.interpolate(0.8, normalized=True)
+    half = p.distance(old.subject.centre) / 3
+    child = Scale(
+        bounds=(p.x - half, p.y - half, p.x + half, p.y + half),
+        cylindrical=False,
+        latitudes=None,
+        adaptive=1,
+    )
+    assert not child.frame.covers(old.subject.centre)
+    local = magic.develop(replace(st, scale=child), Landforms(1, child, EMPTY, {}), deposits)
+    item = local.fire[old.subject.id]
+    assert item.subject.domain.host == site.id
+    ids = {path.id for path in item.pattern.paths}
+    assert strand.id in ids and len(ids) == len(item.pattern.paths)
+    grid = Grid.cover(child.bounds, child.width / 48)
+    assert local.sample(grid, "spent").max() > 0.2
+    assert local.sample(grid, "hardening").max() > 0.2
+
+
+def test_fire_finishes_inside_its_work_grid() -> None:
+    _, _, deposits = mineralized_range()
+    assert deposits.fire
+    for o in deposits.fire.values():
+        edge = box(*o.grid.centres).boundary
+        assert edge.disjoint(o.subject.geometry)
+        reach = o.subject.effects[0].footprint
+        assert reach is not None and edge.disjoint(reach)
+        assert all(edge.disjoint(path.geometry) for path in o.pattern.paths)
+
+
+def test_connected_fire_crosses_provinces_and_retains_its_lineage_in_a_crop() -> None:
+    west = province(HOST, HOST, box(0, 0, 5e5, 1e6), Crust.SHIELD, 0.0)
+    east = province(identity(HOST, "east"), HOST, box(5e5, 0, 1e6, 1e6), Crust.VOLCANIC, 0.0)
+    fault = identity(57, "fault")
+    traces = tuple(
+        route(fault, HOST, FAULTING, LineString([(x, 5e5), (x + 4e5, 5e5)]), 110000, str(x))
+        for x in (1e5, 5e5)
+    )
+    st = Structure(1, WORLD, WORLD, Family(subjects=(west, east)), Family(subjects=traces))
+    parent = magic.develop(st, Landforms(1, WORLD, EMPTY, {}))
+    (system,) = parent.systems
+    assert system.host == fault
+    districts = [o for o in parent.fire.values() if o.subject.parent == system.id]
+    trunks = [next(p for p in o.pattern.paths if p.domain.kind == "trunk") for o in districts]
+    assert len(trunks) > 2
+    assert west.geometry.contains(districts[0].subject.centre)
+    assert east.geometry.contains(districts[-1].subject.centre)
+    assert all(a.geometry.distance(b.geometry) < 1 for a, b in pairwise(trunks))
+    assert any(o.subject.domain.style[2] == 2 for o in districts)
+    assert any(o.subject.domain.style[2] < 2 for o in districts)
+
+    # Only the far end remains in view. No local tectonic trace is supplied.
+    tip = districts[-1].subject
+    child = Scale(
+        bounds=tip.centre.buffer(30000).bounds, latitudes=None, cylindrical=False, adaptive=1
+    )
+    local = magic.develop(
+        replace(st, scale=child, systems=Family()), Landforms(1, child, EMPTY, {}), parent
+    )
+    assert districts[0].subject.id not in local.fire
+    assert local.systems[0].id == local.fire[tip.id].subject.parent == system.id
+    assert trunks[-1].id in {p.id for p in local.fire[tip.id].pattern.paths}

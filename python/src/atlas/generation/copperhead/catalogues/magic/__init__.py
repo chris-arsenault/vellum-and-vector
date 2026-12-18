@@ -1,4 +1,4 @@
-"""Discrete magical geography in physical windows without terrain consumers."""
+"""Magical geography shared by geological generation and the composition studies."""
 
 from .fire import FIRE
 from .greenwood import GREENWOOD

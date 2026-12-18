@@ -27,14 +27,22 @@ class Relief:
         self.subject = subject
         self.edge = GroundIndex([subject.geometry])
 
-    def sample(self, grid: Grid) -> Patch:
+    def sample(self, grid: Grid, hardening: Field | None = None) -> Patch:
         s = self.subject
         f = s.domain
         x, y = grid.points()
         u, v = coordinates(s, x, y)
         signed = self.edge.signed(np.column_stack((x.ravel(), y.ravel()))).reshape(x.shape)
         frame = Frame(
-            s, key(s.id, "physical"), u, v, x - s.centre.x, y - s.centre.y, signed, grid.step
+            s,
+            key(s.id, "physical"),
+            u,
+            v,
+            x - s.centre.x,
+            y - s.centre.y,
+            signed,
+            grid.step,
+            hardening,
         )
         inside = f.model.coverage(frame)
         heat = f.model.thermal(frame)
