@@ -20,6 +20,7 @@ from atlas.contracts import MapRef, decode_cbor
 from atlas.gis.database import RECORD, Record
 from atlas.gis.queries import Bounds, Geometry
 
+ENGINE = "V2" if os.environ.get("ATLAS_LOCAL_ENGINE") == "v2" else "Copperhead"
 ROOT = Path(__file__).resolve().parents[3]
 VALUE = TypeAdapter(JsonValue)
 ROWS = TypeAdapter(list[Record])
@@ -55,6 +56,7 @@ class Descriptor(View):
     name: str
     primary_space_id: str
     profile: str
+    generator_version: int | None = None
     parent: MapRef | None = None
     real_scale: Record | None = None
     bounds: Bounds
@@ -153,7 +155,7 @@ class Atlas(MapReader):
 
     @property
     def world(self) -> Path:
-        return self.home / "world-v2.json"
+        return self.home / f"world-{ENGINE.lower()}.json"
 
     def folder(self, name: str) -> Path:
         folder = slug(name)
@@ -172,7 +174,7 @@ class Atlas(MapReader):
                     conn.request("POST", path, body, {"Content-Type": "application/cbor"})
             except ConnectionError as exc:
                 raise OSError(
-                    f"No local atlas at http://{self.host}:{self.port}, run make ENGINE=v2 local-up"
+                    f"No local atlas at http://{self.host}:{self.port}, run make local-up"
                 ) from exc
             with conn.getresponse() as response:
                 reply = response.read()
@@ -205,7 +207,7 @@ class Atlas(MapReader):
         ref = MapRef.model_validate(RECORD.validate_json(path.read_bytes())["reference"])
         ref = self.latest(ref)
         if not self.geology({"action": "available", "map": wire(ref)}):
-            raise ValueError("This map has no V2 geology checkpoint")
+            raise ValueError("This map has no retained geology checkpoint")
         return ref
 
     def save(self, ref: MapRef) -> None:

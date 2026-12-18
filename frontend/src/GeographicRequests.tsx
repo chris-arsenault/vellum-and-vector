@@ -85,6 +85,7 @@ function fresh(model: Model, outcome: GeographicOutcome): GeographicIntent {
 }
 export function GeographicRequests({ model, children }: { model: Model; children?: ReactNode }) {
   const [editing, setEditing] = useState<GeographicIntent | null>(null);
+  if (model.stage.generatorVersion === 3) return <>{children}</>;
   const kinds = outcomes[model.open];
   const rows = (model.stage.instructions ?? []).filter((row) =>
     kinds.includes(row.instruction.outcome)

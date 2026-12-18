@@ -1,5 +1,7 @@
 """Python owns map access, publication and the job transaction for generated maps."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import NamedTuple
 from uuid import UUID, uuid4

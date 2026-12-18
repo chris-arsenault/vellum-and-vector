@@ -56,6 +56,7 @@ export interface GeologyFeature {
   attributes?: Record<string, unknown> | null;
 }
 export interface GeologyPreview {
+  generatorVersion?: GeneratorVersion;
   processes?: ProcessPanel[];
   /** Every stage of this map in the order it runs; generation pauses after each one. */
   stages?: StageStatus[];

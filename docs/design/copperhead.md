@@ -125,14 +125,10 @@ cliff in a terrain raster would prove none of those behaviors.
 
 V2 stays operational throughout the migration. New world setup uses a
 shared [engine registry](../../python/src/atlas/generation/engines.py).
-V2 is the default. Copperhead is selectable so the editor can explain its
-availability. Generation stays disabled for Copperhead until it can produce
-a complete continental geology checkpoint. Each engine owns its execution
-and private working state. Never finish a Copperhead run with V2.
-
-Use the [default development commands](../development.md#copperhead) for
-each slice. Only request V2 explicitly for a baseline, a host operation or
-a check of V2 itself.
+New worlds default to Copperhead. The default native wheel includes the
+shared GIS reader, authoring and publication bindings. The explicit V2
+build adds the V2 generator. A map always uses its own engine for subsequent
+generation. Both builds can read published maps from either engine.
 
 Build one process at a time. Use the relevant V2
 implementation, [design rows](../generation.md#design-catalogues), fitted
@@ -751,28 +747,42 @@ location. They do not measure total stock. Occurrence IDs and original
 fields stay available for refinement. Light, Pressure and sanctity keep
 their construction coordinates.
 
-### First editor milestone
+### Editor and publication
 
-Use the existing continental geology checkpoint for the first full editor
-workflow. The elevation checkpoint holds the result of geological
-coherence. Verify creation, publication, viewing,
-saving, reopening and rerolling through the shared editor with both engines.
-Measure publication and end-to-end time separately. Standalone publication
-of a landmass product is optional. Avoid adding a special preview, GIS
-format or intermediate checkpoint solely to display the first slice.
+The editor presents continents, geological structure, landforms and elevation
+within one continental geology stage. Elevation shows the coherent surface.
+Magic participates during construction. The session supports world and
+regional candidates, rerolls, controls, pins, shape edits and height anchors.
+Local maps, adoption and geographic declarations still require V2.
+
+[Publication](../../python/src/atlas/generation/geology_publication.py)
+uses the shared revision writer and staged assets. Addressable features and
+their relationships come from the realized products. The terrain and fields
+use the same footprint and north-up raster grid. Cylindrical maps use the GIS
+writer's whole-tile longitude grid. Material classes use nearest samples.
+The seven `raster:magic:<system>:coverage` layers measure the original magic.
+Hardening, crystal and deposited salt carried by the rock use the reverse
+Veil displacement, as do rock and crust classes.
+
+The [private checkpoint](../../python/src/atlas/generation/checkpoint.py)
+stores a compressed CBOR graph of the immediate products, instructions and
+family state under the revision. A new selection resolves the parent's live
+head. A saved region retains its parent revision for later edits. Candidate
+undo history lasts for the editing session. Viewing and inspection read
+the published GIS alone. Run `make test-postgis` to exercise these paths
+with a disposable database.
 
 ### Map and job contract
 
 The editor asks the server for the available engines through the geology
 `generators` action. Each entry supplies a version, name and optional reason
 why generation is unavailable. New world requests carry `generatorVersion`
-(2 for V2, 3 for Copperhead). Omitting it on a fresh world selects V2.
+(2 for V2, 3 for Copperhead). Omitting it on a fresh world selects Copperhead.
 Hosted submission resolves the engine before enqueueing and records the
 choice in the job request, including when no revision exists yet.
 
 [Migration 005](../../db/migrations/005_generator_version.sql) records the
-creating engine on `map.revisions.generator_version`. Existing generated
-worlds, regions and real-scale ground maps belong to V2. Authored maps and
+creating engine on `map.revisions.generator_version`. Maps generated before the migration belong to V2. Authored maps and
 building interiors have no generator. Map descriptors and listings report
 the revision's value independently of the saved view and revision ID.
 

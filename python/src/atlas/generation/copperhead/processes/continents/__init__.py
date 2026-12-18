@@ -299,6 +299,7 @@ def region(
     footprint: Geometry | None = None,
     conditions: tuple[Conditions, ...] = (),
     parent_detail: float | None = None,
+    sampling: Scale | None = None,
     grain_at: Callable[[Field], Field] | None = None,
 ) -> Continents:
     """Inherit physical identities and resolve the finer band within a parent footprint."""
@@ -315,9 +316,9 @@ def region(
     latitudes = (lo, hi) if lo is not None and hi is not None else None
     child = Scale(
         bounds=bounds,
-        quality=s.quality,
+        quality=(sampling or s).quality,
         planet=s.planet,
-        adaptive=s.adaptive,
+        adaptive=(sampling or s).adaptive,
         latitudes=latitudes,
         equal_area=s.equal_area,
         cylindrical=False,

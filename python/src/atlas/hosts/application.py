@@ -79,6 +79,15 @@ class Application:
                 raise ValueError("Generation is not configured on this server")
             return self.generation.workspace.execute(self.maps, action)
         match action.get("action"):
+            case "estimate":
+                from atlas.generation.candidates import estimate
+                from atlas.generation.engines import choose
+                from atlas.generation.workspace import Estimate
+
+                source = Estimate.model_validate(action)
+                if choose(self.maps, source).version == 3:
+                    return estimate(self.maps, source)
+                raise NotImplementedError("Use the V2 LAN host for V2 estimates")
             case "available":
                 ref = MapRef.model_validate(action.get("map"))
                 return (

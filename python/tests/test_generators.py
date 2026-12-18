@@ -1,4 +1,4 @@
-"""Exercise the real switches before a Copperhead production process exists."""
+"""Exercise the generator boundary on both wheel configurations."""
 
 from pathlib import Path
 from unittest.mock import Mock
@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from atlas.generation.drafts import Session
-from atlas.generation.engines import GENERATORS, V2, choose
+from atlas.generation.engines import COPPERHEAD, GENERATORS, V2, choose
 from atlas.generation.packs import Disk
 from atlas.generation.requests import Job, Source
 from atlas.gis.database import Maps
@@ -22,16 +22,25 @@ def session(tmp_path: Path) -> Session:
 
 
 def test_new_world_engine_selection(session: Session) -> None:
-    assert choose(session.maps, Source()) == V2
-    assert choose(session.maps, Job(name="World", generator_version=2)) == V2
+    assert choose(session.maps, Source()) == COPPERHEAD
+    assert choose(session.maps, Source(generator_version=3)) == COPPERHEAD
+    source = Job(name="World", generator_version=2)
+    if V2.unavailable_reason:
+        with pytest.raises(NotImplementedError, match="V2"):
+            choose(session.maps, source)
+    else:
+        assert choose(session.maps, source) == V2
     assert [g.version for g in GENERATORS.values()] == [2, 3]
     with pytest.raises(ValidationError):
         Source.model_validate({"generatorVersion": 4})
 
 
-def test_copperhead_cannot_open_a_native_v2_draft(session: Session) -> None:
-    source = Source(generator_version=3)
-    with pytest.raises(NotImplementedError, match="Copperhead"):
-        session.open(source)
-    with pytest.raises(NotImplementedError, match="Copperhead"):
-        session.estimate(source)
+def test_world_estimate_and_stage_limit(session: Session) -> None:
+    source = Source(generator_version=3, adaptive=1)
+    assert session.estimate(source)["adaptive"] == 1
+    draft = session.open(source)
+    assert draft.schedule.limit == 0
+    assert len(draft.schedule.geology.owners) == 4
+    assert draft.progress.empty
+    with pytest.raises(ValueError, match="regional"):
+        session.estimate(Source.model_validate({"local": {"kind": "city"}}))

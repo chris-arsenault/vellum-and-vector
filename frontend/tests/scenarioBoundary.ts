@@ -92,7 +92,7 @@ export function installSuppliedReplies() {
         {
           version: 3,
           name: "Copperhead",
-          unavailableReason: "Copperhead cannot generate worlds yet.",
+          unavailableReason: null,
         },
       ];
     if (action.action === "estimate")

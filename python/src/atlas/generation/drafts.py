@@ -10,6 +10,8 @@ import atlas_native
 from pydantic import Field
 
 from atlas.contracts import Contract, MapRef
+from atlas.generation import candidates
+from atlas.generation.candidates import CopperDraft
 from atlas.generation.engines import choose
 from atlas.generation.geography import Edit
 from atlas.generation.manifest import live_head, manifest_key, read
@@ -156,13 +158,17 @@ class Draft:
         return Change(through=0, edit=change)
 
 
+type CandidateDraft = Draft | CopperDraft
+
+
 @dataclass
 class Session:
     maps: Maps
     packs: Disk | Bucket
 
     def estimate(self, source: Ground) -> Record:
-        choose(self.maps, source)
+        if choose(self.maps, source).version == 3:
+            return candidates.estimate(self.maps, source)
         ref = source.selection.parent if source.selection else source.adopt
         frame = Inputs(self.maps).frame(ref) if ref else None
         request = source.model_dump(mode="json", exclude={"generator_version"})
@@ -180,7 +186,7 @@ class Session:
         parent: MapRef | None = None,
         independent: bool = False,
         viewer: bool = False,
-    ) -> Draft:
+    ) -> CandidateDraft:
         if parent and not source.map:
             raise ValueError("Parent refresh requires opening an existing map")
         if (source.local and not source.selection) or (
@@ -189,7 +195,10 @@ class Session:
             raise ValueError("Choose a parent selection for local geology")
         if sum(v is not None for v in (source.map, source.selection, source.adopt)) > 1:
             raise ValueError("Choose one geology source")
-        choose(self.maps, source)
+        if choose(self.maps, source).version == 3:
+            if parent:
+                raise ValueError("Copperhead refines the retained parent")
+            return candidates.start(self.maps, self.packs, source, independent)
         request: Record = source.model_dump(
             mode="json", include=set(Source.model_fields) - {"generator_version"}
         )
@@ -221,7 +230,9 @@ class Session:
             inputs.adopt(source.adopt, native)
         return Draft(native, schedule, viewer)
 
-    def vary(self, previous: Draft, change: Record) -> Draft:
+    def vary(self, previous: CandidateDraft, change: Record) -> CandidateDraft:
+        if isinstance(previous, CopperDraft):
+            return previous.vary(change)
         draft = previous.fork()
         if change.get("kind") == "refreshParent":
             info = draft.progress
@@ -242,10 +253,16 @@ class Session:
         draft.native.change(plan.model_dump(mode="json"))
         return draft
 
-    def earlier(self, previous: Draft, checkpoint: UUID) -> Draft:
+    def earlier(self, previous: CandidateDraft, checkpoint: UUID) -> CandidateDraft:
+        if isinstance(previous, CopperDraft):
+            return previous.earlier(checkpoint)
         draft = previous.fork()
         draft.native.restore(str(checkpoint))
         return draft
 
-    def publish(self, draft: Draft, name: str, guard: JobGuard | None = None) -> MapRef:
+    def publish(self, draft: CandidateDraft, name: str, guard: JobGuard | None = None) -> MapRef:
+        if isinstance(draft, CopperDraft):
+            from .geology_publication import save
+
+            return save(self.maps, self.packs, draft, name, guard)
         return publish(self.maps, self.packs, draft.native, draft.progress.base, name, guard)

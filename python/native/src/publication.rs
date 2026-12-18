@@ -1,11 +1,10 @@
 //! Publication coordinates cross PyO3 once as PostGIS-ready WKB. Remaining
 //! fields use the existing map names and types, with no intermediate document.
 use atlas_map::{
-    regions::as_geometry, Geometry, Id, InspectionSection, MapFeatureCatalog, MapRelation,
-    Position, PublicationBatch, RegionGeometry, SampleWindow,
+    regions::as_geometry, Id, InspectionSection, MapFeatureCatalog, MapRelation, Position,
+    PublicationBatch, RegionGeometry, SampleWindow,
 };
 use atlas_spatial::native_map_geometry::NativeMapGeometry;
-use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use std::{collections::BTreeMap, io};
@@ -145,22 +144,4 @@ pub(super) fn rows(batch: &PublicationBatch) -> io::Result<Rows<'_>> {
         columns: &batch.columns,
         assets: &batch.assets,
     })
-}
-
-/// Python-authored shapes use the same encoder as native generation.
-#[pyfunction]
-pub fn geometry_wkb<'py>(
-    py: Python<'py>,
-    shapes: &Bound<'py, PyAny>,
-) -> PyResult<Vec<Bound<'py, PyBytes>>> {
-    let values: Vec<Geometry> = pythonize::depythonize(shapes)?;
-    let buffers = py
-        .detach(|| {
-            values
-                .iter()
-                .map(|g| NativeMapGeometry.wkb(g))
-                .collect::<io::Result<Vec<_>>>()
-        })
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    Ok(buffers.iter().map(|b| PyBytes::new(py, b)).collect())
 }

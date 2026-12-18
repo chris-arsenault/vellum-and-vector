@@ -2,6 +2,8 @@
 
 from typing import Final
 
+import atlas_native
+
 from atlas.contracts import GENERATOR_VERSION, Contract, GeneratorVersion, MapRef
 from atlas.generation import copperhead
 from atlas.generation.requests import Ground, Source
@@ -14,11 +16,16 @@ class Generator(Contract):
     unavailable_reason: str | None = None
 
 
-V2 = Generator(version=2, name="V2")
+V2 = Generator(
+    version=2,
+    name="V2",
+    unavailable_reason=None
+    if hasattr(atlas_native, "NativeDraft")
+    else "Start the V2 host to use this generator.",
+)
 COPPERHEAD = Generator(
     version=copperhead.VERSION,
     name=copperhead.NAME,
-    unavailable_reason="Copperhead cannot generate worlds yet. Continental geology is not available.",
 )
 GENERATORS: Final = {engine.version: engine for engine in (V2, COPPERHEAD)}
 
@@ -56,8 +63,14 @@ def choose(maps: Maps, source: Ground) -> Generator:
         if requested is not None and requested != version:
             raise ValueError("The generator must match the existing map or parent")
     else:
-        version = requested if requested is not None else V2.version
+        version = (
+            requested
+            if requested is not None
+            else (V2.version if source.adopt else COPPERHEAD.version)
+        )
     engine = GENERATORS[version]
     if engine.unavailable_reason:
         raise NotImplementedError(engine.unavailable_reason)
+    if version == 3 and (source.adopt or source.local):
+        raise ValueError("Copperhead supports world and regional geology only")
     return engine

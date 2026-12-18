@@ -11,7 +11,7 @@ from pydantic import JsonValue
 from atlas.contracts import decode_cbor
 from atlas.gis.database import RECORD, Record
 from atlas.gis.queries import Polygon
-from tools.local_atlas.client import Atlas, Descriptor, Feature, write
+from tools.local_atlas.client import ENGINE, Atlas, Descriptor, Feature, write
 from tools.local_atlas.commands import parse, run, start
 from tools.local_atlas.picture import Canvas, Frame
 from tools.local_atlas.report import Report
@@ -77,16 +77,17 @@ def test_retired_commands_fail_before_connecting() -> None:
             parse(args.split())
 
 
-def test_world_uses_v2_only_then_reopens_saved_head(tmp_path: Path) -> None:
+def test_world_uses_selected_engine_then_reopens_saved_head(tmp_path: Path) -> None:
     (tmp_path / "world.json").write_text("historical world")
     first = Replay(
         tmp_path, {"candidate": "trial"}, REF, None, None, MAP, {"items": [], "next": None}
     )
     run(first, parse(["world"]))
     assert first.calls[0]["action"] == "start"
+    assert first.calls[0]["generatorVersion"] == (2 if ENGINE == "V2" else 3)
     assert first.calls[1]["action"] == "accept"
     assert first.calls[3]["method"] == "save"
-    assert (first.folder("V2 world") / "map.png").exists()
+    assert (first.folder(f"{ENGINE} world") / "map.png").exists()
     head: Record = {**REF, "revision": "00000000-0000-0000-0000-000000000003"}
     reopened = Replay(tmp_path, {"reference": head}, True)
     run(reopened, parse(["world"]))

@@ -16,10 +16,15 @@ import type { HostedJobsController } from "./useHostedJobs";
 
 function childGeology(
   selection: RegionSelection,
+  map: MapDescriptor | undefined,
   real?: RealScaleChoice,
   city?: CityChoice
 ): GeologyStart {
-  const start: GeologyStart = { action: "start", selection };
+  const start: GeologyStart = {
+    action: "start",
+    selection,
+    generatorVersion: map?.generatorVersion ?? undefined,
+  };
   if (city) {
     start.local = { kind: "city" };
     if (city.framing) start.framing = city.framing;
@@ -86,7 +91,7 @@ export function useGeologyWorkflow(
         (!real || real.kind === "ground") &&
         (await context.editing.geology({ action: "available", map: selection.parent }));
       if (!available) throw new Error("This map has no generation state to refine from.");
-      const start = childGeology(selection, real, city);
+      const start = childGeology(selection, map, real, city);
       if (!start.local && map?.profile === "local") start.local = { kind: "street", hexSize: "3m" };
       setGeology({ start, name });
     } catch (e) {

@@ -1,5 +1,4 @@
 //! Packed, native-endian f64 in row-major order. Borrowed buffers never cross detach.
-#[cfg(feature = "v2")]
 mod authoring;
 #[cfg(feature = "v2")]
 mod catalogues;
@@ -11,7 +10,6 @@ mod dynamics;
 mod forms;
 mod landforms;
 mod measure;
-#[cfg(feature = "v2")]
 mod overlays;
 #[cfg(feature = "v2")]
 mod planning;
@@ -19,13 +17,10 @@ mod planning;
 mod profiles;
 #[cfg(feature = "v2")]
 mod publication;
-#[cfg(feature = "v2")]
 mod raster;
-#[cfg(feature = "v2")]
 mod regions;
 mod science;
 mod surface;
-#[cfg(feature = "v2")]
 mod vector;
 use atlas_chance::chance::Chance;
 use atlas_hpc::PrefixProfile;
@@ -141,7 +136,6 @@ fn profile_drops<'py>(
     Ok(PyBytes::new(py, bytemuck::cast_slice(&values)))
 }
 
-#[cfg(feature = "v2")]
 #[pyfunction]
 fn structure_vocabulary() -> &'static str {
     atlas_map::structure::VOCABULARY
@@ -158,21 +152,9 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(process_seeds, m)?)?;
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
-    #[cfg(feature = "v2")]
-    register_host(m)?;
-    Ok(())
-}
-
-#[cfg(feature = "v2")]
-fn register_host(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    profiles::register(m)?;
-    overlays::register(m)?;
-    m.add_class::<drafts::NativeDraft>()?;
-    m.add_function(wrap_pyfunction!(publication::geometry_wkb, m)?)?;
-    m.add_function(wrap_pyfunction!(catalogues::catalogue_items, m)?)?;
-    m.add_function(wrap_pyfunction!(catalogues::catalogue_weights, m)?)?;
     m.add("EditRejected", m.py().get_type::<vector::EditRejected>())?;
     m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
+    m.add_function(wrap_pyfunction!(raster::wrapping_grid, m)?)?;
     m.add_function(wrap_pyfunction!(raster::terrain_raster, m)?)?;
     m.add_function(wrap_pyfunction!(raster::field_raster, m)?)?;
     m.add_function(wrap_pyfunction!(authoring::vector_catalog, m)?)?;
@@ -183,11 +165,44 @@ fn register_host(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(vector::floor_shell, m)?)?;
     m.add_function(wrap_pyfunction!(vector::plan_edit, m)?)?;
     m.add_function(wrap_pyfunction!(vector::mark_edit, m)?)?;
-    m.add_function(wrap_pyfunction!(contracts::contract_types, m)?)?;
     m.add_function(wrap_pyfunction!(structure_vocabulary, m)?)?;
     m.add_function(wrap_pyfunction!(regions::check_regions, m)?)?;
     m.add_function(wrap_pyfunction!(regions::put_region, m)?)?;
     m.add_function(wrap_pyfunction!(regions::region_choices, m)?)?;
     m.add_function(wrap_pyfunction!(regions::draw_region, m)?)?;
+    overlays::register(m)?;
+    m.add_function(wrap_pyfunction!(geometry_wkb, m)?)?;
+    #[cfg(feature = "v2")]
+    register_host(m)?;
     Ok(())
+}
+#[cfg(feature = "v2")]
+fn register_host(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    profiles::register(m)?;
+    m.add_class::<drafts::NativeDraft>()?;
+    m.add_function(wrap_pyfunction!(catalogues::catalogue_items, m)?)?;
+    m.add_function(wrap_pyfunction!(catalogues::catalogue_weights, m)?)?;
+    m.add_function(wrap_pyfunction!(contracts::contract_types, m)?)?;
+    Ok(())
+}
+
+/// Python-authored shapes use the same encoder as native generation.
+#[pyfunction]
+pub fn geometry_wkb<'py>(
+    py: Python<'py>,
+    shapes: &Bound<'py, PyAny>,
+) -> PyResult<Vec<Bound<'py, PyBytes>>> {
+    use atlas_map::Geometry;
+    use atlas_spatial::native_map_geometry::NativeMapGeometry;
+    use std::io;
+    let values: Vec<Geometry> = pythonize::depythonize(shapes)?;
+    let buffers = py
+        .detach(|| {
+            values
+                .iter()
+                .map(|g| NativeMapGeometry.wkb(g))
+                .collect::<io::Result<Vec<_>>>()
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(buffers.iter().map(|b| PyBytes::new(py, b)).collect())
 }

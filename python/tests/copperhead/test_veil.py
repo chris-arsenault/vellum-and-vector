@@ -132,7 +132,7 @@ def test_displaced_material_respects_a_narrow_channel() -> None:
     layer = front()
     east = layer.signed(GRID, "east")
     row, col = np.unravel_index(east.argmax(), east.shape)
-    channel = np.abs(X - GRID.x[col]) < GRID.step
+    channel = np.abs(X - GRID.x.item(int(col))) < GRID.step
     rock = np.where(channel, 0.0, 1.0)
     ground = Surface(GRID, np.where(channel, -10.0, 100.0))
     forms = Landforms(7, AREA, Defaults(action="defaults").controls().landforms, {})

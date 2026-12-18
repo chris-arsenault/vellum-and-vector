@@ -12,6 +12,7 @@ from threading import Thread
 from unittest.mock import patch
 from uuid import UUID
 
+import atlas_native
 import cbor2
 import jwt
 import psycopg
@@ -62,11 +63,10 @@ def job_checks(db: Database, root: Path, gen: Generation) -> None:
     assert data.status == 200
     engines = ROWS.validate_python(cbor2.loads(data.body))
     assert [engine["version"] for engine in engines] == [2, 3]
-    assert engines[0]["unavailableReason"] is None and engines[1]["unavailableReason"]
+    assert engines[1]["unavailableReason"] is None
     assert submit({"name": "Lake", "seed": "11"}).status == 400
     assert submit({"name": "Lake", "generatorVersion": 4}).status == 400
-    blocked = submit({"name": "Lake", "generatorVersion": 3})
-    assert blocked.status == 501 and b"Copperhead" in blocked.body
+    assert submit({"name": "Lake", "generatorVersion": 3, "local": {"kind": "city"}}).status == 400
     assert (
         submit(
             {"name": "Lake", "map": {"mapId": str(UUID(int=3)), "revision": str(UUID(int=10))}}
@@ -76,14 +76,13 @@ def job_checks(db: Database, root: Path, gen: Generation) -> None:
     with db.transaction(force_rollback=True):
         ref: Record = {"mapId": str(UUID(int=1)), "revision": str(UUID(int=16))}
         db.execute("UPDATE map.revisions SET generator_version=3 WHERE name='Island 1'")
-        assert submit({"name": "Resume", "map": ref}).status == 501
         assert submit({"name": "Mismatch", "map": ref, "generatorVersion": 2}).status == 400
     assert not workflow.started
-    created = submit({"name": "Lake", "seed": 11, "targetThrough": 2})
+    created = submit({"name": "Lake", "seed": 11, "targetThrough": 0})
     assert created.status == 202, created
     job = RECORD.validate_json(created.body)
     assert job["status"] == "queued" and str(workflow.started[0]) == job["jobId"]
-    assert RECORD.validate_python(job["request"])["generatorVersion"] == 2
+    assert RECORD.validate_python(job["request"])["generatorVersion"] == 3
     path = f"/api/jobs/{job['jobId']}"
     assert app.handle(Request("GET", path)).status == 200
     assert other.handle(Request("GET", path)).status == 403
@@ -230,7 +229,12 @@ def harness(gen: Generation, root: Path) -> None:
             assert reply and len(rows(RECORD.validate_python(reply["result"]), "tools")) == 11
             assert RECORD.validate_python(tools.run("list_maps", {}))["maps"]
             result = check_output(
-                [ROOT / "scripts/local-atlas.sh", "--v2", "geology", '{"action":"defaults"}'],
+                [
+                    ROOT / "scripts/local-atlas.sh",
+                    *(["--v2"] if hasattr(atlas_native, "NativeDraft") else []),
+                    "geology",
+                    '{"action":"defaults"}',
+                ],
                 env={
                     **os.environ,
                     "ATLAS_LOCAL_PORT": str(http.server_port),

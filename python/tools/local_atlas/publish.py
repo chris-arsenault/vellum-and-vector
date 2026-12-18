@@ -1,8 +1,7 @@
 """Publish a constructed scene through the same GIS writer as authored maps."""
 
 import json
-from collections import Counter, defaultdict
-from uuid import uuid4
+from collections import defaultdict
 
 import atlas_native
 from pydantic import TypeAdapter
@@ -10,51 +9,26 @@ from pydantic import TypeAdapter
 from atlas.contracts import Contract
 from atlas.gis.assets import geojson
 from atlas.gis.authored import SUBDIVISION
-from atlas.gis.batches import Asset, Batch, CatalogValues, Column, Feature
+from atlas.gis.batches import Asset, Batch, Feature
 from atlas.gis.database import RECORD, Maps, Record
 from atlas.gis.layout import (
     AssetRef,
-    Catalog,
     Descriptor,
     FeatureType,
     Frame,
     Layer,
     MapSpace,
     Outline,
-    Property,
     Scale,
-    Style,
     Vector,
 )
 from atlas.gis.publication import Publisher
 from atlas.gis.queries import Identity, Polygon
 from atlas.gis.storage import Storage
 from atlas.gis.terrain import publish_raster, publish_terrain
+from atlas.gis.vectors import HexSize, Vocabulary, catalog, columns, values, vector_asset
 
 from .scene import Scene, rectangle
-
-
-class VectorKind(Contract):
-    id: str
-    name: str
-    underground: bool
-    style: Style
-    presets: list[str]
-    types: list[FeatureType]
-
-
-class HexSize(Contract):
-    id: str
-    across_flats: float
-    feet: float
-
-
-class Vocabulary(Contract):
-    hex_sizes: list[HexSize]
-    layers: list[VectorKind]
-    described: list[FeatureType]
-    authoring: Record
-    base: Record
 
 
 class Cell(Contract):
@@ -133,74 +107,6 @@ def add_grid(
                 catalog=values(name, kind, {}),
             )
         )
-
-
-def values(name: str, kind: FeatureType, attrs: Record) -> CatalogValues:
-    return CatalogValues(
-        origin="Generated geography",
-        map_only=False,
-        values={**attrs, "name": name, "type": kind.label, "kind": kind.kind},
-    )
-
-
-def columns(features: list[Feature]) -> list[Column]:
-    headings = {"name": "Name", "type": "Type", "population": "Settlement residents"}
-    numeric = {key: key == "population" for key in headings}
-    for f in features:
-        for key, value in f.catalog.values.items():
-            if isinstance(value, (str, int, float)):
-                numeric.setdefault(key, type(value) in (float, int))
-    return [Column(key=k, label=headings.get(k, k), numeric=v) for k, v in sorted(numeric.items())]
-
-
-def catalog(layer: VectorKind, types: dict[str, FeatureType], features: list[Feature]) -> Catalog:
-    counts = Counter(f.type_id for f in features)
-    footprints = {f.type_id for f in features if f.footprint}
-    properties = {k: Property(type="string") for k in ("name", "kind")}
-    for f in features:
-        for key, v in f.attributes.items():
-            if isinstance(v, (int, float, str)):
-                properties.setdefault(
-                    key,
-                    Property(
-                        type="boolean"
-                        if isinstance(v, bool)
-                        else "string"
-                        if isinstance(v, str)
-                        else "number"
-                    ),
-                )
-    kinds = [
-        t.model_copy(update={"count": counts[k], "footprints": k in footprints})
-        for k, t in sorted(types.items())
-    ]
-    return Catalog(
-        path=[layer.name],
-        common=True,
-        feature_types=kinds,
-        default_style=layer.style,
-        presets=layer.presets,
-        properties=properties,
-        examples=[],
-        geometries=[],
-    )
-
-
-def vector_asset(
-    storage: Storage, identity: str, features: list[Record], *, illustration: bool = False
-) -> Asset:
-    data = json.dumps(
-        {"type": "FeatureCollection", "features": features}, separators=(",", ":")
-    ).encode()
-    asset = Asset(
-        id=identity,
-        location=f"{uuid4()}.geojson",
-        media_type="application/geo+json",
-        byte_length=len(data),
-        illustration=illustration,
-    )
-    storage.put(asset.location, data, asset.media_type)
-    return asset
 
 
 def prepare(storage: Storage, scene: Scene) -> tuple[Descriptor, Batch]:

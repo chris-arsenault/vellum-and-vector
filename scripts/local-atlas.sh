@@ -5,9 +5,12 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+engine=copperhead
+interpreter="$root/python/.venv/bin/python"
 case "${1:-}" in
-  --v2) shift ;;
-  topo) ;;  # Reads exported rasters without either server.
+  --v2) engine=v2; interpreter="$root/.artifacts/v2/.venv/bin/python"; shift ;;
+  geology) if [[ "${2:-}" != \{* ]]; then exec "$root/scripts/science" "$@"; fi ;;
+  topo|up|down|sql|profile|world|region|rerun|supplied|view|summary|compare|history|raster) ;;
   ""|help|-h|--help) exec "$root/scripts/science" --help ;;
   *) exec "$root/scripts/science" "$@" ;;
 esac
@@ -17,7 +20,8 @@ mkdir -p "$home"
 database=vellum-local-atlas-db
 volume=vellum-local-atlas
 database_port="${ATLAS_LOCAL_DATABASE_PORT:-54338}"
-client=("$root/.artifacts/v2/.venv/bin/python" -m tools.local_atlas)
+export ATLAS_LOCAL_ENGINE="$engine"
+client=("$interpreter" -m tools.local_atlas)
 # On a Sulion development node only ports 26000-26010 on the node's LAN address reach a
 # browser on the LAN; elsewhere the atlas stays on loopback.
 if [[ -n "${SULION_PTY_ID:-}" ]]; then
@@ -160,18 +164,18 @@ supervise() {
 
 server_up() {
   if [[ "${1:-}" == --built ]]; then
-    if [[ ! -x "$root/.artifacts/v2/.venv/bin/python" ]]; then
-      echo "Run make ENGINE=v2 local-up to install the Python server and harness first." >&2
+    if [[ ! -x "$interpreter" ]]; then
+      echo "Run make ENGINE=$engine local-up to install the Python server and harness first." >&2
       return 1
     fi
   else
     command -v cmake >/dev/null || { echo "Put CMake on PATH to build the native extension" >&2; exit 1; }
-    (cd "$root" && make ENGINE=v2 native-wheel)
+    (cd "$root" && make ENGINE="$engine" native-wheel)
   fi
   local pid
   if [[ -s "$runtime/server.pid" ]] && read -r pid < "$runtime/server.pid" &&
       [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == atlas_server ]]; then
-    if [[ "/proc/$pid/exe" -ef "$root/.artifacts/v2/.venv/bin/python" ]] &&
+    if [[ "/proc/$pid/exe" -ef "$interpreter" ]] &&
         [[ "${1:-}" == --built ]]; then
       echo "Local atlas at http://$host:$port/"
       return
@@ -193,7 +197,7 @@ server_up() {
     ATLAS_FRONTEND="$root/frontend/dist" \
     RUST_BACKTRACE=1 \
     setsid bash -c "$(declare -f kib ending supervise)"$'\nruntime=$ATLAS_SERVER_RUNTIME; supervise "$@"' \
-    atlas-supervisor "$root/.artifacts/v2/.venv/bin/python" -m atlas.hosts.lan </dev/null >>"$runtime/server.log" 2>&1 &
+    atlas-supervisor "$interpreter" -m atlas.hosts.lan </dev/null >>"$runtime/server.log" 2>&1 &
   for _ in $(seq 10); do
     [[ -s "$runtime/server.pid" ]] && break
     sleep 0.2
@@ -251,7 +255,7 @@ profile() {
 # Run the tools package from this checkout, even when invoked from elsewhere.
 harness() {
   if [[ ! -x "${client[0]}" ]]; then
-    echo "Run make ENGINE=v2 local-up to install the Python harness first." >&2
+    echo "Run make ENGINE=$engine local-up to install the Python harness first." >&2
     return 1
   fi
   PYTHONPATH="$root/python${PYTHONPATH:+:$PYTHONPATH}" "${client[@]}" "$@"
@@ -310,7 +314,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo "Unsupported V2 harness command '$1'. Run scripts/local-atlas.sh --v2 --help." >&2
+    echo "Unsupported atlas harness command '$1'. Run scripts/local-atlas.sh --v2 --help." >&2
     exit 2
     ;;
 esac

@@ -185,6 +185,12 @@ function magicalOverlay(map: PublishedStyleContext["map"]) {
     map.layers.find((layer) => layer.id === "magic:intensity") ??
     map.layers.find((layer) => layer.id === "magic:dominance") ??
     map.layers.find((layer) => layer.id.startsWith("magic:")) ??
+    map.layers.find((layer) => {
+      if (!/^raster:magic:[^:]+:coverage$/.test(layer.id) || layer.source.kind !== "raster")
+        return false;
+      const range = layer.source.data.bands[0]?.range;
+      return range && range[0] >= 0 && range[1] > 0;
+    }) ??
     map.layers.find((layer) => layer.id === "raster:finalSurface") ??
     map.layers.find((layer) => layer.id.startsWith("raster:magic:"))
   );

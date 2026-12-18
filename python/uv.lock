@@ -976,7 +976,9 @@ science = [
     { name = "matplotlib" },
     { name = "pillow" },
     { name = "rasterio" },
+    { name = "resvg-py" },
     { name = "scikit-image" },
+    { name = "tifffile" },
     { name = "types-shapely" },
 ]
 v2 = [
@@ -1013,7 +1015,9 @@ science = [
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "rasterio", specifier = ">=1.5.2" },
+    { name = "resvg-py", specifier = ">=0.5,<0.6" },
     { name = "scikit-image", specifier = ">=0.26.0" },
+    { name = "tifffile", specifier = ">=2026.12.12" },
     { name = "types-shapely", specifier = ">=2.1,<2.2" },
 ]
 v2 = [

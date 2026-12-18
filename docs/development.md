@@ -4,7 +4,7 @@
 
 Run `make` from the repository root with uv, CPython 3.12 and stable Rust.
 The first run installs the editable Python project and science dependencies
-in `python/.venv`. It builds the shared chance, field and numerical bindings.
+in `python/.venv`. It builds the shared numerical and GIS bindings.
 A Python edit takes effect on the next invocation without compiling Rust.
 
 | Command | Scope |
@@ -19,10 +19,13 @@ A Python edit takes effect on the next invocation without compiling Rust.
 The [science harness](design/noise_lab/README.md) runs from the checkout.
 Add production code in `python/src/atlas/generation/copperhead` and tests in
 `python/tests/copperhead`. Both directories participate in the default checks.
-Root Cargo commands default to the shared crates. The V2 generator, host,
-GIS integration tests and editor builds require explicit commands below.
+Root Cargo commands default to the shared crates. Use `make test-postgis`
+for the Copperhead publication and refinement workflow, `make test-python-hosts`
+for LAN, hosted job and MCP checks, and `make test-browser` for editor
+scenarios. Use `make ENGINE=v2 local-up` for a host with both
+engines and select V2 explicitly when creating a comparison world.
 
-## V2 host and editor setup
+## Host and editor setup
 
 Use the Node version in `.node-version`, the pinned pnpm version in
 `frontend/package.json`, and the
@@ -31,7 +34,7 @@ Run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
-ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44138 make ENGINE=v2 local-up
+ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44138 make local-up
 pnpm dev
 ```
 
@@ -41,7 +44,7 @@ Set `ATLAS_DEV_SERVER` to use an existing LAN backend instead.
 ## Toolchains
 
 For a local server, use CPython 3.12, uv 0.13.9, stable Rust, a C/C++ compiler,
-CMake for bundled GEOS and Docker for PostGIS. `make ENGINE=v2 local-up` installs the Python
+CMake for bundled GEOS and Docker for PostGIS. `make local-up` installs the Python
 client dependencies and builds the native wheel, then starts the Python LAN
 service. See [local atlas](local-atlas.md#local-services) for ports and storage.
 

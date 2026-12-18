@@ -220,10 +220,15 @@ pub fn encode_field(
         BlockCache::resident(count.saturating_mul(24).saturating_add(1 << 20), scratch),
     );
     definition.id = "value".into();
+    let method = if definition.categories.is_empty() {
+        Resampling::Mean
+    } else {
+        Resampling::Category
+    };
     let mut raster = MapRaster::new(
         grid,
         vec![
-            (definition, Resampling::Mean),
+            (definition, method),
             (band("log-value", "log-value", None), Resampling::Mean),
         ],
         &mut storage,

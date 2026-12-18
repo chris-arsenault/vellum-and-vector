@@ -13,7 +13,7 @@ from atlas.contracts import Contract, MapRef
 from atlas.gis.database import RECORD, Record
 from atlas.gis.queries import Geometry
 
-from .client import EMPTY_NAVIGATION, ROWS, Atlas, Descriptor, compact, wire, write
+from .client import EMPTY_NAVIGATION, ENGINE, ROWS, Atlas, Descriptor, compact, wire, write
 from .inspect_map import compare, history, raster
 from .picture import extent
 from .report import report
@@ -49,7 +49,7 @@ def coordinates(value: str) -> tuple[float, float]:
 
 def parse(argv: list[str]) -> Options:
     parser = argparse.ArgumentParser(prog="local_atlas", allow_abbrev=False)
-    parser.add_argument("--version", action="version", version="local_atlas V2")
+    parser.add_argument("--version", action="version", version=f"local_atlas {ENGINE}")
     sub = parser.add_subparsers(dest="command", required=True)
     supplied = sub.add_parser("supplied", help="Inspect published test maps in disposable PostGIS")
     supplied.add_argument(
@@ -187,10 +187,15 @@ def rerun_start(atlas: Atlas, o: Options, name: str) -> Record:
         "copy": name != source,
         "allStages": False,
     }
+    descriptor = Descriptor.model_validate(atlas.open(ref))
+    if descriptor.generator_version == 3:
+        if o.parent:
+            raise ValueError("Copperhead uses the retained parent")
+        return action
     if o.parent:
         action["parent"] = wire(atlas.reference(o.parent))
     else:
-        pinned = Descriptor.model_validate(atlas.open(ref)).parent
+        pinned = descriptor.parent
         if pinned and (latest := atlas.latest(pinned)) != pinned:
             print(
                 f"Refreshing parent {pinned.map_id} from revision {pinned.revision} to {latest.revision}"
@@ -210,6 +215,7 @@ def start(atlas: Atlas, o: Options, name: str) -> Record:
         "adaptive": o.adaptive,
     }
     if o.command == "world":
+        action["generatorVersion"] = 2 if ENGINE == "V2" else 3
         action["frame"] = [0, 0, o.width or 6000000, o.height or 3000000]
     else:
         action["selection"] = region_selection(atlas, o)
@@ -241,9 +247,9 @@ def generate(atlas: Atlas, o: Options) -> None:
         and not o.model_dump(exclude_defaults=True, exclude={"command"})
         and atlas.world.exists()
     ):
-        print("Kept V2 world", compact(wire(atlas.reference(None))))
+        print(f"Kept {ENGINE} world", compact(wire(atlas.reference(None))))
         return
-    name = o.name or (o.args[0] if o.command == "rerun" else "V2 world")
+    name = o.name or (o.args[0] if o.command == "rerun" else f"{ENGINE} world")
     directory = atlas.folder(name)
     action = start(atlas, o, name)
     began = perf_counter()

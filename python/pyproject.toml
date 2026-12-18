@@ -31,6 +31,8 @@ v2 = [
     "tifffile>=2026.12.12",
 ]
 science = [
+    "resvg-py>=0.5,<0.6",
+    "tifffile>=2026.12.12",
     "matplotlib>=3.11.2",
     "pillow>=13.0.0",
     "rasterio>=1.5.2",
@@ -46,7 +48,18 @@ build-backend = "uv_build"
 module-name = "atlas"
 
 [tool.pyright]
-include = ["src/atlas/generation/copperhead", "tests/copperhead"]
+include = ["src/atlas/generation/copperhead", "tests/copperhead",
+    "src/atlas/generation/candidates.py",
+    "src/atlas/generation/checkpoint.py",
+    "src/atlas/generation/geology_*.py",
+    "src/atlas/generation/drafts.py",
+    "src/atlas/generation/engines.py",
+    "src/atlas/generation/workspace.py",
+    "src/atlas/gis/vectors.py",
+    "tools/geology_check.py",
+    "tests/test_generators.py",
+    "tests/test_local_atlas.py",
+]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
 venvPath = "."
@@ -63,7 +76,18 @@ reportImplicitStringConcatenation = "error"
 enableTypeIgnoreComments = false
 
 [tool.ruff]
-include = ["src/atlas/generation/copperhead/**/*.py", "tests/copperhead/**/*.py"]
+include = ["src/atlas/generation/copperhead/**/*.py", "tests/copperhead/**/*.py",
+    "src/atlas/generation/candidates.py",
+    "src/atlas/generation/checkpoint.py",
+    "src/atlas/generation/geology_*.py",
+    "src/atlas/generation/drafts.py",
+    "src/atlas/generation/engines.py",
+    "src/atlas/generation/workspace.py",
+    "src/atlas/gis/vectors.py",
+    "tools/geology_check.py",
+    "tests/test_generators.py",
+    "tests/test_local_atlas.py",
+]
 line-length = 100
 target-version = "py312"
 [tool.ruff.lint]

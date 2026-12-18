@@ -95,12 +95,14 @@ pub fn terrain_raster<'py>(
 }
 
 /// Encode a contiguous scalar field with the viewer's logarithm and coverage bands.
-#[pyfunction]
+#[pyfunction(signature=(grid,band,values,wraps=false,coverage=None))]
 pub fn field_raster<'py>(
     py: Python<'py>,
     grid: &str,
     band: &str,
     values: pyo3::buffer::PyBuffer<f64>,
+    wraps: bool,
+    coverage: Option<&[u8]>,
 ) -> PyResult<(String, Bound<'py, PyBytes>)> {
     use atlas_publication::{geotiff::Seam, heightmap, raster::RasterGrid};
     use pyo3::exceptions::PyValueError;
@@ -111,9 +113,29 @@ pub fn field_raster<'py>(
     if values.len() != grid.count()? {
         return Err(PyValueError::new_err("Expected one value per grid cell"));
     }
-    let encoded =
-        py.detach(|| heightmap::encode_field(grid, Seam::Open, band, |i| Some(values[i])))?;
+    if coverage.is_some_and(|mask| mask.len() != values.len()) {
+        return Err(PyValueError::new_err(
+            "Expected one mask value per grid cell",
+        ));
+    }
+    let seam = if wraps { Seam::Wraps } else { Seam::Open };
+    let encoded = py.detach(|| {
+        heightmap::encode_field(grid, seam, band, |i| {
+            coverage
+                .is_none_or(|mask| mask[i] != 0)
+                .then_some(values[i])
+        })
+    })?;
     let metadata =
         serde_json::to_string(&encoded.source).map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok((metadata, PyBytes::new(py, &encoded.bytes)))
+}
+
+#[pyfunction]
+pub fn wrapping_grid(bounds: [f64; 4], width: u32) -> (u32, u32) {
+    let grid = atlas_publication::geotiff::wrapping_grid(
+        atlas_map::Bounds(bounds[0], bounds[1], bounds[2], bounds[3]),
+        width,
+    );
+    (grid.width, grid.height)
 }

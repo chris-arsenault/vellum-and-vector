@@ -9,13 +9,13 @@ import atlas_native
 
 from atlas.gis.batches import Asset
 from atlas.gis.database import RECORD
-from atlas.gis.layout import Catalog, Descriptor, Layer, Raster, RasterData
+from atlas.gis.layout import Catalog, Descriptor, Layer, PackedDescriptor, Raster, RasterData
 from atlas.gis.publication import Publisher
 
 
 def publish_terrain(
     publisher: Publisher,
-    m: Descriptor,
+    m: Descriptor | PackedDescriptor,
     width: int,
     height: int,
     heights: memoryview[int] | memoryview[float],
@@ -31,7 +31,7 @@ def publish_terrain(
 
 def publish_raster(
     publisher: Publisher,
-    m: Descriptor,
+    m: Descriptor | PackedDescriptor,
     layer_id: str,
     name: str,
     path: list[str],

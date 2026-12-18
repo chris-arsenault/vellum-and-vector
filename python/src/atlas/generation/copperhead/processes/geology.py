@@ -1,9 +1,10 @@
 """Realize each geological checkpoint and refine from an immediate parent."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import ceil
 from time import perf_counter
 
+import atlas_native
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field
@@ -11,11 +12,12 @@ from atlas.generation.copperhead.catalogues.magic import veil
 from atlas.generation.copperhead.displacement import Flow
 from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.products.continents import Continents
-from atlas.generation.copperhead.products.landforms import Landforms
+from atlas.generation.copperhead.products.landforms import Feature, Landforms
 from atlas.generation.copperhead.products.magic import Magic
-from atlas.generation.copperhead.products.provinces import Structure
+from atlas.generation.copperhead.products.provinces import Samples, Structure
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Bounds, Scale
+from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.requests import Controls, Defaults
 
 from . import coherence, continents, landforms, magic, provinces
@@ -34,6 +36,7 @@ class Construction:
     land: Continents
     coast: Coast
     structure: Structure
+    materials: Samples
     substrate: Surface
     forms: Landforms
     magic: Magic
@@ -82,6 +85,15 @@ def lattice(scale: Scale) -> Grid:
     return Grid.cover((a, bottom, a + scale.width, bottom + rows * step), step)
 
 
+@dataclass(frozen=True)
+class Instructions:
+    coasts: continents.Instructions = field(default_factory=continents.Instructions)
+    structure: provinces.Instructions = field(default_factory=provinces.Instructions)
+    formations: tuple[Feature, ...] = ()
+    rolls: tuple[int, int, int, int] = (0, 0, 0, 0)
+    footprint: Geometry | None = None
+
+
 def construct(
     seed: int,
     scale: Scale,
@@ -89,6 +101,7 @@ def construct(
     constraints: Constraints,
     *,
     parent: Construction | None = None,
+    edits: Instructions = Instructions(),
     roll: int = 0,
     timings: dict[str, float] | None = None,
 ) -> tuple[Construction, Support, Field | None]:
@@ -103,16 +116,28 @@ def construct(
         now = end
 
     coast_controls = continents.Controls.model_validate(controls.coasts.model_dump(by_alias=False))
-    instructions = continents.Instructions(
+    coast_roll, structure_roll, forms_roll, relief_roll = edits.rolls
+
+    def stream(original: int, purpose: str, n: int) -> int:
+        return atlas_native.process_seeds(seed, b"", [(purpose, n)])[0] if n else original
+
+    instructions = replace(
+        edits.coasts,
         heights=tuple(
             (a.point, a.height) for a in constraints.anchors if scale.frame.covers(a.point)
-        )
+        ),
     )
     if parent is None:
-        land = continents.world(seed, scale, coast_controls, instructions)
+        land = continents.world(seed, scale, coast_controls, instructions, roll=coast_roll)
     else:
         land = continents.region(
-            parent.land, scale.bounds, coast_controls, instructions, grain_at=parent.structure.grain
+            replace(parent.land, seed=stream(parent.land.seed, "landmass-topology", coast_roll)),
+            scale.bounds,
+            coast_controls,
+            instructions,
+            footprint=edits.footprint,
+            sampling=scale,
+            grain_at=parent.structure.grain,
         )
     mark("continents")
     grid = lattice(land.scale)
@@ -139,12 +164,22 @@ def construct(
         controls.structure.model_dump(by_alias=False)
     )
     st = (
-        provinces.region(parent.structure, land, structure_controls)
+        provinces.region(
+            replace(
+                parent.structure,
+                seed=stream(parent.structure.seed, "geological-structure", structure_roll),
+            ),
+            land,
+            structure_controls,
+            edits.structure,
+        )
         if parent
-        else provinces.world(seed, land, structure_controls)
+        else provinces.world(seed, land, structure_controls, edits.structure, roll=structure_roll)
     )
     mark("provinces")
-    substrate, samples = develop(coast, st, st.seed, controls.roughness)
+    substrate, samples = develop(
+        coast, st, stream(st.seed, "elevation", relief_roll), controls.roughness
+    )
     inherited = None
     base = substrate
     if parent:
@@ -163,9 +198,20 @@ def construct(
         substrate = substrate.over(rock, coast.distance, detail, coast.parent_weight)
     mark("substrate")
     forms = (
-        landforms.region(parent.original_forms, land, st)
+        landforms.region(
+            replace(
+                parent.original_forms,
+                seed=stream(parent.original_forms.seed, "landforms", forms_roll),
+                controls=controls.landforms,
+            ),
+            land,
+            st,
+            pins=edits.formations,
+        )
         if parent
-        else landforms.world(seed, land, st, controls.landforms, roll=roll)
+        else landforms.world(
+            seed, land, st, controls.landforms, pins=edits.formations, roll=roll or forms_roll
+        )
     )
     mark("landforms")
     fire = magic.fire_layer(st, forms, parent.magic.fire if parent else None)
@@ -240,6 +286,7 @@ def construct(
             land,
             coast,
             st,
+            samples,
             substrate,
             moved,
             sources,
@@ -267,11 +314,12 @@ def run(
     constraints: Constraints,
     *,
     parent: Geology | None = None,
+    edits: Instructions = Instructions(),
     roll: int = 0,
     timings: dict[str, float] | None = None,
 ) -> Geology:
     raw, support, inherited = construct(
-        seed, scale, controls, constraints, parent=parent, roll=roll, timings=timings
+        seed, scale, controls, constraints, parent=parent, edits=edits, roll=roll, timings=timings
     )
     start = perf_counter()
     period = raw.land.scale.width if raw.land.scale.cylindrical else None
@@ -293,6 +341,7 @@ def run(
         raw.land,
         raw.coast,
         raw.structure,
+        raw.materials,
         raw.substrate,
         raw.forms,
         raw.magic,

@@ -22,6 +22,9 @@ function levelSettings(level: string, hexSize: HexSize): GeologyStart["local"] {
   if (level === "city") return { kind: "city" };
   if (level === "street") return { kind: "street", hexSize };
 }
+function chooseLevel(start: GeologyStart) {
+  return start.selection && start.generatorVersion !== 3 && !start.local;
+}
 export function GenerationWizard(props: Props) {
   const [level, setLevel] = useState(props.start.local?.kind ?? "region");
   const [hexSize, setHexSize] = useState<HexSize>("3m");
@@ -31,7 +34,7 @@ export function GenerationWizard(props: Props) {
     queryFn: () => props.editing.geology({ action: "defaults", local }),
     staleTime: Infinity,
   });
-  const chooser = props.start.selection && !props.start.local && (
+  const chooser = chooseLevel(props.start) && (
     <>
       <label>
         Map level
@@ -79,7 +82,7 @@ type FormProps = Props & {
 };
 function useGenerator(start: GeologyStart, editing: MapEditing) {
   const creating = !start.selection && !start.map && !start.adopt;
-  const [version, select] = useState<GeneratorVersion>(start.generatorVersion ?? 2);
+  const [version, select] = useState<GeneratorVersion>(start.generatorVersion ?? 3);
   const engines = useQuery({
     queryKey: ["generators"],
     queryFn: () => editing.geology({ action: "generators" }),
@@ -126,7 +129,7 @@ function useBrief(props: FormProps) {
           ...generator.start,
           seed,
           local: props.local,
-          controls,
+          controls: !world && generator.start.generatorVersion === 3 ? overrides[key] : controls,
           quality,
           adaptive,
           ...(world && { geography }),
@@ -191,16 +194,18 @@ function MapParameters({ brief, chooser }: { brief: Brief; chooser: React.ReactN
           change={(key, km) => (key === "width" ? setWidth : setHeight)(km)}
         />
       )}
-      <NumberField
-        label="Generation seed"
-        fieldKey="world.seed"
-        optional
-        step={1}
-        min={-2147483648}
-        max={2147483647}
-        value={seed}
-        change={setSeed}
-      />
+      {(world || brief.generator.start.generatorVersion !== 3) && (
+        <NumberField
+          label="Generation seed"
+          fieldKey="world.seed"
+          optional
+          step={1}
+          min={-2147483648}
+          max={2147483647}
+          value={seed}
+          change={setSeed}
+        />
+      )}
     </div>
   );
 }

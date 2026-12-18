@@ -8,7 +8,8 @@ The [process sampling guide](process-noise.md) describes field and event algorit
 and how to compare them on a saved terrain raster. Start with the focused tests.
 
 ```sh
-cargo +stable test --locked -p atlas-chance -p atlas-hpc -p atlas-generation-v2
+make test
+make test-postgis
 ```
 
 ## Inspect supplied maps
@@ -17,9 +18,9 @@ With Docker running, build the native wheel after checkout or native changes.
 Run the harness against the same four linked maps used in browser and GIS tests.
 
 ```sh
-make ENGINE=v2 native-wheel
-scripts/local-atlas.sh --v2 supplied
-scripts/local-atlas.sh --v2 supplied glen village
+make native-wheel
+scripts/local-atlas.sh supplied
+scripts/local-atlas.sh supplied glen village
 ```
 
 The command publishes the island, its unsaved coastal reach and two saved
@@ -35,6 +36,25 @@ turns a scene into GIS layers and features. The browser, editing checks and
 reports share [one installer](../python/tools/local_atlas/supplied.py).
 
 ## Generate and inspect maps
+
+New worlds use Copperhead. Start the LAN host with `make local-up` and
+use `make local-world` to create or reopen `world-copperhead.json`.
+The region command inherits the creating generator. Rerunning a Copperhead
+region uses its retained parent. The local harness and editor use the
+same world and region workflow.
+
+```sh
+make local-up
+scripts/local-atlas.sh world --name Continental --seed 713 --quality draft
+make local-region AT=3000000,1500000 WIDTH=600000 NAME=Interior PARENT=Continental
+make local-rerun MAP=Interior FROM=geology
+scripts/local-atlas.sh summary Interior
+```
+
+### V2 comparisons
+
+For later stages or local ground, use the explicit V2 host and client.
+The following examples use V2 and its separate kept world.
 
 ```sh
 make ENGINE=v2 local-up
@@ -68,7 +88,7 @@ polygon selection.
 To inspect a product without publishing a whole map, use the candidate API.
 
 ```sh
-scripts/local-atlas.sh --v2 geology '{"action":"start","seed":42}' | jq '{candidate, lineage, materialization}'
+scripts/local-atlas.sh --v2 geology '{"action":"start","generatorVersion":2,"seed":42}' | jq '{candidate, lineage, materialization}'
 scripts/local-atlas.sh --v2 geology '{"action":"vary","candidate":"<candidate-id>","change":{"kind":"reroll","owner":"elevation"}}' | jq '{candidate, lineage, materialization}'
 scripts/local-atlas.sh --v2 geology '{"action":"discard","candidates":["<candidate-id>","<reroll-id>"]}'
 ```
@@ -118,7 +138,7 @@ samples per function. `CALL_GRAPH=dwarf` also records unwound call stacks for
 `perf report -i perf.data` inside the same image; unwinding stops inside GEOS, so
 callers of geometry-engine work do not show.
 
-To attribute time to a stage, start a candidate with `{"action":"start","seed":42}`,
+To attribute time to a stage, start a candidate with `{"action":"start","generatorVersion":2,"seed":42}`,
 which runs geology only, and send `{"action":"vary","candidate":"<id>","change":{"kind":"advance"}}`
 once per stage. Each reply's wall time is that stage, plus the fixed cost of a candidate
 reply (an advance with no stage left). Profile a single stage by starting

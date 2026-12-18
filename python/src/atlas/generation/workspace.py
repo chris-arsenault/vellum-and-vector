@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, MapRef, identifier
-from atlas.generation.drafts import Draft, Session
+from atlas.generation.drafts import CandidateDraft, Session
 from atlas.generation.manifest import manifest_key
 from atlas.generation.packs import Disk
 from atlas.generation.requests import Ground, Source
@@ -73,7 +73,7 @@ ACTION = TypeAdapter(
 class Workspace:
     def __init__(self, resources: Path) -> None:
         self.store = Disk(resources / ".geology")
-        self.active: dict[UUID, Draft] = {}
+        self.active: dict[UUID, CandidateDraft] = {}
         self.lock = Lock()
 
     def execute(self, maps: Maps, payload: Record) -> JsonValue:
@@ -83,6 +83,7 @@ class Workspace:
     def _execute(self, session: Session, payload: Record) -> JsonValue:
         action = ACTION.validate_python(payload)
         if isinstance(action, Available):
+            session.maps.require(action.map.map_id)
             return self.store.exists(manifest_key(action.map))
         if isinstance(action, Estimate):
             return session.estimate(action)

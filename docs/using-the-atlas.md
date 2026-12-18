@@ -2,16 +2,16 @@
 
 ## Creating a map
 
-**New world** opens map setup. Leave **Generator** on **V2** to create a
-world. Selecting **Copperhead** shows why generation is unavailable and
-disables **Generate**. Switch back to **V2** to continue. Open **My maps**
+**New world** opens map setup. **Copperhead** is the default and supports
+continental and regional geology. Choose **V2** on a V2-enabled server for
+later stages, local ground, geographic instructions or adoption of authored coasts.
+Open **My maps**
 on the hosted server or **Server maps** on the LAN to see which generator
 created a map. A refined region keeps its parent's generator.
 
 Choose dimensions, a seed, the latitude range
 and projection, and whether longitude wraps. **Resolution** shows the physical
-cell area and estimated cell count for Draft, Standard or Fine. A refined region
-inherits its parent's resolution unless you select another. Choose the geology
+cell area and estimated cell count for Draft, Standard or Fine. Choose the resolution for each map. Choose the geology
 settings and a name, then click **Generate**.
 
 - In the hosted workspace, follow the [generation job](#saving-the-library-and-jobs)
@@ -24,7 +24,12 @@ authored map on either server.
 
 ### Working through stages on the LAN
 
-The sidebar lists the map's stages in the order they run: geology, then magic
+Copperhead has a single continental geology stage. Its four steps end with
+the finished terrain. Use **Layers** to inspect rock, crust, tectonic
+systems, landforms and the seven magic fields. A regional map retains the
+generation state of the parent revision it was drawn from.
+
+The V2 sidebar lists geology, then magic
 foundations, climate, hydrology, magical landscapes, ecology and civilization, or urban
 and street composition on a local map. Generation pauses after each stage so the map
 can be inspected. **Run** on the next stage runs it. **Reroll** rolls a stage that has
@@ -42,7 +47,7 @@ settings and reroll. Use **Layers** to inspect the resulting geography and the
 published climate fields. Refining a selection opens setup for a child of the selected
 map.
 
-When the map a child was refined from has changed or gained a stage since, the child's
+In V2, when the map a child was refined from has changed or gained a stage since, the child's
 sidebar names what changed. **Refresh from parent** redraws what depends on it and keeps
 the child's pins, instructions and settings.
 

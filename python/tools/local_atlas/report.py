@@ -136,7 +136,7 @@ class Report:
                 thing.draw(canvas, self.real)
             save(canvas, name, base)
 
-        geology = any(
+        geology = m.generator_version == 3 or any(
             a in ("Continental geology V2", "Local geology V2")
             for item in m.layers
             for a in item.attribution

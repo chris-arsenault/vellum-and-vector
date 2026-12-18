@@ -52,7 +52,9 @@ export function GenerationStageDialog({ name, geology, model, session, close }: 
 function GeologySettings({ model }: { model: GeologyStageModel }) {
   return (
     <>
-      <Seed key={model.stage.seed} model={model} />
+      {(model.stage.generatorVersion !== 3 || model.scale === "world") && (
+        <Seed key={model.stage.seed} model={model} />
+      )}
       <div className="geology-steps">
         {model.steps.map((step, index) => (
           <GeologyStep key={step} model={model} step={step} number={index + 1} />
