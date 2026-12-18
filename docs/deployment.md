@@ -15,9 +15,10 @@ the CloudFront site, Cognito sign-in and API behind the shared ALB. The client
 reads runtime settings from `/config.js`. Map operations go to the API and
 generation jobs run on Lambda through Step Functions. Published data uses PostGIS
 and private S3 assets. Retained generation resources are stored separately.
-Pushes and pull requests on main run Copperhead checks. To deploy the site and server, run **CI/CD** manually on main.
-Leave `engine` on `copperhead` for the regular release. Select `v2` to
-include the comparison generator. Both builds use Copperhead for new worlds
+Pull requests run Copperhead checks. A push to main runs the checks and
+deploys the Copperhead site and server through the shared CI workflow.
+The manual **CI/CD** workflow on main also defaults to Copperhead.
+Select `v2` there to include the comparison generator. Both builds use Copperhead for new worlds
 by default. Run `make build-hosts` and `bash python/tools/check-package.sh`
 to exercise the regular release locally in both runtime images. See [ADR 0033](adr/0033-server-execution.md).
 

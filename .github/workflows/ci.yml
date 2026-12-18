@@ -65,7 +65,7 @@ jobs:
           uv run --no-sync python -m tools.stages
           uv run --no-sync python -m tools.drafts
   ci:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: python
     uses: chris-arsenault/ahara/.github/workflows/ci.yml@main
     with:
