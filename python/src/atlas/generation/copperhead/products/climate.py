@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from uuid import UUID
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
@@ -10,6 +11,7 @@ from pydantic import Field as Parameter
 
 from atlas.generation.copperhead.arrays import XY, Field
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.spatial import Geometry
 
 
 @dataclass(frozen=True)
@@ -87,3 +89,63 @@ class Atmosphere:
     past: WorldPast
     wind: Wind
     controls: WindControls
+
+
+class PinnedCurrent(BaseModel):
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", allow_inf_nan=False, populate_by_name=True
+    )
+    id: UUID
+    points: tuple[XY, ...] = Parameter(min_length=2)
+    width_metres: float = Parameter(gt=0, alias="widthMetres")
+    strength: float = Parameter(ge=0)
+
+
+class CurrentControls(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    vigor: float = Parameter(default=1, ge=0)
+    reverse_rotation: bool = False
+    coastal_exposure: float = Parameter(default=1, ge=0)
+    storm_frequency: float = Parameter(default=1, ge=0)
+    exposure_zones: tuple[Bearing, ...] = ()
+    pinned_routes: tuple[PinnedCurrent, ...] = ()
+
+
+@dataclass(frozen=True)
+class Passage:
+    id: UUID
+    path: Geometry
+    width_m: float
+    strength: float
+    source: UUID | None = None
+
+
+@dataclass(frozen=True)
+class Drift:
+    east: Field
+    north: Field
+
+    @property
+    def speed(self) -> Field:
+        return np.hypot(self.east, self.north)
+
+
+@dataclass(frozen=True)
+class Ocean:
+    grid: Grid
+    wraps: bool
+    background: Drift
+    carried_c: Field
+    surface: Drift
+    temperature_c: Field
+    exposure: Field
+    upwelling: Field
+    storminess: Field
+    passages: tuple[Passage, ...]
+    storms: tuple[Passage, ...]
+
+    def sample(self, x: Field, y: Field) -> Drift:
+        def read(data: Field) -> Field:
+            return self.grid.linear(data, x, y, wraps=self.wraps)
+
+        return Drift(read(self.surface.east), read(self.surface.north))

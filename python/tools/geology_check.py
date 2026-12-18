@@ -54,14 +54,20 @@ def published_gis(lan: Application, hosted: Application, store: Disk, parent: Ma
     layers = Descriptor.model_validate(desc).layers
     climate = next(layer for layer in layers if layer.id == "vector:climate")
     assert any(t.kind == "wind-streamline" and t.count > 0 for t in climate.catalog.feature_types)
+    oceans = next(layer for layer in layers if layer.id == "vector:oceans")
+    assert any(t.kind == "surface-current" and t.count > 0 for t in oceans.catalog.feature_types)
     space = UUID(str(desc["primarySpaceId"]))
+    sites = [[x * 5e5, y * 5e5] for x in range(1, 12) for y in range(1, 6)]
+    sea = readings(hosted.maps, parent, space, sites, ["raster:sea-temperature"])
+    assert any(sea)
+    assert not all(sea)
     fields = readings(hosted.maps, parent, space, [[1e6, 1e6]], None)[0]
-    assert {
-        "raster:wind-speed",
+    assert "raster:wind-speed" in {str(r["layerId"]) for r in fields}
+    assert not {
         "raster:wind-shelter",
         "raster:wind-reversal",
         "raster:deep-pressure",
-    } <= {str(r["layerId"]) for r in fields}
+    }.intersection(layer.id for layer in layers)
     assert len([r for r in fields if str(r["layerId"]).endswith(":coverage")]) == MAGIC_SYSTEM_COUNT
     assert all(r["category"] for r in fields if r["layerId"] in ("raster:rock", "raster:crust"))
     assert not lan.geology({"action": "available", "map": wire})
@@ -124,6 +130,9 @@ def check_air(saved: Saved, regional: Saved) -> None:
     assert regional.atmosphere is not None
     assert regional.atmosphere.past == saved.atmosphere.past
     assert regional.atmosphere.wind.surface.speed.max() > 0
+    assert saved.ocean is not None
+    assert regional.ocean is not None
+    assert saved.ocean.surface.speed.max() > 0
 
 
 def check(root: Path) -> None:

@@ -248,3 +248,9 @@ def excavate(layer: Pressure, surface: Surface, rock: Indices, shore: Field) -> 
     coverage = shelf * smoothstep(0.0, grid.step, -shore)
     work = load * (1.3 - HARDNESS[rock])
     return -coverage * 400 * work / (work + 0.12), coverage
+
+
+def marine_response(power: Field, height_m: Field) -> tuple[Field, Field, Field]:
+    """Travelling Pressure warms the water. Shelves convert more of it to upwelling and storms."""
+    lift = power / (1 + np.abs(height_m) / 450)
+    return 6 * power, lift, 0.35 * power + 0.65 * lift

@@ -1,4 +1,4 @@
-"""Sample realized fields on the finished terrain grid. GeoTIFF rows start in the north."""
+"""Sample realized fields on terrain and climate display grids. GeoTIFF rows start in the north."""
 
 import json
 
@@ -7,9 +7,8 @@ import numpy as np
 import shapely as geo
 
 from atlas.generation.copperhead.arrays import Field, buffer
-from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes.geology import Geology
-from atlas.generation.copperhead.products.climate import Wind
+from atlas.generation.copperhead.products.climate import Ocean, Wind
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS
@@ -25,7 +24,9 @@ def coverage(g: Geology) -> bytes | None:
     return geo.intersects_xy(g.domain, *grid.points())[::-1].tobytes()
 
 
-def rasters(writer: Publisher, header: PackedDescriptor, g: Geology, wind: Wind) -> None:
+def rasters(
+    writer: Publisher, header: PackedDescriptor, g: Geology, wind: Wind, sea: Ocean
+) -> None:
     terrain, movement = g.terrain, g.movement
     grid = terrain.grid
     m = g.magic
@@ -39,12 +40,12 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology, wind: Wind)
         south + (np.arange(height) + 0.5) * (north - south) / height,
     )
 
-    def pixels(data: Field, source: Grid = grid, *, categorical: bool = False) -> Field:
+    def pixels(data: Field, *, categorical: bool = False) -> Field:
         if categorical:
             row = np.clip(np.rint((y - grid.y.item(0)) / grid.step).astype(int), 0, len(grid.y) - 1)
             col = np.rint((x - grid.x.item(0)) / grid.step).astype(int)
             return data[row, col % len(grid.x) if wraps else np.clip(col, 0, len(grid.x) - 1)][::-1]
-        return source.linear(data, x, y, wraps=wraps)[::-1]
+        return grid.linear(data, x, y, wraps=wraps)[::-1]
 
     spec = json.dumps({"width": width, "height": height, "bounds": header.bounds})
     mask = (
@@ -64,11 +65,8 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology, wind: Wind)
         data: Field,
         unit: str = "index",
         labels: tuple[str, ...] = (),
-        *,
-        source: Grid = grid,
-        path: list[str] | None = None,
     ) -> None:
-        categories = [
+        categories: list[dict[str, object]] = [
             {
                 "value": i,
                 "label": name,
@@ -78,21 +76,11 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology, wind: Wind)
             }
             for i, name in enumerate(labels)
         ]
-        band = json.dumps(
-            {
-                "id": "value",
-                "name": label,
-                "unit": unit,
-                "display": {"unit": unit, "factor": 1},
-                "categories": categories,
-                "range": None,
-                "nodata": None,
-            }
-        )
+        band = field_band(label, unit, categories)
         encoded = atlas_native.field_raster(
             spec,
             band,
-            buffer(pixels(data, source, categorical=bool(labels))),
+            buffer(pixels(data, categorical=bool(labels))),
             wraps,
             mask,
         )
@@ -102,18 +90,11 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology, wind: Wind)
             header,
             "raster:" + key,
             label,
-            path or group,
+            group,
             *encoded,
         )
 
-    air = wind.circulation
-    for channel, title, values, unit in (
-        ("wind-speed", "Wind speed", wind.surface.speed, "relative"),
-        ("wind-shelter", "Wind shelter", wind.shelter, "index"),
-        ("wind-reversal", "Seasonal reversal", air.seasonal_reversal, "index"),
-        ("deep-pressure", "Deep atmospheric pressure", air.deep_pressure, "index"),
-    ):
-        field(channel, title, values, unit, source=wind.grid, path=["Climate", "Wind"])
+    climate_rasters(writer, header, g, wind, sea)
 
     samples = g.materials
     indices = (
@@ -160,3 +141,63 @@ def rasters(writer: Publisher, header: PackedDescriptor, g: Geology, wind: Wind)
     if movement:
         field("magic:veil:east", "Veil displacement east", movement.forward.east, "m")
         field("magic:veil:north", "Veil displacement north", movement.forward.north, "m")
+
+
+def field_band(label: str, unit: str, categories: list[dict[str, object]]) -> str:
+    return json.dumps(
+        {
+            "id": "value",
+            "name": label,
+            "unit": unit,
+            "display": {"unit": unit, "factor": 1},
+            "categories": categories,
+            "range": None,
+            "nodata": None,
+        }
+    )
+
+
+def climate_rasters(
+    writer: Publisher, header: PackedDescriptor, g: Geology, wind: Wind, sea: Ocean
+) -> None:
+    # One display tile on the short side suffices for the climate station grid.
+    bounds = header.bounds
+    west, south, east, north = bounds
+    step = min(east - west, north - south) / 256
+    width, height = round((east - west) / step), round((north - south) / step)
+    wraps = wind.wraps
+    if wraps:
+        width, height = atlas_native.wrapping_grid(bounds, len(wind.grid.x))
+    x, y = np.meshgrid(
+        west + (np.arange(width) + 0.5) * (east - west) / width,
+        south + (np.arange(height) + 0.5) * (north - south) / height,
+    )
+    spec = json.dumps({"width": width, "height": height, "bounds": bounds})
+    inside = geo.intersects_xy(g.domain, x, y) if g.land.footprint is not None else None
+    mask = inside[::-1].tobytes() if inside is not None else None
+    speed = wind.grid.linear(wind.surface.speed, x, y, wraps=wraps)
+    encoded = atlas_native.field_raster(
+        spec, field_band("Wind speed", "relative", []), buffer(speed[::-1]), wraps, mask
+    )
+    publish_raster(writer, header, "raster:wind-speed", "Wind speed", ["Climate", "Wind"], *encoded)
+
+    wet = ~geo.intersects_xy(g.land.surface, x, y)
+    if inside is not None:
+        wet &= inside
+    if wet.any():
+        temperature = sea.grid.linear(sea.temperature_c, x, y, wraps=wraps)
+        encoded = atlas_native.field_raster(
+            spec,
+            field_band("Sea surface temperature", "°C", []),
+            buffer(temperature[::-1]),
+            wraps,
+            wet[::-1].tobytes(),
+        )
+        publish_raster(
+            writer,
+            header,
+            "raster:sea-temperature",
+            "Sea surface temperature",
+            ["Climate", "Oceans"],
+            *encoded,
+        )

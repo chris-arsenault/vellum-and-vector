@@ -84,6 +84,23 @@ station preparation and excludes rendering and GIS publication. The
 separate world comparison uses prepared stations and includes tracing
 the short GIS streamlines. These timings overlap.
 
+## Ocean circulation
+
+```sh
+scripts/science ocean --seed 7
+scripts/science ocean --reuse --repeat 7
+```
+
+The default crop follows a shore with strong Pressure, then a finer
+coastal selection. Supply `--focus X_M Y_M` to choose the location.
+The world, region and nested sheets in `.artifacts/noise-lab/out/ocean/`
+show sea temperature with published current paths, marine exposure,
+upwelling and storminess with storm tracks. The internal fields are
+available here for diagnosis. Only temperature becomes an ocean raster.
+`ocean.json` reports separate median times for wind, ocean generation
+and building current features. They exclude image rendering and storage.
+`--reuse` reads the three terrain checkpoints from the output directory.
+
 ## Geology
 
 Run `scripts/science geology --seed 7` for a world, a region around the

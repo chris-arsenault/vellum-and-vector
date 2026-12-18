@@ -1,4 +1,4 @@
-"""Atmospheric circulation on finished terrain. Children inherit one realized sky."""
+"""Atmospheric and ocean circulation on finished terrain."""
 
 from dataclasses import dataclass
 from math import ceil
@@ -14,6 +14,7 @@ from atlas.generation.copperhead.scale import Scale
 
 from .exposure import Stations
 from .lines import streamlines
+from .ocean import circulate, ocean
 from .planetary import Pressure, World, history
 
 __all__ = [
@@ -21,7 +22,9 @@ __all__ = [
     "Pressure",
     "Stations",
     "World",
+    "circulate",
     "history",
+    "ocean",
     "region",
     "stations",
     "streamlines",
@@ -64,21 +67,15 @@ class Forcing:
         active = [uid for uid, item in layer.items() if fire.geothermal(item.source.style)]
         energy = layer.sample(terrain.grid, "energy", ids=active)
 
-        # Keep a narrow active vein or auroral curtain even between air stations.
-        def strongest(values: Field) -> Field:
-            source = terrain.grid
-            if grid.step <= source.step:
-                return source.linear(values, *grid.points(), wraps=g.scale.cylindrical)
-            # Reduce once per cell instead of computing a sliding maximum for
-            # every terrain pixel. Edge cells include any partial final row.
-            rows = source.y.searchsorted(grid.y - grid.step / 2)
-            cols = source.x.searchsorted(grid.x - grid.step / 2)
-            rows[0] = cols[0] = 0
-            return np.maximum.reduceat(np.maximum.reduceat(values, cols, axis=1), rows, axis=0)
-
         return cls(
-            fire.warming_c(strongest(np.where(terrain.heights >= 0, energy, 0.0))),
-            strongest(magic.aurora.incident),
+            fire.warming_c(
+                grid.strongest(
+                    terrain.grid,
+                    np.where(terrain.heights >= 0, energy, 0.0),
+                    wraps=g.scale.cylindrical,
+                )
+            ),
+            grid.strongest(terrain.grid, magic.aurora.incident, wraps=g.scale.cylindrical),
         )
 
 

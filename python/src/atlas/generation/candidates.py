@@ -9,6 +9,7 @@ import shapely as geo
 
 from atlas.contracts import MapRef
 from atlas.generation import checkpoint
+from atlas.generation.copperhead.processes.climate import ocean
 from atlas.generation.copperhead.processes.climate import region as regional_air
 from atlas.generation.copperhead.processes.climate import world as world_air
 from atlas.generation.copperhead.processes.geology import (
@@ -20,7 +21,12 @@ from atlas.generation.copperhead.processes.geology import (
     lattice,
     run,
 )
-from atlas.generation.copperhead.products.climate import Atmosphere, WindControls
+from atlas.generation.copperhead.products.climate import (
+    Atmosphere,
+    CurrentControls,
+    Ocean,
+    WindControls,
+)
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.packs import Store
@@ -46,6 +52,7 @@ class Settings:
     edits: Instructions
     parent: MapRef | None
     wind: WindControls = field(default_factory=WindControls)
+    currents: CurrentControls = field(default_factory=CurrentControls)
 
 
 @dataclass(frozen=True)
@@ -53,6 +60,14 @@ class Saved:
     settings: Settings
     geology: Geology
     atmosphere: Atmosphere | None = None
+    ocean: Ocean | None = None
+
+    def sea(self) -> Ocean:
+        if self.ocean is not None:
+            return self.ocean
+        if self.settings.parent:
+            raise ValueError("Publish the parent region with ocean circulation first")
+        return ocean(self.geology, self.sky().wind, self.settings.currents)
 
     def sky(self) -> Atmosphere:
         if self.atmosphere is not None:
@@ -126,6 +141,8 @@ class CopperDraft:
     history: tuple[tuple[UUID, Settings], ...] = ()
     atmosphere: Atmosphere | None = None
     parent_sky: Atmosphere | None = None
+    ocean: Ocean | None = None
+    parent_ocean: Ocean | None = None
 
     @property
     def progress(self) -> Progress:
@@ -147,7 +164,7 @@ class CopperDraft:
 
     def compute(self, through: int) -> None:
         if through != 0:
-            raise ValueError("Copperhead publishes geology and atmospheric circulation together")
+            raise ValueError("Copperhead publishes geology and circulation together")
         if self.result is None:
             s = self.settings
             self.result = run(
@@ -160,6 +177,11 @@ class CopperDraft:
                 regional_air(self.parent_sky, self.result)
                 if self.parent_sky is not None
                 else world_air(self.result, self.settings.wind)
+            )
+
+        if self.ocean is None:
+            self.ocean = ocean(
+                self.result, self.atmosphere.wind, self.settings.currents, self.parent_ocean
             )
 
     def preview(self, published: MapRef | None) -> Record:
@@ -177,8 +199,13 @@ class CopperDraft:
         draft = replace(
             self,
             settings=settings,
-            result=self.result if planetary and change.get("owner") == "wind" else None,
-            atmosphere=None,
+            result=self.result
+            if planetary and change.get("owner") in ("wind", "ocean-circulation")
+            else None,
+            atmosphere=self.atmosphere
+            if planetary and change.get("owner") == "ocean-circulation"
+            else None,
+            ocean=None,
             history=(*self.history, (uuid4(), self.settings)),
         )
         draft.compute(0)
@@ -192,6 +219,7 @@ class CopperDraft:
                     settings=settings,
                     result=None,
                     atmosphere=None,
+                    ocean=None,
                     history=self.history[:index],
                 )
                 draft.compute(0)
@@ -215,6 +243,8 @@ def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> Cop
             parent.geology if parent else None,
             atmosphere=saved.atmosphere,
             parent_sky=parent.sky() if parent else None,
+            ocean=saved.ocean,
+            parent_ocean=parent.sea() if parent else None,
         )
     scale, level, ref, shape = frame(maps, source)
     edits = Instructions(footprint=shape)
@@ -237,7 +267,9 @@ def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> Cop
             edits=edits,
             controls=source.controls or prior.controls,
         )
-        return CopperDraft(s, parent=saved.geology, parent_sky=saved.sky())
+        return CopperDraft(
+            s, parent=saved.geology, parent_sky=saved.sky(), parent_ocean=saved.sea()
+        )
     if geography := source.geography:
         scale = Scale.model_validate(
             {

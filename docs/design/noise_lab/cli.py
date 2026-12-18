@@ -73,6 +73,7 @@ def main():
     landforms.register(sub, DEFAULT_OUT / "landforms")
     geology.register(sub, DEFAULT_OUT / "geology")
     wind.register(sub, DEFAULT_OUT / "wind")
+    wind.register(sub, DEFAULT_OUT / "ocean", ocean=True)
     magic.register(sub, DEFAULT_OUT / "magic")
 
     p_cst = sub.add_parser("coasts", help="Render 16 3D coastal margins, fjords, rias & barrier lagoons + 1x/5x/25x zoom")
@@ -143,6 +144,8 @@ def main():
         paths = continents.run(args)
     elif args.cmd == "magic":
         paths = magic.run(args)
+    elif args.cmd == "ocean":
+        paths = wind.ocean(args)
     elif args.cmd == "wind":
         paths = wind.run(args)
     elif args.cmd == "geology":

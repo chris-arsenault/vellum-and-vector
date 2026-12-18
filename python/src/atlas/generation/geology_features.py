@@ -12,7 +12,7 @@ from pydantic import JsonValue
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.geology import Geology
-from atlas.generation.copperhead.products.climate import Wind
+from atlas.generation.copperhead.products.climate import Ocean, Passage, Wind
 from atlas.generation.copperhead.spatial import Geometry, copies
 from atlas.gis.database import Record
 
@@ -280,3 +280,40 @@ def airflow(g: Geology, wind: Wind) -> Iterator[Mark]:
             geo.MultiLineString([points.tolist(), *barbs]),
             {"relativeSpeed": line.relative_speed, "product": "wind-pattern"},
         )
+
+
+def currents(g: Geology, ocean: Ocean) -> Iterator[Mark]:
+    ground = g.land.ground
+    for i, line in enumerate(streamlines(ocean, g.scale.bounds, g.seed)):
+        path = ground.offshore(geo.LineString(line.points))
+        if path.length:
+            yield Mark(
+                identity(g.seed, f"current/{g.scale.bounds}/{i}"),
+                "oceans",
+                "surface-current",
+                "Currents",
+                path,
+                {"relativeStrength": line.relative_speed},
+            )
+    for passage in ocean.passages:
+        yield marine_mark(
+            passage, "oceans", "pressure-current" if passage.source else "surface-current"
+        )
+    for track in ocean.storms:
+        yield marine_mark(track, "climate", "pressure-storm-track")
+
+
+def marine_mark(p: Passage, layer: str, kind: str) -> Mark:
+    attrs: Record = {"widthMetres": p.width_m, "relativeStrength": p.strength}
+    if p.source:
+        attrs["pressureSource"] = str(p.source)
+    return Mark(
+        p.id,
+        layer,
+        kind,
+        "Pressure" if p.source else "Currents",
+        p.path,
+        attrs,
+        causes=(p.source,) if p.source else (),
+        links=(("Pressure source", p.source),) if p.source else (),
+    )

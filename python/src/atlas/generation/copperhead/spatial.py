@@ -130,6 +130,16 @@ class GroundIndex(BoundaryIndex):
         result[matches[0][inland]] *= -1
         return result
 
+    def offshore(self, path: Geometry) -> Geometry:
+        """Remove occupied stretches, including islands narrower than a solver cell."""
+        crossings = self.index.query(path, predicate="intersects")
+        for i in range(len(crossings)):
+            path = path.difference(self.land[int(crossings.item(i))])
+        return path
+
+    def crosses_land(self, path: Geometry) -> bool:
+        return bool(len(self.index.query(path, predicate="intersects")))
+
     def distance(self, p: geo.Point) -> float:
         """Distance to occupied ground is zero anywhere on land."""
         candidates = self.index.query(p)

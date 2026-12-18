@@ -12,9 +12,12 @@ from .geology import paint
 from .landforms import focus
 
 
-def register(sub, out):
+def register(sub, out, *, ocean=False):
     p = sub.add_parser(
-        "wind", help="Inspect circulation, lee shelter and magical forcing"
+        "ocean" if ocean else "wind",
+        help="Inspect sea temperature, currents and coastal exchange"
+        if ocean
+        else "Inspect circulation, lee shelter and magical forcing",
     )
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--quality", choices=("draft", "standard", "fine"), default="draft")
@@ -26,7 +29,9 @@ def register(sub, out):
         action="store_true",
         help="Read the three terrain checkpoints from --out",
     )
-    p.add_argument("--repeat", type=int, default=5, help="Wind-only timing repetitions")
+    p.add_argument(
+        "--repeat", type=int, default=5, help="Timing repetitions per process"
+    )
 
 
 def measure(repeat, operation):
@@ -63,6 +68,20 @@ def lee(w, scale, *, nested):
     return float(x[i, j]), float(y[i, j])
 
 
+def shoreline(g):
+    grid = g.terrain.grid
+    x, y = grid.points()
+    a, b, c, d = g.scale.bounds
+    h = min(c - a, d - b) / 10
+    inside = (x > a + h) & (x < c - h) & (y > b + h) & (y < d - h)
+    available = inside & (np.abs(g.coast.distance) < grid.step)
+    score = np.where(available, g.magic.pressure.intensity, -1.0)
+    if not available.any():
+        return (a + c) / 2, (b + d) / 2
+    i, j = np.unravel_index(score.argmax(), score.shape)
+    return float(x[i, j]), float(y[i, j])
+
+
 def levels(args, controls, stats):
     from atlas.generation import checkpoint
     from atlas.generation.copperhead.processes import climate, geology
@@ -81,7 +100,12 @@ def levels(args, controls, stats):
             else:
                 bounds = focus(
                     parent.scale,
-                    args.focus or lee(sky.wind, parent.scale, nested=name == "nested"),
+                    args.focus
+                    or (
+                        shoreline(parent)
+                        if args.cmd == "ocean"
+                        else lee(sky.wind, parent.scale, nested=name == "nested")
+                    ),
                 )
                 g = geology.region(parent, bounds)
             path.write_bytes(checkpoint.encode(g))
@@ -320,3 +344,88 @@ def run(args):
     report = args.out / "wind.json"
     report.write_text(json.dumps(stats, indent=2) + "\n")
     return [*paths, report, args.out / "pressure.npz"]
+
+
+def ocean(args):
+    import matplotlib.pyplot as plt
+    from atlas.generation.copperhead.processes import climate
+    from atlas.generation.copperhead.products.climate import WindControls
+    from atlas.generation.geology_features import currents, clipped
+
+    if args.repeat < 1:
+        raise ValueError("Choose at least one timing repetition")
+    args.out.mkdir(parents=True, exist_ok=True)
+    paths, stats = [], {"repetitions": args.repeat}
+    controls = WindControls(bearing_degrees=args.bearing)
+    parent = None
+    for name, (g, wind) in zip(
+        ("world", "region", "nested"), levels(args, controls, stats), strict=True
+    ):
+        sea, ms = measure(args.repeat, lambda: climate.ocean(g, wind, parent=parent))
+        marks, line_ms = measure(args.repeat, lambda: list(currents(g, sea)))
+        shore = g.terrain.grid.linear(
+            g.coast.distance, *sea.grid.points(), wraps=sea.wraps
+        )
+        wet = shore <= 0
+        visible = [(m, clipped(g, m.geometry)) for m in marks]
+        stats[name].update(
+            ocean_ms=ms,
+            current_features_ms=line_ms,
+            visible_currents=sum(
+                m.layer == "oceans" and p.length > 0 for m, p in visible
+            ),
+            visible_storms=sum(
+                m.layer == "climate" and p.length > 0 for m, p in visible
+            ),
+            wet_stations=int(wet.sum()),
+        )
+        fig, axes = plt.subplots(2, 2, figsize=(14, 8), layout="constrained")
+        for ax, title, data, palette, limits in (
+            (
+                axes[0, 0],
+                "Sea surface temperature · °C",
+                sea.temperature_c,
+                "coolwarm",
+                None,
+            ),
+            (axes[0, 1], "Marine exposure", sea.exposure, "viridis", (0, 1)),
+            (axes[1, 0], "Upwelling", sea.upwelling, "Blues", (0, 1)),
+            (
+                axes[1, 1],
+                "Pressure storms · tracks in violet",
+                sea.storminess,
+                "magma",
+                (0, 1),
+            ),
+        ):
+            field = sea.grid.linear(data, *g.terrain.grid.points(), wraps=sea.wraps)
+            if data is not sea.storminess:
+                field[g.coast.distance > 0] = np.nan
+            plot(ax, g, sea, title, field, palette=palette, limits=limits)
+        for m, path in visible:
+            storm = m.kind == "pressure-storm-track"
+            ax = axes[1, 1] if storm else axes[0, 0]
+            color = {
+                "surface-current": "#092435",
+                "pressure-current": "#fdf44a",
+                "pressure-storm-track": "#b695ff",
+            }[m.kind]
+            for line in getattr(path, "geoms", [path]):
+                if line.is_empty or line.geom_type != "LineString":
+                    continue
+                xy = np.asarray(line.coords)
+                ax.plot(*xy.T, color=color, lw=1.2)
+                ax.annotate(
+                    "",
+                    xy[-1],
+                    xy[-2],
+                    arrowprops=dict(arrowstyle="->", color=color, lw=1.2),
+                )
+        fig.suptitle(
+            f"{name.title()} · surface currents in ink, Pressure currents in yellow"
+        )
+        paths.append(save(fig, args.out / f"{name}.png"))
+        parent = sea
+    report = args.out / "ocean.json"
+    report.write_text(json.dumps(stats, indent=2) + "\n")
+    return [*paths, report]

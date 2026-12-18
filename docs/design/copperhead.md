@@ -762,8 +762,8 @@ World pressure combines wandering latitude belts, ocean cells, seeded
 swells and magical forcing. Active geothermal Fire lowers pressure on
 land. Incident Aurora raises it. Impact stock, spent veins and the crystal
 record contribute no direct forcing. Continental heat lows and cold highs
-modify surface pressure while the deep field remains available to ocean
-circulation. Wind follows gradients in degrees of planetary arc. Rotation
+modify surface pressure. The deep field describes atmospheric ascent for
+moisture transport. Wind follows gradients in degrees of planetary arc. Rotation
 steers the air in opposite directions across the equator and friction
 draws it toward lows. Seasonal reversal measures the propensity for a
 monsoon near low-latitude continental margins.
@@ -778,11 +778,41 @@ bearing anchors are evaluated at the new stations in world coordinates.
 Wind direction is east and north in the map frame. Speed is relative and
 interpolated separately so converging vectors preserve their strength.
 
-The current revision includes circulation alongside geology. It publishes
-arrowed `wind-streamline` features on `vector:climate` and four rasters
-under Climate / Wind for speed, shelter, seasonal reversal and deep
-pressure. The [wind harness](noise_lab/README.md#atmospheric-circulation)
-also exposes surface pressure and individual pressure contributions.
+### Ocean circulation
+
+Call [climate.ocean](../../python/src/atlas/generation/copperhead/processes/climate/ocean.py)
+with geology and surface wind. A region also supplies its immediate parent
+ocean. The [basin solve](../../python/src/atlas/generation/copperhead/processes/climate/gyres.py)
+balances wind curl against friction and rotation on wet stations. The
+streamfunction vanishes on land and wraps in longitude on a cylinder.
+Rotated wind drag adds surface drift. Following the flow upstream gives
+the temperature carried from other latitudes. Eddies mix it among wet
+stations. Offshore transport and diverging equatorial trades bring cold
+water up. Poleward currents weaken that cooling.
+
+[Straits](../../python/src/atlas/generation/copperhead/processes/climate/passages.py)
+connect broad interiors separated by a passage narrower than the station
+grid can resolve. The solver finds the interiors from shore distance and
+checks the crossing against the actual land polygons. Authored currents
+must also stay in connected water. A travelling Pressure source drives a
+current with its source ID. Its energy warms the water and drives stronger
+upwelling on shelves. Storms start at Pressure current ends and follow
+the wind inland until blocked by high ground.
+
+The child inherits basin flow and transported temperature before local
+adjustments. It fits inherited passages to the finer seabed, discovers
+newly resolved straits and applies local cooling and Pressure once. Storm
+paths retain their world widths and sources even on a crop outside the
+source's footprint. The checkpoint keeps marine exposure for coastal
+processes, upwelling for fog and fishing banks, and storminess for rainfall.
+The warming contribution is consumed when computing sea temperature.
+
+The atlas publishes wind speed and sea surface temperature on a coarser
+display grid. Sea temperature uses the land polygons to mask dry pixels.
+Wind arrows and Pressure storm tracks belong to `vector:climate`.
+Surface and Pressure currents belong to `vector:oceans`. The
+[science harness](noise_lab/README.md#atmospheric-circulation) shows
+the intermediate fields separately.
 
 ### Editor and publication
 
@@ -794,8 +824,8 @@ Local maps, adoption and geographic declarations still require V2.
 
 [Publication](../../python/src/atlas/generation/geology_publication.py)
 uses the shared revision writer and staged assets. Addressable features and
-their relationships come from the realized products. The terrain and fields
-use the same footprint and north-up raster grid. Cylindrical maps use the GIS
+their relationships come from the realized products. All rasters share the map
+footprint and north-up orientation. Cylindrical maps use the GIS
 writer's whole-tile longitude grid. Material classes use nearest samples.
 The seven `raster:magic:<system>:coverage` layers measure the original magic.
 Hardening, crystal and deposited salt carried by the rock use the reverse

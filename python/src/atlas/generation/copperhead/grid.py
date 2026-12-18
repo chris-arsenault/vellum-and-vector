@@ -59,6 +59,15 @@ class Grid:
         mode = "grid-wrap" if wraps else "nearest"
         return ndi.map_coordinates(field, np.stack((py, px)), order=1, mode=mode)
 
+    def strongest(self, source: Grid, values: Field, *, wraps: bool) -> Field:
+        """Preserve narrow features between stations when reducing a coextensive grid."""
+        if self.step <= source.step:
+            return source.linear(values, *self.points(), wraps=wraps)
+        rows = source.y.searchsorted(self.y - self.step / 2)
+        cols = source.x.searchsorted(self.x - self.step / 2)
+        rows[0] = cols[0] = 0
+        return np.maximum.reduceat(np.maximum.reduceat(values, cols, axis=1), rows, axis=0)
+
     def refine_shore(self, field: Field, parent: Geometry, parent_step: float) -> Field:
         """Use the inherited land fraction at the parent scale, plus finer fluctuations.
 
