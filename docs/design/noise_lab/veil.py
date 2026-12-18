@@ -58,7 +58,9 @@ def metrics(g):
             }
             for o in layer.openings
         ],
-        "peak_motion_m": float(np.hypot(g.movement.east, g.movement.north).max())
+        "peak_motion_m": float(
+            np.hypot(g.movement.forward.east, g.movement.forward.north).max()
+        )
         if g.movement
         else 0,
         "change_m": [float(diff.min()), float(diff.max())],
@@ -104,8 +106,8 @@ def study(path):
     from atlas.generation.copperhead.grid import Grid
     from atlas.generation.copperhead.processes.magic.tears import (
         Contacts,
-        tears,
         dislocate,
+        tears,
     )
     from atlas.generation.copperhead.products.landforms import Landforms
     from atlas.generation.copperhead.products.magic import Layer
@@ -151,7 +153,7 @@ def study(path):
         grid,
         "magma",
     )
-    lattice(axes[1, 0], motion)
+    lattice(axes[1, 0], motion.forward if motion else None)
     for j, (name, surface) in enumerate((("Before", ground), ("After", moved)), 1):
         panel(axes[1, j], name, surface.heights, grid, "terrain", " m", limit=1100)
         axes[1, j].contour(
@@ -268,7 +270,7 @@ def review(levels, path):
             axes[i, 0].add_patch(
                 Rectangle((a, b), c - a, d - b, fill=False, ec="#ffca73")
             )
-        motion = g.movement
+        motion = g.movement.forward if g.movement else None
         dist = (
             np.hypot(motion.east, motion.north)
             if motion

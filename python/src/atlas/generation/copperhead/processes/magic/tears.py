@@ -11,7 +11,7 @@ from shapely import Point
 from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.magic import veil
 from atlas.generation.copperhead.catalogues.magic.medium import Influence
-from atlas.generation.copperhead.displacement import Displacement, flow
+from atlas.generation.copperhead.displacement import Displacement, Flow, flow
 from atlas.generation.copperhead.families.magic import Occurrence, Source, compose
 from atlas.generation.copperhead.families.resolution import (
     Articulation,
@@ -201,17 +201,22 @@ def move_forms(forms: Landforms, shift: Displacement) -> Landforms:
 
 def dislocate(
     layer: VeilLayer, surface: Surface, shore: Field, forms: Landforms, support: Support
-) -> tuple[Surface, Landforms, Displacement | None]:
+) -> tuple[Surface, Landforms, Flow | None]:
     grid = surface.grid
     if not layer:
         return surface, forms, None
     east, north = layer.signed(grid, "east"), layer.signed(grid, "north")
     weight = veil.mobility(shore, grid.step)
-    forward, reverse = flow(grid, forms.scale.cylindrical, east * weight, north * weight)
+    motion = flow(grid, forms.scale.cylindrical, east * weight, north * weight)
+    forward, reverse = motion
     # Keep the two sides of the established shoreline independent.
     z = surface.heights
     warped = reverse.sample(z)
-    warped = np.where(warped * z > 0, warped, z)
+    fixed = warped * z <= 0
+    warped[fixed] = z[fixed]
+    # Material and summit queries must use the same source cell as the grade.
+    reverse.east[fixed] = 0
+    reverse.north[fixed] = 0
     if support:
         cells = reverse.indices().ravel()
         changed = np.flatnonzero(np.not_equal(cells, np.arange(len(cells))))
@@ -219,4 +224,4 @@ def dislocate(
             original = np.concatenate(parts)
             moved = changed[np.isin(cells[changed], original)]
             support[uid] = [np.concatenate((original[cells[original] == original], moved))]
-    return Surface(grid, warped), move_forms(forms, forward), forward
+    return Surface(grid, warped), move_forms(forms, forward), motion

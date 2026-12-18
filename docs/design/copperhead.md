@@ -723,6 +723,34 @@ coordinates for refinement. The child brings any final coherence correction
 back into that frame, builds finer detail, then applies the combined movement
 once. The realized positions are in `forms` and `formed`.
 
+### Comparing the seven systems
+
+Query `magic` in construction coordinates. Sample the discrete layers
+with `sample(grid, channel)` for Fire energy, Hallowed sanctity, Greenwood
+vitality, Salt deposit and Veil tear strength. Aurora retained charge
+and Pressure intensity are continuous arrays on that grid. The
+[geology comparison](noise_lab/README.md#geology) shows these quantities
+separately from their effects. Fire and Hallowed act during construction,
+then Aurora, Greenwood, Salt and Pressure change the grade in sequence.
+Veil moves that grade and coherence takes `formed` to `terrain`.
+
+For a scalar carried by the rock, use `material` on either construction
+or finished geology. Supply a field sampled on the construction grid.
+
+```python
+grid = geology.formed.grid
+deposit = geology.magic.salt.sample(grid, "deposit")
+salt_in_ground = geology.material(deposit)
+crystal_in_ground = geology.material(geology.magic.aurora.crystal)
+```
+
+The query samples the same reverse displacement that supplied the
+surface, including cells held in place at the shoreline. With no movement
+it returns the original field. The values describe intensity at each
+location. They do not measure total stock. Occurrence IDs and original
+fields stay available for refinement. Light, Pressure and sanctity keep
+their construction coordinates.
+
 ### First editor milestone
 
 Use the existing continental geology checkpoint for the first full editor

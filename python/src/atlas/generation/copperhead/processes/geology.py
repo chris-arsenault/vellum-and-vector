@@ -8,7 +8,7 @@ import numpy as np
 
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.magic import veil
-from atlas.generation.copperhead.displacement import Displacement
+from atlas.generation.copperhead.displacement import Flow
 from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import Landforms
@@ -47,7 +47,13 @@ class Construction:
     hallowed_change: Field
     original_forms: Landforms
     before_veil: Surface
-    movement: Displacement | None
+    movement: Flow | None
+
+    def material(self, values: Field) -> Field:
+        """Locate a scalar carried by the ground, supplied on the construction grid."""
+        if values.shape != self.before_veil.heights.shape:
+            raise ValueError("Material samples must cover the construction grid")
+        return self.movement.reverse.sample(values) if self.movement else values
 
     def reference(self) -> Surface:
         """Recover the construction coordinates without interpolating a tear twice."""
@@ -55,7 +61,7 @@ class Construction:
             return self.terrain if isinstance(self, Geology) else self.formed
         if not isinstance(self, Geology):
             return self.before_veil
-        correction = self.movement.sample(self.terrain.heights - self.formed.heights)
+        correction = self.movement.forward.sample(self.terrain.heights - self.formed.heights)
         return Surface(self.formed.grid, self.before_veil.heights + correction)
 
 

@@ -22,6 +22,13 @@ def register(sub, out):
     )
     layer = p.add_mutually_exclusive_group()
     layer.add_argument(
+        "--magic",
+        dest="layer",
+        action="store_const",
+        const="magic",
+        help="Compare the seven systems and their individual height effects",
+    )
+    layer.add_argument(
         "--veil",
         dest="layer",
         action="store_const",
@@ -358,7 +365,8 @@ def magic_overlay(levels, source, path, layer):
         return a - h, c + h, b - h, d + h
 
     def draw(ax, g, bounds, bar_km, inset=None, members=None):
-        terrain = getattr(g, "terrain", g.formed)
+        # Native occurrence patterns are in construction coordinates.
+        terrain = g.before_veil
         step = terrain.grid.step
         base, _ = topo.shade_elevation(terrain.heights[::-1], step, step)
         # Keep terrain legible under the emission layer.
@@ -422,7 +430,7 @@ def magic_overlay(levels, source, path, layer):
     fig.text(
         0.038,
         0.942,
-        f"{layer.title()}   /   Magical geography",
+        f"{layer.title()}   /   Before Veil",
         fontsize=21,
         weight="bold",
         color=magic.INK,
@@ -781,7 +789,10 @@ def aurora_review(levels, path):
                     Rectangle((w, s), e - w, n - s, ec="#ffda72", lw=1, fill=False)
                 )
         after = (
-            g.before_veil.heights - g.pressure_change - g.salt_change - g.greenwood_change
+            g.before_veil.heights
+            - g.pressure_change
+            - g.salt_change
+            - g.greenwood_change
         )
         for ax, label, stage in zip(
             panels[i],
@@ -863,7 +874,7 @@ def run(args):
                 point = args.focus or pressure.focus(g)
             elif args.layer == "aurora":
                 point = args.focus or aurora_focus(g)
-            elif args.layer:
+            elif args.layer and args.layer != "magic":
                 source = select_source(g, args.focus, args.layer)
                 point = args.focus or source.subject.centre.coords[0]
         elif name == "Region" and args.layer == "pressure" and not args.focus:
@@ -930,7 +941,13 @@ def run(args):
     path = args.out / f"geology-{args.seed}{suffix}.png"
     report = path.with_suffix(".json")
     files = []
-    if args.layer == "veil":
+    if args.layer == "magic":
+        from . import magic_atlas
+
+        files.extend(
+            magic_atlas.review(levels, stats, path.with_stem(path.stem + "-magic"))
+        )
+    elif args.layer == "veil":
         files.extend(veil.review(levels, path.with_stem(path.stem + "-veil")))
     elif args.layer == "pressure":
         files.extend(pressure.review(levels, path.with_stem(path.stem + "-pressure")))

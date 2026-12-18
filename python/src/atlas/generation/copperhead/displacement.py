@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import ceil, log2
+from typing import NamedTuple
 
 import numpy as np
 import shapely as geo
@@ -47,7 +48,12 @@ class Displacement:
         )
 
 
-def flow(grid: Grid, wraps: bool, east: Field, north: Field) -> tuple[Displacement, Displacement]:
+class Flow(NamedTuple):
+    forward: Displacement
+    reverse: Displacement
+
+
+def flow(grid: Grid, wraps: bool, east: Field, north: Field) -> Flow:
     """Integrate a stationary velocity and its reverse by scaling and squaring.
 
     Moving in small steps keeps neighbouring points in order even where the
@@ -67,4 +73,4 @@ def flow(grid: Grid, wraps: bool, east: Field, north: Field) -> tuple[Displaceme
             shift.north[rows, cols] = yy - y
         return shift
 
-    return integrate(1.0), integrate(-1.0)
+    return Flow(integrate(1.0), integrate(-1.0))

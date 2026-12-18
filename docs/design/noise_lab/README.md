@@ -73,8 +73,38 @@ The PNG and JSON under `.artifacts/noise-lab/out/geology/` share the
 seed in their filenames. The JSON includes elapsed time, CPU time, stage timings, physical
 bounds, sampling distance, extrema, summit counts and shoreline conflicts.
 
-Fire, Hallowed, Aurora, Greenwood and Salt run in ordinary generation.
-The inspection flags choose which one the harness follows.
+All seven systems run in ordinary generation. Compare them on the same
+ground with the [magic comparison](magic_atlas.py).
+
+```sh
+scripts/science geology --magic --seed 19 --focus 1657243 2266784
+scripts/science geology --magic --seed 7 --focus 3028268 33568
+```
+
+Each level gets a presence sheet over the relief before Veil and a signed
+height change sheet. The `-materials.png` sheet compares Salt deposits,
+Fire hardening and Aurora crystal on the displaced terrain. White lines
+trace the original contours. The JSON under each level's `magic` key records
+occurrence IDs, overlaps, contour levels, height ranges and timings.
+Presence uses each family's own body contour. Aurora and Pressure use
+a fixed display contour for the two continuous fields. Compare coverage
+across scales within each system. The measures have different units.
+
+Fire and Hallowed each get a matched construction replay with that one
+influence removed. This adds inspection time, reported separately as
+`review_seconds`. The other panels compare adjacent stages. Veil shows
+the change at a location as terrain moves through it. Read the effects
+individually since they depend on earlier stages. Use `--before-coherence`
+to stop the entire chain at raw construction.
+
+To follow a naturally generated Greenwood and Salt contact across three
+scales, use the existing landform roll and centre the cut on the contact.
+Both calls leave the magic catalogues and their placement rules unchanged.
+
+```sh
+scripts/science geology --magic --seed 7 --roll 224 --focus 823321.55477 1376325.08834 --out .artifacts/noise-lab/out/geology/contact-224
+scripts/science geology --magic --seed 7 --roll 57 --focus 5501766.78445 280918.72792 --out .artifacts/noise-lab/out/geology/contact-57
+```
 
 To follow Aurora through the three maps, run
 

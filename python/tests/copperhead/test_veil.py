@@ -92,7 +92,12 @@ def test_displaced_peak_tracks_its_host_axis_and_support() -> None:
     peak = np.exp(-((X - x) ** 2 + (Y - y) ** 2) / 800**2)
     ground = Surface(GRID, 150 + 800 * peak)
     support: Support = {uid: [np.flatnonzero(peak > 0.5)]}
-    moved, realized, _ = dislocate(layer, ground, np.full_like(X, 10000), forms, support)
+    moved, realized, motion = dislocate(layer, ground, np.full_like(X, 10000), forms, support)
+    assert motion is not None
+    # The ore and summit start together. Both must arrive at the moved crest.
+    ore = motion.reverse.sample(peak)
+    assert ore[row, col] < 0.5
+    assert ore.ravel()[moved.heights.argmax()] > ore[row, col]
     crest = realized.sections[0]
     assert crest.centre.x > x + GRID.step
     assert crest.domain.axis is not None and crest.domain.axis.distance(Point(0, 0)) < GRID.step
@@ -121,3 +126,19 @@ def test_displaced_ground_can_enter_a_crop_without_the_seam() -> None:
     )
     assert uid in child
     assert child.signed(local, "east").max() > 500
+
+
+def test_displaced_material_respects_a_narrow_channel() -> None:
+    layer = front()
+    east = layer.signed(GRID, "east")
+    row, col = np.unravel_index(east.argmax(), east.shape)
+    channel = np.abs(X - GRID.x[col]) < GRID.step
+    rock = np.where(channel, 0.0, 1.0)
+    ground = Surface(GRID, np.where(channel, -10.0, 100.0))
+    forms = Landforms(7, AREA, Defaults(action="defaults").controls().landforms, {})
+    # An isolated water column intercepts the full motion in this constructed case.
+    moved, _, motion = dislocate(layer, ground, np.where(channel, -500, 500), forms, {})
+    assert motion is not None
+    assert motion.forward.east[row, col] > GRID.step
+    assert moved.heights[row, col] < 0
+    assert motion.reverse.sample(rock)[row, col] < 0.01
