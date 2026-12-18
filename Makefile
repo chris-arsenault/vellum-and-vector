@@ -101,7 +101,11 @@ local-rerun: build
 	@scripts/local-atlas.sh rerun "$(MAP)" --from "$(FROM)" $(if $(THROUGH),--through "$(THROUGH)")
 
 .PHONY: contracts build-hosts test-python-hosts test-python-stages test-python-gis
-contracts build-hosts test-python-stages test-python-gis:
+build-hosts:
+	bash python/tools/build-wheel.sh --release
+	bash python/tools/package.sh
+
+contracts test-python-stages test-python-gis:
 	@echo "Use make ENGINE=v2 $@ for the V2 toolchain." >&2
 	@exit 2
 

@@ -972,6 +972,9 @@ dev = [
     { name = "ruff" },
     { name = "scipy-stubs" },
 ]
+release = [
+    { name = "ziglang", marker = "sys_platform == 'linux'" },
+]
 science = [
     { name = "matplotlib" },
     { name = "pillow" },
@@ -1011,6 +1014,7 @@ dev = [
     { name = "ruff", specifier = ">=0.12" },
     { name = "scipy-stubs", specifier = ">=1.18.1.1" },
 ]
+release = [{ name = "ziglang", marker = "sys_platform == 'linux'", specifier = "==0.15.2" }]
 science = [
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "pillow", specifier = ">=13.0.0" },

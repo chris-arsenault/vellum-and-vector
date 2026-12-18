@@ -9,17 +9,26 @@ case "${1:-}" in
         out="$root/.artifacts/copperhead/wheels"
         flags=(--target-dir "$root/.artifacts/copperhead/target")
         ;;
+    --release)
+        export UV_PROJECT_ENVIRONMENT="$root/.artifacts/release/.venv"
+        out="$root/.artifacts/release/wheels"
+        flags=()
+        ;;
     --v2)
         export UV_PROJECT_ENVIRONMENT="$root/.artifacts/v2/.venv"
         out="$root/.artifacts/v2/wheels"
         flags=(--features v2)
         ;;
-    *) echo "Usage: $0 [--v2]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--release|--v2]" >&2; exit 2 ;;
 esac
 py="$UV_PROJECT_ENVIRONMENT/bin/python"
 if [[ ${1:-} == --v2 ]]; then
     uv sync --locked --inexact --group v2
     uv run --no-sync python -m tools.materials --check
+elif [[ ${1:-} == --release ]]; then
+    uv sync --locked --group release
+fi
+if [[ $# -gt 0 ]]; then
     if [[ "$(uname -s)" == Linux ]]; then
         # Lambda's Python 3.12 runtime uses glibc 2.34. Compile GEOS for the same target.
         export PATH="$("$py" -c 'import ziglang; print(ziglang.__path__[0])'):$PATH"

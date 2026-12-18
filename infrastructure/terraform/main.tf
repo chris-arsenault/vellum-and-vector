@@ -63,3 +63,14 @@ resource "aws_cloudfront_response_headers_policy" "browser_runtime" {
 output "app_url" { value = "https://${local.app}" }
 output "bucket_name" { value = module.frontend.bucket_name }
 output "distribution_id" { value = module.frontend.distribution_id }
+
+resource "aws_lambda_layer_version" "science" {
+  layer_name          = "${local.prefix}-science"
+  filename            = "${path.module}/../../target/lambda/atlas_science.zip"
+  source_code_hash    = filebase64sha256("${path.module}/../../target/lambda/atlas_science.zip")
+  compatible_runtimes = ["python3.12"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}

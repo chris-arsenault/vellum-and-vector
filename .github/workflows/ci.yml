@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       engine:
-        description: "Run Copperhead checks or explicitly build and release the V2 host"
+        description: "Release the Copperhead host or explicitly include V2"
         type: choice
         options: [copperhead, v2]
         default: copperhead
@@ -65,15 +65,16 @@ jobs:
           uv run --no-sync python -m tools.stages
           uv run --no-sync python -m tools.drafts
   ci:
-    if: github.event_name == 'workflow_dispatch' && inputs.engine == 'v2'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: python
     uses: chris-arsenault/ahara/.github/workflows/ci.yml@main
     with:
       rust_extra_ci_commands: |
         python3 -m pip install uv==0.13.9
-        make ENGINE=v2 build-hosts
-        bash python/tools/check-package.sh --v2
+        make ENGINE=${{ inputs.engine == 'v2' && 'v2' || 'copperhead' }} build-hosts
+        bash python/tools/check-package.sh ${{ inputs.engine == 'v2' && '--v2' || '' }}
       rust_extra_ci_artifacts: |
+        target/lambda/atlas_science.zip
         target/lambda/atlas_api.zip
         target/lambda/atlas_worker.zip
         atlas/dist/python
@@ -89,6 +90,7 @@ jobs:
         python
         rustfmt.toml
       deploy_artifacts: |
+        target/lambda/atlas_science.zip
         target/lambda/atlas_api.zip
         target/lambda/atlas_worker.zip
         atlas/dist/python

@@ -63,6 +63,7 @@ resource "aws_iam_role_policy" "worker_storage" {
 module "worker_lambda" {
   source            = "git::https://github.com/chris-arsenault/ahara-tf-patterns.git//modules/lambda?ref=34287b1925e1b5681281c1fb3ee9199211202ec9"
   name              = "${local.prefix}-worker"
+  layers            = [aws_lambda_layer_version.science.arn]
   package_file      = "${path.module}/../../target/lambda/atlas_worker.zip"
   runtime           = "python3.12"
   handler           = "atlas.generation.worker.handler"

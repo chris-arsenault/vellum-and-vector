@@ -11,8 +11,8 @@ license-file = "LICENSE.atlas-names"
 name = "atlas_native"
 crate-type = ["cdylib"]
 
-# The deployable wheel includes the V2 generator and GIS host. The development
-# harness builds only the shared numerical bindings from this same crate.
+# Development and release wheels share the numerical and GIS bindings.
+# Only an explicit comparison build includes the V2 generator.
 [features]
 v2 = [
     "dep:atlas-generation-v2",
