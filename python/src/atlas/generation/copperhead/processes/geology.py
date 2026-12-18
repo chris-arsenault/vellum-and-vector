@@ -7,6 +7,8 @@ from time import perf_counter
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.catalogues.magic import veil
+from atlas.generation.copperhead.displacement import Displacement
 from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import Landforms
@@ -20,6 +22,7 @@ from . import coherence, continents, landforms, magic, provinces
 from .coherence import Constraints, Summits
 from .continents.terrain import Coast, ground
 from .landforms.terrain import Support, build
+from .magic.tears import Contacts, dislocate, tears
 from .provinces.terrain import develop
 
 
@@ -42,6 +45,18 @@ class Construction:
     pressure_change: Field
     tectonic_m: Field
     hallowed_change: Field
+    original_forms: Landforms
+    before_veil: Surface
+    movement: Displacement | None
+
+    def reference(self) -> Surface:
+        """Recover the construction coordinates without interpolating a tear twice."""
+        if self.movement is None:
+            return self.terrain if isinstance(self, Geology) else self.formed
+        if not isinstance(self, Geology):
+            return self.before_veil
+        correction = self.movement.sample(self.terrain.heights - self.formed.heights)
+        return Surface(self.formed.grid, self.before_veil.heights + correction)
 
 
 @dataclass(frozen=True)
@@ -135,11 +150,14 @@ def construct(
         # Add the same newly resolved rock detail to the two distinct grades.
         # The finished parent already contains its own broad substrate.
         detail = substrate.detail(coast.distance, parent.substrate.grid.step)
-        base = substrate.over(inherited, coast.distance, detail, coast.parent_weight)
+        reference = (
+            parent.reference().sample(*points, wraps=wraps) if parent.movement else inherited
+        )
+        base = substrate.over(reference, coast.distance, detail, coast.parent_weight)
         substrate = substrate.over(rock, coast.distance, detail, coast.parent_weight)
     mark("substrate")
     forms = (
-        landforms.region(parent.forms, land, st)
+        landforms.region(parent.original_forms, land, st)
         if parent
         else landforms.world(seed, land, st, controls.landforms, roll=roll)
     )
@@ -196,8 +214,18 @@ def construct(
         parent.magic.pressure if parent else None,
     )
     pressure_change = formed.heights - before
-    sources = Magic(fire, colonies, deposits, wards, sky, pressure)
     mark("pressure")
+    contacts = Contacts(
+        grid,
+        {"energy": fire, "vitality": colonies, "deposit": deposits},
+        {"retained": sky.retained, "pressure": veil.coastal(pressure.intensity, coast.distance)},
+        wards,
+    )
+    fractures = tears(seed, scale, contacts, parent.magic.veil if parent else None)
+    sources = Magic(fire, colonies, deposits, wards, sky, pressure, fractures)
+    before_veil = formed
+    formed, moved, movement = dislocate(fractures, formed, coast.distance, forms, support)
+    mark("veil")
     return (
         Construction(
             seed,
@@ -207,7 +235,7 @@ def construct(
             coast,
             st,
             substrate,
-            forms,
+            moved,
             sources,
             base,
             formed,
@@ -217,6 +245,9 @@ def construct(
             pressure_change,
             protection.incoming,
             protection.change,
+            forms,
+            before_veil,
+            movement,
         ),
         support,
         inherited,
@@ -267,6 +298,9 @@ def run(
         raw.pressure_change,
         raw.tectonic_m,
         raw.hallowed_change,
+        raw.original_forms,
+        raw.before_veil,
+        raw.movement,
         terrain,
         summits,
     )

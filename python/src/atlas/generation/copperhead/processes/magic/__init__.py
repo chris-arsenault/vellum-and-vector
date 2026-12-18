@@ -133,17 +133,7 @@ def layer(
     for site in family.subjects:
         prior = parent.get(site.id) if parent is not None else None
         if prior:
-            dx = site.centre.x - prior.subject.centre.x
-            if dx:
-                prior = replace(
-                    prior,
-                    subject=site,
-                    grid=replace(prior.grid, x=prior.grid.x + dx),
-                    pattern=replace(
-                        prior.pattern, paths=tuple(p.shifted(dx) for p in prior.pattern.paths)
-                    ),
-                )
-            made.append(realize(site, prior))
+            made.append(realize(site, prior.shifted(site)))
     return Layer(
         replace(family, subjects=(*family.pending, *(o.subject for o in made))),
         {o.subject.id: o for o in made},

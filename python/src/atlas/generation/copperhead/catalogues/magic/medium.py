@@ -60,8 +60,9 @@ class Pattern:
 
 @dataclass(frozen=True)
 class Influence:
-    source: UUID
+    source: UUID | str
     amount: Field
+    quantity: str = ""
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,7 @@ class Frame:
     prior: tuple[Grid, Pattern] | None = None
     inputs: tuple[Influence, ...] = ()
     bedrock: Bedrock | None = None
+    footprint: Field | None = None
 
     @property
     def step(self) -> float:
@@ -140,7 +142,11 @@ class Frame:
             raise ValueError("This field requires an enclosing occurrence")
         grid, old = self.prior
         field = old.fields[label]
-        return np.clip(grid.sample(field, self.x, self.y), field.min(), field.max())
+        values = np.clip(grid.sample(field, self.x, self.y), field.min(), field.max())
+        if self.footprint is None:
+            return values
+        a, b, c, d = grid.centres
+        return np.where((self.x >= a) & (self.x <= c) & (self.y >= b) & (self.y <= d), values, 0.0)
 
     def paths(self) -> tuple[Path, ...]:
         if self.prior is None:

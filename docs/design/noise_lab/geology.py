@@ -22,6 +22,13 @@ def register(sub, out):
     )
     layer = p.add_mutually_exclusive_group()
     layer.add_argument(
+        "--veil",
+        dest="layer",
+        action="store_const",
+        const="veil",
+        help="Inspect interference, tears, opening partners and displaced ground",
+    )
+    layer.add_argument(
         "--pressure",
         dest="layer",
         action="store_const",
@@ -579,7 +586,7 @@ def magic_review(levels, source, stats, path, layer):
             control = build(
                 g.foundation,
                 g.coast.distance,
-                g.forms.formations,
+                g.original_forms.formations,
                 g.magic.fire.period,
                 support={},
                 deform=Protection(
@@ -588,13 +595,13 @@ def magic_review(levels, source, stats, path, layer):
                     g.coast.distance,
                     parent.magic.hallowed if parent else None,
                 ),
-                inherited=frozenset(s.id for s in parent.forms.formations)
+                inherited=frozenset(s.id for s in parent.original_forms.formations)
                 if parent
                 else frozenset(),
                 parent_step=parent.formed.grid.step if parent else None,
             )
             change = (
-                g.formed.heights
+                g.before_veil.heights
                 - g.pressure_change
                 - g.salt_change
                 - g.greenwood_change
@@ -774,7 +781,7 @@ def aurora_review(levels, path):
                     Rectangle((w, s), e - w, n - s, ec="#ffda72", lw=1, fill=False)
                 )
         after = (
-            g.formed.heights - g.pressure_change - g.salt_change - g.greenwood_change
+            g.before_veil.heights - g.pressure_change - g.salt_change - g.greenwood_change
         )
         for ax, label, stage in zip(
             panels[i],
@@ -804,6 +811,8 @@ def run(args):
     controls = Defaults(action="defaults").controls()
     levels = []
     point = args.focus
+    if args.layer == "veil":
+        from . import veil
     if args.layer == "pressure":
         from . import pressure
     source = None
@@ -848,7 +857,9 @@ def run(args):
                 args.focus
                 or (host.centre if host else g.land.domain.centroid).coords[0]
             )
-            if args.layer == "pressure":
+            if args.layer == "veil":
+                point = args.focus or veil.focus(g)
+            elif args.layer == "pressure":
                 point = args.focus or pressure.focus(g)
             elif args.layer == "aurora":
                 point = args.focus or aurora_focus(g)
@@ -907,6 +918,8 @@ def run(args):
             },
             "wrong_side": int(np.count_nonzero(z * g.coast.distance < 0)),
         }
+        if args.layer == "veil":
+            stats[name]["veil"] = veil.metrics(g)
         if args.layer == "pressure":
             stats[name]["pressure"] = pressure.metrics(g)
         if not args.before_coherence:
@@ -917,7 +930,9 @@ def run(args):
     path = args.out / f"geology-{args.seed}{suffix}.png"
     report = path.with_suffix(".json")
     files = []
-    if args.layer == "pressure":
+    if args.layer == "veil":
+        files.extend(veil.review(levels, path.with_stem(path.stem + "-veil")))
+    elif args.layer == "pressure":
         files.extend(pressure.review(levels, path.with_stem(path.stem + "-pressure")))
     elif args.layer == "aurora":
         files.extend(aurora_review(levels, path.with_stem(path.stem + "-aurora")))

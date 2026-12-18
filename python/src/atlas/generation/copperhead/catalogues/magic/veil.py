@@ -1,16 +1,19 @@
 """Tears propagate along the strained contact between two realized influences."""
 
-from math import atan2, cos, pi, sin, sqrt
+from dataclasses import dataclass, replace
+from math import atan2, ceil, cos, hypot, pi, sin, sqrt
+from uuid import UUID
 
 import numpy as np
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.arrays import Field, key
+from atlas.generation.copperhead.arrays import XY, Field, key
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
+from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.skeletons import sample_grid
 
-from .medium import Frame, Model, Path, Pattern, belt, path
+from .medium import Frame, Influence, Model, Path, Pattern, Style, belt, path
 
 
 def interference(a: Field, b: Field, step: float) -> Field:
@@ -18,6 +21,104 @@ def interference(a: Field, b: Field, step: float) -> Field:
     difference = a - b
     contrast = np.hypot(*gradient(difference)) / step
     return np.sqrt(a * b) * belt(difference, 0.79) * np.tanh(contrast * 6200)
+
+
+# Each pair competes over a change of dominance, even when several
+# contacts share the same rupture. A ward can seal an opening but
+# cannot be a cause of a tear.
+CONTACTS = (("energy", "retained"), ("pressure", "retained"), ("vitality", "deposit"))
+
+
+FIELD_IDS = {"retained": "aurora.retained", "pressure": "pressure.intensity"}
+
+
+def contributors(signals: list[Influence], active: Field) -> tuple[Influence, ...]:
+    """Exclude unrelated patches sharing a rectangular work window."""
+    amounts: dict[str, Field] = {}
+    for s in signals:
+        amounts[s.quantity] = np.maximum(amounts.get(s.quantity, 0.0), s.amount)
+    valid: list[Influence] = []
+    for s in signals:
+        for pair in CONTACTS:
+            if s.quantity not in pair:
+                continue
+            other = amounts.get(pair[1 - pair.index(s.quantity)])
+            if other is not None and np.any(active * s.amount * other > VEIL.reach**2):
+                valid.append(s)
+                break
+    return tuple(valid)
+
+
+def spacing(step: float) -> float:
+    # Resolve a strained front on the 6.2 km contrast scale. Once
+    # substructure is visible use the native geological samples.
+    return min(step, max(step / 3, 6200.0 / 5))
+
+
+def style(load: Field, step: float) -> Style:
+    # Compare the contact to its physical support instead of imposing
+    # the same duration and resistance on every boundary.
+    peak = load.max().item()
+    width = np.count_nonzero(load > peak / 2) * step**2
+    duration = 2 if width > 6200.0**2 else 1
+    return (2, 0 if peak > 0.10 else 1, duration)
+
+
+def stability(openings: Field, charge: Field, ward: Field) -> Field:
+    return openings * (1 - smoothstep(0.18, 0.65, charge)) * (1 - smoothstep(0.0, 0.35, ward))
+
+
+def coastal(intensity: Field, shore: Field) -> Field:
+    """The receiving coast, within a beam width of the waterline."""
+    from .pressure import WIDTH_M
+
+    return intensity * np.exp(-((shore / WIDTH_M) ** 2))
+
+
+def fronts(
+    values: dict[str, Field], step: float, spread: float
+) -> tuple[Field, Field, Field, Field]:
+    """Sum local loads. The strongest contact supplies the fracture tangent."""
+
+    def read(amount: Field) -> Field:
+        v = gaussian(amount, spread)
+        return v / (v + 0.24)
+
+    fields = {k: read(v) for k, v in values.items()}
+    zero = np.zeros_like(next(iter(values.values())))
+    first = second = contrast = peak = total = zero
+    for left, right in CONTACTS:
+        if left not in fields or right not in fields:
+            continue
+        a, b = fields[left], fields[right]
+        drive = interference(a, b, step)
+        wins = drive > peak
+        first = np.where(wins, values[left], first)
+        second = np.where(wins, values[right], second)
+        contrast = np.where(wins, a - b, contrast)
+        peak = np.maximum(peak, drive)
+        total = total + drive
+    # Living roots relax the ground. Crystallized beds hold it open.
+    total = (
+        total * (1 - 0.6 * fields.get("vitality", zero)) * (1 + 0.8 * fields.get("deposit", zero))
+    )
+    return first, second, contrast, total
+
+
+def contact(
+    inputs: tuple[Influence, ...], step: float, spread: float
+) -> tuple[Field, Field, Field, Field]:
+    if not inputs[0].quantity:
+        # The flat study supplies two contributors directly.
+        left, right = inputs
+        x, y = gaussian(left.amount, spread), gaussian(right.amount, spread)
+        a, b = x / (x + 0.24), y / (y + 0.24)
+        return left.amount, right.amount, a - b, interference(a, b, step)
+    values: dict[str, Field] = {}
+    for signal in inputs:
+        v = values.setdefault(signal.quantity, np.zeros_like(signal.amount))
+        np.maximum(v, signal.amount, out=v)
+    return fronts(values, step, spread)
 
 
 def best_turn(drive: Field, contact: Field, x: float, y: float, direction: float) -> float:
@@ -43,8 +144,10 @@ def fracture(
     # Each rupture discharges its neighbourhood before the next nucleation.
     rng = Stream(key(f.source, f"rupture/{f.step}"))
     x0, y0, _, _ = f.grid.centres
+    # The next rupture only changes the load near its own course.
+    # Keep the same neighbourhood for the blur when updating a subwindow.
+    drive = np.minimum(gaussian(remaining, 1.4), remaining) - toughness
     while True:
-        drive = np.minimum(gaussian(remaining, 1.4), remaining) - toughness
         i, j = divmod(int(np.argmax(drive)), n)
         peak = drive.item(i, j)
         if peak <= 0:
@@ -67,6 +170,7 @@ def fracture(
             points = arm[::-1] + points if direction_side == 0 else points + arm
         if len(points) == 1:
             remaining[i, j] = 0
+            drive[i, j] = -toughness[i, j]
             continue
         xy = np.array(points) * f.step + (x0, y0)
         rupture = path(
@@ -75,22 +179,34 @@ def fracture(
         courses.append(rupture)
         # Long ruptures unload a broader strip than short splinters.
         reach = 2.6 + 0.48 * sqrt(rupture.geometry.length / f.step)
-        band = gaussian(f.lines((rupture,)), reach)
-        remaining *= 1 - 0.98 * np.tanh(5 * reach * band)
+        pad = ceil(4 * reach) + 6
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        top, bottom = max(0, int(min(ys)) - pad), min(n, int(max(ys)) + pad + 1)
+        left, right = max(0, int(min(xs)) - pad), min(n, int(max(xs)) + pad + 1)
+        zone = np.s_[top:bottom, left:right]
+        band = gaussian(f.lines((rupture,))[zone], reach)
+        remaining[zone] *= 1 - 0.98 * np.tanh(5 * reach * band)
+        halo = np.s_[max(0, top - 6) : bottom + 6, max(0, left - 6) : right + 6]
+        local = gaussian(remaining[halo], 1.4)
+        r, c = min(6, top), min(6, left)
+        drive[zone] = (
+            np.minimum(local[r : r + bottom - top, c : c + right - left], remaining[zone])
+            - toughness[zone]
+        )
     return tuple(courses), remaining
 
 
 def veil(f: Frame) -> Pattern:
-    first, second = f.inputs
     sharpness, resistance, duration = f.style
     spread = (3.7, 1.9, 0.78)[sharpness]
-
-    def read(amount: Field) -> Field:
-        v = gaussian(amount, spread)
-        return v / (v + 0.24)
-
-    a, b = read(first.amount), read(second.amount)
-    incident = interference(a, b, f.step) * (0.68, 1.0, 1.42)[duration]
+    if f.inputs:
+        first, second, contrast, incident = contact(f.inputs, f.step, spread)
+    else:
+        # Both causes can be beyond a child which sees only the displaced ground.
+        first = second = contrast = incident = np.zeros_like(f.x)
+    incident = incident * (0.68, 1.0, 1.42)[duration]
+    if f.footprint is not None:
+        incident *= f.footprint
     load = incident
     if f.prior:
         # A finer window resolves changes at the contact. Stress already
@@ -99,7 +215,7 @@ def veil(f: Frame) -> Pattern:
         residual = f.carried("residual")
         load = np.maximum(0, residual + incident - old)
     toughness = (0.12, 0.19, 0.28)[resistance] * (1 + 0.73 * f.noise("tensile faults", 18 * f.step))
-    courses, residual = fracture(f, load, a - b, toughness)
+    courses, residual = fracture(f, load, contrast, toughness)
     seams = f.lines(courses)
     release = load - residual
     # Released strain opens the faces nearest the rupture. The earlier
@@ -110,10 +226,11 @@ def veil(f: Frame) -> Pattern:
         stress += 0.46 * f.carried("aperture")
     # Opposing displacements on the two faces of a seam. The inherited
     # displacement is in metres and survives outside a visible rupture.
-    gy, gx = gradient(gaussian(seams, 3.1))
+    fresh = f.lines(courses[len(f.paths()) :]) if f.prior else seams
+    gy, gx = gradient(gaussian(fresh, 3.1))
     east, north = -gx * f.step * 210, -gy * f.step * 210
     # Stable apertures survive only at local concentrations of persistent strain.
-    sustained = gaussian(seams * load, 1.5)
+    sustained = gaussian(fresh * load, 1.5)
     nuclei = np.equal(sustained, ndi.maximum_filter(sustained, 11))
     mouths = np.where(nuclei, smoothstep(0.03, 0.22, sustained), 0.0)
     openings = gaussian(mouths, 1.4) * 12
@@ -125,8 +242,8 @@ def veil(f: Frame) -> Pattern:
     return Pattern(
         {
             "tear": tear,
-            "first": first.amount,
-            "second": second.amount,
+            "first": first,
+            "second": second,
             "interference": incident,
             "strain": load,
             "seams": seams,
@@ -153,4 +270,41 @@ VEIL = Model(
     veil,
     0.16,
     0.009,
+    ("distortion",),
 )
+
+
+def mobility(shore: Field, step: float) -> Field:
+    """Feather motion at the fixed waterline."""
+    return smoothstep(0.0, 2 * step, np.abs(shore))
+
+
+@dataclass(frozen=True)
+class Opening:
+    id: UUID
+    tear: UUID
+    point: XY
+    partner: UUID | None = None
+
+
+def pair(stable: list[Opening], scale: Scale) -> tuple[Opening, ...]:
+    """Pair each mouth with a distant independent one. An unmatched mouth stays wild."""
+
+    def distance(a: Opening, b: Opening) -> float:
+        dx = abs(a.point[0] - b.point[0])
+        return hypot(
+            min(dx, scale.width - dx) if scale.cylindrical else dx, a.point[1] - b.point[1]
+        )
+
+    result: list[Opening] = []
+    left = sorted(stable, key=lambda o: o.id)
+    while left:
+        a = left.pop()
+        if left:
+            b = max(left, key=lambda b: distance(a, b))
+            if distance(a, b) > scale.span * 0.1:
+                left.remove(b)
+                result.extend((replace(a, partner=b.id), replace(b, partner=a.id)))
+                continue
+        result.append(a)
+    return tuple(result)

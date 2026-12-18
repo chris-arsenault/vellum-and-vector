@@ -9,7 +9,7 @@ import numpy as np
 from shapely import Point
 from shapely.affinity import translate
 
-from atlas.generation.copperhead.arrays import XY, identity, key
+from atlas.generation.copperhead.arrays import XY, Field, identity, key
 from atlas.generation.copperhead.catalogues.magic import fire
 from atlas.generation.copperhead.catalogues.magic.medium import (
     Bedrock,
@@ -40,7 +40,7 @@ class Source:
     model: Model
     seed: int
     style: Style
-    causes: tuple[UUID, ...]
+    causes: tuple[UUID | str, ...]
     bearing: float = 0.0
     host: UUID | None = None
     trunk: Path | None = None
@@ -51,6 +51,17 @@ class Occurrence:
     subject: Subject[Source]
     grid: Grid
     pattern: Pattern
+
+    def shifted(self, site: Subject[Source]) -> "Occurrence":
+        dx = site.centre.x - self.subject.centre.x
+        if not dx:
+            return self
+        return replace(
+            self,
+            subject=site,
+            grid=replace(self.grid, x=self.grid.x + dx),
+            pattern=replace(self.pattern, paths=tuple(p.shifted(dx) for p in self.pattern.paths)),
+        )
 
     def influence(self) -> Influence:
         return Influence(self.subject.id, self.pattern.fields[self.subject.domain.model.quantity])
@@ -70,10 +81,12 @@ def compose(
     inputs: tuple[Influence, ...],
     parent: Occurrence | None,
     bedrock: Bedrock | None = None,
+    footprint: Field | None = None,
 ) -> Occurrence:
     source = subject.domain
     site = subject.centre
-    if tuple(i.source for i in inputs) != source.causes:
+    carried = parent.subject.domain.causes if parent else ()
+    if tuple(dict.fromkeys((*carried, *(i.source for i in inputs)))) != source.causes:
         raise ValueError("The contributing occurrences must follow the tear into the child")
     if bedrock is not None and source.trunk is not None:
         line = translate(source.trunk.geometry, xoff=site.x, yoff=site.y)
@@ -90,6 +103,7 @@ def compose(
         (parent.grid, parent.pattern) if parent else None,
         inputs,
         bedrock,
+        footprint,
     )
     model = source.model
     pattern = model.develop(frame)

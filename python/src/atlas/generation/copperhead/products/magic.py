@@ -10,6 +10,7 @@ from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import XY, Field
 from atlas.generation.copperhead.catalogues.magic.fire import FireSystem
+from atlas.generation.copperhead.catalogues.magic.veil import Opening as Opening
 from atlas.generation.copperhead.families.magic import Occurrence, Source
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.grid import Grid
@@ -36,8 +37,23 @@ class Layer(Mapping[UUID, Occurrence]):
         return len(self.occurrences)
 
     def sample(self, grid: Grid, quantity: str, *, ids: Collection[UUID] | None = None) -> Field:
-        """Area-filter narrow features before sampling. A crop never extends a boundary cell."""
         result = np.zeros((len(grid.y), len(grid.x)))
+        for _, rows, cols, samples in self.patches(grid, quantity, ids):
+            target = result[rows, cols]
+            np.maximum(target, samples, out=target)
+        return result
+
+    def signed(self, grid: Grid, quantity: str) -> Field:
+        """Add contributions without discarding negative components."""
+        result = np.zeros((len(grid.y), len(grid.x)))
+        for _, rows, cols, samples in self.patches(grid, quantity):
+            result[rows, cols] += samples
+        return result
+
+    def patches(
+        self, grid: Grid, quantity: str, ids: Collection[UUID] | None = None
+    ) -> Iterator[tuple[UUID, slice, slice, Field]]:
+        """Area-filter narrow features before sampling. A crop never extends a boundary cell."""
         offsets = (0.0,) if self.period is None else (0.0, -self.period, self.period)
         for uid in self if ids is None else ids:
             item = self[uid]
@@ -51,15 +67,13 @@ class Layer(Mapping[UUID, Occurrence]):
                     int(grid.x.searchsorted(a + dx)), int(grid.x.searchsorted(c + dx, side="right"))
                 )
                 rows = slice(int(grid.y.searchsorted(b)), int(grid.y.searchsorted(d, side="right")))
-                target = result[rows, cols]
-                if not target.size:
+                if rows.start >= rows.stop or cols.start >= cols.stop:
                     continue
                 x, y = np.meshgrid(grid.x[cols] - dx, grid.y[rows])
                 samples = ndi.map_coordinates(
                     values, ((y - b) / local.step, (x - a) / local.step), order=1, mode="nearest"
                 )
-                np.maximum(target, samples, out=target)
-        return result
+                yield uid, rows, cols, samples
 
 
 @dataclass(frozen=True)
@@ -102,6 +116,11 @@ class Pressure:
 
 
 @dataclass(frozen=True)
+class VeilLayer(Layer):
+    openings: tuple[Opening, ...]
+
+
+@dataclass(frozen=True)
 class Magic:
     fire: FireLayer
     greenwood: Layer
@@ -109,3 +128,4 @@ class Magic:
     hallowed: Layer
     aurora: Aurora
     pressure: Pressure
+    veil: VeilLayer

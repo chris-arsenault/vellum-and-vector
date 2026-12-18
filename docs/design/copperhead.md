@@ -463,7 +463,8 @@ retains the ground at four checkpoints. Use `geology.world(seed)` and
    weathering. Hallowed diverts fault movement and uplift as they occur.
    Aurora grows crystal faces on the resulting grade. Greenwood dissolves
    soluble ground, then Salt expands confined beds. Pressure crosses
-   the resulting seabed and excavates receiving shelves.
+   the resulting seabed and excavates receiving shelves. Veil shifts
+   ground and landform geometry together at strained magical contacts.
    Tectonic sections sample the same breadth field as their deformation
    bands. They taper along the axis at its tips and toward the coast.
    A cut in low ground or a rise in shallow water uses the available
@@ -686,6 +687,41 @@ The process reads the bed once, then applies the response before coherence.
 The signed `pressure_change` records only the edit at this level. As with
 Aurora, refinements add fine detail to the inherited grade. A positive
 correction leaves a locally shallower cut.
+
+### Veil in geological construction
+
+The [Veil catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/veil.py)
+defines three sources of strain. Fire energy and coastal Pressure each
+compete with retained Aurora charge. Greenwood vitality competes with
+crystalline Salt. The change of dominance across a shared footprint
+drives fracture. Uniform overlap supplies no strain. Contacts on the
+same ground add their loads and the strongest supplies the local tangent.
+Living ground relaxes strain and Salt helps hold it.
+
+The [process](../../python/src/atlas/generation/copperhead/processes/magic/tears.py)
+locates connected fronts on the geological grid. The family resolver
+accepts these sites directly. Each local window samples its contributors
+at the fracture resolution and runs the Noise Lab fracture walk. Each
+rupture discharges its neighbourhood before the next one opens. A quiet
+contact can finish without a tear. A realized tear retains occurrence
+IDs and references to the continuous fields that contributed.
+
+`magic.veil` carries seams, apertures, residual strain and signed offsets
+in metres. A child carries the parent's remaining strain plus the change
+in interference. Only newly opened paths add movement. The distortion
+footprint can carry a tear into a crop beyond its visible seam. On the
+world, retained charge and sanctity suppress stable openings. The strongest
+qualifying opening of each tear can pair with a distant one. A child
+keeps the partner ID even if the other end is outside the map.
+
+The shared [displacement operation](../../python/src/atlas/generation/copperhead/displacement.py)
+integrates movement in both directions. Forward coordinates move landform
+outlines, centres and axes. Reverse coordinates sample the surface and
+identify which cells support a summit. Motion fades near the established
+waterline. `original_forms` and `before_veil` keep the construction
+coordinates for refinement. The child brings any final coherence correction
+back into that frame, builds finer detail, then applies the combined movement
+once. The realized positions are in `forms` and `formed`.
 
 ### First editor milestone
 

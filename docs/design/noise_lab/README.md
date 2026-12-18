@@ -159,6 +159,23 @@ source positions, bearings, arriving source IDs and stage timings.
 The `-pressure-shelf.png` sheet isolates an island shadow, opposing
 fronts and a narrowing strait on an otherwise flat shelf.
 
+To inspect the last geological edit, run
+
+```sh
+scripts/science geology --seed 7 --veil --before-coherence
+scripts/science geology --seed 7 --veil
+```
+
+The automatic view follows the strongest local change in height from
+horizontal movement. Supply `--focus X_M Y_M` to inspect another contact.
+The `-veil.png` sheet shows the ruptures, paired openings, moving grid,
+reference terrain, result and signed height difference caused by Veil
+alone. The last column excludes coherence in both runs. The
+`-veil-contacts.png` sheet follows opposing influences, strain, residual
+load and openings. The `-veil-ridge.png` study isolates the effect of
+a tear on a slanting ridge. The JSON records tear identities, causes,
+partner links, movement in metres and the time spent in the stage.
+
 Fire runs during normal geological construction. To follow a source
 through both refinements, run the comparison on a specific mountain belt.
 
