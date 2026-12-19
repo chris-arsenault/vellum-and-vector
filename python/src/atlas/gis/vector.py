@@ -7,16 +7,19 @@ from typing import Literal
 import atlas_native
 from pydantic import JsonValue, TypeAdapter
 
-from atlas.contracts import Contract, MapRef
-from atlas.gis.batches import Feature, write_features
+from atlas.contracts import RECORD, Contract, Identity, MapRef, Record
+from atlas.gis.batches import write_features
 from atlas.gis.commands import Apply, Command, Connect, Create, Delete, Duplicate, Move, Reshape
-from atlas.gis.database import NIL, RECORD, Maps, Record, first, lock
+from atlas.gis.database import NIL, Maps, first, lock
 from atlas.gis.description import describe
 from atlas.gis.inspection import readings
-from atlas.gis.layout import Descriptor, Layer, MapSpace, write_layout
+from atlas.gis.layout import write_layout
 from atlas.gis.painting import Conform, paint
 from atlas.gis.publication import head
-from atlas.gis.queries import FeatureQuery, Identity, Position, collect
+from atlas.gis.queries import FeatureQuery, collect
+from atlas.maps.features import Feature
+from atlas.maps.geometry import Position
+from atlas.maps.layout import Descriptor, Layer, MapSpace
 
 SAMPLE = TypeAdapter(tuple[list[Position], list[str]])
 MARKS = TypeAdapter(tuple[list[Feature], list[Identity]])

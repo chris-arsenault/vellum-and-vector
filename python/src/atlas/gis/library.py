@@ -13,6 +13,7 @@ from atlas.contracts import (
     GeneratorVersion,
     MapId,
     MapRef,
+    Record,
     ReferenceRead,
     RevisionId,
     arguments,
@@ -20,7 +21,7 @@ from atlas.contracts import (
     identifier,
     optional,
 )
-from atlas.gis.database import NIL, PAGE, Hosted, Maps, Record, first, lock
+from atlas.gis.database import NIL, PAGE, Hosted, Maps, first, lock
 from atlas.gis.description import describe
 from atlas.gis.navigation import Commit, State, validate
 from atlas.gis.regions import Choices, Draw

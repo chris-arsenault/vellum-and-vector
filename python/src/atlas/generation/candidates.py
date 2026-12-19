@@ -7,18 +7,17 @@ from uuid import UUID, uuid4
 
 import shapely as geo
 
-from atlas.contracts import MapRef
+from atlas.contracts import MapRef, Record
 from atlas.generation import checkpoint
 from atlas.generation.copperhead.processes.stages import advance, complete, lattice, rewind
 from atlas.generation.copperhead.processes.world import Instructions, Run, World
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.packs import Store
+from atlas.generation.ports import PublishedMaps
 from atlas.generation.publication import Inputs
 from atlas.generation.requests import Defaults, Ground, Progress, Source
 from atlas.generation.schedule import Schedule
-from atlas.gis.database import Maps, Record
-from atlas.gis.publication import head
 
 from .geology_editor import climate_controls, edit, preview
 
@@ -46,15 +45,15 @@ def restore(store: Store, ref: MapRef) -> Saved:
     return saved
 
 
-def live(maps: Maps, ref: MapRef) -> MapRef:
+def live(maps: PublishedMaps, ref: MapRef) -> MapRef:
     maps.require(ref.map_id)
-    revision = head(maps, ref.map_id)
+    revision = maps.head(ref.map_id)
     if not revision:
         raise LookupError("Missing parent map")
     return MapRef(map_id=ref.map_id, revision=revision)
 
 
-def frame(maps: Maps, source: Ground) -> tuple[Scale, int, MapRef | None, Geometry | None]:
+def frame(maps: PublishedMaps, source: Ground) -> tuple[Scale, int, MapRef | None, Geometry | None]:
     if selection := source.selection:
         ref = live(maps, selection.parent)
         parent = Inputs(maps).frame(ref)
@@ -80,7 +79,7 @@ def frame(maps: Maps, source: Ground) -> tuple[Scale, int, MapRef | None, Geomet
     return scale, level, ref, shape
 
 
-def estimate(maps: Maps, source: Ground) -> Record:
+def estimate(maps: PublishedMaps, source: Ground) -> Record:
     scale, level, _, _ = frame(maps, source)
     grid = lattice(scale)
     return {
@@ -153,7 +152,7 @@ class CopperDraft:
         raise ValueError("Unknown checkpoint")
 
 
-def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> CopperDraft:
+def start(maps: PublishedMaps, store: Store, source: Source, *, independent: bool) -> CopperDraft:
     if source.map:
         Inputs(maps).reopen(source.map)
         saved = restore(store, source.map)

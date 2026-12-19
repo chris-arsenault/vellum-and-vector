@@ -8,11 +8,11 @@ from unittest.mock import patch
 import cbor2
 from pydantic import TypeAdapter
 
-from atlas.contracts import MapRef
-from atlas.generation.publication import Superseded
+from atlas.contracts import RECORD, MapRef, Record
+from atlas.generation.publication import SupersededError
 from atlas.generation.schedule import STAGES
 from atlas.gis.authored import AuthoredProfile, NewMapRequest, create
-from atlas.gis.database import RECORD, Database, Lan, Maps, Record
+from atlas.gis.database import Database, Lan, Maps
 from atlas.gis.editing import editing
 from atlas.gis.publication import Publisher
 from atlas.gis.storage import Files
@@ -143,10 +143,10 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
             with patch.object(Publisher, "finish", return_value=False):
                 try:
                     call(accept)
-                except Superseded:
+                except SupersededError:
                     pass
                 else:
-                    raise AssertionError("Superseded publication succeeded")
+                    raise AssertionError("SupersededError publication succeeded")
             assert not list((root / ".geology").glob("*/manifests/*.avpk"))
             assert not list((root / ".geology").glob("*/head.avpk"))
             assert {p for p in (root / "assets").rglob("*") if p.is_file()} == assets

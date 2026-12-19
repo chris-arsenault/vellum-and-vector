@@ -7,13 +7,12 @@ from uuid import uuid4
 import atlas_native
 from pydantic import BeforeValidator, Field
 
-from atlas.contracts import Contract, MapRef, ReferenceRead, arguments
+from atlas.contracts import Contract, Identity, MapRef, Record, ReferenceRead, arguments
 from atlas.gis.assets import lookup
-from atlas.gis.database import Maps, Record, first, lock
+from atlas.gis.database import Maps, first, lock
 from atlas.gis.description import describe
-from atlas.gis.layout import Descriptor, Fraction, Raster
 from atlas.gis.publication import head
-from atlas.gis.queries import Identity
+from atlas.maps.layout import Descriptor, Fraction, Raster
 
 type XY = Annotated[list[float], Field(min_length=2, max_length=2)]
 

@@ -8,14 +8,15 @@ import atlas_native
 import numpy as np
 import shapely as geo
 
+from atlas.contracts import RECORD
 from atlas.generation.copperhead.arrays import Field, Indices, buffer
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS
-from atlas.gis.layout import PackedDescriptor
-from atlas.gis.publication import Publisher
-from atlas.gis.terrain import publish_raster
+from atlas.generation.ports import Revision
+from atlas.maps.layout import PackedDescriptor
+from atlas.maps.rasters import TERRAIN, Sheet
 
 
 @dataclass(frozen=True)
@@ -135,7 +136,15 @@ def coverage(w: World) -> bytes | None:
     return geo.intersects_xy(w.domain, *grid.points())[::-1].tobytes()
 
 
-def rasters(writer: Publisher, header: PackedDescriptor, w: World) -> None:
+def publish(
+    writer: Revision, header: PackedDescriptor, sheet: Sheet, encoded: tuple[str, bytes]
+) -> None:
+    metadata, body = encoded
+    layer, asset = sheet.layer(header, RECORD.validate_json(metadata, strict=True), len(body))
+    writer.add_raster(header.reference, layer, asset, body)
+
+
+def rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
     terrain = w.terrain
     grid = terrain.grid
     height, width = len(grid.y), len(grid.x)
@@ -156,7 +165,7 @@ def rasters(writer: Publisher, header: PackedDescriptor, w: World) -> None:
         )
     )
     elevation = atlas_native.terrain_raster(spec, heights, w.wraps, mask)
-    publish_raster(writer, header, "terrain", "Elevation", ["Terrain"], *elevation)
+    publish(writer, header, TERRAIN, elevation)
     climate_rasters(writer, header, w)
     for band in BANDS:
         native = band.read(w)
@@ -176,7 +185,7 @@ def rasters(writer: Publisher, header: PackedDescriptor, w: World) -> None:
         ]
         described = field_band(band.label, band.unit, categories)
         encoded = atlas_native.field_raster(spec, described, buffer(values[::-1]), w.wraps, mask)
-        publish_raster(writer, header, band.id, band.label, band.group, *encoded)
+        publish(writer, header, Sheet(band.id, band.label, band.group), encoded)
 
 
 def field_band(label: str, unit: str, categories: list[dict[str, object]]) -> str:
@@ -232,7 +241,7 @@ def weather(w: World, x: Field, y: Field) -> tuple[Weather, ...]:
     )
 
 
-def climate_rasters(writer: Publisher, header: PackedDescriptor, w: World) -> None:
+def climate_rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
     # One display tile on the short side suffices for the climate station grid.
     bounds = header.bounds
     west, south, east, north = bounds
@@ -260,4 +269,5 @@ def climate_rasters(writer: Publisher, header: PackedDescriptor, w: World) -> No
             w.wraps,
             wet[::-1].tobytes() if field.marine else mask,
         )
-        publish_raster(writer, header, field.id, field.label, ["Climate", field.group], *encoded)
+        sheet = Sheet(field.id, field.label, ["Climate", field.group])
+        publish(writer, header, sheet, encoded)

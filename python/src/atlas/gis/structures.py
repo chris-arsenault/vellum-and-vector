@@ -7,10 +7,10 @@ from uuid import UUID
 from atlas_native import structure_vocabulary
 from pydantic import BeforeValidator, JsonValue, TypeAdapter
 
-from atlas.contracts import Contract, MapRef, ReferenceRead, arguments
-from atlas.gis.database import Maps, Record, first
+from atlas.contracts import Contract, Identity, MapRef, Record, ReferenceRead, arguments
+from atlas.gis.database import Maps, first
 from atlas.gis.inspection import readings
-from atlas.gis.queries import Bounds, Identity, Position
+from atlas.maps.geometry import Bounds, Position
 
 CORNERS = TypeAdapter(list[Position])
 

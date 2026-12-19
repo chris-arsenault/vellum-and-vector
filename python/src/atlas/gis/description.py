@@ -4,9 +4,9 @@ from typing import Final
 
 from pydantic import JsonValue
 
-from atlas.contracts import MapRef
-from atlas.gis.database import RECORD, Maps, Record, first
-from atlas.gis.layout import Descriptor
+from atlas.contracts import RECORD, MapRef, Record
+from atlas.gis.database import Maps, first
+from atlas.maps.layout import Descriptor
 
 REVISION: Final = """
 SELECT jsonb_build_object(

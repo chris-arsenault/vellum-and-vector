@@ -5,9 +5,9 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
+from atlas.contracts import Record
 from atlas.generation.catalogues import query
 from atlas.generation.workspace import Workspace
-from atlas.gis.database import Record
 
 
 class Generation:

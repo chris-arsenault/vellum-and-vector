@@ -4,14 +4,7 @@ The working plan for what is left of the architecture cleanup. `scripts/arch che
 Its accepted findings are the `[[exemptions]]` of [architecture.toml](../architecture.toml),
 each with its reason. Commit `9ce01147` holds the full audit and the items since completed.
 
-## 1. Narrow the seam between generation and map storage
-
-The modules directly under `python/src/atlas/generation` import `atlas.gis` directly, under a
-`may_depend_on` entry for `atlas.generation.adapters`. Give the sessions and drafts narrow
-protocols for what they read and store, keep the PostGIS and S3 implementations at the outer
-boundary, and remove the entry.
-
-## 2. Hold the whole Python package to one lint standard
+## 1. Hold the whole Python package to one lint standard
 
 `python/pyproject.toml` limits Ruff to Copperhead and the files listed beside it.
 `make ENGINE=v2 check-python` lints everything and stops at the findings in `gis`, `hosts`,

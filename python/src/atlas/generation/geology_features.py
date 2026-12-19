@@ -10,6 +10,7 @@ from uuid import UUID
 import shapely as geo
 from pydantic import JsonValue
 
+from atlas.contracts import Record
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.world import World
@@ -17,7 +18,6 @@ from atlas.generation.copperhead.products.climate import Passage
 from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.spatial import Geometry, copies
-from atlas.gis.database import Record
 
 KINDS = {
     "stratocone": "volcano",

@@ -1,20 +1,13 @@
-"""Publish a constructed scene through the same GIS writer as authored maps."""
+"""The vector layers of a constructed scene, in the vocabulary authored maps use."""
 
 import json
 from collections import Counter
 from collections.abc import Sequence
 from uuid import uuid4
 
-from atlas.contracts import Contract
-from atlas.gis.batches import Asset, CatalogValues, Column, Feature, PackedFeature
-from atlas.gis.database import Record
-from atlas.gis.layout import (
-    Catalog,
-    FeatureType,
-    Property,
-    Style,
-)
-from atlas.gis.storage import Storage
+from atlas.contracts import RECORD, Contract, Record
+from atlas.maps.features import Asset, CatalogValues, Column, Feature, PackedFeature
+from atlas.maps.layout import Catalog, FeatureType, Property, Style
 
 
 class VectorKind(Contract):
@@ -101,18 +94,31 @@ def catalog(
     )
 
 
-def vector_asset(
-    storage: Storage, identity: str, features: list[Record], *, illustration: bool = False
-) -> Asset:
-    data = json.dumps(
+def feature_collection(
+    identity: str, features: list[Record], *, illustration: bool = False
+) -> tuple[Asset, bytes]:
+    body = json.dumps(
         {"type": "FeatureCollection", "features": features}, separators=(",", ":")
     ).encode()
     asset = Asset(
         id=identity,
         location=f"{uuid4()}.geojson",
         media_type="application/geo+json",
-        byte_length=len(data),
+        byte_length=len(body),
         illustration=illustration,
     )
-    storage.put(asset.location, data, asset.media_type)
-    return asset
+    return asset, body
+
+
+def geojson(record: Record) -> Record:
+    properties = RECORD.validate_python(record["attributes"], strict=True)
+    properties.update(
+        {k: v for k, v in record.items() if k not in ("attributes", "geometry", "id")}
+    )
+    properties.setdefault("placeId", None)
+    return {
+        "type": "Feature",
+        "id": record["id"],
+        "geometry": record["geometry"],
+        "properties": properties,
+    }

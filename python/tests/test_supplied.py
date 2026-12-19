@@ -6,8 +6,7 @@ from pathlib import Path
 import atlas_native
 import pytest
 
-from atlas.gis.database import RECORD
-from atlas.gis.storage import Files
+from atlas.contracts import RECORD
 from tools.local_atlas.client import Atlas, Descriptor, Feature
 from tools.local_atlas.commands import parse, run
 from tools.local_atlas.publish import prepare
@@ -15,9 +14,9 @@ from tools.local_atlas.report import Report
 from tools.local_atlas.scenarios import glen, village
 
 
-def test_surface_and_underground_coverage_are_independent(tmp_path: Path) -> None:
+def test_surface_and_underground_coverage_are_independent() -> None:
     scene = glen()
-    descriptor, batch = prepare(Files(tmp_path), scene)
+    descriptor, batch, _ = prepare(scene)
     stream = next(f for f in batch.features if f.kind == "stream")
     bridge = next(f for f in batch.features if f.kind == "bridge")
     assert stream.footprint and any(
@@ -39,8 +38,8 @@ def test_surface_and_underground_coverage_are_independent(tmp_path: Path) -> Non
     assert "cave" in caves and "way" not in caves
 
 
-def test_report_recognizes_addresses_from_structures(tmp_path: Path) -> None:
-    descriptor, batch = prepare(Files(tmp_path), village())
+def test_report_recognizes_addresses_from_structures() -> None:
+    descriptor, batch, _ = prepare(village())
     result = Report(Descriptor.model_validate_json(descriptor.model_dump_json()))
     for f in batch.features:
         if f.kind == "building":

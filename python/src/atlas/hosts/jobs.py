@@ -11,9 +11,11 @@ from uuid import UUID, uuid4
 from botocore.exceptions import BotoCoreError, ClientError
 from psycopg.types.json import Jsonb
 
+from atlas.contracts import Record
 from atlas.generation.engines import choose
 from atlas.generation.requests import Job
-from atlas.gis.database import Hosted, Maps, Record, first
+from atlas.gis.database import Hosted, Maps, first
+from atlas.gis.store import MapStore
 
 if TYPE_CHECKING:
     from mypy_boto3_stepfunctions import SFNClient
@@ -72,7 +74,7 @@ class Jobs:
             for ref in (target, source, parent):
                 if ref:
                     self.maps.require(ref.map_id)
-            engine = choose(self.maps, job)
+            engine = choose(MapStore(self.maps), job)
             spec = job.model_dump(mode="json")
             spec["generatorVersion"] = engine.version
             record = first(

@@ -5,7 +5,7 @@ from typing import Annotated, Literal, NewType, TypeGuard
 from uuid import UUID
 
 import cbor2
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, TypeAdapter
 from pydantic.alias_generators import to_camel
 
 GeneratorVersion = Literal[2, 3]
@@ -39,6 +39,13 @@ def identifier(value: object) -> UUID:
     if not identity.int:
         raise ValueError("Choose a map revision")
     return identity
+
+
+type Identity = Annotated[UUID, BeforeValidator(identifier)]
+type Record = dict[str, JsonValue]
+
+
+RECORD = TypeAdapter(Record)
 
 
 class MapRef(Contract):

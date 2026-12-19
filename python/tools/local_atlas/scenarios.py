@@ -5,11 +5,10 @@ from uuid import UUID, uuid5
 
 from pydantic import JsonValue
 
-from atlas.contracts import MapId, MapRef, RevisionId
-from atlas.gis.batches import Entity, History
-from atlas.gis.database import RECORD, Record
-from atlas.gis.layout import Category
-from atlas.gis.queries import Point, Polygon
+from atlas.contracts import RECORD, MapId, MapRef, Record, RevisionId
+from atlas.maps.features import Entity, History
+from atlas.maps.geometry import Point, Polygon
+from atlas.maps.layout import Category
 
 from .scene import Item, Scene, identity, line, overlay, rectangle, turned
 

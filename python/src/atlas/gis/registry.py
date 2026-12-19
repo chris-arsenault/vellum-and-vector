@@ -5,10 +5,11 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BeforeValidator, Field, field_validator
 
-from atlas.contracts import Contract, Filter, MapRef, arguments
-from atlas.gis.database import Hosted, Maps, Record, first
+from atlas.contracts import Contract, Filter, MapRef, Record, arguments
+from atlas.gis.database import Hosted, Maps, first
 from atlas.gis.description import FEATURE_TYPE
-from atlas.gis.queries import FEATURE, Bounds
+from atlas.gis.queries import FEATURE
+from atlas.maps.geometry import Bounds
 
 
 class Attribute(Contract):

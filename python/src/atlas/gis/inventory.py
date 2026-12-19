@@ -4,8 +4,8 @@ from typing import Literal
 
 from pydantic import TypeAdapter
 
-from atlas.contracts import Contract, decode_cbor
-from atlas.gis.database import Hosted, Maps, Record
+from atlas.contracts import Contract, Record, decode_cbor
+from atlas.gis.database import Hosted, Maps
 
 
 class MapsIndex(Contract):

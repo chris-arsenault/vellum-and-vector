@@ -9,11 +9,11 @@ from uuid import UUID, uuid4
 
 from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
-from atlas.contracts import Contract, MapRef, identifier
+from atlas.contracts import Contract, MapRef, Record, identifier
 from atlas.generation.drafts import CandidateDraft, Session
 from atlas.generation.packs import Disk, manifest_key
+from atlas.generation.ports import PublishedMaps
 from atlas.generation.requests import Ground, Source
-from atlas.gis.database import Maps, Record
 
 type Candidate = Annotated[UUID, BeforeValidator(identifier)]
 
@@ -75,7 +75,7 @@ class Workspace:
         self.active: dict[UUID, CandidateDraft] = {}
         self.lock = Lock()
 
-    def execute(self, maps: Maps, payload: Record) -> JsonValue:
+    def execute(self, maps: PublishedMaps, payload: Record) -> JsonValue:
         with self.lock:
             return self._execute(Session(maps, self.store), payload)
 

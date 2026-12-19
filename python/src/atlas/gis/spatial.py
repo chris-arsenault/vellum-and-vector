@@ -6,9 +6,10 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, Field, JsonValue
 
-from atlas.contracts import Contract, Filter, MapRef, arguments
-from atlas.gis.database import Maps, Record, first
-from atlas.gis.queries import Geometry, Identity, MultiPolygon, Polygon, Position, space
+from atlas.contracts import Contract, Filter, Identity, MapRef, Record, arguments
+from atlas.gis.database import Maps, first
+from atlas.gis.queries import space
+from atlas.maps.geometry import Geometry, MultiPolygon, Polygon, Position
 
 
 class SelectionRequest(Contract):

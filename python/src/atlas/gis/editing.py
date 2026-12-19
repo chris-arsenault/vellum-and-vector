@@ -2,10 +2,10 @@ from typing import Annotated
 
 from pydantic import Field, TypeAdapter
 
-from atlas.contracts import decode_cbor
+from atlas.contracts import Record, decode_cbor
 from atlas.gis.authored import NewMap, create
 from atlas.gis.commands import Edit, Replay
-from atlas.gis.database import Maps, Record
+from atlas.gis.database import Maps
 from atlas.gis.floors import Floors, open_floors
 from atlas.gis.painting import Step, Terrain, paint
 from atlas.gis.vector import apply

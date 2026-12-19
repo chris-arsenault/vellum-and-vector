@@ -8,8 +8,8 @@ from uuid import uuid4
 
 from pydantic import BeforeValidator, Field, JsonValue
 
-from atlas.contracts import Contract, MapId, MapRef, identifier
-from atlas.gis.database import Lan, Maps, Record
+from atlas.contracts import Contract, MapId, MapRef, Record, identifier
+from atlas.gis.database import Lan, Maps
 from atlas.gis.description import describe
 from atlas.gis.inventory import map_index
 from atlas.gis.library import delete_map

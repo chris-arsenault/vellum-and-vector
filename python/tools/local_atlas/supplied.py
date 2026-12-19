@@ -9,11 +9,11 @@ from typing import override
 
 from atlas.gis.database import Lan, Maps
 from atlas.gis.description import describe
-from atlas.gis.layout import Descriptor
 from atlas.gis.library import SaveRequest, save
 from atlas.gis.navigation import State
 from atlas.gis.service import dispatch, get_asset
 from atlas.gis.storage import Files, staged_assets
+from atlas.maps.layout import Descriptor
 from tools.postgis import database
 
 from .client import MapReader

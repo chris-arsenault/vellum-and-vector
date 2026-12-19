@@ -8,9 +8,8 @@ import pytest
 from PIL import Image
 from pydantic import JsonValue
 
-from atlas.contracts import decode_cbor
-from atlas.gis.database import RECORD, Record
-from atlas.gis.queries import Polygon
+from atlas.contracts import RECORD, Record, decode_cbor
+from atlas.maps.geometry import Polygon
 from tools.local_atlas.client import ENGINE, Atlas, Descriptor, Feature, write
 from tools.local_atlas.commands import parse, run, start
 from tools.local_atlas.picture import Canvas, Frame

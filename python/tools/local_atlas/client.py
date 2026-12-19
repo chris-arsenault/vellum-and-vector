@@ -16,9 +16,8 @@ import cbor2
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 from pydantic.alias_generators import to_camel
 
-from atlas.contracts import MapRef, decode_cbor
-from atlas.gis.database import RECORD, Record
-from atlas.gis.queries import Bounds, Geometry
+from atlas.contracts import RECORD, MapRef, Record, decode_cbor
+from atlas.maps.geometry import Bounds, Geometry
 
 ENGINE = "V2" if os.environ.get("ATLAS_LOCAL_ENGINE") == "v2" else "Copperhead"
 ROOT = Path(__file__).resolve().parents[3]

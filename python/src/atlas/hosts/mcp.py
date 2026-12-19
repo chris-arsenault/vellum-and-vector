@@ -13,7 +13,7 @@ from uuid import UUID
 import cbor2
 from pydantic import JsonValue, TypeAdapter
 
-from atlas.gis.database import RECORD, Record
+from atlas.contracts import RECORD, Record
 from atlas.gis.service import Reply
 from atlas.hosts import results
 from atlas.hosts.application import Application, Request, response

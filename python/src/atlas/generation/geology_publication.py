@@ -7,17 +7,16 @@ from uuid import uuid4
 import atlas_native
 import shapely as geo
 
-from atlas.contracts import MapId, MapRef, RevisionId
+from atlas.contracts import MapId, MapRef, Record, RevisionId
 from atlas.generation import checkpoint
 from atlas.generation.candidates import CopperDraft, Saved
 from atlas.generation.geology_features import clipped, projections
 from atlas.generation.packs import Bucket, Disk, manifest_key
-from atlas.generation.publication import Superseded
-from atlas.gis.assets import geojson
-from atlas.gis.authored import SUBDIVISION
-from atlas.gis.batches import PackedBatch, PackedFeature, Relation
-from atlas.gis.database import Maps, Record
-from atlas.gis.layout import (
+from atlas.generation.ports import PublishedMaps, Revision
+from atlas.generation.publication import SupersededError
+from atlas.maps.features import PackedBatch, PackedFeature, Relation
+from atlas.maps.layout import (
+    SUBDIVISION,
     AssetRef,
     FeatureType,
     Frame,
@@ -27,16 +26,15 @@ from atlas.gis.layout import (
     Scale,
     Vector,
 )
-from atlas.gis.publication import JobGuard, Publisher
-from atlas.gis.storage import Storage, staged_assets
-from atlas.gis.vectors import Vocabulary, catalog, columns, values, vector_asset
+from atlas.maps.revisions import JobGuard
+from atlas.maps.vectors import Vocabulary, catalog, columns, feature_collection, geojson, values
 
 from .geology_rasters import rasters
 
 
 # Arconis: docs/architecture/subsystems.arconis#item=extraction
 def vectors(
-    saved: Saved, ref: MapRef, name: str, storage: Storage
+    saved: Saved, ref: MapRef, name: str, writer: Revision
 ) -> tuple[PackedDescriptor, PackedBatch]:
     s, w = saved.place, saved.world
     bounds = list(w.scale.bounds)
@@ -114,7 +112,8 @@ def vectors(
     vectors: list[Layer] = []
     for key, group in rows.items():
         layer = layers[key]
-        asset = vector_asset(storage, f"{ref.map_id}:vector:{key}", shapes[key])
+        asset, body = feature_collection(f"{ref.map_id}:vector:{key}", shapes[key])
+        writer.put(asset, body)
         batch.assets.append(asset)
         cat = catalog(layer, types[key], group)
         cat = cat.model_copy(
@@ -138,11 +137,11 @@ def vectors(
             )
         )
     if "oceans" in shapes:
-        batch.assets.append(
-            vector_asset(
-                storage, f"{ref.map_id}:illustration:water", shapes["oceans"], illustration=True
-            )
+        asset, body = feature_collection(
+            f"{ref.map_id}:illustration:water", shapes["oceans"], illustration=True
         )
+        writer.put(asset, body)
+        batch.assets.append(asset)
     header = PackedDescriptor(
         generator_version=3,
         reference=ref,
@@ -168,7 +167,7 @@ def vectors(
 
 
 def save(
-    maps: Maps, packs: Disk | Bucket, draft: CopperDraft, name: str, guard: JobGuard | None
+    maps: PublishedMaps, packs: Disk | Bucket, draft: CopperDraft, name: str, guard: JobGuard | None
 ) -> MapRef:
     if not name.strip() or draft.progress.empty:
         raise ValueError("Choose a name and generate geology first")
@@ -176,16 +175,15 @@ def save(
     ref = MapRef(map_id=base.map_id if base else MapId(uuid4()), revision=RevisionId(uuid4()))
     saved = Saved(draft.place, draft.world)
     committed = False
-    with staged_assets(maps.storage) as assets:
-        header, batch = vectors(saved, ref, name, assets)
-        writer = Publisher(Maps(maps.db, maps.access, assets))
+    with maps.publishing() as writer:
+        header, batch = vectors(saved, ref, name, writer)
         writer.begin(header, base, progressive=False)
         try:
             writer.append(ref, batch)
             rasters(writer, header, saved.world)
             packs.put(manifest_key(ref), checkpoint.encode(saved))
             if not writer.finish(ref, guard):
-                raise Superseded
+                raise SupersededError
             committed = True
         finally:
             if not committed:

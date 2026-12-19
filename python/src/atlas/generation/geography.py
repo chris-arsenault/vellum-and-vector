@@ -6,12 +6,11 @@ from uuid import UUID
 import atlas_native
 from pydantic import Field
 
-from atlas.contracts import Contract
+from atlas.contracts import Contract, Record
 from atlas.generation.controls import MODELS, Craft, MagicSources
 from atlas.generation.manifest import Origin
 from atlas.generation.processes import PROCESSES, Local, Owner, Process
 from atlas.generation.schedule import Schedule
-from atlas.gis.database import Record
 
 LATER: Final = tuple(p for p in PROCESSES if p.stage != "Geology")
 WEATHER: Final = {Owner.WIND, Owner.OCEAN_CIRCULATION, Owner.TEMPERATURE, Owner.MOISTURE}

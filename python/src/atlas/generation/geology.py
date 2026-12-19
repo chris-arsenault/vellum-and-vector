@@ -9,7 +9,7 @@ from atlas.contracts import Contract
 from atlas.generation.manifest import Origin
 from atlas.generation.processes import PROCESSES, Local, Owner, Process
 from atlas.generation.requests import Landforms
-from atlas.gis.queries import Bounds
+from atlas.maps.geometry import Bounds
 
 GEOLOGY: Final = tuple(p for p in PROCESSES if p.stage == "Geology")
 type Rolls = Annotated[list[int], Field(min_length=4, max_length=4)]

@@ -4,10 +4,18 @@ from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, Field
 
-from atlas.contracts import Contract, MapId, MapRef, ReferenceRead, arguments, identifier
-from atlas.gis.database import Record
+from atlas.contracts import (
+    Contract,
+    Identity,
+    MapId,
+    MapRef,
+    Record,
+    ReferenceRead,
+    arguments,
+    identifier,
+)
 from atlas.gis.painting import XY
-from atlas.gis.queries import Geometry, Identity
+from atlas.maps.geometry import Geometry
 
 
 class Drawing(Contract):

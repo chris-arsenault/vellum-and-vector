@@ -7,22 +7,15 @@ from uuid import UUID
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from atlas.contracts import Contract, GeneratorVersion, MapId, MapRef, RevisionId
-from atlas.gis.batches import Asset, Batch, PackedBatch, write_asset, write_batch
+from atlas.contracts import GeneratorVersion, MapId, MapRef, RevisionId
+from atlas.gis.batches import write_asset, write_batch
 from atlas.gis.database import Hosted, Maps, lock
-from atlas.gis.layout import Descriptor, Layer, PackedDescriptor, write_layers, write_revision
-from atlas.gis.queries import Identity
+from atlas.gis.layout import write_layers, write_revision
+from atlas.maps.features import Asset, Batch, PackedBatch
+from atlas.maps.layout import Descriptor, Layer, PackedDescriptor
+from atlas.maps.revisions import JobGuard
 
 MAX_PRIOR_REVISIONS: Final = 3
-
-
-class JobGuard(Contract):
-    job_id: Identity
-    subject: str
-    attempt: int
-    stage_through: int
-    target_through: int
-    done: bool
 
 
 def head(maps: Maps, identity: MapId) -> RevisionId | None:
@@ -176,7 +169,7 @@ class Publisher:
 
     # Arconis: docs/architecture/subsystems.arconis#item=j_be_store
     def begin(
-        self, m: Descriptor | PackedDescriptor, expected: MapRef | None, progressive: bool
+        self, m: Descriptor | PackedDescriptor, expected: MapRef | None, *, progressive: bool
     ) -> None:
         r = m.reference
         if self._opened or m.state != "incomplete" or (expected and expected.map_id != r.map_id):
@@ -218,10 +211,18 @@ class Publisher:
             pending(self.maps, r)
             write_batch(self.maps, r, batch)
 
-    def add_raster(self, ref: MapRef, layer: Layer, asset: Asset, body: bytes) -> None:
-        storage = self.maps.storage
-        storage.put(asset.location, body, asset.media_type)
-        self.add_layers(ref, [layer], asset)
+    def put(self, asset: Asset, body: bytes) -> None:
+        self.maps.storage.put(asset.location, body, asset.media_type)
+
+    def add_raster(self, r: MapRef, layer: Layer, asset: Asset, body: bytes) -> None:
+        self.put(asset, body)
+        recorded = False
+        try:
+            self.add_layers(r, [layer], asset)
+            recorded = True
+        finally:
+            if not recorded:
+                self.maps.storage.remove(asset.location)
 
     def add_layers(self, r: MapRef, layers: list[Layer], asset: Asset) -> None:
         m = self._require(r)

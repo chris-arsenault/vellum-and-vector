@@ -7,7 +7,8 @@ from functools import cache
 
 import jwt
 
-from atlas.gis.database import RECORD, Hosted, Record
+from atlas.contracts import RECORD, Record
+from atlas.gis.database import Hosted
 from atlas.gis.service import Reply, error
 from atlas.hosts.application import Request, response
 from atlas.hosts.mcp import VERSION

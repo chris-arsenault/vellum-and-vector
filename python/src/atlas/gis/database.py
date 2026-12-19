@@ -6,14 +6,12 @@ from uuid import UUID
 
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue
 
-from atlas.contracts import MapId, MapRef
+from atlas.contracts import RECORD, MapId, MapRef, Record
 from atlas.gis.storage import Storage
 
 Database = Connection[tuple[object, ...]]
-type Record = dict[str, JsonValue]
-RECORD = TypeAdapter(Record)
 PAGE = 256
 NIL = UUID(int=0)
 

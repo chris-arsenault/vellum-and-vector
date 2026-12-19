@@ -2,7 +2,7 @@
 
 from pydantic import JsonValue, TypeAdapter
 
-from atlas.gis.database import RECORD, Record
+from atlas.contracts import RECORD, Record
 
 CAP = 200
 ROWS = TypeAdapter(list[Record])

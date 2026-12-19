@@ -4,12 +4,10 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from atlas.contracts import Contract, GeneratorVersion, MapId, MapRef
+from atlas.contracts import Contract, GeneratorVersion, Identity, MapId, MapRef, Record
 from atlas.generation.copperhead.controls import Coasts, Controls, Landforms, Tectonics
-from atlas.gis.database import Record
-from atlas.gis.layout import Outline
-from atlas.gis.navigation import Region
-from atlas.gis.queries import Bounds, Identity
+from atlas.maps.geometry import Bounds, Outline
+from atlas.maps.revisions import Region
 
 __all__ = [
     "City",

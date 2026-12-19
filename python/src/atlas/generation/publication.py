@@ -8,93 +8,67 @@ from uuid import uuid4
 import atlas_native
 from pydantic import TypeAdapter
 
-from atlas.contracts import MapId, MapRef, RevisionId, identifier
+from atlas.contracts import MapId, MapRef, RevisionId
 from atlas.generation.packs import Bucket, Disk, manifest_key
-from atlas.gis.batches import Asset, PackedBatch
-from atlas.gis.database import NIL, Maps
-from atlas.gis.layout import Catalog, Layer, PackedDescriptor, Raster, RasterData
-from atlas.gis.publication import JobGuard, Publisher
-from atlas.gis.revisions import Frame, authored_coasts, ground
-from atlas.gis.storage import staged_assets
-
-RASTER = TypeAdapter(dict[str, object])
+from atlas.generation.ports import PublishedMaps, Revision
+from atlas.maps.features import PackedBatch
+from atlas.maps.layout import PackedDescriptor
+from atlas.maps.rasters import Sheet
+from atlas.maps.revisions import Frame, JobGuard
 
 
 @dataclass
 class Inputs:
     """The published maps a draft starts from."""
 
-    maps: Maps
+    maps: PublishedMaps
 
     def frame(self, ref: MapRef) -> Frame:
-        return ground(self.maps, ref).frame
+        return self.maps.ground(ref).frame
 
     def reopen(self, ref: MapRef) -> Frame:
         """A map about to be generated again. Ground edits made by hand would be lost."""
-        stored = ground(self.maps, ref)
+        stored = self.maps.ground(ref)
         if stored.edits:
             raise ValueError("This local map has authored ground edits")
         return stored.frame
 
     def adoptable(self, ref: MapRef) -> Frame:
         """An authored map whose coasts can start a generated one."""
-        stored = ground(self.maps, ref)
+        stored = self.maps.ground(ref)
         if not stored.adoptable:
             raise ValueError("Choose an authored continental map")
         return stored.frame
 
     def adopt(self, ref: MapRef, draft: atlas_native.NativeDraft) -> None:
-        after = NIL
-        while rows := authored_coasts(self.maps, ref, after):
+        for rows in self.maps.authored_coasts(ref):
             draft.adopt(rows)
-            after = identifier(rows[-1][0])
 
 
-class Superseded(Exception):
+class SupersededError(Exception):
     """A concurrent retry or cancellation won the guarded commit."""
+
+
+RASTER = TypeAdapter(dict[str, object])
 
 
 @dataclass
 class Rasters:
-    writer: Publisher
+    """Takes each raster as the native draft encodes it."""
+
+    writer: Revision
     header: PackedDescriptor
 
     def append(self, key: str, name: str, group: str, data: object, body: bytes) -> None:
-        ref = self.header.reference
-        asset = Asset(
-            id=f"{ref.map_id}:{key}",
-            media_type="image/tiff",
-            location=f"{uuid4()}.tiff",
-            byte_length=len(body),
-            illustration=False,
+        layer, asset = Sheet(key, name, [group]).layer(
+            self.header, RASTER.validate_python(data, strict=True), len(body)
         )
-        source = RasterData.model_validate(
-            {**RASTER.validate_python(data, strict=True), "assetId": asset.id}
-        )
-        layer = Layer(
-            id=key,
-            name=name,
-            space_id=self.header.primary_space_id,
-            bounds=self.header.bounds,
-            attribution=[],
-            catalog=Catalog(
-                path=[group],
-                common=True,
-                feature_types=[],
-                default_style=None,
-                presets=[],
-                properties={},
-                examples=[],
-                geometries=[],
-            ),
-            source=Raster(kind="raster", data=source),
-        )
-        self.writer.add_raster(ref, layer, asset, body)
+        self.writer.add_raster(self.header.reference, layer, asset, body)
 
 
 # Arconis: docs/architecture/subsystems.arconis#item=j_publish
 def publish(
-    maps: Maps,
+    maps: PublishedMaps,
     packs: Disk | Bucket,
     native: atlas_native.NativeDraft,
     base: MapRef | None,
@@ -114,15 +88,14 @@ def publish(
     native.pack(wire)
     committed = False
     try:
-        with staged_assets(maps.storage) as assets:
-            writer = Publisher(Maps(maps.db, maps.access, assets))
-            writer.begin(header, base, False)
+        with maps.publishing() as writer:
+            writer.begin(header, base, progressive=False)
             try:
-                assets.put(asset.location, illustration, asset.media_type)
+                writer.put(asset, illustration)
                 writer.append(ref, batch)
                 native.rasters(Rasters(writer, header).append)
                 if not writer.finish(ref, guard):
-                    raise Superseded
+                    raise SupersededError
                 committed = True
             finally:
                 if not committed:

@@ -12,7 +12,7 @@ import shapely as geo
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from shapely.affinity import translate
 
-from atlas.contracts import MapRef
+from atlas.contracts import RECORD, MapRef, Record
 from atlas.generation.controls import Moisture, OceanCirculation, Temperature, Wind, WorldPast
 from atlas.generation.copperhead.families.landforms import feature, outline
 from atlas.generation.copperhead.families.resolution import Subject
@@ -35,7 +35,6 @@ from atlas.generation.geology_rasters import coverage
 from atlas.generation.materials.crust import Crust
 from atlas.generation.requests import Controls, Source
 from atlas.generation.schedule import GEOLOGY_OWNERS, Schedule
-from atlas.gis.database import RECORD, Record
 
 MIN_LINE_POINTS = 2
 

@@ -7,20 +7,12 @@ from uuid import UUID
 from atlas_native import raster_samples
 from pydantic import BeforeValidator, Field, JsonValue
 
-from atlas.contracts import Contract, Filter, MapRef, arguments
+from atlas.contracts import Contract, Filter, Identity, MapRef, Record, arguments
 from atlas.gis.assets import lookup
-from atlas.gis.database import Maps, Record
-from atlas.gis.queries import (
-    Bounds,
-    FeatureQuery,
-    Identity,
-    Point,
-    Polygon,
-    Position,
-    Space,
-    collect,
-    space,
-)
+from atlas.gis.database import Maps
+from atlas.gis.queries import FeatureQuery, collect, space
+from atlas.maps.geometry import Bounds, Point, Polygon, Position
+from atlas.maps.layout import Space
 
 
 class InspectionRequest(Contract):

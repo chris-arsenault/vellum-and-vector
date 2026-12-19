@@ -1,68 +1,23 @@
 """Published feature, entity and history queries. Keep spatial predicates in PostGIS."""
 
-from typing import Annotated, Final, Literal, TypeGuard
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from pydantic import BeforeValidator, Field
+from pydantic import BeforeValidator
 
-from atlas.contracts import Contract, Filter, MapRef, arguments, identifier, optional
-from atlas.gis.database import NIL, PAGE, RECORD, Maps, Record, first, page
-
-type Identity = Annotated[UUID, BeforeValidator(identifier)]
-
-
-def _fixed_array(value: object) -> TypeGuard[tuple[object, ...]]:
-    return isinstance(value, tuple)
-
-
-def numeric_list(value: object) -> object:
-    # PyO3 presents Rust fixed-length numeric arrays as tuples.
-    if _fixed_array(value):
-        return list[object](value)
-    return value
-
-
-type Position = Annotated[
-    list[float], Field(min_length=2, max_length=3), BeforeValidator(numeric_list)
-]
-type Bounds = Annotated[
-    list[float], Field(min_length=4, max_length=4), BeforeValidator(numeric_list)
-]
-
-
-class Point(Contract):
-    type: Literal["Point"]
-    coordinates: Position
-
-
-class Path(Contract):
-    type: Literal["LineString", "MultiPoint"]
-    coordinates: list[Position]
-
-
-class Polygon(Contract):
-    type: Literal["Polygon"]
-    coordinates: list[list[Position]]
-
-
-class Lines(Contract):
-    type: Literal["MultiLineString"]
-    coordinates: list[list[Position]]
-
-
-class MultiPolygon(Contract):
-    type: Literal["MultiPolygon"]
-    coordinates: list[list[list[Position]]]
-
-
-class Collection(Contract):
-    type: Literal["GeometryCollection"]
-    geometries: list["Geometry"]
-
-
-type Geometry = Annotated[
-    Point | Path | Polygon | Lines | MultiPolygon | Collection, Field(discriminator="type")
-]
+from atlas.contracts import (
+    RECORD,
+    Contract,
+    Filter,
+    Identity,
+    MapRef,
+    Record,
+    arguments,
+    optional,
+)
+from atlas.gis.database import NIL, PAGE, Maps, first, page
+from atlas.maps.geometry import Bounds, Geometry
+from atlas.maps.layout import Space
 
 
 class FeatureQuery(Contract):
@@ -93,13 +48,6 @@ class History(Contract):
         tuple[MapRef, Annotated[Identity | None, BeforeValidator(optional)]],
         BeforeValidator(arguments),
     ]
-
-
-class Space(Contract):
-    bounds: Bounds
-    precision: float = Field(gt=0)
-    metres_per_unit: float = Field(gt=0)
-    periodic_width: float | None
 
 
 def space(maps: Maps, ref: MapRef, space_id: UUID) -> Space:

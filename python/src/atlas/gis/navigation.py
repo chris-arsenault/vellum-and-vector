@@ -6,19 +6,10 @@ from typing import Annotated, Literal
 import atlas_native
 from pydantic import BeforeValidator, Field
 
-from atlas.contracts import Contract, MapRef, arguments
-from atlas.gis.database import Maps, Record, first
+from atlas.contracts import Contract, MapRef, Record, arguments
+from atlas.gis.database import Maps, first
 from atlas.gis.description import describe
-from atlas.gis.queries import Identity, MultiPolygon, Polygon
-
-
-class Region(Contract):
-    id: str
-    name: str
-    space_id: Identity
-    parent_id: str | None
-    geometry: Annotated[Polygon | MultiPolygon, Field(discriminator="type")]
-    child: MapRef | None
+from atlas.maps.revisions import Region
 
 
 class View(Contract):

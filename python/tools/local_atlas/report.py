@@ -8,7 +8,7 @@ from statistics import fmean
 from pydantic import TypeAdapter
 
 from atlas.contracts import MapRef
-from atlas.gis.queries import Position
+from atlas.maps.geometry import Position
 
 from .client import ROWS, Descriptor, Feature, Layer, MapReader, compact, wire, write
 from .layers import hydrology, overlay, theme

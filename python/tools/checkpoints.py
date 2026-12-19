@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 
-from atlas.contracts import MapRef
+from atlas.contracts import RECORD, MapRef
 from atlas.generation.geology import (
     GEOLOGY,
     Controls,
@@ -17,7 +17,6 @@ from atlas.generation.geology import (
 from atlas.generation.manifest import Manifest, live_head, read
 from atlas.generation.packs import Disk, Pack
 from atlas.generation.processes import Owner
-from atlas.gis.database import RECORD
 
 
 @dataclass

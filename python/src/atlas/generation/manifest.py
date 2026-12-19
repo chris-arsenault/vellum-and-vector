@@ -5,10 +5,9 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, Field, TypeAdapter
 
-from atlas.contracts import Contract, MapId, MapRef, decode_cbor, identifier
+from atlas.contracts import Contract, MapId, MapRef, Record, decode_cbor, identifier
 from atlas.generation.packs import Pack, Store, manifest_key
 from atlas.generation.requests import Coasts, Geography, Landforms, LocalScale, Tectonics
-from atlas.gis.database import Record
 
 ProductId = NewType("ProductId", UUID)
 CheckpointId = NewType("CheckpointId", UUID)

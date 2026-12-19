@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import atlas_native
 from pydantic import Field
 
-from atlas.contracts import Contract, MapRef
+from atlas.contracts import RECORD, Contract, MapRef, Record
 from atlas.generation import candidates, copperhead
 from atlas.generation.candidates import CopperDraft
 from atlas.generation.engines import choose
@@ -17,13 +17,12 @@ from atlas.generation.geography import Edit
 from atlas.generation.geology_publication import save
 from atlas.generation.manifest import live_head, read
 from atlas.generation.packs import Bucket, Disk, manifest_key
+from atlas.generation.ports import PublishedMaps
 from atlas.generation.processes import Owner
 from atlas.generation.publication import Inputs, publish
 from atlas.generation.requests import Ground, Progress, Source
 from atlas.generation.schedule import GEOLOGY_OWNERS, Schedule
-from atlas.gis.database import RECORD, Maps, Record
-from atlas.gis.publication import JobGuard
-from atlas.gis.revisions import Profile
+from atlas.maps.revisions import JobGuard, Profile
 
 
 class Rerun(Contract):
@@ -162,7 +161,7 @@ type CandidateDraft = Draft | CopperDraft
 
 @dataclass
 class Session:
-    maps: Maps
+    maps: PublishedMaps
     packs: Disk | Bucket
 
     def estimate(self, source: Ground) -> Record:

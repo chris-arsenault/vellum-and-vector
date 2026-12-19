@@ -6,9 +6,8 @@ import atlas_native
 
 from atlas.contracts import Contract, GeneratorVersion
 from atlas.generation import copperhead
+from atlas.generation.ports import PublishedMaps
 from atlas.generation.requests import Ground, Source
-from atlas.gis.database import Maps
-from atlas.gis.revisions import generator_version, living_version
 
 
 class Generator(Contract):
@@ -31,17 +30,17 @@ COPPERHEAD = Generator(
 GENERATORS: Final = {engine.version: engine for engine in (V2, COPPERHEAD)}
 
 
-def choose(maps: Maps, source: Ground) -> Generator:
+def choose(maps: PublishedMaps, source: Ground) -> Generator:
     requested = source.generator_version
     target = source.map if isinstance(source, Source) else None
     if target or source.selection:
         if target:
-            version = generator_version(maps, target)
+            version = maps.generator_version(target)
         else:
             if not source.selection:
                 raise ValueError("Parent selection is required")
             # A selection follows the living parent even after its old revision is pruned.
-            version = living_version(maps, source.selection.parent)
+            version = maps.living_version(source.selection.parent)
         if version is None:
             raise ValueError("This map has no generator. Adopt authored coasts to start a new map.")
         if requested is not None and requested != version:

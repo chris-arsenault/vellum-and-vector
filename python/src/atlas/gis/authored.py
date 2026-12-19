@@ -9,10 +9,14 @@ from uuid import uuid4
 import atlas_native
 from pydantic import BeforeValidator, Field
 
-from atlas.contracts import Contract, MapId, MapRef, RevisionId, arguments
-from atlas.gis.batches import Asset, Batch
-from atlas.gis.database import Maps, Record
-from atlas.gis.layout import (
+from atlas.contracts import Contract, MapId, MapRef, Record, RevisionId, arguments
+from atlas.gis.database import Maps
+from atlas.gis.publication import Publisher
+from atlas.gis.terrain import publish_terrain
+from atlas.maps.features import Asset, Batch
+from atlas.maps.geometry import Polygon
+from atlas.maps.layout import (
+    SUBDIVISION,
     AssetRef,
     Catalog,
     Descriptor,
@@ -24,11 +28,6 @@ from atlas.gis.layout import (
     Scale,
     Vector,
 )
-from atlas.gis.publication import Publisher
-from atlas.gis.queries import Polygon
-from atlas.gis.terrain import publish_terrain
-
-SUBDIVISION = 25.0
 
 
 class AuthoredProfile(StrEnum):
@@ -165,9 +164,9 @@ def create(maps: Maps, request: NewMapRequest) -> Record:
     )
     publisher = Publisher(maps)
     with maps.db.transaction():
-        publisher.begin(m, None, False)
-        maps.storage.put(asset.location, body, asset.media_type)
+        publisher.begin(m, None, progressive=False)
+        publisher.put(asset, body)
         publisher.append(ref, Batch(assets=[asset]))
-        publish_terrain(publisher, m, columns, rows, memoryview(ocean))
+        publish_terrain(publisher, m, (columns, rows), memoryview(ocean))
         publisher.finish(ref)
     return ref.model_dump(mode="json")

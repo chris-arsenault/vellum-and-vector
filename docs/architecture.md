@@ -44,6 +44,7 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-names`          | Naming                                                                        |
 | `python/src/atlas/generation` | Rock and crust, drafts, edits, schedules, manifests and publication           |
 | `python/src/atlas/hosts`      | LAN, hosted API, job submission, the stage worker and MCP transports          |
+| `python/src/atlas/maps`       | Descriptions of a published map: geometry, layers, features and revisions     |
 | `python/src/atlas/gis`        | Published reads, authoring, PostGIS transactions and asset storage            |
 | `python/native`               | PyO3 bindings for geometry, editing, rasters, chance and packed computations  |
 | `packages/map`                | Map and generation contracts generated from Python and Rust                   |
@@ -98,9 +99,14 @@ draft handle retains the pack reader for lazy data. Its published-map reads are
 limited to the map frame and, for adoption, the authored land polygons.
 Previews and published rasters are outputs. Raster inspection belongs to GIS.
 
+`atlas.generation.ports` names what generation asks of published maps: the frame and
+authored coasts it starts from, and one new revision to write. `atlas.gis.store` answers
+with PostGIS and the asset store, and each host hands it to the session. Both sides
+describe maps with the types of `atlas.maps`.
+
 `atlas.generation.publication` receives typed batches over PyO3. Rust encodes
 feature geometry and footprints once as binary WKB. Python validates the
-metadata and writes features, ordered relations and samples to PostGIS with
+metadata and the store writes features, ordered relations and samples to PostGIS with
 binary COPY. Geometry never travels through a JSON document on this path.
 Python writes the final display assets to disk or S3 and commits the map and
 job state. If publication fails or loses the job guard, Python discards the

@@ -7,12 +7,14 @@ from typing import Annotated, Literal
 import atlas_native
 from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
-from atlas.contracts import Contract, MapRef, arguments
+from atlas.contracts import RECORD, Contract, Identity, MapRef, Record, arguments
 from atlas.gis.assets import illustrations
-from atlas.gis.database import RECORD, Maps, Record, first
+from atlas.gis.database import Maps, first
 from atlas.gis.description import describe
 from atlas.gis.navigation import State, validate
-from atlas.gis.queries import Bounds, Geometry, Identity, Position, Space, space
+from atlas.gis.queries import space
+from atlas.maps.geometry import Bounds, Geometry, Position
+from atlas.maps.layout import Space
 
 BOX = TypeAdapter(Bounds)
 SHAPE = TypeAdapter(Geometry)

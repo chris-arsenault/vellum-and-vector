@@ -5,19 +5,21 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import UUID
 
-from atlas.contracts import MapRef
+from atlas.contracts import MapRef, Record
 from atlas.generation.drafts import Session
 from atlas.generation.manifest import live_head, read
 from atlas.generation.packs import Disk
 from atlas.generation.processes import Owner
 from atlas.generation.requests import Source
 from atlas.gis.authored import AuthoredProfile, NewMapRequest, create
-from atlas.gis.batches import CatalogValues, Feature, write_features
-from atlas.gis.database import Database, Lan, Maps, Record
+from atlas.gis.batches import write_features
+from atlas.gis.database import Database, Lan, Maps
 from atlas.gis.description import describe
-from atlas.gis.layout import Descriptor
-from atlas.gis.queries import Polygon
 from atlas.gis.storage import Files
+from atlas.gis.store import MapStore
+from atlas.maps.features import CatalogValues, Feature
+from atlas.maps.geometry import Polygon
+from atlas.maps.layout import Descriptor
 from tools.postgis import database
 from tools.products import verify
 
@@ -73,7 +75,7 @@ def selection(parent: Descriptor, *, city: bool) -> Record:
 
 def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
     opened = perf_counter()
-    session = Session(maps, packs)
+    session = Session(MapStore(maps), packs)
     draft = session.open(Source.model_validate({**source, "quality": "draft", "adaptive": 1}))
     schedule = draft.schedule
     assert schedule.limit == len(schedule.groups)

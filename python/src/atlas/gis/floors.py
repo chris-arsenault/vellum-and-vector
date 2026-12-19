@@ -7,13 +7,13 @@ from uuid import UUID, uuid4
 import atlas_native
 from pydantic import BeforeValidator, TypeAdapter
 
-from atlas.contracts import Contract, MapId, MapRef, RevisionId, arguments
-from atlas.gis.batches import Asset, Batch, Feature
-from atlas.gis.database import Maps, Record, lock
+from atlas.contracts import Contract, Identity, MapId, MapRef, Record, RevisionId, arguments
+from atlas.gis.database import Maps, lock
 from atlas.gis.description import describe
-from atlas.gis.layout import Descriptor
 from atlas.gis.publication import Publisher
-from atlas.gis.queries import FeatureQuery, Identity, collect
+from atlas.gis.queries import FeatureQuery, collect
+from atlas.maps.features import Asset, Batch, Feature
+from atlas.maps.layout import Descriptor
 
 SHELL = TypeAdapter(tuple[Descriptor, list[Feature]])
 
@@ -99,7 +99,7 @@ def open_floors(maps: Maps, parent: MapRef, building_id: UUID) -> Record:
         illustration=False,
     )
     publisher = Publisher(maps)
-    publisher.begin(descriptor, None, False)
+    publisher.begin(descriptor, None, progressive=False)
     maps.storage.put(asset.location, body, asset.media_type)
     publisher.append(ref, Batch(features=features, assets=[asset]))
     publisher.finish(ref)

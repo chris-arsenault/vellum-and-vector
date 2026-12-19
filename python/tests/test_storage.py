@@ -7,7 +7,8 @@ from botocore.session import Session
 from botocore.stub import Stubber
 
 from atlas.gis.assets import byte_range
-from atlas.gis.storage import Files, PrivateAssets, location, s3_client, staged_assets
+from atlas.gis.storage import Files, PrivateAssets, s3_client, staged_assets
+from atlas.maps.features import location
 
 
 @pytest.mark.parametrize("name", ["../pack.bin", "x/y.png", "map.TIF", "a..tif", "x"])

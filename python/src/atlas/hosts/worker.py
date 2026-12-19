@@ -9,17 +9,18 @@ from uuid import UUID
 from botocore.session import Session as AwsSession
 from pydantic import BeforeValidator
 
-from atlas.contracts import Contract, MapId, MapRef, RevisionId, identifier
+from atlas.contracts import Contract, MapId, MapRef, Record, RevisionId, identifier
 from atlas.generation.drafts import Session
 from atlas.generation.engines import choose
 from atlas.generation.manifest import read
 from atlas.generation.packs import Bucket, Disk
-from atlas.generation.publication import Superseded
+from atlas.generation.publication import SupersededError
 from atlas.generation.requests import Job, Source
-from atlas.gis.database import Database, Hosted, Maps, Record
-from atlas.gis.publication import JobGuard
+from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.storage import PrivateAssets, Storage, s3_client
+from atlas.gis.store import MapStore
 from atlas.hosts.rds import connect
+from atlas.maps.revisions import JobGuard
 
 type JobId = Annotated[UUID, BeforeValidator(identifier)]
 type Revision = Annotated[RevisionId, BeforeValidator(identifier)]
@@ -153,7 +154,7 @@ class Worker:
             source = Source(
                 map=previous, generator_version=Job.model_validate(spec).generator_version
             )
-            choose(Maps(self.db, Hosted(state.subject), self.assets), source)
+            choose(MapStore(Maps(self.db, Hosted(state.subject), self.assets)), source)
             manifest = read(self.store, previous)
             if manifest.settings.through != state.stage_through:
                 raise ValueError("Checkpoint and job progress differ")
@@ -171,7 +172,7 @@ class Worker:
 
     def run(self, stage: Stage) -> Outcome:
         start = perf_counter()
-        session = Session(Maps(self.db, Hosted(stage.subject), self.assets), self.store)
+        session = Session(MapStore(Maps(self.db, Hosted(stage.subject), self.assets)), self.store)
         job = Job.model_validate(stage.request)
         draft = session.open(
             Source(map=stage.previous, generator_version=job.generator_version)
@@ -219,7 +220,7 @@ class Worker:
         restore = int(1000 * (perf_counter() - start))
         try:
             outcome = self.run(stage)
-        except Superseded:
+        except SupersededError:
             current = self.current(event.job_id)
             if current is None:
                 raise LookupError("Generation job disappeared") from None

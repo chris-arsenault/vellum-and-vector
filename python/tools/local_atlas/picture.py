@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 from resvg_py import svg_to_bytes
 
-from atlas.gis.queries import (
+from atlas.maps.geometry import (
     Bounds,
     Collection,
     Geometry,

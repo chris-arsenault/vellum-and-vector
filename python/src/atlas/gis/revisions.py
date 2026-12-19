@@ -1,57 +1,16 @@
 """Facts a stored map revision holds about itself. Reading them needs no generation code."""
 
-from dataclasses import dataclass
-from enum import StrEnum, auto
-from typing import NamedTuple
+from collections.abc import Iterator
 from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from atlas.contracts import GENERATOR_VERSION, GeneratorVersion, MapRef
-from atlas.gis.database import PAGE, Maps
-from atlas.gis.queries import Bounds
+from atlas.contracts import GENERATOR_VERSION, GeneratorVersion, MapRef, identifier
+from atlas.gis.database import NIL, PAGE, Maps
+from atlas.maps.geometry import Bounds
+from atlas.maps.revisions import Frame, Ground, Profile
 
 MISSING = "Map revision was not found"
-
-
-class Profile(StrEnum):
-    """The kind of ground a map shows."""
-
-    WORLD = auto()
-    REGION = auto()
-    LOCAL = auto()
-    SITE = auto()
-    INTERIOR = auto()
-
-    @property
-    def continental(self) -> bool:
-        """Whether its coasts are those of whole landmasses."""
-        return self is Profile.WORLD or self is Profile.REGION
-
-
-class Frame(NamedTuple):
-    """The ground a revision covers, in the order native drafts read it."""
-
-    space: bytes
-    precision: float
-    periodic_width: float | None
-    bounds: Bounds
-    domain: Bounds
-    shape: bytes
-    level: int
-    profile: Profile
-
-
-@dataclass(frozen=True)
-class Ground:
-    frame: Frame
-    authored: bool
-    edits: int
-
-    @property
-    def adoptable(self) -> bool:
-        """Whether an author drew coasts here that can start a generated map."""
-        return self.authored and self.frame.profile.continental
 
 
 ROW = TypeAdapter(tuple[bytes, float, float | None, Bounds, Bounds, bytes, int, str, bool, int])
@@ -79,9 +38,16 @@ def ground(maps: Maps, ref: MapRef) -> Ground:
     return Ground(frame, authored, edits)
 
 
-def authored_coasts(maps: Maps, ref: MapRef, after: UUID) -> list[tuple[bytes, bytes]]:
-    """One page of the landmasses an author drew, in identity order."""
+def authored_coasts(maps: Maps, ref: MapRef) -> Iterator[list[tuple[bytes, bytes]]]:
+    """The landmasses an author drew, a page at a time in identity order."""
     maps.require(ref.map_id)
+    after = NIL
+    while rows := coast_page(maps, ref, after):
+        yield rows
+        after = identifier(rows[-1][0])
+
+
+def coast_page(maps: Maps, ref: MapRef, after: UUID) -> list[tuple[bytes, bytes]]:
     rows = maps.db.execute(
         """SELECT uuid_send(f.id),ST_AsBinary(f.geometry)
         FROM map.features f JOIN map.revisions r USING(map_id,revision)

@@ -4,10 +4,8 @@ from typing import Annotated, Final, Literal
 
 from pydantic import Field
 
-from atlas.contracts import Contract
+from atlas.contracts import Contract, Identity, Record
 from atlas.generation.processes import Owner
-from atlas.gis.database import Record
-from atlas.gis.queries import Identity
 
 type Abundance = Annotated[float, Field(ge=0)]
 type SourceKind = Literal[

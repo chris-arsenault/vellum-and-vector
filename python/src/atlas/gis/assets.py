@@ -5,11 +5,12 @@ from urllib.parse import quote
 
 from pydantic import BeforeValidator, Field, JsonValue
 
-from atlas.contracts import Contract, MapRef, ReferenceRead, arguments
-from atlas.gis.database import RECORD, Maps, Record, first
+from atlas.contracts import RECORD, Contract, MapRef, Record, ReferenceRead, arguments
+from atlas.gis.database import Maps, first
 from atlas.gis.description import describe
 from atlas.gis.queries import FeatureQuery, features
 from atlas.gis.storage import Storage
+from atlas.maps.vectors import geojson
 
 
 class AssetRead(Contract):
@@ -78,20 +79,6 @@ def byte_range(header: str, size: int) -> tuple[int, int]:
     if start > end or end > 9_007_199_254_740_991:
         raise ValueError("Unsatisfiable byte range")
     return start, end
-
-
-def geojson(record: Record) -> Record:
-    properties = RECORD.validate_python(record["attributes"], strict=True)
-    properties.update(
-        {k: v for k, v in record.items() if k not in ("attributes", "geometry", "id")}
-    )
-    properties.setdefault("placeId", None)
-    return {
-        "type": "Feature",
-        "id": record["id"],
-        "geometry": record["geometry"],
-        "properties": properties,
-    }
 
 
 def export(maps: Maps, ref: MapRef, format_name: str) -> dict[str, str | bytes]:

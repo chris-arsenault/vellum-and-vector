@@ -9,15 +9,16 @@ import cbor2
 import pytest
 from pydantic import TypeAdapter
 
-from atlas.contracts import MapRef
-from atlas.gis.batches import Feature
-from atlas.gis.database import Database, Lan, Maps, Record
+from atlas.contracts import MapRef, Record
+from atlas.gis.database import Database, Lan, Maps
 from atlas.gis.description import describe
 from atlas.gis.editing import editing
 from atlas.gis.floors import feature, open_floors
-from atlas.gis.layout import Descriptor
-from atlas.gis.queries import FeatureQuery, Polygon, collect
+from atlas.gis.queries import FeatureQuery, collect
 from atlas.gis.storage import Files
+from atlas.maps.features import Feature
+from atlas.maps.geometry import Polygon
+from atlas.maps.layout import Descriptor
 from tools.local_atlas.supplied import install
 
 

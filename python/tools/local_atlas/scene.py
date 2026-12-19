@@ -10,11 +10,10 @@ from uuid import UUID, uuid5
 
 from pydantic import JsonValue
 
-from atlas.contracts import MapRef
-from atlas.gis.batches import Entity, History, Relation, Sample, Section, Window
-from atlas.gis.database import Record
-from atlas.gis.layout import Band, Category, Display
-from atlas.gis.queries import Bounds, Geometry, Path, Polygon
+from atlas.contracts import MapRef, Record
+from atlas.maps.features import Entity, History, Relation, Sample, Section, Window
+from atlas.maps.geometry import Bounds, Geometry, Path, Polygon
+from atlas.maps.layout import Band, Category, Display
 
 
 def identity(key: str) -> UUID:

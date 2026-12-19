@@ -8,8 +8,9 @@ from uuid import UUID
 
 import pytest
 
+from atlas.contracts import RECORD
 from atlas.generation.packs import Disk
-from atlas.gis.database import RECORD, Database, Hosted, Maps
+from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.description import describe
 from atlas.gis.storage import Files
 from atlas.hosts.jobs import Jobs

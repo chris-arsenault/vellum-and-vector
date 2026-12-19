@@ -103,6 +103,13 @@ role = "foundation"
 responsibility = "Shared wire and map contracts across GIS, hosts, and generation."
 paths = ["python/src/atlas/*.py"]
 
+[components."atlas.maps"]
+forbid_depend_on = ["copperhead.primitives", "native.kernels", "native.gis"]
+role = "foundation"
+responsibility = "Descriptions of a published map: geometry, layers, feature rows, raster listings and revisions. No storage and no generation."
+paths = ["python/src/atlas/maps/*.py"]
+authorities = ["docs/architecture.md"]
+
 [components."native.kernels"]
 forbid_depend_on = ["native.gis", "native.registration", "native.v2"]
 role = "foundation"
@@ -254,7 +261,7 @@ authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "
 [components."atlas.generation"]
 forbid_depend_on = ["atlas.generation.adapters"]
 role = "process"
-responsibility = "Generation scheduling vocabulary, private checkpoints and packed storage. No GIS access."
+responsibility = "Generation scheduling vocabulary, private checkpoints, packed storage and the ports through which hosts supply published maps."
 paths = ["python/src/atlas/generation/*.py"]
 authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
 
@@ -273,7 +280,7 @@ authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
 
 [components."atlas.generation.adapters"]
 role = "process"
-responsibility = "Map requests, draft sessions, persistence, and publication. These adapters translate between GIS and pure scientific processes."
+responsibility = "Map requests, draft sessions, checkpoints and publication. They reach stored maps only through the ports of atlas.generation."
 paths = [
     "python/src/atlas/generation/candidates.py",
     "python/src/atlas/generation/catalogues.py",
@@ -293,8 +300,7 @@ paths = [
     "python/src/atlas/generation/schedule.py",
     "python/src/atlas/generation/workspace.py",
 ]
-may_depend_on = ["atlas.gis"]
-forbid_depend_on = ["atlas.hosts", "atlas.worker"]
+forbid_depend_on = ["atlas.gis", "atlas.hosts", "atlas.worker"]
 authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
 
 [components."atlas.worker"]

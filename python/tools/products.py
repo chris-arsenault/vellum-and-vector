@@ -6,12 +6,11 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from atlas.contracts import MapRef
+from atlas.contracts import RECORD, MapRef
 from atlas.generation.geography import LATER, Inputs, Keep, Run, Setting, select
 from atlas.generation.manifest import Manifest, live_head, read
 from atlas.generation.packs import Disk
 from atlas.generation.processes import Owner
-from atlas.gis.database import RECORD
 
 SETTINGS = TypeAdapter(dict[str, Setting])
 

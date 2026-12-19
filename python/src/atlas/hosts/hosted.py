@@ -16,7 +16,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 from botocore.session import Session
 from pydantic import BaseModel, ConfigDict
 
-from atlas.gis.database import Hosted, Maps, Record
+from atlas.contracts import Record
+from atlas.gis.database import Hosted, Maps
 from atlas.gis.service import Reply, error
 from atlas.gis.storage import PrivateAssets, s3_client
 from atlas.hosts import mcp

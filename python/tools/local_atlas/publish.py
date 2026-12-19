@@ -6,27 +6,33 @@ from collections import defaultdict
 import atlas_native
 from pydantic import TypeAdapter
 
-from atlas.contracts import Contract
-from atlas.gis.assets import geojson
-from atlas.gis.authored import SUBDIVISION
-from atlas.gis.batches import Asset, Batch, Feature
-from atlas.gis.database import RECORD, Maps, Record
-from atlas.gis.layout import (
+from atlas.contracts import RECORD, Contract, Identity, Record
+from atlas.gis.database import Maps
+from atlas.gis.publication import Publisher
+from atlas.gis.terrain import publish_raster, publish_terrain
+from atlas.maps.features import Asset, Batch, Feature
+from atlas.maps.geometry import Outline, Polygon
+from atlas.maps.layout import (
+    SUBDIVISION,
     AssetRef,
     Descriptor,
     FeatureType,
     Frame,
     Layer,
     MapSpace,
-    Outline,
     Scale,
     Vector,
 )
-from atlas.gis.publication import Publisher
-from atlas.gis.queries import Identity, Polygon
-from atlas.gis.storage import Storage
-from atlas.gis.terrain import publish_raster, publish_terrain
-from atlas.gis.vectors import HexSize, Vocabulary, catalog, columns, values, vector_asset
+from atlas.maps.rasters import Sheet
+from atlas.maps.vectors import (
+    HexSize,
+    Vocabulary,
+    catalog,
+    columns,
+    feature_collection,
+    geojson,
+    values,
+)
 
 from .scene import Scene, rectangle
 
@@ -109,7 +115,8 @@ def add_grid(
         )
 
 
-def prepare(storage: Storage, scene: Scene) -> tuple[Descriptor, Batch]:
+def prepare(scene: Scene) -> tuple[Descriptor, Batch, list[bytes]]:
+    """The bodies are those of the batch's assets, in order."""
     spaces = [space(scene, False)]
     if scene.underground:
         spaces.append(space(scene, True))
@@ -170,12 +177,14 @@ def prepare(storage: Storage, scene: Scene) -> tuple[Descriptor, Batch]:
     for feature in features:
         grouped[feature.layer_id].append(feature)
     assets: list[Asset] = []
+    bodies: list[bytes] = []
     vectors: list[Layer] = []
     for layer in layers:
         key = "vector:" + layer.id
         rows = grouped[key]
         collection = [geojson(RECORD.validate_json(f.model_dump_json())) for f in rows]
-        asset = vector_asset(storage, f"{scene.reference.map_id}:{key}", collection)
+        asset, body = feature_collection(f"{scene.reference.map_id}:{key}", collection)
+        bodies.append(body)
         assets.append(asset)
         vectors.append(
             Layer(
@@ -196,11 +205,11 @@ def prepare(storage: Storage, scene: Scene) -> tuple[Descriptor, Batch]:
             "geometry": RECORD.validate_json(scene.water.model_dump_json()),
             "properties": {"featureId": None, "kind": "ocean"},
         }
-        assets.append(
-            vector_asset(
-                storage, f"{scene.reference.map_id}:illustration:water", [water], illustration=True
-            )
+        asset, body = feature_collection(
+            f"{scene.reference.map_id}:illustration:water", [water], illustration=True
         )
+        bodies.append(body)
+        assets.append(asset)
     m = Descriptor(
         reference=scene.reference,
         world_id=scene.world,
@@ -222,7 +231,7 @@ def prepare(storage: Storage, scene: Scene) -> tuple[Descriptor, Batch]:
         layers=vectors,
         real_scale=real,
     )
-    return m, Batch(
+    batch = Batch(
         features=features,
         columns=columns(features),
         assets=assets,
@@ -230,16 +239,19 @@ def prepare(storage: Storage, scene: Scene) -> tuple[Descriptor, Batch]:
         samples=scene.samples,
         entities=scene.entities,
     )
+    return m, batch, bodies
 
 
 def publish(maps: Maps, scene: Scene) -> None:
-    descriptor, batch = prepare(maps.storage, scene)
     publisher = Publisher(maps)
-    publisher.begin(descriptor, None, False)
+    descriptor, batch, bodies = prepare(scene)
+    publisher.begin(descriptor, None, progressive=False)
+    for asset, body in zip(batch.assets, bodies, strict=True):
+        publisher.put(asset, body)
     publisher.append(scene.reference, batch)
     if scene.elevation:
         heights = scene.pixels(scene.terrain_size, scene.elevation, "f")
-        publish_terrain(publisher, descriptor, *scene.terrain_size, memoryview(heights))
+        publish_terrain(publisher, descriptor, scene.terrain_size, memoryview(heights))
     width, height = scene.field_size
     grid = json.dumps({"width": width, "height": height, "bounds": scene.bounds})
     for field in scene.fields:
@@ -247,7 +259,6 @@ def publish(maps: Maps, scene: Scene) -> None:
         metadata, data = atlas_native.field_raster(
             grid, field.band.model_dump_json(), memoryview(samples)
         )
-        publish_raster(
-            publisher, descriptor, field.key, field.band.name, field.path, metadata, data
-        )
+        sheet = Sheet(field.key, field.band.name, field.path)
+        publish_raster(publisher, descriptor, sheet, metadata, data)
     publisher.finish(scene.reference)

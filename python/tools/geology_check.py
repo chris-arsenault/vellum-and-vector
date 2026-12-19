@@ -8,7 +8,7 @@ from uuid import UUID
 import shapely as geo
 from pydantic import JsonValue
 
-from atlas.contracts import MapRef
+from atlas.contracts import RECORD, MapRef, Record
 from atlas.generation import copperhead
 from atlas.generation.candidates import Saved, restore
 from atlas.generation.copperhead.families.resolution import Subject
@@ -16,10 +16,9 @@ from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.magic import Source
 from atlas.generation.packs import Disk, manifest_key
 from atlas.generation.workspace import Workspace
-from atlas.gis.database import RECORD, Hosted, Lan, Maps, Record
+from atlas.gis.database import Hosted, Lan, Maps
 from atlas.gis.description import describe
 from atlas.gis.inspection import readings
-from atlas.gis.layout import Descriptor
 from atlas.gis.library import SaveRequest, find, save
 from atlas.gis.navigation import State
 from atlas.gis.storage import Files
@@ -27,6 +26,7 @@ from atlas.hosts.application import Application
 from atlas.hosts.generation import Generation
 from atlas.hosts.mcp import Tools
 from atlas.hosts.worker import Event, Worker
+from atlas.maps.layout import Descriptor
 from tools.postgis import database
 
 MAGIC_SYSTEM_COUNT = 7

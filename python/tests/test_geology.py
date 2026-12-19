@@ -6,7 +6,7 @@ import cbor2
 import pytest
 from pydantic import TypeAdapter
 
-from atlas.contracts import decode_cbor
+from atlas.contracts import RECORD, Record, decode_cbor
 from atlas.generation.geology import (
     GEOLOGY,
     Controls,
@@ -18,7 +18,6 @@ from atlas.generation.geology import (
 )
 from atlas.generation.manifest import Instructions
 from atlas.generation.processes import Owner
-from atlas.gis.database import RECORD, Record
 
 LAND = Owner.LANDMASS_TOPOLOGY
 ROCK = Owner.GEOLOGICAL_PROVINCES

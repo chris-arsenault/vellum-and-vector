@@ -1,6 +1,6 @@
 """Published thematic overlays on the relief and overview."""
 
-from atlas.gis.queries import Point
+from atlas.maps.geometry import Point
 
 from .client import Feature
 from .picture import Canvas, area

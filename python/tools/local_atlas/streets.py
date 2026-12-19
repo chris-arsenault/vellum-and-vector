@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import IntEnum, auto
 from statistics import fmean
 
-from atlas.gis.queries import Point
+from atlas.maps.geometry import Point
 
 from .client import Feature
 from .picture import Canvas, area, extent

@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+from atlas.contracts import Record
 from atlas.generation.controls import MODELS
 from atlas.generation.geography import (
     LATER,
@@ -18,7 +19,6 @@ from atlas.generation.geography import (
 )
 from atlas.generation.processes import PROCESSES, Local, Owner
 from atlas.generation.schedule import BY_OWNER, Schedule
-from atlas.gis.database import Record
 
 
 def inputs(

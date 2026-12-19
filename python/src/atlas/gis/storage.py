@@ -3,21 +3,16 @@
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeGuard
 
+from atlas.maps.features import location
+
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
-
-
-def location(name: str) -> str:
-    if not re.fullmatch(r"[A-Za-z0-9_-]+\.[a-z]+", name):
-        raise ValueError("Invalid map asset location")
-    return name
 
 
 class Storage(Protocol):

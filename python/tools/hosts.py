@@ -17,7 +17,8 @@ import cbor2
 import jwt
 import psycopg
 
-from atlas.gis.database import RECORD, Database, Hosted, Lan, Maps, Record
+from atlas.contracts import RECORD, Record
+from atlas.gis.database import Database, Hosted, Lan, Maps
 from atlas.gis.service import Reply
 from atlas.gis.storage import Files
 from atlas.hosts import lan, mcp

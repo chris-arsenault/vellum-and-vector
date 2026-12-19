@@ -13,14 +13,14 @@ from atlas.generation.drafts import Session
 from atlas.generation.engines import COPPERHEAD, GENERATORS, V2, choose
 from atlas.generation.packs import Disk
 from atlas.generation.requests import Job, Source
-from atlas.gis.database import Maps
+from atlas.gis.store import MapStore
 
 
 @pytest.fixture
 def session(tmp_path: Path) -> Session:
     # A fresh world has no database lookup or checkpoint before engine selection.
-    maps = Mock(spec_set=Maps)
-    assert isinstance(maps, Maps)
+    maps = Mock(spec_set=MapStore)
+    assert isinstance(maps, MapStore)
     return Session(maps, Disk(tmp_path))
 
 

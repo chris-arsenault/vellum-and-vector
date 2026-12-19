@@ -10,11 +10,11 @@ from atlas.generation.manifest import read
 from atlas.generation.packs import Disk
 from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.description import describe
-from atlas.gis.layout import Descriptor
 from atlas.gis.publication import Publisher
 from atlas.gis.storage import Files
 from atlas.hosts.jobs import Jobs
 from atlas.hosts.worker import Event, Worker
+from atlas.maps.layout import Descriptor
 from tools.hosts import Executions
 from tools.postgis import database
 
@@ -33,7 +33,9 @@ def refine(db: Database, home: Path, root: Path) -> None:
     publisher = Publisher(maps)
     for folder in ("phase2-world", "gen-country", "gen-province"):
         m = descriptor(folder)
-        publisher.begin(m.model_copy(update={"layers": [], "state": "incomplete"}), None, False)
+        publisher.begin(
+            m.model_copy(update={"layers": [], "state": "incomplete"}), None, progressive=False
+        )
         publisher.finish(m.reference)
         name = str(m.reference.map_id)
         shutil.copytree(home / "generation-resources" / ".geology" / name, packs.root / name)

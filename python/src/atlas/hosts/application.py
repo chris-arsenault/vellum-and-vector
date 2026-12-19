@@ -10,12 +10,13 @@ import psycopg
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import JsonValue, TypeAdapter
 
-from atlas.contracts import MapRef, decode_cbor
+from atlas.contracts import RECORD, MapRef, Record, decode_cbor
 from atlas.generation.engines import GENERATORS
 from atlas.generation.requests import Defaults
-from atlas.gis.database import RECORD, Hosted, Lan, Maps, Record
+from atlas.gis.database import Hosted, Lan, Maps
 from atlas.gis.revisions import generator_version
 from atlas.gis.service import Reply, error, get_asset, request
+from atlas.gis.store import MapStore
 from atlas.hosts.contexts import Contexts
 from atlas.hosts.generation import Generation
 from atlas.hosts.jobs import Jobs, Orchestrator
@@ -78,7 +79,7 @@ class Application:
         if isinstance(self.maps.access, Lan):
             if not self.generation.workspace:
                 raise ValueError("Generation is not configured on this server")
-            return self.generation.workspace.execute(self.maps, action)
+            return self.generation.workspace.execute(MapStore(self.maps), action)
         match action.get("action"):
             case "estimate":
                 from atlas.generation.candidates import estimate
@@ -86,8 +87,9 @@ class Application:
                 from atlas.generation.workspace import Estimate
 
                 source = Estimate.model_validate(action)
-                if choose(self.maps, source).version == 3:
-                    return estimate(self.maps, source)
+                store = MapStore(self.maps)
+                if choose(store, source).version == 3:
+                    return estimate(store, source)
                 raise NotImplementedError("Use the V2 LAN host for V2 estimates")
             case "available":
                 ref = MapRef.model_validate(action.get("map"))

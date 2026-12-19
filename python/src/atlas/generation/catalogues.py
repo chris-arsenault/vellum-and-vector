@@ -9,8 +9,7 @@ from typing import Annotated, Literal
 import atlas_native
 from pydantic import Field, JsonValue, TypeAdapter
 
-from atlas.contracts import Contract
-from atlas.gis.database import RECORD, Record
+from atlas.contracts import RECORD, Contract, Record
 
 from .materials import MaterialFacts
 

@@ -6,9 +6,9 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, JsonValue
 
-from atlas.contracts import Contract, MapRef, arguments
-from atlas.gis.database import Maps, Record
-from atlas.gis.queries import FEATURE, Identity
+from atlas.contracts import Contract, Identity, MapRef, Record, arguments
+from atlas.gis.database import Maps
+from atlas.gis.queries import FEATURE
 
 
 class Settlement(Contract):

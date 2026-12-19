@@ -8,7 +8,7 @@
     "src/atlas/generation/drafts.py",
     "src/atlas/generation/engines.py",
     "src/atlas/generation/workspace.py",
-    "src/atlas/gis/vectors.py",
+    "src/atlas/maps/*.py",
     "tools/geology_check.py",
     "tests/test_generators.py",
     "tests/test_local_atlas.py"

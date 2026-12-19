@@ -9,9 +9,8 @@ from uuid import uuid4
 
 from pydantic import Field, JsonValue, TypeAdapter
 
-from atlas.contracts import Contract, MapRef
-from atlas.gis.database import RECORD, Record
-from atlas.gis.queries import Geometry
+from atlas.contracts import RECORD, Contract, MapRef, Record
+from atlas.maps.geometry import Geometry
 
 from .client import EMPTY_NAVIGATION, ENGINE, ROWS, Atlas, Descriptor, compact, wire, write
 from .inspect_map import compare, history, raster

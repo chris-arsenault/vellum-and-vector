@@ -3,11 +3,11 @@ import json
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from atlas.contracts import RECORD
 from atlas.generation.catalogues import CatalogueListing, ItemOdds, catalogues, query
 from atlas.generation.materials.crust import Crust
 from atlas.generation.materials.rock import Rock
 from atlas.generation.processes import PROCESSES
-from atlas.gis.database import RECORD
 
 
 def constants(schema: JsonValue) -> set[str]:
