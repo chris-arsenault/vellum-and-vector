@@ -1,4 +1,4 @@
-"""Continental assemblies. Ranges describe a block in units of its half-width."""
+"""Layouts of continents. Lengths and distances are in half-widths of a block."""
 
 from dataclasses import dataclass
 
@@ -17,64 +17,95 @@ class Ground:
 
 
 @dataclass(frozen=True)
-class Blocks:
-    """The masses of a continent, and the necks which suture them along a spine."""
+class Span:
+    """The least and most a trait can be. Each continent draws its own value between them."""
 
-    count: XY
-    secondary_share: XY
-    apart: XY
-    spine: XY
-    neck_share: XY
+    least: float
+    most: float
+
+    @property
+    def ends(self) -> XY:
+        return self.least, self.most
+
+
+@dataclass(frozen=True, kw_only=True)
+class Blocks:
+    """The masses of a continent, set along a spine and joined by necks of land."""
+
+    count: Span
+    apart: Span
+    spine: Span
+    secondary_share: Span = Span(0.28, 0.75)
+    """Size of every block after the first, as a share of it."""
+
+    @property
+    def neck_share(self) -> Span:
+        """Breadth of the land between blocks, which thins as they are drawn apart."""
+        return Span(0.1 / self.apart.most, 0.1 / self.apart.least)
 
     @property
     def held(self) -> float:
         """Share of arm length kept. Compact blocks leave less ground to cut arms short."""
-        return 0.68 if self.apart[1] < 1 else 0.88
+        return 0.68 if self.apart.most < 1 else 0.88
+
+
+@dataclass(frozen=True, kw_only=True)
+class Reaching:
+    """A kind of land which reaches out to sea: its breadth at the root, how much of that is
+    left at the tip, and how far it hooks."""
+
+    root: Span
+    tip_share: Span
+    bend_share: float
+
+
+LOBE = Reaching(root=Span(0.28, 0.45), tip_share=Span(0.45, 0.75), bend_share=0.18)
+PENINSULA = Reaching(root=Span(0.16, 0.32), tip_share=Span(0.2, 0.5), bend_share=0.37)
 
 
 @dataclass(frozen=True)
 class Arms:
-    """Peninsulas, which taper from their root to their tip."""
+    """How many of one kind of land reach out from each block, and how far."""
 
-    count: XY
-    length: XY
-    root: XY
-    tip_share: XY
-    bend_share: float
+    kind: Reaching
+    count: Span
+    length: Span
 
     @property
     def most(self) -> int:
-        return min(8, 2 * round(self.count[1]))
-
-
-@dataclass(frozen=True)
-class Outline:
-    wavelength_m: XY
-    amplitude: float
+        return min(8, 2 * round(self.count.most))
 
 
 @dataclass(frozen=True)
 class Assembly:
+    """The shape of a continent: its blocks, the land reaching out from them and its bights."""
+
     blocks: Blocks
     arms: Arms
-    outline: Outline
+    bight_m: float
+    """Breadth of the narrowest bights along the coast. The widest are twice this."""
+
+    @property
+    def indentation(self) -> float:
+        """How deeply bights cut the coast. Narrow bights cut deeper for their breadth."""
+        return 100000.0 / self.bight_m
 
     def to_packed(self) -> tuple[tuple[XY, ...], tuple[float, float, float], int]:
-        blocks, arms, outline = self.blocks, self.arms, self.outline
+        blocks, arms, kind = self.blocks, self.arms, self.arms.kind
         return (
             (
-                blocks.count,
-                blocks.secondary_share,
-                blocks.apart,
-                blocks.spine,
-                arms.count,
-                arms.length,
-                arms.root,
-                arms.tip_share,
-                blocks.neck_share,
-                outline.wavelength_m,
+                blocks.count.ends,
+                blocks.secondary_share.ends,
+                blocks.apart.ends,
+                blocks.spine.ends,
+                arms.count.ends,
+                arms.length.ends,
+                kind.root.ends,
+                kind.tip_share.ends,
+                blocks.neck_share.ends,
+                (self.bight_m, 2.0 * self.bight_m),
             ),
-            (arms.bend_share, outline.amplitude, blocks.held),
+            (kind.bend_share, self.indentation, blocks.held),
             arms.most,
         )
 
@@ -100,21 +131,9 @@ PLANS: tuple[Plan, ...] = (
         name="Compact craton",
         about="A broad, cohesive shield mass of one or two tightly sutured blocks with broad lobes and gentle regional bights rather than long peninsulas.",
         shape=Assembly(
-            Blocks(
-                count=(1.0, 2.0),
-                secondary_share=(0.35, 0.75),
-                apart=(0.45, 0.85),
-                spine=(0.15, 0.65),
-                neck_share=(0.12, 0.22),
-            ),
-            Arms(
-                count=(0.0, 2.0),
-                length=(0.6, 1.3),
-                root=(0.28, 0.45),
-                tip_share=(0.45, 0.75),
-                bend_share=0.18,
-            ),
-            Outline((220000.0, 420000.0), 0.55),
+            Blocks(count=Span(1, 2), apart=Span(0.45, 0.85), spine=Span(0.15, 0.65)),
+            Arms(LOBE, count=Span(0, 2), length=Span(0.6, 1.3)),
+            bight_m=215000.0,
         ),
         size=LandSize(small=0.6, middling=1.1, large=0.9),
         breakup=Breakup(whole=1.6, broken=0.9, shattered=0.25),
@@ -125,21 +144,9 @@ PLANS: tuple[Plan, ...] = (
         name="Peninsular and inland-sea mass",
         about="Several sutured blocks enclosing marginal gulfs and radiating long, tapering peninsulas that hook around coastal seas.",
         shape=Assembly(
-            Blocks(
-                count=(2.0, 4.0),
-                secondary_share=(0.28, 0.85),
-                apart=(0.7, 1.25),
-                spine=(0.45, 1.15),
-                neck_share=(0.07, 0.16),
-            ),
-            Arms(
-                count=(2.0, 5.0),
-                length=(1.4, 3.2),
-                root=(0.18, 0.34),
-                tip_share=(0.18, 0.48),
-                bend_share=0.38,
-            ),
-            Outline((130000.0, 260000.0), 0.82),
+            Blocks(count=Span(2, 4), apart=Span(0.7, 1.25), spine=Span(0.45, 1.15)),
+            Arms(PENINSULA, count=Span(2, 5), length=Span(1.4, 3.2)),
+            bight_m=130000.0,
         ),
         size=LandSize(small=0.35, middling=1.15, large=1.45),
         breakup=Breakup(whole=0.5, broken=1.2, shattered=1.1),
@@ -150,21 +157,9 @@ PLANS: tuple[Plan, ...] = (
         name="Cordilleran ribbon",
         about="An elongated landmass built along a sweeping axial spine, curving gently with only modest side promontories.",
         shape=Assembly(
-            Blocks(
-                count=(1.0, 2.0),
-                secondary_share=(0.25, 0.65),
-                apart=(0.75, 1.15),
-                spine=(1.75, 3.1),
-                neck_share=(0.08, 0.16),
-            ),
-            Arms(
-                count=(0.0, 2.0),
-                length=(0.8, 1.8),
-                root=(0.16, 0.3),
-                tip_share=(0.2, 0.5),
-                bend_share=0.42,
-            ),
-            Outline((160000.0, 320000.0), 0.62),
+            Blocks(count=Span(1, 2), apart=Span(0.75, 1.15), spine=Span(1.75, 3.1)),
+            Arms(PENINSULA, count=Span(0, 2), length=Span(0.8, 1.8)),
+            bight_m=160000.0,
         ),
         size=LandSize(small=1.25, middling=1.05, large=0.5),
         breakup=Breakup(whole=0.8, broken=1.1, shattered=0.85),
@@ -176,20 +171,13 @@ PLANS: tuple[Plan, ...] = (
         about="Two or three substantial continental masses held apart across an ocean bight and joined by a narrow wandering land bridge.",
         shape=Assembly(
             Blocks(
-                count=(2.0, 3.0),
-                secondary_share=(0.5, 0.95),
-                apart=(1.3, 2.0),
-                spine=(0.35, 1.15),
-                neck_share=(0.04, 0.11),
+                count=Span(2, 3),
+                apart=Span(1.3, 2.0),
+                spine=Span(0.35, 1.15),
+                secondary_share=Span(0.5, 0.95),
             ),
-            Arms(
-                count=(1.0, 3.0),
-                length=(0.9, 2.2),
-                root=(0.18, 0.35),
-                tip_share=(0.25, 0.55),
-                bend_share=0.28,
-            ),
-            Outline((150000.0, 300000.0), 0.68),
+            Arms(PENINSULA, count=Span(1, 3), length=Span(0.9, 2.2)),
+            bight_m=150000.0,
         ),
         size=LandSize(small=0.2, middling=0.95, large=1.4),
         breakup=Breakup(whole=0.45, broken=1.15, shattered=0.8),
@@ -200,21 +188,9 @@ PLANS: tuple[Plan, ...] = (
         name="Rifted subcontinental cluster",
         about="A broken assembly of several smaller blocks, thin necks and branching ribbons predisposed to rifting and marginal-sea breakup.",
         shape=Assembly(
-            Blocks(
-                count=(3.0, 5.0),
-                secondary_share=(0.22, 0.75),
-                apart=(1.08, 1.85),
-                spine=(0.7, 1.7),
-                neck_share=(0.04, 0.1),
-            ),
-            Arms(
-                count=(2.0, 4.0),
-                length=(1.2, 2.9),
-                root=(0.14, 0.28),
-                tip_share=(0.18, 0.45),
-                bend_share=0.4,
-            ),
-            Outline((110000.0, 220000.0), 0.88),
+            Blocks(count=Span(3, 5), apart=Span(1.08, 1.85), spine=Span(0.7, 1.7)),
+            Arms(PENINSULA, count=Span(2, 4), length=Span(1.2, 2.9)),
+            bight_m=110000.0,
         ),
         size=LandSize(small=1.4, middling=1.05, large=0.45),
         breakup=Breakup(whole=0.1, broken=0.76, shattered=1.67),

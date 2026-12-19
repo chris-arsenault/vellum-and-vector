@@ -9,7 +9,7 @@ from atlas.generation.copperhead.catalogues.landforms.profiles import (
     Situation,
     Upland,
 )
-from atlas.generation.copperhead.catalogues.plans import PLANS, Ground
+from atlas.generation.copperhead.catalogues.plans import LOBE, PENINSULA, PLANS, Ground
 from atlas.generation.copperhead.catalogues.preferences import Breakup, Cold, Spline
 
 
@@ -56,3 +56,9 @@ def test_small_crisp_craters_are_simple_and_worn_ones_are_scars() -> None:
     assert all(
         foot.weight(situation, 1e4, 1.5) >= 0 for foot in EDIFICES for situation in foot.settings
     )
+
+
+def test_peninsulas_start_narrower_taper_more_and_hook_further_than_lobes() -> None:
+    assert PENINSULA.root.most < LOBE.root.most
+    assert PENINSULA.tip_share.most < LOBE.tip_share.most
+    assert PENINSULA.bend_share > LOBE.bend_share
