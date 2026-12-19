@@ -1,7 +1,7 @@
 """Realize each geological checkpoint and refine from an immediate parent."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from math import ceil
 from time import perf_counter
 
@@ -61,15 +61,30 @@ class Construction:
     magic: Magic
     foundation: Surface
     formed: Surface
-    aurora_change: Field
-    greenwood_change: Field
-    salt_change: Field
-    pressure_change: Field
+    aurora_change: Field = field(metadata={"effect": "aurora.cleaving"})
+    greenwood_change: Field = field(metadata={"effect": "greenwood.dissolution"})
+    salt_change: Field = field(metadata={"effect": "salt.expansion"})
+    pressure_change: Field = field(metadata={"effect": "pressure.excavation"})
     tectonic_m: Field
-    hallowed_change: Field
+    hallowed_change: Field = field(metadata={"effect": "hallowed.diversion"})
     original_forms: Landforms
     before_veil: Surface
     movement: Flow | None
+
+    def elevation_terms(self) -> dict[str, Field]:
+        """Expose recorded changes in their construction frame, then apply Veil."""
+        changes: dict[str, Field] = {}
+        for item in fields(self):
+            effect: object = item.metadata.get("effect")
+            if isinstance(effect, str):
+                changes[effect] = getattr(self, item.name)
+        base = self.foundation.heights
+        return {
+            "terrain.foundation": base,
+            "terrain.relief": self.before_veil.heights - base - sum(changes.values()),
+            **changes,
+            "veil.motion": self.formed.heights - self.before_veil.heights,
+        }
 
     def material(self, values: Field) -> Field:
         """Locate a scalar carried by the ground, supplied on the construction grid."""
@@ -121,20 +136,28 @@ class Instructions:
     footprint: Geometry | None = None
 
 
-def inherit_coast(parent: Construction | None, grid: Grid, coast: Coast) -> Coast:
+def shoreline_retention(parent: Construction | None, coast: Coast) -> Field | float:
+    if parent is None:
+        return 1.0
+    prior = parent.coast
+    land = parent.land
+    wraps = land.scale.cylindrical
+    old_shore = prior.distance_on(coast.surface.grid, wraps=wraps)
+    return smoothstep(
+        0.0, np.maximum(parent.formed.step, np.abs(old_shore)), np.abs(coast.distance)
+    )
+
+
+def inherit_coast(parent: Construction | None, coast: Coast) -> Coast:
     if parent:
         # A newly resolved island can put a beach in a formerly deep cell.
         # Restore the inherited grade as the old offshore distance is reached.
         prior = parent.coast
         parent_land = parent.land
         wraps = parent_land.scale.cylindrical
-        old_shore = Surface(parent.formed.grid, prior.distance).sample(*grid.points(), wraps=wraps)
-        retention = smoothstep(
-            0.0, np.maximum(parent.formed.step, np.abs(old_shore)), np.abs(coast.distance)
-        )
+        retention = shoreline_retention(parent, coast)
         coast = replace(
             coast,
-            parent_weight=retention,
             surface=prior.surface.refine(
                 coast.surface, coast.distance, wraps=wraps, weight=retention
             ),
@@ -160,8 +183,9 @@ def inherit_surface(
         reference = (
             parent.reference().sample(*points, wraps=wraps) if parent.movement else inherited
         )
-        base = substrate.over(reference, coast.distance, detail, coast.parent_weight)
-        substrate = substrate.over(rock, coast.distance, detail, coast.parent_weight)
+        retention = shoreline_retention(parent, coast)
+        base = substrate.over(reference, coast.distance, detail, retention)
+        substrate = substrate.over(rock, coast.distance, detail, retention)
     return base, substrate, inherited
 
 
@@ -214,7 +238,7 @@ class Foundation:
         grid = lattice(land.scale)
         chart = parent.structure.chart if parent else scale
         coast = ground(land, grid, 0.55 * min(chart.width, chart.height))
-        coast = inherit_coast(parent, grid, coast)
+        coast = inherit_coast(parent, coast)
         mark("coast")
         structure_controls = provinces.Controls.model_validate(
             controls.structure.model_dump(by_alias=False)
@@ -391,7 +415,7 @@ def run(
         raw.coast.distance,
         constraints,
         parent=inherited,
-        parent_weight=raw.coast.parent_weight,
+        parent_weight=shoreline_retention(parent, raw.coast),
         period=period,
     )
     summits = coherence.measure(terrain, wraps=chart.cylindrical, support=support)

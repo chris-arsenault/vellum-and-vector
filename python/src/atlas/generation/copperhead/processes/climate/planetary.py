@@ -47,12 +47,11 @@ class Pressure:
     oceanic: Field
     continental: Field
     swells: Field
-    fire: Field
-    aurora: Field
+    forcing: Field
 
     @property
     def deep(self) -> Field:
-        return self.belts + self.oceanic + self.swells + self.fire + self.aurora
+        return self.belts + self.oceanic + self.swells + self.forcing
 
     @property
     def surface(self) -> Field:
@@ -75,7 +74,7 @@ def gradient(values: Field, *, wraps: bool) -> tuple[Field, Field]:
 
 
 @dataclass(frozen=True)
-class World:
+class PlanetaryGrid:
     chart: Scale
     grid: Grid
     coast: Field
@@ -98,24 +97,25 @@ class World:
             values, max(1.0, self.degrees(degrees) / self.grid.step), mode=mode, truncate=3.0
         )
 
-    def pressure(
-        self, seed: int, controls: WindControls, fire_c: Field, incident: Field
-    ) -> Pressure:
+    def noise(self, seed: int, stream: str, length: float, octaves: int) -> Field:
+        x, y = self.grid.points()
+        points = np.column_stack((x.ravel(), y.ravel()))
+
+        def evaluate(q: Field) -> Field:
+            return fields(stream, [seed % 2**64], q, length, octaves).ravel()
+
+        return self.chart.sample(points, evaluate).reshape(x.shape)
+
+    def pressure_change(self, forcing: Field) -> Field:
+        return self.blur(forcing, 3.0)
+
+    def pressure(self, seed: int, controls: WindControls, forcing: Field) -> Pressure:
         offshore = np.maximum(-self.coast, 0.0)
         widest = offshore.max(axis=1, keepdims=True)
         openness = self.blur(offshore / np.maximum(widest, np.finfo(float).tiny), 4.0)
         spread = self.blur((self.coast > 0).astype(float), 10.0)
         span = min(self.chart.height, self.chart.width)
-        x, y = self.grid.points()
-        points = np.column_stack((x.ravel(), y.ravel()))
-
-        def noise(stream: str, length: float, octaves: int) -> Field:
-            def evaluate(q: Field) -> Field:
-                return fields(stream, [seed % 2**64], q, length, octaves).ravel()
-
-            return self.chart.sample(points, evaluate).reshape(x.shape)
-
-        band = np.abs(self.latitudes() + 12 * noise("climate.wind.belts", span * 0.5, 3))
+        band = np.abs(self.latitudes() + 12 * self.noise(seed, "climate.wind.belts", span * 0.5, 3))
         interior = 2 * (spread - 0.5)
         return Pressure(
             -np.cos(6 * np.radians(band)),
@@ -123,9 +123,8 @@ class World:
             * openness
             * (smooth(1 - np.abs(band - 30) / 16) - 0.6 * smooth(1 - np.abs(band - 58) / 14)),
             interior * (smooth((band - 45) / 20) - smooth(1 - np.abs(band - 28) / 18)),
-            controls.variability * 1.2 * noise("climate.wind.pressure", span * 0.45, 5),
-            self.blur(-0.5 * fire_c, 3.0),
-            self.blur(2 * np.clip(incident, 0, 1), 3.0),
+            controls.variability * 1.2 * self.noise(seed, "climate.wind.pressure", span * 0.45, 5),
+            self.pressure_change(forcing),
         )
 
     def prevailing(self, pressure: Field, controls: WindControls) -> Flow:

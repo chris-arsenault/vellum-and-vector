@@ -22,22 +22,9 @@ from shapely.geometry.base import BaseGeometry
 from atlas.contracts import MapRef
 from atlas.generation.packs import Store, manifest_key
 
-LEGACY_CREST_FIELDS = 2
-LEGACY_SETTING_FIELDS = 13
 HEADER_BYTES = 12
 
 MAGIC = b"CHG1"
-
-
-# Stable names of records already stored in CHG1 parent checkpoints.
-RELOCATIONS = {
-    "requests": ("copperhead.controls", ("Coasts", "Controls", "Structure", "Landforms")),
-    "copperhead.forms": ("copperhead.catalogues.forms", ("Reach", "Chain", "Body", "Course")),
-    "copperhead.families.provinces": ("copperhead.products.provinces", ("Province",)),
-    "copperhead.families.systems": ("copperhead.products.provinces", ("Route", "Edge")),
-    "copperhead.families.magic": ("copperhead.products.magic", ("Source", "Occurrence")),
-    "copperhead.products.magic": ("copperhead.products.fields", ("Aurora", "Locus", "Pressure")),
-}
 
 
 def registry() -> dict[str, object]:
@@ -53,10 +40,6 @@ def registry() -> dict[str, object]:
         for value in namespace.values():
             if isinstance(value, (type, FunctionType)) and value.__module__ == name:
                 result[name + "." + value.__qualname__] = value
-    for previous, (current, names) in RELOCATIONS.items():
-        for record in names:
-            if (target := result.get(f"atlas.generation.{current}.{record}")) is not None:
-                result[f"atlas.generation.{previous}.{record}"] = target
     return result
 
 
@@ -175,30 +158,7 @@ class Decoder:
         factory = self.known[str(key)]
         if not product(factory):
             raise ValueError("Unknown geology product")
-        fields = list(map(self.value, items(args[0])))
-        # Earlier CHG1 records stored the root network separately from refined windows.
-        if (
-            key == "atlas.generation.copperhead.catalogues.landforms.mountains.Crests"
-            and len(fields) == LEGACY_CREST_FIELDS
-        ):
-            root, windows = fields
-            if not mapping(windows):
-                raise ValueError("Invalid crest windows")
-            if root is not None:
-                windows[(-0.5, -0.5, 0.5, 0.5)] = root
-            fields = [windows]
-        if (
-            key == "atlas.generation.copperhead.catalogues.tectonics.Setting"
-            and len(fields) == LEGACY_SETTING_FIELDS
-        ):
-            # CHG1 used consecutive scalars for activation and a pair for breadth.
-            gain, saturation, strain, span, steps = fields[8:]
-            active = self.known["atlas.generation.copperhead.catalogues.tectonics.Activation"]
-            width = self.known["atlas.generation.copperhead.catalogues.tectonics.Breadth"]
-            if not product(active) or not product(width):
-                raise ValueError("Unknown tectonic controls")
-            fields = [*fields[:8], active(*[gain, saturation]), strain, width(*items(span)), steps]
-        return factory(*fields)
+        return factory(*map(self.value, items(args[0])))
 
     def recipe_node(self, key: object, _args: list[object]) -> object:
         recipe = self.known[str(key)]

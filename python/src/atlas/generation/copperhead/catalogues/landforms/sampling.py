@@ -20,7 +20,7 @@ DETAIL_SPAN = 0.5
 MIN_STRENGTH_SAMPLES = 2
 
 if TYPE_CHECKING:
-    from atlas.generation.copperhead.families.resolution import Subject
+    from atlas.generation.copperhead.subjects import Subject
 
     from .definition import Formation
 

@@ -9,129 +9,14 @@ from uuid import UUID
 import numpy as np
 import shapely as geo
 from shapely import Point
-from shapely.affinity import translate
 
 from atlas.generation.copperhead.arrays import key
 from atlas.generation.copperhead.chance import keyed, ranked
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, union
+from atlas.generation.copperhead.subjects import Effect, Family, Radii, Subject
 
 from .population import Distribution, Member
-
-
-@dataclass(frozen=True)
-class Radii:
-    extent_m: float
-    localize_m: float
-    constituent_m: float | None = None
-    # How far a yet-unresolved part can extend beyond the host.
-    flank_m: float = 0.0
-
-
-@dataclass(frozen=True)
-class Effect:
-    reach_m: float
-    kind: str
-    footprint: Geometry | None = None
-    from_body: bool = False
-
-
-@dataclass(frozen=True)
-class Subject[D]:
-    id: UUID
-    centre: Point
-    radii: Radii
-    domain: D
-    uncertainty_m: float = 0.0
-    pinned: bool = False
-    parent: UUID | None = None
-    body: Geometry | None = None
-    decomposed: bool = False
-    effects: tuple[Effect, ...] = ()
-
-    @property
-    def geometry(self) -> Geometry:
-        if self.body is None:
-            raise ValueError("Unrealized subject")
-        return self.body
-
-    def body_reaches(self, frame: Geometry) -> bool:
-        if self.body is not None:
-            return self.body.intersects(frame) or frame.covers(self.centre)
-        # A narrow body can cross the frame along its long axis before it has an outline.
-        span = max(self.radii.extent_m, self.radii.localize_m)
-        return frame.distance(self.centre) <= self.uncertainty_m + span / 2
-
-    def parts_reach(self, frame: Geometry) -> bool:
-        return (
-            self.body is not None
-            and not self.decomposed
-            and self.radii.flank_m > 0
-            and self.body.distance(frame) <= self.radii.flank_m
-        )
-
-    def reaches(self, frame: Geometry) -> bool:
-        return (
-            self.body_reaches(frame)
-            or self.parts_reach(frame)
-            or any(
-                e.footprint.intersects(frame)
-                if e.footprint is not None
-                else frame.distance(
-                    self.geometry if self.body is not None and e.from_body else self.centre
-                )
-                <= e.reach_m
-                for e in self.effects
-            )
-        )
-
-    def shifted(self, dx: float) -> "Subject[D]":
-        if dx == 0:
-            return self
-        return replace(
-            self,
-            centre=Point(self.centre.x + dx, self.centre.y),
-            body=translate(self.body, xoff=dx) if self.body is not None else None,
-            effects=tuple(
-                replace(e, footprint=translate(e.footprint, xoff=dx))
-                if e.footprint is not None
-                else e
-                for e in self.effects
-            ),
-        )
-
-
-@dataclass(frozen=True)
-class Family[D]:
-    distributions: tuple[Distribution, ...] = ()
-    subjects: tuple[Subject[D], ...] = ()
-    resolve_m: float | None = None
-
-    @property
-    def resolved(self) -> tuple[Subject[D], ...]:
-        return tuple(s for s in self.subjects if s.body is not None)
-
-    @property
-    def pending(self) -> tuple[Subject[D], ...]:
-        return tuple(s for s in self.subjects if s.body is None)
-
-    def within(self, frame: Geometry, period: float | None = None) -> "Family[D]":
-        # Keep whole supports. Recomputing ranks on a clipped carrier changes their identities.
-        shifts = (0.0,) if period is None else (0.0, -period, period)
-        held: list[Subject[D]] = []
-        for s in self.subjects:
-            for dx in shifts:
-                shifted = s.shifted(dx)
-                if shifted.reaches(frame):
-                    held.append(shifted)
-                    break
-        supports: list[Distribution] = []
-        for d in self.distributions:
-            for dx in shifts:
-                line = translate(d.support, xoff=dx) if dx else d.support
-                if frame.distance(line) <= d.uncertainty_m:
-                    supports.append(replace(d, support=line))
-        return replace(self, distributions=tuple(supports), subjects=tuple(held))
 
 
 @dataclass(frozen=True)
@@ -204,7 +89,9 @@ class Occupied:
         body = claim.footprint if claim else p.buffer(extent / 2)
         left, bottom, right, top = body.bounds
         for other, ((a, b, c, d), held) in self.bodies.items():
-            if other == uid or c <= left or a >= right or d <= bottom or b >= top:
+            spans_x = c > left and a < right
+            spans_y = d > bottom and b < top
+            if other == uid or not (spans_x and spans_y):
                 continue
             if held.intersects(body):
                 return True
@@ -447,15 +334,7 @@ class Realization[D, G]:
             self.effects(work, held, scale)
             if decompose is None:
                 break
-            wholes = [
-                s
-                for uid in work
-                if (s := held[uid]).body is not None
-                and not s.decomposed
-                and s.radii.constituent_m is not None
-                and s.radii.constituent_m >= scale.resolve_m
-                and (s.body_reaches(frame) or s.parts_reach(frame))
-            ]
+            wholes = [held[uid] for uid in work if held[uid].can_decompose(frame, scale.resolve_m)]
             if not wholes:
                 break
             work = []
@@ -566,3 +445,29 @@ def refine[D](
         if not body.is_empty:
             result.append(replace(local, body=body, centre=body.representative_point()))
     return Family(subjects=tuple(result))
+
+
+__all__ = [
+    "BACKGROUND_ODDS_AGAINST",
+    "NEIGHBOUR_SPANS",
+    "Articulation",
+    "Claim",
+    "Effect",
+    "Family",
+    "Localization",
+    "Occupied",
+    "Placement",
+    "Population",
+    "Radii",
+    "Realization",
+    "Search",
+    "Settlement",
+    "Site",
+    "Subject",
+    "discoveries",
+    "open_distributions",
+    "refine",
+    "resolve",
+    "settle",
+    "site_orders",
+]

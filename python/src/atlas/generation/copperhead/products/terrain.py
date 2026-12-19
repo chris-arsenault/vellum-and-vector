@@ -5,68 +5,17 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from math import sqrt
-from typing import Literal
 
 import atlas_native
 import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field, buffer, unpack
-from atlas.generation.copperhead.grid import Grid, talus
+from atlas.generation.copperhead.grid import Grid, accommodate, talus
+from atlas.generation.copperhead.patches import Edit, Operation, Packed, Patch, Window
 from atlas.generation.copperhead.scale import Bounds
 
 LAND_MAJORITY = 0.5
-
-
-@dataclass(frozen=True)
-class Patch:
-    relief_m: Field
-    hardness: Field
-    coverage: Field
-    heat: Field
-
-
-type Operation = Literal["add", "blend", "raise", "lower"]
-type Packed = tuple[tuple[int, int], int, str, memoryview[float], memoryview[float]]
-
-
-@dataclass(frozen=True)
-class Window:
-    grid: Grid
-    row: int = 0
-    col: int = 0
-
-    def read(self, field: Field) -> Field:
-        return field[self.row : self.row + len(self.grid.y), self.col : self.col + len(self.grid.x)]
-
-    def edit(self, operation: Operation, values: Field, weight: Field | float = 1.0) -> Edit:
-        if values.shape != (len(self.grid.y), len(self.grid.x)):
-            raise ValueError("Values must cover the edit window")
-        return Edit(
-            self,
-            operation,
-            values,
-            np.full_like(values, weight) if isinstance(weight, (float, int)) else weight,
-        )
-
-
-@dataclass(frozen=True)
-class Edit:
-    window: Window
-    operation: Operation
-    values: Field
-    weight: Field
-
-    def packed(self) -> Packed:
-        if self.values.shape != self.weight.shape or np.any((self.weight < 0) | (self.weight > 1)):
-            raise ValueError("Each sample needs a weight between zero and one")
-        return (
-            (self.window.row, self.window.col),
-            len(self.window.grid.x),
-            self.operation,
-            buffer(self.values),
-            buffer(self.weight),
-        )
 
 
 @dataclass(frozen=True)
@@ -107,15 +56,19 @@ class Surface:
 
     def sample(self, x: Field, y: Field, *, wraps: bool = False) -> Field:
         """Keep the inherited land and seafloor grades independent at a shore."""
-        z = self.heights
+        return self.sample_component(self.heights, x, y, wraps=wraps)
 
-        def sample(values: Field) -> Field:
-            return self.grid.linear(values, x, y, wraps=wraps)
+    def sample_component(self, values: Field, x: Field, y: Field, *, wraps: bool) -> Field:
+        """Sample signed contributions on the same side as the finished grade."""
 
-        # Pick the parent side by area, independent of the relative heights.
-        # Opposite-side samples contribute sea level at the transition.
-        land = sample((z >= 0).astype(float)) >= LAND_MAJORITY
-        return np.where(land, sample(np.maximum(z, 0)), sample(np.minimum(z, 0)))
+        def sample(field: Field) -> Field:
+            return self.grid.linear(field, x, y, wraps=wraps)
+
+        dry = self.heights >= 0
+        land = sample(dry.astype(float)) >= LAND_MAJORITY
+        return np.where(
+            land, sample(np.where(dry, values, 0.0)), sample(np.where(dry, 0.0, values))
+        )
 
     def refine(
         self, local: Surface, distance: Field, *, wraps: bool = False, weight: Field | float = 1.0
@@ -150,18 +103,6 @@ class Surface:
         return unpack(raw, 2)
 
 
-def accommodate(grade: Field, displacement: Field) -> Field:
-    """Reduce relief directed toward the waterline as available depth runs out.
-
-    Small changes retain their slope. Large ones approach a fraction of the
-    local grade, so a valley floor follows its host instead of becoming level.
-    """
-    available = 0.8 * np.abs(grade)
-    scale = np.hypot(available, displacement)
-    ratio = np.divide(available, scale, out=np.zeros_like(grade), where=scale > 0)
-    return np.where(grade * displacement < 0, displacement * ratio, displacement)
-
-
 def finer(values: Field, step: float, parent_step: float, coverage: Field) -> Field:
     """Retain only detail below the immediate parent's sampling footprint."""
     if step >= parent_step:
@@ -175,3 +116,6 @@ def finer(values: Field, step: float, parent_step: float, coverage: Field) -> Fi
         background, weight, out=np.zeros_like(values), where=weight > 0
     )
     return values - background
+
+
+__all__ = ["Edit", "Operation", "Packed", "Patch", "Surface", "Window", "accommodate", "finer"]

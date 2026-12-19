@@ -13,8 +13,8 @@ from atlas.generation.copperhead.catalogues.magic.fire import DEPOSITS, systems
 from atlas.generation.copperhead.catalogues.magic.greenwood import AQUIFERS
 from atlas.generation.copperhead.catalogues.magic.hallowed import (
     SANCTUARIES,
+    Diversion,
     flank_width,
-    flanks,
     obstacle_strength,
 )
 from atlas.generation.copperhead.catalogues.magic.medium import Habitat, bedrock
@@ -26,6 +26,7 @@ from atlas.generation.copperhead.families.magic import (
     compose,
     linked_sources,
 )
+from atlas.generation.copperhead.families.population import members
 from atlas.generation.copperhead.families.resolution import (
     Articulation,
     Family,
@@ -193,7 +194,7 @@ def crush(
     shore: Field,
     parent: Pressure | None,
 ) -> tuple[Pressure, Surface]:
-    sites = parent.sources if parent else pressure.sources(land, surface, shore)
+    sites = parent.sources if parent else pressure.sources(land, surface, shore, members)
     period = chart.width if chart.cylindrical else None
     layer = pressure.propagate(land, surface, rock, sites, period, parent)
     change, coverage = pressure.excavate(layer, surface, rock, shore)
@@ -299,10 +300,12 @@ class Protection:
                 if refine and self.established is not None
                 else (self.strength, self.share)
             )
-            load = w.read(full if refine else incoming) * local * w.read(share)
+            barrier = Diversion(w.read(strength), w.read(self.land), width, wraps)
+            load, diverted = barrier.split(
+                w.read(full if refine else incoming), local * w.read(share)
+            )
             if not np.any(load):
                 continue
-            diverted = flanks(load, w.read(strength), w.read(self.land), width, wraps=wraps)
             if refine:
                 if carried is None:
                     carried = np.zeros_like(incoming)

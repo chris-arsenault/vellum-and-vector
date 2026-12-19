@@ -16,6 +16,7 @@ from atlas.generation.copperhead.products.climate import (
     Wind,
     WindControls,
 )
+from atlas.generation.copperhead.products.questions import Book, Sites
 from atlas.generation.copperhead.scale import Scale
 
 
@@ -40,11 +41,10 @@ def test_ocean_trades_westerlies_and_seasonal_coasts() -> None:
     grid = Grid.cover(chart.bounds, 50000)
     x, _ = grid.points()
     coast = np.maximum(1.5e6 - x, x - 4.5e6)
-    domain = climate.World(chart, grid, coast)
+    domain = climate.PlanetaryGrid(chart, grid, coast)
     lat = domain.latitudes()
-    none = np.zeros_like(x)
     controls = WindControls()
-    pressure = domain.pressure(3, controls, none, none)
+    pressure = domain.pressure(3, controls, np.zeros_like(x))
     circulation = domain.circulation(pressure, controls)
     wind = circulation.background
     assert wind.east[np.abs(lat[:, 0]) < 18].mean() < -0.25
@@ -63,15 +63,15 @@ def test_opposing_magic_cells_and_finite_fire_stock() -> None:
     chart = Scale()
     grid = Grid.cover(chart.bounds, 50000)
     x, _ = grid.points()
-    domain = climate.World(chart, grid, x)
+    domain = climate.PlanetaryGrid(chart, grid, x)
     charge = np.zeros_like(x)
     charge[27:32, 38:43] = 1.0
-    quiet = np.zeros_like(x)
     c = WindControls()
-    plain = domain.pressure(7, c, quiet, quiet)
-    low = domain.pressure(7, c, fire.warming_c(charge), quiet)
-    high = domain.pressure(7, c, quiet, charge)
+    plain = domain.pressure(7, c, np.zeros_like(x))
+    low = domain.pressure(7, c, fire.pressure_change(charge))
+    high = domain.pressure(7, c, 2 * charge)
     assert low.surface[29, 40] < plain.surface[29, 40] - 0.5
+    assert low.forcing.min() > -2.0
     assert high.surface[29, 40] > plain.surface[29, 40] + 0.5
     assert fire.geothermal((1, 0, 0))
     assert not fire.geothermal((2, 0, 0))
@@ -127,7 +127,20 @@ def test_bearings_cross_the_chart_join_and_refine_locally() -> None:
     anchor = Bearing(center=(0.0, 1.5e6), radius_metres=400000, value=90)
     c = WindControls(bearing_degrees=0, bearings=(anchor,))
     s = climate.Stations(grid, x * 0, -x, wraps=True, period=chart.width)
-    w, _ = climate.world_wind(s, chart, 4, c, climate.Forcing(x * 0, x * 0))
+    w, _ = climate.world_wind(
+        s,
+        chart,
+        4,
+        c,
+        Sites(
+            grid,
+            grid,
+            wraps=True,
+            native_fields={"coast.distance": lambda: -x},
+            book=Book(()),
+            locations={},
+        ),
+    )
     assert w.surface.north[30, 0] > 0.5
     assert w.surface.north[30, -1] > 0.5
     assert w.surface.east[30, 60] > 0.5

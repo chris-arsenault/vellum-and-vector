@@ -1,8 +1,11 @@
 """Authored planetary conditions available before any terrain is generated."""
 
-from math import radians, sin
+from typing import overload
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
+
+from .arrays import Field as Samples
 
 
 class Planet(BaseModel):
@@ -17,8 +20,15 @@ class Planet(BaseModel):
     def glacial_cooling_c(self) -> float:
         return 60 * self.glaciation
 
-    def sea_level_air(self, latitude: float) -> float:
-        return 28 + self.warmth_c - self.latitude_contrast_c * sin(radians(latitude)) ** 2
+    @overload
+    def sea_level_air(self, latitude: float) -> float: ...
+
+    @overload
+    def sea_level_air(self, latitude: Samples) -> Samples: ...
+
+    def sea_level_air(self, latitude: float | Samples) -> float | Samples:
+        air = 28 + self.warmth_c - self.latitude_contrast_c * np.sin(np.radians(latitude)) ** 2
+        return air if isinstance(latitude, np.ndarray) else float(air)
 
     def glacial_air(self, latitude: float | None) -> float | None:
         return None if latitude is None else self.sea_level_air(latitude) - self.glacial_cooling_c

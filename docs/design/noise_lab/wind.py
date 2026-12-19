@@ -2,23 +2,27 @@
 
 import json
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from statistics import median
 from time import perf_counter
 
 import numpy as np
+from atlas.generation.copperhead.catalogues.interactions import DEEP, HEAT
+from atlas.generation.copperhead.processes.world import World
+from atlas.generation.copperhead.products.questions import Book
 
 from .geology import paint
 from .landforms import focus
 
 
-def register(sub, out, *, ocean=False):
-    p = sub.add_parser(
-        "ocean" if ocean else "wind",
-        help="Inspect sea temperature, currents and coastal exchange"
-        if ocean
-        else "Inspect circulation, lee shelter and magical forcing",
-    )
+def register(sub, out, *, name="wind"):
+    help_text = {
+        "wind": "Inspect circulation, lee shelter and magical forcing",
+        "ocean": "Inspect sea temperature, currents and coastal exchange",
+        "temperature": "Inspect mean temperature and seasonal range along a mountainous coast",
+    }
+    p = sub.add_parser(name, help=help_text[name])
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--quality", choices=("draft", "standard", "fine"), default="draft")
     p.add_argument("--focus", type=float, nargs=2, metavar=("X_M", "Y_M"))
@@ -68,16 +72,23 @@ def lee(w, scale, *, nested):
     return float(x[i, j]), float(y[i, j])
 
 
-def shoreline(g):
+def shoreline(g, *, mountains=False):
+    from scipy.ndimage import maximum_filter
+
     grid = g.terrain.grid
     x, y = grid.points()
     a, b, c, d = g.scale.bounds
     h = min(c - a, d - b) / 10
     inside = (x > a + h) & (x < c - h) & (y > b + h) & (y < d - h)
     available = inside & (np.abs(g.coast.distance) < grid.step)
-    score = np.where(available, g.magic.pressure.intensity, -1.0)
     if not available.any():
         return (a + c) / 2, (b + d) / 2
+    target = (
+        maximum_filter(g.terrain.heights, size=round(h / grid.step))
+        if mountains
+        else g.magic.pressure.intensity
+    )
+    score = np.where(available, target, -np.inf)
     i, j = np.unravel_index(score.argmax(), score.shape)
     return float(x[i, j]), float(y[i, j])
 
@@ -102,34 +113,59 @@ def levels(args, controls, stats):
                     parent.scale,
                     args.focus
                     or (
-                        shoreline(parent)
-                        if args.cmd == "ocean"
+                        shoreline(parent, mountains=args.cmd == "temperature")
+                        if args.cmd in ("ocean", "temperature")
                         else lee(sky.wind, parent.scale, nested=name == "nested")
                     ),
                 )
                 g = geology.region(parent, bounds)
             path.write_bytes(checkpoint.encode(g))
         old = sky
-        sky, ms = measure(
-            args.repeat,
-            lambda: climate.region(old, g) if old else climate.world(g, controls),
-        )
-        stats[name] = dict(
-            bounds=g.scale.bounds,
-            seed=g.seed,
-            wind_ms=ms,
-            stations=sky.wind.height_m.shape,
-            max_shelter=float(sky.wind.shelter.max()),
-        )
-        yield g, sky.wind
+
+        def solve(g=g, old=old):
+            state = World(g)
+            state.atmosphere = climate.atmosphere(state, controls, old)
+            return state
+
+        state, ms = measure(args.repeat, solve)
+        sky = state.atmosphere
+        stats[name] = {
+            "bounds": g.scale.bounds,
+            "seed": g.seed,
+            "wind_ms": ms,
+            "stations": sky.wind.height_m.shape,
+            "max_shelter": float(sky.wind.shelter.max()),
+        }
+        yield state
         if old is None:
             stats["episodes"] = asdict(sky.past)
         parent = g
 
 
-def plot(ax, g, wind, title, data=None, *, palette="viridis", limits=None, flow=False):
-    grid = wind.grid
+def plot(
+    ax,
+    g,
+    wind,
+    title,
+    data=None,
+    *,
+    palette="viridis",
+    limits=None,
+    flow=False,
+    grid=None,
+):
     a, b, c, d = g.scale.bounds
+    extent = (a, c, b, d)
+    if grid is None:
+        grid = wind.grid
+    else:
+        half = grid.step / 2
+        extent = (
+            grid.x[0] - half,
+            grid.x[-1] + half,
+            grid.y[0] - half,
+            grid.y[-1] + half,
+        )
     if data is None:
         paint(ax, g.terrain)
     else:
@@ -137,7 +173,8 @@ def plot(ax, g, wind, title, data=None, *, palette="viridis", limits=None, flow=
         mesh = ax.imshow(
             data,
             origin="lower",
-            extent=(a, c, b, d),
+            extent=extent,
+            interpolation_stage="rgba" if np.isnan(data).any() else None,
             cmap=palette,
             vmin=lo,
             vmax=hi,
@@ -183,15 +220,27 @@ def save(fig, path):
     return path
 
 
+def panels(count):
+    import matplotlib.pyplot as plt
+
+    rows = (count + 1) // 2
+    fig, axes = plt.subplots(
+        rows, 2, squeeze=False, figsize=(15, 4.4 * rows), layout="constrained"
+    )
+    for ax in axes.flat[count:]:
+        ax.remove()
+    return fig, axes.flat[:count]
+
+
 def planetary(args, world, controls, stats):
     import matplotlib.pyplot as plt
     from atlas.generation.copperhead.processes import climate
 
-    g, w = world
+    g, w = world.geology, world.wind
 
     def prepare():
-        stations = climate.stations(g)
-        return stations, climate.Forcing.sample(g, stations.grid)
+        state = World(g)
+        return climate.stations(state), state.surface
 
     (s, forcing), prep_ms = measure(args.repeat, prepare)
     stats["world"]["station_preparation_ms"] = prep_ms
@@ -202,10 +251,7 @@ def planetary(args, world, controls, stats):
 
     (p, lines), ms = measure(args.repeat, solve)
     stats["world"].update(wind_and_streamlines_ms=ms, lines=len(lines))
-    zero = np.zeros_like(s.coast)
-    quiet, _ = climate.world_wind(
-        s, g.scale, g.seed, controls, climate.Forcing(zero, zero)
-    )
+    quiet = climate.atmosphere(World(g, book=Book(())), controls).wind
     fig, axes = plt.subplots(2, 2, figsize=(16, 8.5), layout="constrained")
     fig.suptitle(f"Atmospheric circulation    /    world {g.seed}", fontsize=16)
     plot(
@@ -246,30 +292,16 @@ def planetary(args, world, controls, stats):
         palette="magma",
     )
     yield save(fig, args.out / "circulation.png")
-    fig, axes = plt.subplots(2, 2, figsize=(16, 8.5), layout="constrained")
+    planet = climate.PlanetaryGrid(g.scale, s.grid, s.coast)
+    terms = {k: planet.pressure_change(v) for k, v in forcing.answers(DEEP).items()}
+    fig, axes = panels(2 + len(terms))
     fig.suptitle(
         "Magical forcing    /    identical terrain and planetary draws", fontsize=16
     )
+    for ax, (name, field) in zip(axes, terms.items()):
+        plot(ax, g, w, name, field, palette="RdBu", limits=(-2, 2))
     plot(
-        axes[0, 0],
-        g,
-        w,
-        "Fire · pressure change",
-        p.fire,
-        palette="Reds_r",
-        limits=(-2, 0),
-    )
-    plot(
-        axes[0, 1],
-        g,
-        w,
-        "Aurora · pressure change",
-        p.aurora,
-        palette="Blues",
-        limits=(0, 2),
-    )
-    plot(
-        axes[1, 0],
+        axes[-2],
         g,
         quiet,
         "Wind without magical forcing",
@@ -278,7 +310,7 @@ def planetary(args, world, controls, stats):
         flow=True,
     )
     plot(
-        axes[1, 1],
+        axes[-1],
         g,
         w,
         "Change in speed · slower in red, faster in blue",
@@ -288,15 +320,22 @@ def planetary(args, world, controls, stats):
         flow=True,
     )
     yield save(fig, args.out / "forcing.png")
-    np.savez_compressed(args.out / "pressure.npz", **vars(p))
+    np.savez_compressed(
+        args.out / "pressure.npz",
+        belts=p.belts,
+        oceanic=p.oceanic,
+        continental=p.continental,
+        swells=p.swells,
+        **terms,
+    )
 
 
 def regional(args, name, prior, level):
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
 
-    base, old = prior
-    g, w = level
+    base, old = prior.geology, prior.wind
+    g, w = level.geology, level.wind
     a, b, c, d = g.scale.bounds
     fig, axes = plt.subplots(1, 4, figsize=(18, 4.9), layout="constrained")
     fig.suptitle(
@@ -350,7 +389,7 @@ def ocean(args):
     import matplotlib.pyplot as plt
     from atlas.generation.copperhead.processes import climate
     from atlas.generation.copperhead.products.climate import WindControls
-    from atlas.generation.geology_features import currents, clipped
+    from atlas.generation.geology_features import clipped, currents
 
     if args.repeat < 1:
         raise ValueError("Choose at least one timing repetition")
@@ -358,11 +397,14 @@ def ocean(args):
     paths, stats = [], {"repetitions": args.repeat}
     controls = WindControls(bearing_degrees=args.bearing)
     parent = None
-    for name, (g, wind) in zip(
+    for name, state in zip(
         ("world", "region", "nested"), levels(args, controls, stats), strict=True
     ):
-        sea, ms = measure(args.repeat, lambda: climate.ocean(g, wind, parent=parent))
-        marks, line_ms = measure(args.repeat, lambda: list(currents(g, sea)))
+        g = state.geology
+        sea, ms = measure(args.repeat, partial(climate.ocean, state, parent=parent))
+        marks, line_ms = measure(
+            args.repeat, lambda g=g, sea=sea: list(currents(g, sea))
+        )
         shore = g.terrain.grid.linear(
             g.coast.distance, *sea.grid.points(), wraps=sea.wraps
         )
@@ -403,13 +445,9 @@ def ocean(args):
                 field[g.coast.distance > 0] = np.nan
             plot(ax, g, sea, title, field, palette=palette, limits=limits)
         for m, path in visible:
-            storm = m.kind == "pressure-storm-track"
+            storm = m.layer == "climate"
             ax = axes[1, 1] if storm else axes[0, 0]
-            color = {
-                "surface-current": "#092435",
-                "pressure-current": "#fdf44a",
-                "pressure-storm-track": "#b695ff",
-            }[m.kind]
+            color = "#b695ff" if storm else "#fdf44a" if m.causes else "#092435"
             for line in getattr(path, "geoms", [path]):
                 if line.is_empty or line.geom_type != "LineString":
                     continue
@@ -419,7 +457,7 @@ def ocean(args):
                     "",
                     xy[-1],
                     xy[-2],
-                    arrowprops=dict(arrowstyle="->", color=color, lw=1.2),
+                    arrowprops={"arrowstyle": "->", "color": color, "lw": 1.2},
                 )
         fig.suptitle(
             f"{name.title()} · surface currents in ink, Pressure currents in yellow"
@@ -427,5 +465,144 @@ def ocean(args):
         paths.append(save(fig, args.out / f"{name}.png"))
         parent = sea
     report = args.out / "ocean.json"
+    report.write_text(json.dumps(stats, indent=2) + "\n")
+    return [*paths, report]
+
+
+def thermal_effects(path, g, wind, terrain, forcing):
+    """Keep the scales fixed across maps and show each local contribution in °C."""
+    panels_data = [
+        ("Elevation", terrain.lapse_c, "Blues_r", (-12, 0)),
+        (
+            "Slope aspect, cold pools and lee warming",
+            terrain.microclimate_c,
+            "RdBu_r",
+            (-2.5, 2.5),
+        ),
+    ]
+    for name, field in forcing.items():
+        palette, limits = (
+            ("YlOrRd", (0, 10))
+            if field.min() >= 0
+            else ("Purples_r", (-3, 0))
+            if field.max() <= 0
+            else ("RdBu_r", (-10, 10))
+        )
+        panels_data.append((name, field, palette, limits))
+    fig, axes = panels(len(panels_data))
+    for ax, (title, field, palette, limits) in zip(axes, panels_data, strict=True):
+        plot(ax, g, wind, title, field, palette=palette, limits=limits)
+        ax.set_xlabel(f"{field.min():z.2f} to {field.max():z.2f} °C")
+    fig.suptitle(
+        f"Local temperature contributions    /    Seed {g.seed}    /    {g.scale.width / 1000:,.0f} km across"
+    )
+    return save(fig, path)
+
+
+def temperature(args):
+    import matplotlib.pyplot as plt
+    from atlas.generation.copperhead.processes import climate
+    from atlas.generation.copperhead.products.climate import (
+        ThermalControls,
+        WindControls,
+    )
+
+    if args.repeat < 1:
+        raise ValueError("Choose at least one timing repetition")
+    args.out.mkdir(parents=True, exist_ok=True)
+    paths, stats = [], {"repetitions": args.repeat}
+    controls = WindControls(bearing_degrees=args.bearing)
+    settings = ThermalControls()
+    parent = None
+    for name, state in zip(
+        ("world", "region", "nested"), levels(args, controls, stats), strict=True
+    ):
+        g, wind = state.geology, state.wind
+        from atlas.generation.copperhead.products.climate import Climate
+
+        prior = parent.thermal if parent else None
+        exterior = parent.atmosphere.wind if parent else None
+        sea = state.ocean = climate.ocean(
+            state, parent=parent.ocean if parent else None
+        )
+        model = climate.thermal_model(state, settings)
+        forcing = state.surface.answers(HEAT)
+        result, ms = measure(
+            args.repeat,
+            partial(climate.temperature, state, settings, parent),
+        )
+        state.thermal = result
+        parent = Climate(state.atmosphere, sea, result)
+        _, cost_ms = measure(
+            args.repeat, partial(climate.maritime_cost, model.stations, wind, prior)
+        )
+        air = result.sample(*result.grid.points())
+        world = climate.PlanetaryGrid(model.chart, result.grid, model.stations.coast)
+        terrain = model.terrain_effects(world.latitudes(), exterior)
+        path = args.out / f"{name}.npz"
+        np.savez_compressed(
+            path,
+            x=result.grid.x,
+            y=result.grid.y,
+            background_c=result.background_c,
+            maritime_cost_m=result.maritime_cost_m,
+            adjustment_c=result.adjustment_c,
+            **forcing,
+            **vars(terrain),
+        )
+        paths.append(path)
+        paths.append(
+            thermal_effects(args.out / f"{name}-effects.png", g, wind, terrain, forcing)
+        )
+        stats[name].update(
+            temperature_ms=ms,
+            maritime_cost_ms=cost_ms,
+            land_peak_m=float(g.terrain.heights.max()),
+            mean_c=[float(air.mean_c.min()), float(air.mean_c.max())],
+            seasonal_range_c=[
+                float(air.seasonal_range_c.min()),
+                float(air.seasonal_range_c.max()),
+            ],
+        )
+        fig, axes = plt.subplots(2, 2, figsize=(14, 9), layout="constrained")
+        plot(
+            axes[0, 0],
+            g,
+            wind,
+            "Mean air temperature · °C",
+            air.mean_c,
+            palette="coolwarm",
+        )
+        plot(
+            axes[0, 1],
+            g,
+            wind,
+            "Seasonal range · °C",
+            air.seasonal_range_c,
+            palette="magma",
+        )
+        plot(
+            axes[1, 0],
+            g,
+            wind,
+            "Marine influence · wind in white",
+            np.exp(-result.maritime_cost_m / settings.maritime_reach_metres),
+            limits=(0, 1),
+            flow=True,
+        )
+        plot(
+            axes[1, 1],
+            g,
+            wind,
+            "Local change from relief and magic · °C",
+            result.adjustment_c,
+            palette="RdBu_r",
+            limits=(-12, 12),
+        )
+        fig.suptitle(
+            f"{name.title()}    /    {g.scale.width / 1000:.0f} km across    /    {wind.grid.step / 1000:.2f} km station spacing"
+        )
+        paths.append(save(fig, args.out / f"{name}.png"))
+    report = args.out / "temperature.json"
     report.write_text(json.dumps(stats, indent=2) + "\n")
     return [*paths, report]

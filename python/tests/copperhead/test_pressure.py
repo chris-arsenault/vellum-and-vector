@@ -8,6 +8,7 @@ from shapely import Polygon, box
 
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.magic.pressure import excavate, propagate, sources
+from atlas.generation.copperhead.families.population import members
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes.magic import crush
 from atlas.generation.copperhead.products.continents import Continents, Landmass
@@ -84,7 +85,7 @@ def test_a_closed_basin_does_not_emit_pressure() -> None:
     assert isinstance(ring, Polygon)
     land, surface, _ = shelf(ring)
     deep = np.where(surface.heights < 0, -4000.0, surface.heights)
-    assert not sources(land, Surface(surface.grid, deep), deep)
+    assert not sources(land, Surface(surface.grid, deep), deep, members)
 
 
 def test_beam_flank_crosses_two_crops_without_its_source_or_axis() -> None:

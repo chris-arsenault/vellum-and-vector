@@ -7,12 +7,13 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.catalogues.geography import Structure
+from atlas.generation.copperhead.catalogues.interactions import CANOPY
+from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms
 from atlas.generation.copperhead.chance import Stream
-from atlas.generation.copperhead.families.population import Distribution
 from atlas.generation.copperhead.grid import gaussian, smoothstep
-from atlas.generation.copperhead.products.landforms import Feature, Landforms
-from atlas.generation.copperhead.products.provinces import Structure
 from atlas.generation.copperhead.skeletons import dla_skeleton, rasterize_segments
+from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
 
@@ -223,3 +224,13 @@ def filaments(f: Frame, substrate: Field, start: Field, open_ground: Field) -> F
     if f.prior:
         skeleton = skeleton + 0.36 * f.carried("connections")
     return np.tanh(4 * skeleton) * open_ground
+
+
+def canopy_drag(vitality: Field) -> Field:
+    """Shelter grows with the fraction of air intercepted by living canopy."""
+    return 1 - np.exp(-1.4 * vitality)
+
+
+RESPONSES = (
+    CANOPY.response("greenwood.drag", lambda s: canopy_drag(s.peak("greenwood.vitality"))),
+)

@@ -9,7 +9,7 @@ from scipy.sparse.linalg import spsolve
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.products.climate import CurrentControls, Drift, Flow
 
-from .planetary import World, gradient, smooth, unit
+from .planetary import PlanetaryGrid, gradient, smooth, unit
 
 BOUNDARY_DEGREES = 3.0
 WIND_DRIFT = 0.2
@@ -25,7 +25,7 @@ def equilibrium(latitude: Field) -> Field:
 
 @dataclass(frozen=True)
 class Basin:
-    world: World
+    world: PlanetaryGrid
     wind: Flow
     wraps: bool
 
@@ -49,12 +49,22 @@ class Basin:
         sea = d.coast <= 0
         typical = np.hypot(u[sea], v[sea]).mean() if sea.any() else 0.0
         scale = max(float(typical), np.finfo(float).tiny)
+        return Drift(
+            np.where(sea, controls.vigor * u / scale, 0.0),
+            np.where(sea, controls.vigor * v / scale, 0.0),
+        )
+
+    def drift(self, base: Drift, controls: CurrentControls) -> Drift:
+        """Replace wind drift on every refinement while keeping the basin gyre."""
+        lat = self.world.latitudes()
+        tx, ty = self.wind.east, self.wind.north
+        sea = self.world.coast <= 0
         turn = -np.sign(lat) * np.pi / 4
         drag_x = tx * np.cos(turn) - ty * np.sin(turn)
         drag_y = tx * np.sin(turn) + ty * np.cos(turn)
         return Drift(
-            np.where(sea, controls.vigor * (u / scale + WIND_DRIFT * drag_x), 0.0),
-            np.where(sea, controls.vigor * (v / scale + WIND_DRIFT * drag_y), 0.0),
+            np.where(sea, base.east + controls.vigor * WIND_DRIFT * drag_x, 0.0),
+            np.where(sea, base.north + controls.vigor * WIND_DRIFT * drag_y, 0.0),
         )
 
     def solve(self, curl: Field, east: Field, west: Field, north: Field) -> Field:
@@ -116,7 +126,8 @@ class Basin:
         x, y = grid.points()
         last = here.copy()
         total, weight, distance = (np.zeros_like(here) for _ in range(3))
-        a, b, c, e = d.chart.bounds
+        a, b, c, e = grid.centres
+        a, b, c, e = a - step, b - step, c + step, e + step
         while active.any():
             px, py = x[active], y[active]
 

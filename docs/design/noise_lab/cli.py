@@ -66,14 +66,20 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
     register_landforms(sub)
 
-    from . import continents, geology, landforms, magic, provinces, wind
+    from . import continents, geology, impact, landforms, magic, provinces, wind
 
+    if sys.argv[1:2] != ["--v2"]:
+        from .impact import inspect
+
+        inspect.register(sub, DEFAULT_OUT / "inspect")
+        impact.register(sub, DEFAULT_OUT / "impact")
     continents.register(sub, DEFAULT_OUT / "continents")
     provinces.register(sub, DEFAULT_OUT / "provinces")
     landforms.register(sub, DEFAULT_OUT / "landforms")
     geology.register(sub, DEFAULT_OUT / "geology")
     wind.register(sub, DEFAULT_OUT / "wind")
-    wind.register(sub, DEFAULT_OUT / "ocean", ocean=True)
+    wind.register(sub, DEFAULT_OUT / "ocean", name="ocean")
+    wind.register(sub, DEFAULT_OUT / "temperature", name="temperature")
     magic.register(sub, DEFAULT_OUT / "magic")
 
     p_cst = sub.add_parser("coasts", help="Render 16 3D coastal margins, fjords, rias & barrier lagoons + 1x/5x/25x zoom")
@@ -135,7 +141,14 @@ def main():
         register_v2(sub)
     args = parser.parse_args()
     t0 = time.time()
-    if args.cmd == "profiles":
+    if args.cmd == "impact":
+        raise SystemExit(impact.run(args))
+    if args.cmd == "inspect":
+        try:
+            paths = inspect.run(args)
+        except (OSError, ValueError, TypeError) as error:
+            parser.error(str(error))
+    elif args.cmd == "profiles":
         try:
             paths = commands.run(args)
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -144,6 +157,8 @@ def main():
         paths = continents.run(args)
     elif args.cmd == "magic":
         paths = magic.run(args)
+    elif args.cmd == "temperature":
+        paths = wind.temperature(args)
     elif args.cmd == "ocean":
         paths = wind.ocean(args)
     elif args.cmd == "wind":

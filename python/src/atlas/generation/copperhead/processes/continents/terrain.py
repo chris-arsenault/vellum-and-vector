@@ -20,7 +20,14 @@ class Coast:
     surface: Surface
     distance: Field
     coverage: Field
-    parent_weight: Field | float = 1.0
+
+    def distance_on(self, grid: Grid, *, wraps: bool) -> Field:
+        return self.surface.grid.linear(self.distance, *grid.points(), wraps=wraps)
+
+    def blend_substrate(self, target: Field) -> Surface:
+        """Coastal banks and reaches retain their own relief at the interface."""
+        edit = Window(self.surface.grid).edit("blend", target, 1.0 - self.coverage)
+        return self.surface.apply([edit])
 
 
 def ground(land: Continents, grid: Grid, wavelength: float) -> Coast:

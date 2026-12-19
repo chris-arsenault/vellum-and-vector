@@ -6,11 +6,12 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field, key
+from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS, Samples
+from atlas.generation.copperhead.catalogues.interactions import DEEP, HEAT, PRESSURE
+from atlas.generation.copperhead.catalogues.magic.fields import Aurora
 from atlas.generation.copperhead.catalogues.substrate import Spectra
 from atlas.generation.copperhead.chance import draws
 from atlas.generation.copperhead.grid import Grid, smoothstep
-from atlas.generation.copperhead.products.fields import Aurora
-from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Samples
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.shapes import CRYSTAL_CLEAVAGE
 from atlas.generation.materials.rock import ROCKS, RockFacts
@@ -169,3 +170,15 @@ def cleave(layer: Aurora, heights: Field, shore: Field) -> tuple[Field, Field]:
     return growth - strength * np.divide(
         mean, weight, out=np.zeros_like(mean), where=weight > 0
     ), strength
+
+
+def cooling_c(incident: Field) -> Field:
+    """Incoming light favours cold air. Stored memories remain in the substrate."""
+    return 3 * np.clip(incident, 0.0, 1.0)
+
+
+RESPONSES = (
+    HEAT.response("aurora.cooling", lambda s: -cooling_c(s.peak("aurora.incident"))),
+    PRESSURE.response("aurora.high", lambda s: 2 * s.peak("aurora.incident")),
+    DEEP.response("aurora.circulation", lambda s: 2 * np.clip(s.peak("aurora.incident"), 0, 1)),
+)

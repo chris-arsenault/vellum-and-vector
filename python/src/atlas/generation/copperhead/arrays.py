@@ -8,6 +8,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 import numpy as np
 from numpy.typing import NDArray
 
+type Indices = NDArray[np.int64]
 type Field = NDArray[np.float64]
 type XY = tuple[float, float]
 

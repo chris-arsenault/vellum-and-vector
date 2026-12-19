@@ -12,10 +12,18 @@ import shapely as geo
 from shapely import LineString
 from shapely.ops import linemerge
 
-from atlas.generation.copperhead.arrays import XY, Field, buffer, identity, key
-from atlas.generation.copperhead.catalogues.tectonics import Role, Setting
+from atlas.generation.copperhead.arrays import XY, Field, Indices, buffer, identity, key
+from atlas.generation.copperhead.catalogues.geography import (
+    CRUST_KEYS,
+    ROCK_KEYS,
+    Block,
+    Province,
+    Route,
+    Samples,
+    Trace,
+)
 from atlas.generation.copperhead.chance import fields
-from atlas.generation.copperhead.families.resolution import Family, Subject
+from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import (
     BoundaryIndex,
@@ -26,33 +34,6 @@ from atlas.generation.copperhead.spatial import (
     union,
 )
 from atlas.generation.materials.crust import CRUSTS, Bodies, Crust
-from atlas.generation.materials.rock import ROCKS
-
-
-@dataclass(frozen=True)
-class Province:
-    crust: Crust
-    strike: float
-    length: float
-    layout: UUID
-    bedding: float
-    setting: Setting | None = None
-
-
-type Block = Subject[Province]
-
-
-@dataclass(frozen=True)
-class Route:
-    system: UUID
-    setting: Setting
-    role: Role
-    width: float
-    host: UUID
-    breadth_seed: int | None = None
-
-
-type Trace = Subject[Route]
 
 
 @dataclass(frozen=True)
@@ -79,21 +60,6 @@ def edges(paths: tuple[Trace, ...], period: float | None) -> Iterator[Edge]:
                 u = node(path.domain.system, (a.item(0), a.item(1)))
                 v = node(path.domain.system, (b.item(0), b.item(1)))
                 yield Edge(identity(path.id, f"{u}/{v}"), u, v, LineString([a, b]), path.id)
-
-
-type Indices = np.typing.NDArray[np.int64]
-CRUST_KEYS = tuple(CRUSTS)
-ROCK_KEYS = tuple(ROCKS)
-
-
-@dataclass(frozen=True)
-class Samples:
-    """Catalogue indices in CRUST_KEYS and ROCK_KEYS. Missing ground has index -1."""
-
-    province: Indices
-    crust: Indices
-    rock: Indices
-    grain: Field
 
 
 @dataclass(frozen=True)
@@ -248,3 +214,20 @@ def select(kind: Crust, ranks: Field) -> Indices:
     ends = np.array([end for end, _ in intervals[:-1]])
     rock = np.array([ROCK_KEYS.index(k) for _, k in intervals], dtype=np.int64)
     return rock[np.searchsorted(ends, ranks, side="right")]
+
+
+__all__ = [
+    "CRUST_KEYS",
+    "ROCK_KEYS",
+    "Block",
+    "Edge",
+    "Indices",
+    "Province",
+    "Route",
+    "Samples",
+    "Structure",
+    "Trace",
+    "edges",
+    "select",
+    "wrapped",
+]

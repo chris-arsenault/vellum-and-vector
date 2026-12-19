@@ -1,80 +1,13 @@
 """Persistent spatial populations. Rank and position depend only on the original support."""
 
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
 from math import ceil, log
 from math import pow as power
 from sys import float_info
-from uuid import UUID
 
-from shapely import Point
-
-from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.arrays import identity, key
 from atlas.generation.copperhead.chance import keyed
-from atlas.generation.copperhead.spatial import Geometry
-
-
-@dataclass(frozen=True)
-class Distribution:
-    id: UUID
-    carrier: UUID
-    support: Geometry
-    budget: float
-    spacing_m: float
-    uncertainty_m: float
-    concentration: float
-    clustering: float
-    # An established member can lie outside a crop that still holds its nominal site.
-    placed: frozenset[UUID] = frozenset()
-    # Later pins use remaining capacity without changing established rank sizes.
-    reserved: float = 0.0
-
-    def spacings(self, length: float) -> float:
-        area = self.support.area
-        return max(1.0, area / length**2 if area else self.support.length / length)
-
-    def anywhere(self, row: Field) -> Point:
-        if self.support.area == 0:
-            return self.support.interpolate(row.item(0), normalized=True)
-        x, y, right, top = self.support.bounds
-        for i in range(0, len(row), 2):
-            point = Point(x + (right - x) * row.item(i), y + (top - y) * row.item(i + 1))
-            if self.support.covers(point):
-                return point
-        return self.support.representative_point()
-
-    def nearby(self, centre: Point, normal: Field) -> Point:
-        if self.support.area:
-            point = Point(
-                centre.x + self.spacing_m * normal.item(0),
-                centre.y + self.spacing_m * normal.item(1),
-            )
-            return point if self.support.covers(point) else centre
-        station = self.support.project(centre) + self.spacing_m * normal.item(0)
-        return self.support.interpolate(max(0.0, min(self.support.length, station)))
-
-    def uncovered(self, prior: tuple["Distribution", ...]) -> "Distribution":
-        if not prior:
-            return self
-        probes = keyed(
-            0,
-            "distribution cover",
-            [key(self.id, str(i)) for i in range(12)],
-            48 if self.support.area else 1,
-        )
-        covered = sum(
-            any(p.support.distance(self.anywhere(probes[i, :])) <= p.uncertainty_m for p in prior)
-            for i in range(len(probes))
-        )
-        return replace(self, budget=self.budget * (1 - covered / len(probes)))
-
-
-@dataclass(frozen=True)
-class Member:
-    id: UUID
-    source: Distribution
-    magnitude: float
-    nominal: Point
+from atlas.generation.copperhead.subjects import Distribution, Member
 
 
 def members(d: Distribution) -> Iterator[Member]:

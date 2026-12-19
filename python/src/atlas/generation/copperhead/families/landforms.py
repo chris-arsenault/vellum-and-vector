@@ -297,18 +297,16 @@ class Population:
             g = rules.Ground(
                 site.route or m.source.carrier,
                 m.magnitude,
-                block.crust,
-                rock,
                 site.bearing,
-                path.domain.role if path else None,
-                path.geometry.project(p, normalized=True) if path else 0.0,
-                compression,
-                extension,
-                ROCKS[rock].bedding,
-                abs(a.hardness - b.hardness),
-                site.junction,
                 air if air is not None else -6.0,
-                CRUSTS[block.crust].marine,
+                rules.Tectonics(
+                    path.domain.role if path else None,
+                    path.geometry.project(p, normalized=True) if path else 0.0,
+                    compression,
+                    extension,
+                    site.junction,
+                ),
+                rules.Bedrock(block.crust, rock, ROCKS[rock].bedding, abs(a.hardness - b.hardness)),
             )
             f = self.law.define(g, self.controls, Stream(key(m.id, "construction")))
             f = replace(

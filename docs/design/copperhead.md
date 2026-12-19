@@ -410,6 +410,9 @@ dimensions and construction. Each member of `parts` refers to its parent.
 A flank spur or outlying butte develops its own relief and also appears in
 `formations`. Vent, collapse and rebound geometry is embedded in the host.
 Sample each member of `formations` once to include both kinds of relief.
+The selected relief form supplies its placement function when the family
+creates the feature. Refinement reads that function from the checkpoint.
+Changing a display label leaves the placement of spurs and buttes unchanged.
 
 ```python
 from atlas.generation.copperhead.grid import Grid
@@ -748,11 +751,58 @@ location. They do not measure total stock. Occurrence IDs and original
 fields stay available for refinement. Light, Pressure and sanctity keep
 their construction coordinates.
 
+### World state and interactions
+
+[World](../../python/src/atlas/generation/copperhead/processes/world.py)
+starts with the realized geology for one map. [Climate](../../python/src/atlas/generation/copperhead/processes/climate/__init__.py)
+adds atmosphere, ocean and air temperature in order. A child uses the
+immediate parent's climate for exterior conditions. The world references
+the native products and shares one view of the terrain and magic on the
+climate grid. Each run owns its sampled answers. Checkpoints store the
+products, leaving the view and its caches local to the run.
+
+`world.state_at(x, y)` reads the current fields in map metres.
+`world.sample(points)` batches the same read. Both can take a question
+such as `HEAT` to sample a composed answer on the receiving grid.
+`world.ask(HEAT, grid)` returns the whole array. The climate solvers receive
+[`ClimateState`](../../python/src/atlas/generation/copperhead/products/questions.py)
+and use its `surface` through the narrower `Forcing` interface. Only the
+producer sees native observations through `Inputs`. `Magic.fields` and
+`Magic.locations` supply the fields and source locations for magic.
+
+- A consumer asks a physical question. Each contributing catalogue registers
+  a named response in its own `RESPONSES` tuple. For example, Fire warming,
+  Aurora cooling and Salt reflectance all answer `HEAT`. Adding another
+  heat contribution there changes the solver and the point breakdown together.
+  Use the existing [question](../../python/src/atlas/generation/copperhead/catalogues/interactions.py),
+  for example `HEAT.response("salt.albedo", lambda s: albedo_c(s.peak("salt.deposit")))`.
+  Include a new catalogue's tuple once in [magic](../../python/src/atlas/generation/copperhead/catalogues/magic/__init__.py).
+  The solver keeps calling `sites.ask(HEAT)`.
+- `Question.resolve` combines the terms on the receiving grid. Temperature contributions add,
+  mobility factors multiply and canopy drag takes the strongest cover.
+  Spatial answers can carry a whole operation or a coherent vector and
+  source locations. Keep response names in `provider.effect` form so a
+  comparison can remove all contributions from a single provider.
+  A producer that needs its own contribution uses `s.value(POWER)`. Using
+  `s.ask(WAVES)` there would attribute other sources' energy to Pressure.
+  `sites.push(drift)` applies the directed forces. `sites.origins` retains
+  each provider and its individual launch points for current paths.
+- A force crossing the surface uses `sites.transport(incident)`. Hallowed
+  supplies a barrier that intercepts the signed load and redistributes it
+  to open flanks. Wind and currents apply this to velocity components,
+  marine air to transported heat. Terrain construction uses the same
+  `Diversion.split` with its physical width, land mask and overlapping
+  sanctuary shares. Construction settles inherited and new displacement
+  separately.
+- A process owns its algorithm and execution order. The whole-grid solvers
+  still own circulation, advection, local terrain response and refinement.
+  The station view memoizes responses to fixed geology, while each later
+  stage reads the completed atmospheric and marine products from the world.
+
 ### World history and atmospheric circulation
 
-[Climate](../../python/src/atlas/generation/copperhead/processes/climate/__init__.py)
-starts on finished geology. Call `climate.world(geology)` for the planet and
-`climate.region(parent_atmosphere, child_geology)` for each refinement.
+Wind-only studies call `climate.atmosphere` with a world and an optional
+parent atmosphere.
 The world draws a warm high stand, a glacial maximum and a pluvial once.
 Each records age, summer cooling, rainfall relative to today and sea level.
 Geological formation and the glacial maximum share the cooling rule on
@@ -770,10 +820,14 @@ monsoon near low-latitude continental margins.
 
 The atmosphere retains the background flow separately from the surface
 wind. A child samples pressure, background circulation, seasonal reversal
-and broad shelter from its immediate parent. Terrain probes beyond the
+and terrain shelter from its immediate parent. Canopy drag and its wake
+are evaluated once on the receiving grid. Terrain probes beyond the
 child read the parent's dry elevations. The strongest upwind obstruction
 sets shelter. The child applies land drag, steering, forward blockage and
-crest and pass acceleration once to the inherited background. Local
+crest and pass acceleration once to the inherited background. Greenwood
+slows wind through the canopy and downwind over adjacent water. Pressure
+resists motion. Fire and Aurora change local convergence.
+Hallowed diverts surface flow around the protected interior. Local
 bearing anchors are evaluated at the new stations in world coordinates.
 Wind direction is east and north in the map frame. Speed is relative and
 interpolated separately so converging vectors preserve their strength.
@@ -781,34 +835,80 @@ interpolated separately so converging vectors preserve their strength.
 ### Ocean circulation
 
 Call [climate.ocean](../../python/src/atlas/generation/copperhead/processes/climate/ocean.py)
-with geology and surface wind. A region also supplies its immediate parent
+with the world after atmosphere generation. A region also supplies its immediate parent
 ocean. The [basin solve](../../python/src/atlas/generation/copperhead/processes/climate/gyres.py)
 balances wind curl against friction and rotation on wet stations. The
 streamfunction vanishes on land and wraps in longitude on a cylinder.
-Rotated wind drag adds surface drift. Following the flow upstream gives
+Rotated local wind drag adds surface drift. Pressure flux drives water
+along the wave and Hallowed diverts currents at the perimeter. Following
+the resulting flow upstream gives
 the temperature carried from other latitudes. Eddies mix it among wet
 stations. Offshore transport and diverging equatorial trades bring cold
-water up. Poleward currents weaken that cooling.
+water up. Poleward currents weaken that cooling. Wind-driven upwelling
+also weakens where the mixed layer reaches the seabed. Each station
+keeps both components of the same strongest Pressure flux vector.
 
 [Straits](../../python/src/atlas/generation/copperhead/processes/climate/passages.py)
 connect broad interiors separated by a passage narrower than the station
 grid can resolve. The solver finds the interiors from shore distance and
 checks the crossing against the actual land polygons. Authored currents
 must also stay in connected water. A travelling Pressure source drives a
-current with its source ID. Its energy warms the water and drives stronger
+current with its source ID. At a crossing, each emitter gets its own share
+of the launch cell's power. The weights use the same smoothing width and
+shore separation as the wave field. The combined field warms the water and drives stronger
 upwelling on shelves. Storms start at Pressure current ends and follow
 the wind inland until blocked by high ground.
 
 The child inherits basin flow and transported temperature before local
 adjustments. It fits inherited passages to the finer seabed, discovers
-newly resolved straits and applies local cooling and Pressure once. Storm
-paths retain their world widths and sources even on a crop outside the
+newly resolved straits and re-evaluates wind drift and heat transport.
+Sources outside the crop retain their inherited routes. Dissolved Salt
+cools seawater. Wind carries the effects of active Fire, incident Aurora
+and Greenwood into surface drift. Storm paths retain their world widths and sources even on a crop outside the
 source's footprint. The checkpoint keeps marine exposure for coastal
 processes, upwelling for fog and fishing banks, and storminess for rainfall.
 The warming contribution is consumed when computing sea temperature.
 
-The atlas publishes wind speed and sea surface temperature on a coarser
-display grid. Sea temperature uses the land polygons to mask dry pixels.
+### Air temperature
+
+[Temperature](../../python/src/atlas/generation/copperhead/processes/climate/thermal.py)
+starts with the planet's sea-level temperature curve. Seeded waves bend the
+latitude bands most strongly in the middle latitudes. Two
+[marine calculations](../../python/src/atlas/generation/copperhead/processes/climate/maritime.py)
+determine how the ocean modifies that curve. Tracing upwind finds the sea
+temperature anomaly carried by the air. Nearby water supplies the fallback.
+A directed least-cost traversal measures how far that influence penetrates.
+Downwind travel costs less, climbing costs more, and a pass can admit marine
+air behind a ridge. Seasonal range increases inland. Subtropical interiors
+warm and high-latitude interiors cool. Broad elevated terrain retains heat
+and enclosed basins amplify continental extremes.
+
+The world keeps this background separate from local elevation cooling,
+slope aspect, cold-air pooling, lee warming, geothermal Fire and incident
+Aurora. The Fire catalogue adds a quadratic warming contribution in strong
+cores and veins. Salt reflects sunlight. Hallowed redirects local thermal
+anomalies towards the perimeter.
+
+A child inherits the background, replaces the marine anomaly where water
+is resolved and recomputes the local contribution on its own terrain. It seeds land edges with the parent's realized
+maritime travel costs and recalculates routes from the edges and local sea.
+Seasonal range changes with the difference in maritime influence and
+blends into the parent range at the edges. Every station uses the child's
+local terrain and magic, including a source crossing the edge of the map.
+Temperature anchors act once at sampling time. Summer and winter estimates
+use the mean plus or minus half the seasonal range.
+
+Changing world temperature controls keeps geology, wind and ocean.
+The checkpoint retains the background, marine anomaly, local adjustment, seasonal
+range and travel costs. The [temperature harness](noise_lab/README.md#air-temperature)
+shows the local contributions separately.
+
+### Climate publication
+
+The atlas publishes wind speed, wind shelter, sea surface temperature, mean air temperature
+and seasonal range on a coarser display grid. Sea temperature uses the land
+polygons to mask dry pixels. The two air temperature rasters cover land
+and water in degrees Celsius.
 Wind arrows and Pressure storm tracks belong to `vector:climate`.
 Surface and Pressure currents belong to `vector:oceans`. The
 [science harness](noise_lab/README.md#atmospheric-circulation) shows
@@ -871,6 +971,19 @@ four places for production code. Add each piece when a process first needs it.
 - `catalogues/` owns domain facts, weights, exclusions, transformations and
   form selection rules. Reuse existing shared catalogues and chance primitives.
 - `families/` owns feature families and their shared resolution across scales.
+
+Declare each public effect and its GIS projections in
+[`products/effects.py`](../../python/src/atlas/generation/copperhead/products/effects.py).
+The same identity covers the native quantity and all its raster components
+and feature groups. Working arrays, diagnostics and same-process refinement
+state stay private. For each interaction, change one physical input and
+measure the response of its consumer. Review the available probes with
+[`scripts/science impact --inputs thermal`](noise_lab/README.md#downstream-impact-checks).
+
+Use [world inspection](noise_lab/README.md#world-inspection) to sample
+the realized map, see individual contributions at a point or across their
+native grid, and compare climate with a selected forcing removed. The
+harness keeps these diagnostics separate from published GIS effects.
 
 Keep engine selection, job coordination and GIS publication outside this
 package. Introduce a native kernel only for a concrete batch operation as

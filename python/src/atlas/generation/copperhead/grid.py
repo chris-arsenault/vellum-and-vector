@@ -48,6 +48,12 @@ class Grid:
         py = (y - self.y.item(0)) / self.step
         return ndi.map_coordinates(field, np.stack((py, px)), order=3, mode="nearest")
 
+    def nearest(self, field: Field, x: Field, y: Field, *, wraps: bool = False) -> Field:
+        """Sample discrete classes without inventing intermediate values."""
+        row = np.clip(np.rint((y - self.y.item(0)) / self.step).astype(int), 0, len(self.y) - 1)
+        col = np.rint((x - self.x.item(0)) / self.step).astype(int)
+        return field[row, col % len(self.x) if wraps else np.clip(col, 0, len(self.x) - 1)]
+
     def linear(self, field: Field, x: Field, y: Field, *, wraps: bool = False) -> Field:
         """Interpolate a continuous quantity without overshoot across the longitude join."""
         px = (x - self.x.item(0)) / self.step
@@ -67,6 +73,24 @@ class Grid:
         cols = source.x.searchsorted(self.x - self.step / 2)
         rows[0] = cols[0] = 0
         return np.maximum.reduceat(np.maximum.reduceat(values, cols, axis=1), rows, axis=0)
+
+    def strongest_vector(
+        self, source: Grid, east: Field, north: Field, *, wraps: bool
+    ) -> tuple[Field, Field]:
+        """Keep the components of one strongest vector in each station footprint."""
+        if self.step <= source.step:
+            x, y = self.points()
+            return source.linear(east, x, y, wraps=wraps), source.linear(north, x, y, wraps=wraps)
+        rows = np.searchsorted(self.y[1:] - self.step / 2, source.y, side="right")
+        cols = np.searchsorted(self.x[1:] - self.step / 2, source.x, side="right")
+        cells = (rows[:, None] * self.x.size + cols).ravel()
+        power: Field = np.hypot(east, north)
+        peak = self.strongest(source, power, wraps=wraps)
+        winners = np.flatnonzero(np.equal(power.ravel(), peak.take(cells)))
+        # Resolve ties with the first source cell in grid order.
+        index = np.full(peak.size, power.size, dtype=np.intp)
+        np.minimum.at(index, cells[winners], winners)
+        return east.take(index).reshape(peak.shape), north.take(index).reshape(peak.shape)
 
     def refine_shore(self, field: Field, parent: Geometry, parent_step: float) -> Field:
         """Use the inherited land fraction at the parent scale, plus finer fluctuations.
@@ -308,3 +332,15 @@ def gradient(field: Field) -> tuple[Field, Field]:
     return np.asarray(np.gradient(field, axis=0), dtype=np.float64), np.asarray(
         np.gradient(field, axis=1), dtype=np.float64
     )
+
+
+def accommodate(grade: Field, displacement: Field) -> Field:
+    """Reduce relief directed toward the waterline as available depth runs out.
+
+    Small changes retain their slope. Large ones approach a fraction of the
+    local grade, so a valley floor follows its host instead of becoming level.
+    """
+    available = 0.8 * np.abs(grade)
+    scale = np.hypot(available, displacement)
+    ratio = np.divide(available, scale, out=np.zeros_like(grade), where=scale > 0)
+    return np.where(grade * displacement < 0, displacement * ratio, displacement)

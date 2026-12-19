@@ -1,8 +1,10 @@
 """One physical definition per formation. Embedded parts share their host's relief."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import override
+from math import atan2, ceil, cos, hypot, pi, sin
+from typing import Protocol, Self, override
 from uuid import UUID
 
 import numpy as np
@@ -16,6 +18,7 @@ from atlas.generation.copperhead.catalogues.landforms.profiles import Profile
 from atlas.generation.copperhead.catalogues.landforms.volcanics import VolcanicStyle
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import Spectrum, fractal2d, smoothstep
+from atlas.generation.copperhead.subjects import Subject
 from atlas.generation.materials.rock import ROCKS, Rock
 
 from . import terrain
@@ -28,6 +31,54 @@ class Group(StrEnum):
     VOLCANO = "volcanics"
     IMPACT = "impacts"
     STRUCTURE = "structural"
+
+
+type Sites = tuple[float, list[tuple[float, float, float]]]
+type Placement = Callable[[Formation, LineString, Stream], Sites]
+
+
+def terminal(_f: "Formation", _line: LineString, _rng: Stream) -> Sites:
+    return 0.0, []
+
+
+def axial(f: "Formation", line: LineString, rng: Stream) -> Sites:
+    hw = f.width / 2
+    mountain = f.group == Group.OROGEN
+    spacing = (0.72 if mountain else 1.55) * hw
+    places: list[tuple[float, float, float]] = []
+    count = ceil(line.length / spacing)
+    for i in range(count):
+        start = line.interpolate(i / count, normalized=True)
+        end = line.interpolate((i + 1) / count, normalized=True)
+        mid = line.interpolate((i + 0.5) / count, normalized=True)
+        along = atan2(end.y - start.y, end.x - start.x)
+        for side in (-1, 1) if mountain else (1,):
+            angle = along + side * (rng.uniform(1.05, 1.48) if mountain else pi / 2)
+            r = hw * (rng.uniform(0.55, 1.85) if mountain else rng.uniform(0.95, 1.4))
+            places.append(
+                (mid.x + r * cos(angle), mid.y + r * sin(angle), angle if mountain else along)
+            )
+    return spacing, places
+
+
+def sector(f: "Formation", _line: LineString, rng: Stream) -> Sites:
+    hw = f.width / 2
+    places: list[tuple[float, float, float]] = []
+    face = f.bearing + pi / 2 + rng.uniform(-0.75, 0.75)
+    sweep = rng.uniform(0.95, 1.75)
+    for i in range(5):
+        angle = face + (i / 4 - 0.5) * sweep
+        theta = angle - f.bearing
+        r = rng.uniform(1.18, 1.54) / hypot(2 * cos(theta) / f.length, sin(theta) / hw)
+        places.append((r * cos(angle), r * sin(angle), f.bearing))
+
+    return 1.55 * hw, places
+
+
+def natural(f: "Formation", line: LineString, rng: Stream) -> Sites:
+    """Default for authored forms that supply geometry without a specific recipe."""
+    place = axial if isinstance(f.model, MountainStyle) else sector
+    return place(f, line, rng)
 
 
 class Section(Model, StrEnum):
@@ -63,6 +114,39 @@ class Section(Model, StrEnum):
         return z, np.full_like(z, ROCKS[f.rock].hardness)
 
 
+class ReliefForm(StrEnum):
+    """Select placement and margin together. The stored display label never drives refinement."""
+
+    place: Placement
+
+    margin: str
+    section: Section | None
+
+    def __new__(
+        cls, label: str, place: Placement, margin: str = "plateau", section: Section | None = None
+    ) -> Self:
+        entry = str.__new__(cls, label)
+        entry._value_ = label
+        entry.place = place
+        entry.margin = margin
+        entry.section = section
+        return entry
+
+    CORDILLERA = "cordillera", axial
+    FOLD_BELT = "fold belt", axial
+    FAULT_BLOCK = "fault block", axial
+    UPLAND_DOME = "upland dome", terminal
+    SPUR = "foothill spur", terminal
+    BASIN = "basin", terminal, "basin", Section.BASIN
+    TABLELAND = "tableland", sector
+    RIM_SCARP = "rim scarp", axial
+    MESA = "mesa", sector
+    OUTCROP = "outcrop", terminal
+    CUESTA = "cuesta", axial
+    LAVA_PLATEAU = "lava plateau", sector, "lava_plateau"
+    BUTTE = "butte", sector
+
+
 type Construction = MountainStyle | PlateauStyle | VolcanicStyle | ImpactStyle | Section
 
 
@@ -87,6 +171,7 @@ class Formation:
     embedded: bool = False
     half_widths: tuple[float, ...] = ()
     crests: Crests = field(default_factory=Crests, compare=False, repr=False)
+    placement: Placement = natural
 
 
 def section(f: Formation, frame: Frame) -> Field:
@@ -134,3 +219,11 @@ def section(f: Formation, frame: Frame) -> Field:
     if model == Section.RIFT:
         return smoothstep(0.64, 0.28, r) - 0.28 * np.exp(-(((r - 0.72) / 0.17) ** 2))
     return np.exp(-((r / 0.23) ** 2))
+
+
+type Feature = Subject[Formation]
+
+
+class Landforms(Protocol):
+    @property
+    def formations(self) -> tuple[Feature, ...]: ...

@@ -7,11 +7,12 @@ from math import sqrt
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, identity
+from atlas.generation.copperhead.catalogues.geography import Structure
+from atlas.generation.copperhead.catalogues.interactions import HEAT, SEA_HEAT
+from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms, Section
 from atlas.generation.copperhead.chance import Stream
-from atlas.generation.copperhead.families.population import Distribution
 from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
-from atlas.generation.copperhead.products.landforms import Feature, Landforms, Section
-from atlas.generation.copperhead.products.provinces import Structure
+from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.rock import ROCKS, Rock
 
 from .medium import Frame, Habitat, Model, Pattern, Style
@@ -252,4 +253,20 @@ BASINS = Habitat(
     growth=16,
     samples_per_cell=1,
     samples_per_source=REFERENCE_SAMPLES,
+)
+
+
+def albedo_c(deposit: Field) -> Field:
+    """Pale evaporites cool the surface under solar heating."""
+    return -2.5 * np.tanh(deposit)
+
+
+def brine_c(dissolved: Field) -> Field:
+    """Dense brine entrains cold subsurface water."""
+    return -2.0 * np.tanh(dissolved)
+
+
+RESPONSES = (
+    HEAT.response("salt.albedo", lambda s: albedo_c(s.peak("salt.deposit"))),
+    SEA_HEAT.response("salt.brine", lambda s: brine_c(s.peak("salt.dissolved"))),
 )

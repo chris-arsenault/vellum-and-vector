@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from math import atan2, cos, sin
+from typing import override
 from uuid import UUID
 
 import shapely as geo
@@ -12,7 +13,9 @@ from pydantic import JsonValue
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.geology import Geology
-from atlas.generation.copperhead.products.climate import Ocean, Passage, Wind
+from atlas.generation.copperhead.products.climate import Climate, Ocean, Passage, Wind
+from atlas.generation.copperhead.products.effects import VECTOR_GROUPS, vector_owner
+from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.spatial import Geometry, copies
 from atlas.gis.database import Record
 
@@ -49,6 +52,39 @@ class Mark:
     attrs: Record = field(default_factory=dict[str, JsonValue])
     causes: tuple[UUID | str, ...] = ()
     links: tuple[tuple[str, UUID], ...] = ()
+
+    def type_path(self, original: list[str], layer: str, label: str) -> list[str]:
+        return [layer, self.group, label] if "Other" in original else original
+
+
+@dataclass(frozen=True)
+class GroupedMark(Mark):
+    @override
+    def type_path(self, original: list[str], layer: str, label: str) -> list[str]:
+        return [layer, self.group, label]
+
+
+def projections(g: Geology, climate: Climate) -> Iterator[tuple[str, Mark]]:
+    for stream in (
+        physical(g),
+        magical(g),
+        airflow(g, climate.atmosphere.wind),
+        currents(g, climate.ocean),
+    ):
+        for mark in stream:
+            yield vector_owner(mark.layer, mark.group), mark
+
+
+def features_at(g: Geology, climate: Climate, x: float, y: float) -> dict[str, list[UUID]]:
+    """Addressable features at a point, grouped by their public effect."""
+    hits: dict[str, list[UUID]] = defaultdict(list)
+    point = geo.Point(x, y)
+    if not g.domain.covers(point):
+        raise ValueError("Point outside realized map")
+    for key, mark in projections(g, climate):
+        if any(image.covers(point) for image in copies(mark.geometry, g.scale)):
+            hits[key].append(mark.id)
+    return dict(hits)
 
 
 def physical(g: Geology) -> Iterator[Mark]:
@@ -98,7 +134,7 @@ def coastlines(g: Geology) -> Iterator[Mark]:
 
 def structure(g: Geology) -> Iterator[Mark]:
     for block in g.structure.blocks:
-        yield Mark(
+        yield GroupedMark(
             block.id,
             "provinces",
             "province",
@@ -108,7 +144,7 @@ def structure(g: Geology) -> Iterator[Mark]:
         )
     for trace in g.structure.paths:
         route = trace.domain
-        yield Mark(
+        yield GroupedMark(
             trace.id,
             "faults",
             kind(route.role),
@@ -155,7 +191,7 @@ def formations(g: Geology) -> Iterator[Mark]:
 def magical(g: Geology) -> Iterator[Mark]:
     m = g.magic
     for system in m.fire.systems:
-        yield Mark(
+        yield GroupedMark(
             system.id,
             "magic",
             "fire-system",
@@ -182,7 +218,7 @@ def magic_bodies(g: Geology) -> Iterator[Mark]:
             source = site.domain
             group = source.model.name
             causes = source.causes + ((source.host,) if source.host else ())
-            yield Mark(
+            yield GroupedMark(
                 uid,
                 "magic",
                 name,
@@ -192,44 +228,48 @@ def magic_bodies(g: Geology) -> Iterator[Mark]:
                 causes,
                 tuple(("Source", c) for c in causes if isinstance(c, UUID)),
             )
-            # Keep each primary course addressable. Fine branches and perimeter segments
-            # belong to the same body and are drawn together.
-            segments: dict[str, list[geo.LineString]] = defaultdict(list)
-            for path in occ.pattern.paths:
-                role = path.domain.role
-                if role in ("fork", "link"):
-                    line = path.geometry
-                    if not isinstance(line, geo.LineString):
-                        raise ValueError("Expected a geological course")
-                    segments[role].append(line)
-                else:
-                    yield Mark(
-                        path.id,
-                        "magic",
-                        course,
-                        group,
-                        path.geometry,
-                        {"width": path.domain.width, "force": path.domain.force},
-                        (uid,),
-                        (("Part of", uid),),
-                    )
-            for role, lines in segments.items():
-                yield Mark(
-                    identity(uid, role),
-                    "magic",
-                    course,
-                    group,
-                    geo.MultiLineString(lines),
-                    {"form": role},
-                    (uid,),
-                    (("Part of", uid),),
-                )
+            yield from courses(occ, uid, course, group)
+
+
+def courses(occ: Occurrence, uid: UUID, course: str, group: str) -> Iterator[Mark]:
+    # Keep each primary course addressable. Fine branches and perimeter segments
+    # belong to the same body and are drawn together.
+    segments: dict[str, list[geo.LineString]] = defaultdict(list)
+    for path in occ.pattern.paths:
+        role = path.domain.role
+        if role in ("fork", "link"):
+            line = path.geometry
+            if not isinstance(line, geo.LineString):
+                raise ValueError("Expected a geological course")
+            segments[role].append(line)
+        else:
+            yield GroupedMark(
+                path.id,
+                "magic",
+                course,
+                group,
+                path.geometry,
+                {"width": path.domain.width, "force": path.domain.force},
+                (uid,),
+                (("Part of", uid),),
+            )
+    for role, lines in segments.items():
+        yield GroupedMark(
+            identity(uid, role),
+            "magic",
+            course,
+            group,
+            geo.MultiLineString(lines),
+            {"form": role},
+            (uid,),
+            (("Part of", uid),),
+        )
 
 
 def magic_sites(g: Geology) -> Iterator[Mark]:
     m = g.magic
     for locus in m.pressure.sources:
-        yield Mark(
+        yield GroupedMark(
             locus.id,
             "magic",
             "pressure-source",
@@ -241,7 +281,7 @@ def magic_sites(g: Geology) -> Iterator[Mark]:
         links = (("Tear", opening.tear),)
         if opening.partner:
             links = (*links, ("Paired opening", opening.partner))
-        yield Mark(
+        yield GroupedMark(
             opening.id,
             "magic",
             "opening",
@@ -296,24 +336,28 @@ def currents(g: Geology, ocean: Ocean) -> Iterator[Mark]:
                 {"relativeStrength": line.relative_speed},
             )
     for passage in ocean.passages:
-        yield marine_mark(
-            passage, "oceans", "pressure-current" if passage.source else "surface-current"
-        )
+        yield marine_mark(passage, "oceans", "current", "Currents")
     for track in ocean.storms:
-        yield marine_mark(track, "climate", "pressure-storm-track")
+        yield marine_mark(track, "climate", "storm-track", "Storms")
 
 
-def marine_mark(p: Passage, layer: str, kind: str) -> Mark:
+def marine_mark(p: Passage, layer: str, kind: str, group: str) -> Mark:
     attrs: Record = {"widthMetres": p.width_m, "relativeStrength": p.strength}
-    if p.source:
-        attrs["pressureSource"] = str(p.source)
+    if p.source and not p.provider:
+        raise ValueError("A sourced passage must identify its provider")
+    if p.source and p.provider:
+        if (layer, p.provider.title()) in VECTOR_GROUPS and vector_owner(
+            layer, p.provider.title()
+        ) == vector_owner(layer, group):
+            group = p.provider.title()
+        attrs[f"{p.provider}Source"] = str(p.source)
     return Mark(
         p.id,
         layer,
-        kind,
-        "Pressure" if p.source else "Currents",
+        f"{p.provider or 'surface'}-{kind}",
+        group,
         p.path,
         attrs,
         causes=(p.source,) if p.source else (),
-        links=(("Pressure source", p.source),) if p.source else (),
+        links=((f"{p.provider.title()} source", p.source),) if p.source and p.provider else (),
     )

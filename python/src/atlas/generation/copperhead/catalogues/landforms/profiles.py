@@ -898,8 +898,22 @@ EDIFICES = (
         teachers="Synthetic: a smooth margin with a long flow tongue at the broadest lengths and a few lobes on its front at the finer (shape_forms teach); written after Parícutin, Sunset Crater and the cones of the Chaîne des Puys; figures written, as a fit to it notched the foot more than a gullied cone's",
     ),
 )
+COMPLEX_DIAMETER_M = 4800
+
+
+@dataclass(frozen=True)
+class Crater(Profile):
+    depth_scale: float
+    mature_form: str | None
+
+    def cavity(self, diameter: float) -> tuple[str, bool]:
+        if self.mature_form is None or diameter < COMPLEX_DIAMETER_M:
+            return "simple_bowl", False
+        return self.mature_form, True
+
+
 CRATERS = (
-    Profile(
+    Crater(
         "fresh-ejecta",
         Character(
             roughness=Roughness(
@@ -947,8 +961,10 @@ CRATERS = (
             "preservation": ((0.0, 0.0), (0.45, 0.15), (0.75, 1.1), (1.0, 1.6)),
         },
         teachers="Synthetic: radial ejecta-flow tongueslobed at their fronts and small secondary-impact discs beyond the apron (shape_forms teach); written after Barringer (Meteor Crater), Lonar, and fresh simple-to-transitional craters; fitted with shape_forms fit",
+        depth_scale=1.05,
+        mature_form=None,
     ),
-    Profile(
+    Crater(
         "terraced-complex",
         Character(
             roughness=Roughness(
@@ -996,8 +1012,10 @@ CRATERS = (
             "preservation": ((0.0, 0.02), (0.25, 0.2), (0.55, 1.05), (0.8, 1.3), (1.0, 0.85)),
         },
         teachers="Synthetic: arcuate listric slump scallops, radial rim gullies, and concentric terrace blocks (shape_forms teach); written after Bosumtwi, Ries, and Clearwater Lakes; fitted with shape_forms fit",
+        depth_scale=0.92,
+        mature_form="terraced_complex",
     ),
-    Profile(
+    Crater(
         "peak-ring-basin",
         Character(
             roughness=Roughness(
@@ -1045,8 +1063,10 @@ CRATERS = (
             "preservation": ((0.0, 0.08), (0.28, 0.45), (0.6, 1.25), (0.88, 1.2), (1.0, 0.9)),
         },
         teachers="Synthetic: terraced outer basin rim enclosing an inner broken peak-ring collar (Chicxulub, Schrödinger, Manicouagan)",
+        depth_scale=0.86,
+        mature_form="peak_ring",
     ),
-    Profile(
+    Crater(
         "eroded-astrobleme",
         Character(
             roughness=Roughness(
@@ -1094,6 +1114,8 @@ CRATERS = (
             "preservation": ((0.0, 1.6), (0.35, 1.15), (0.65, 0.15), (0.85, 0.0)),
         },
         teachers="Synthetic: drainage breaches cutting deep across the margin and leaving arcuate ring-remnant hills standing apart (shape_forms teach); written after Manicouagan, Vredefort, and Gosses Bluff; fitted with shape_forms fit",
+        depth_scale=0.56,
+        mature_form="terraced_complex",
     ),
 )
 

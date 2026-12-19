@@ -10,7 +10,7 @@ import shapely as geo
 from atlas.contracts import MapId, MapRef, RevisionId
 from atlas.generation import checkpoint
 from atlas.generation.candidates import CopperDraft, Saved
-from atlas.generation.geology_features import airflow, clipped, currents, magical, physical
+from atlas.generation.geology_features import clipped, projections
 from atlas.generation.packs import Bucket, Disk, manifest_key
 from atlas.generation.publication import Superseded
 from atlas.gis.assets import geojson
@@ -33,8 +33,6 @@ from atlas.gis.vectors import Vocabulary, catalog, columns, values, vector_asset
 
 from .geology_rasters import rasters
 
-GROUPED_LAYERS = frozenset(("magic", "provinces", "faults"))
-
 
 # Arconis: docs/architecture/subsystems.arconis#item=extraction
 def vectors(
@@ -52,11 +50,8 @@ def vectors(
         metres_per_unit=1,
         frame=Frame(origin=[0, 0, 0], rotation=0, floor=None),
     )
-    sky = saved.sky()
-    marks = [
-        (m, clipped(g, m.geometry))
-        for m in (*physical(g), *magical(g), *airflow(g, sky.wind), *currents(g, saved.sea()))
-    ]
+    climate = saved.climate()
+    marks = [(m, clipped(g, m.geometry)) for _, m in projections(g, climate)]
     marks = [(m, shape) for m, shape in marks if not shape.is_empty]
     vocab = Vocabulary.model_validate_json(
         atlas_native.vector_catalog(
@@ -81,8 +76,9 @@ def vectors(
         attrs = m.attrs.copy()
         updates: dict[str, object] = {}
         label = names[m.id]
-        if "Other" in t.path or m.layer in GROUPED_LAYERS:
-            updates.update(label=label, path=[layers[m.layer].name, m.group, label])
+        path = m.type_path(t.path, layers[m.layer].name, label)
+        if path != t.path:
+            updates.update(label=label, path=path)
         if m.layer == "magic":
             attrs.update(system=m.group.lower(), rule=m.kind)
             updates["magic_depiction"] = (
@@ -180,7 +176,7 @@ def save(
     base = draft.base
     ref = MapRef(map_id=base.map_id if base else MapId(uuid4()), revision=RevisionId(uuid4()))
     draft.compute(0)
-    saved = Saved(draft.settings, draft.result, draft.atmosphere, draft.ocean)
+    saved = Saved(draft.settings, draft.result, draft.atmosphere, draft.ocean, draft.thermal)
     committed = False
     with staged_assets(maps.storage) as assets:
         header, batch = vectors(saved, ref, name, assets)
@@ -188,7 +184,7 @@ def save(
         writer.begin(header, base, progressive=False)
         try:
             writer.append(ref, batch)
-            rasters(writer, header, saved.geology, saved.sky().wind, saved.sea())
+            rasters(writer, header, saved.geology, saved.climate())
             packs.put(manifest_key(ref), checkpoint.encode(saved))
             if not writer.finish(ref, guard):
                 raise Superseded

@@ -1,101 +1,120 @@
 """Atmospheric and ocean circulation on finished terrain."""
 
-from dataclasses import dataclass
-from math import ceil
-
-import numpy as np
-
-from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.magic import fire
-from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes.geology import Geology
-from atlas.generation.copperhead.products.climate import Atmosphere, Wind, WindControls
+from atlas.generation.copperhead.catalogues.interactions import DEEP, HEAT
+from atlas.generation.copperhead.products.climate import (
+    Atmosphere,
+    Climate,
+    CurrentControls,
+    Thermal,
+    ThermalControls,
+    Wind,
+    WindControls,
+)
+from atlas.generation.copperhead.products.questions import ClimateState, Forcing
 from atlas.generation.copperhead.scale import Scale
 
-from .exposure import Stations
+from .exposure import Stations, surface_wind
 from .lines import streamlines
-from .ocean import circulate, ocean
-from .planetary import Pressure, World, history
+from .maritime import maritime_cost
+from .ocean import currents, ocean, upwelling_c
+from .planetary import PlanetaryGrid, Pressure, history
+from .thermal import ThermalModel
 
 __all__ = [
-    "Forcing",
+    "PlanetaryGrid",
     "Pressure",
     "Stations",
-    "World",
-    "circulate",
+    "ThermalModel",
+    "atmosphere",
+    "currents",
     "history",
+    "maritime_cost",
     "ocean",
-    "region",
+    "realize",
     "stations",
     "streamlines",
-    "world",
+    "temperature",
+    "thermal_model",
+    "upwelling_c",
     "world_wind",
 ]
 
 DEFAULT = WindControls()
 
 
-def stations(g: Geology) -> Stations:
-    scale = g.scale
-    # Same physical budget as V2. Fit the longitude seam and centre the last half-row.
-    density = {"draft": 28, "standard": 48, "fine": 76}[scale.quality]
-    step = scale.width / ceil(scale.width * density / min(scale.width, scale.height))
-    rows = round(scale.height / step)
-    a, b, c, _ = scale.bounds
-    bottom = b + (scale.height - rows * step) / 2
-    grid = Grid.cover((a, bottom, c, bottom + rows * step), step)
-    terrain = g.terrain
-    x, y = grid.points()
-    coast = terrain.grid.linear(g.coast.distance, x, y, wraps=scale.cylindrical)
-    heights = terrain.sample(x, y, wraps=scale.cylindrical)
-    chart = g.structure.chart
+def stations(state: ClimateState) -> Stations:
+    sites = state.surface
+    chart = state.chart
     return Stations(
-        grid, heights, coast, scale.cylindrical, chart.width if chart.cylindrical else None
+        sites.grid,
+        sites.elevation,
+        sites.coast,
+        sites.wraps,
+        chart.width if chart.cylindrical else None,
     )
 
 
-@dataclass(frozen=True)
-class Forcing:
-    fire_c: Field
-    incident: Field
-
-    @classmethod
-    def sample(cls, g: Geology, grid: Grid) -> "Forcing":
-        terrain = g.terrain
-        magic = g.magic
-        layer = magic.fire
-        active = [uid for uid, item in layer.items() if fire.geothermal(item.source.style)]
-        energy = layer.sample(terrain.grid, "energy", ids=active)
-
-        return cls(
-            fire.warming_c(
-                grid.strongest(
-                    terrain.grid,
-                    np.where(terrain.heights >= 0, energy, 0.0),
-                    wraps=g.scale.cylindrical,
-                )
-            ),
-            grid.strongest(terrain.grid, magic.aurora.incident, wraps=g.scale.cylindrical),
-        )
-
-
 def world_wind(
-    s: Stations, chart: Scale, seed: int, controls: WindControls, forcing: Forcing
+    s: Stations, chart: Scale, seed: int, controls: WindControls, sites: Forcing
 ) -> tuple[Wind, Pressure]:
-    domain = World(chart, s.grid, s.coast)
-    pressure = domain.pressure(seed, controls, forcing.fire_c, forcing.incident)
-    return s.expose(domain.circulation(pressure, controls), controls, None), pressure
+    domain = PlanetaryGrid(chart, s.grid, s.coast)
+    pressure = domain.pressure(seed, controls, sites.ask(DEEP))
+    wind = s.expose(domain.circulation(pressure, controls), controls, None)
+    return surface_wind(sites, wind, controls.strength), pressure
 
 
-def world(g: Geology, controls: WindControls = DEFAULT) -> Atmosphere:
-    chart = g.structure.chart
-    past = history(g.seed, chart.planet)
-    s = stations(g)
-    wind, _ = world_wind(s, chart, g.seed, controls, Forcing.sample(g, s.grid))
-    return Atmosphere(past, wind, controls)
+def atmosphere(
+    state: ClimateState, controls: WindControls = DEFAULT, parent: Atmosphere | None = None
+) -> Atmosphere:
+    s = stations(state)
+    sites = state.surface
+    if parent:
+        wind = s.expose(s.inherit(parent.wind), parent.controls, parent.wind)
+        return Atmosphere(
+            parent.past, surface_wind(sites, wind, parent.controls.strength), parent.controls
+        )
+    chart = state.chart
+    wind, _ = world_wind(s, chart, state.seed, controls, sites)
+    return Atmosphere(history(state.seed, chart.planet), wind, controls)
 
 
-def region(parent: Atmosphere, g: Geology) -> Atmosphere:
-    s = stations(g)
-    wind = s.expose(s.inherit(parent.wind), parent.controls, parent.wind)
-    return Atmosphere(parent.past, wind, parent.controls)
+def thermal_model(state: ClimateState, controls: ThermalControls) -> ThermalModel:
+    wind = state.wind
+    sites = state.surface
+    return ThermalModel(
+        stations(state),
+        state.chart,
+        wind,
+        sites.ask(HEAT),
+        controls,
+        sites.transport,
+    )
+
+
+def temperature(
+    state: ClimateState, controls: ThermalControls, parent: Climate | None = None
+) -> Thermal:
+    if state.ocean is None:
+        raise ValueError("Temperature requires a completed ocean")
+    return thermal_model(state, controls).solve(
+        state.seed,
+        state.ocean.temperature_c,
+        parent.thermal if parent else None,
+        parent.atmosphere.wind if parent else None,
+    )
+
+
+def realize(
+    state: ClimateState,
+    wind: WindControls,
+    currents: CurrentControls,
+    thermal: ThermalControls,
+    parent: Climate | None = None,
+) -> Climate:
+    if state.atmosphere is None:
+        state.atmosphere = atmosphere(state, wind, parent.atmosphere if parent else None)
+    if state.ocean is None:
+        state.ocean = ocean(state, currents, parent.ocean if parent else None)
+    if state.thermal is None:
+        state.thermal = temperature(state, thermal, parent)
+    return Climate(state.atmosphere, state.ocean, state.thermal)

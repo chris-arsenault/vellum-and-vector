@@ -59,6 +59,101 @@ source, cause IDs, controls, cell centres, body, influence footprint and
 any vector courses with their parent IDs. These are inspection files.
 The lab does not place a global population or publish GIS layers.
 
+## World inspection
+
+Use `scripts/science inspect` to query a point in map metres, explain a
+quantity, or draw the same contributions across a map. Supply checkpoints
+parent first. The last checkpoint sets the inspection area.
+
+```sh
+scripts/science inspect --terrain .artifacts/noise-lab/out/ocean/{world,region,nested}.chg \
+  --at 1450108 2170630 --explain ocean.temperature_c thermal.mean_c \
+  --delta pressure.warming ocean.upwelling \
+  --without pressure --observe ocean.surface.speed ocean.temperature_c thermal.mean_c
+```
+
+- `--at` returns physical values and intersecting feature IDs. Ocean values
+  are null on land. `--explain` breaks down `terrain`, `wind.speed`,
+  `ocean.temperature_c` or `thermal.mean_c`. Wind reports circulation and
+  the net surface change.
+- `--delta` takes the contribution names from an explanation. For example,
+  `fire.warming` measures direct air warming in °C and `hallowed.diversion`
+  measures the redirected terrain change in metres. Registered scalar
+  responses can also be inspected directly. `pressure.resistance` is a
+  mobility factor. Use `--without pressure --observe wind.speed` for
+  the resulting change in wind speed.
+- `--without` removes one climate input across the supplied lineage and
+  solves climate once per level, keeping geology fixed. Each observed layer
+  shows the changed value minus the original, including transport and
+  inherited effects. The default observation is `thermal.mean_c`. Choose
+  `fire`, `aurora`, `greenwood`, `hallowed`, `pressure` or `salt`. Veil
+  moves terrain and has no independent climate input.
+
+Completed candidates supply their saved climate. Terrain-only lab files
+need one baseline climate solve per level with default controls. A completed
+child alone supports point queries and groups local air adjustments together.
+Supply the full lineage for detailed air terms and regional comparisons.
+
+The command writes `inspection.json` and a PNG and NPZ for each requested
+layer under `.artifacts/noise-lab/out/inspect/` or `--out`. NPZ files hold
+`x`, `y`, `delta` and `unit` on the native grid. These diagnostics stay
+local to the harness.
+
+In Python, reuse one world for multiple queries and one comparison for
+multiple observed outputs.
+
+```python
+from pathlib import Path
+from atlas.generation.copperhead.catalogues.interactions import SEA_HEAT
+from docs.design.noise_lab.impact.world import Inspection
+
+study = Inspection.load(Path(".artifacts/noise-lab/out/ocean/world.chg"))
+world = study.world
+x, y = 1450108, 2170630
+point = world.state_at(x, y)
+fields = world.sample([(x, y), (x + 1000, y)], SEA_HEAT)
+terms = study.explain("ocean.temperature_c", x, y)
+direct = study.delta("pressure.warming").at(x, y)
+comparison = study.without("pressure")
+change = comparison.delta("ocean.temperature_c").at(x, y)
+```
+
+## Downstream impact checks
+
+List direct physical interventions for a process without generating terrain.
+
+```sh
+scripts/science impact --inputs thermal
+```
+
+Put new contributions beside their producers in the
+[world interaction model](../copperhead.md#world-state-and-interactions).
+A direct probe in `impact/geology.py` or `impact/climate.py` changes one
+input and measures the response on eligible cells. To see indirect effects
+through the complete climate sequence, use `inspect --without`.
+
+`make test` runs small physical and GIS tests, including adding a heat
+provider and sending a new signed force through a sanctuary.
+Use the science harness for direct measurements on the full set of fixtures
+or on saved maps. The full command builds one geology world. Each intervention
+exercises only its consumer, with other inputs fixed.
+
+```sh
+make check-impact
+scripts/science impact --climate --at 3200000 1900000 --out .artifacts/impact-coast
+scripts/science impact --climate --terrain .artifacts/noise-lab/out/ocean/{world,region}.chg --out .artifacts/impact-real
+```
+
+Supply checkpoints parent first. Each child keeps its parent fixed.
+Weak responses and absent sources both return a nonzero status. The
+`impact.json` file records direct measurements and GIS projection
+issues before storage. Each NPZ contains the grid, deltas and eligible cells.
+`--at X Y` samples public fields, feature IDs, diagnostics and the separate
+climate deltas at a point in map metres on the last map. The point uses
+the same inspection path as `inspect`. Marine outputs and their deltas
+are null on land. A land temperature response to an ocean input remains
+measurable there.
+
 ## Atmospheric circulation
 
 ```sh
@@ -76,7 +171,7 @@ saved checkpoints determine the seed, quality and windows. Bearings point
 downwind in degrees counterclockwise from east.
 
 `circulation.png` shows world pressure, wind speed and seasonal reversal.
-`forcing.png` isolates Fire and Aurora on the same ground. `region.png` and
+`forcing.png` shows each registered planetary pressure contribution. `region.png` and
 `nested.png` show each crop in its parent, local flow, speed and shelter.
 `pressure.npz` contains the component fields. `wind.json` records the shared
 past and median timings in milliseconds. The per-map wind time includes
@@ -100,6 +195,42 @@ available here for diagnosis. Only temperature becomes an ocean raster.
 `ocean.json` reports separate median times for wind, ocean generation
 and building current features. They exclude image rendering and storage.
 `--reuse` reads the three terrain checkpoints from the output directory.
+
+## Air temperature
+
+```sh
+scripts/science temperature --seed 7
+scripts/science temperature --reuse --repeat 7
+```
+
+To inspect inland Fire and incident Aurora on the same world, centre the
+two sets of refinements on their respective sources. Keep their terrain
+checkpoints separate so either study can be reopened with `--reuse` and
+the corresponding `--out`.
+
+```sh
+scripts/science temperature --seed 19 --focus 1628975.2650176678 2273851.590106007 --out .artifacts/noise-lab/out/temperature/s19/fire
+scripts/science temperature --seed 19 --focus 4568904.593639576 726148.4098939929 --out .artifacts/noise-lab/out/temperature/s19/aurora
+```
+
+The default selections follow high ground beside a coast. Use
+`--focus X_M Y_M` to centre both refinements on one place. The sheets in
+`.artifacts/noise-lab/out/temperature/` show mean air temperature,
+seasonal range, marine influence with surface wind, and the combined
+local adjustment. Each level also has an `-effects.png` sheet separating
+elevation, microclimate and every registered air heating response in
+degrees Celsius. The NPZ uses the response names, including
+`fire.warming`, `aurora.cooling` and `salt.albedo`.
+Each panel uses the same colour scale across levels. The NPZ holds station
+coordinates, background, maritime cost, the realized adjustment and each
+contribution, including separate arrays for slope aspect, cold pooling
+and lee warming. The magic panels show direct temperature effects. They
+exclude indirect effects through terrain, wind or sea temperature.
+
+`--reuse` reads the three saved terrain checkpoints. `temperature.json`
+reports median thermal solve time with wind, ocean and magic samples ready.
+The separately timed maritime traversal is included in that solve.
+Rendering, diagnostics and GIS publication are excluded.
 
 ## Geology
 

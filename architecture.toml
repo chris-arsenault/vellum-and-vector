@@ -172,9 +172,22 @@ exclude_paths = [
 ]
 authorities = ["docs/adr/0031-library-owned-scale-resolution.md", "docs/design/copperhead.md"]
 
+[components."copperhead.processes.world"]
+role = "process"
+responsibility = "Resolve world questions and sample the current native products for generation and inspection."
+paths = ["python/src/atlas/generation/copperhead/processes/world.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.world"]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = ["docs/design/copperhead.md"]
+
 [components."copperhead.processes.climate"]
 role = "process"
-responsibility = "Realize planetary history, wind and ocean circulation on finished geology, refining from the immediate parent."
+responsibility = "Realize planetary history, wind, ocean circulation and air temperature on finished geology, refining from the immediate parent."
 paths = ["python/src/atlas/generation/copperhead/processes/climate/**/*.py"]
 exclude_paths = []
 public_contracts = ["atlas.generation.copperhead.processes.climate"]
@@ -182,6 +195,13 @@ may_depend_on = []
 forbid_depend_on = [
     "atlas.generation",
     "atlas.generation.adapters",
+    "copperhead.magic.models",
+    "copperhead.magic.layers",
+    "copperhead.processes.magic",
+    "copperhead.processes.geology",
+    "copperhead.processes.world",
+    "copperhead.families",
+    "copperhead.landforms",
 ]
 authorities = ["docs/design/copperhead.md"]
 
@@ -281,7 +301,6 @@ paths = [
     "python/src/atlas/generation/copperhead/catalogues/landforms/**/*.py",
     "python/src/atlas/generation/copperhead/catalogues/substrate.py",
 ]
-may_depend_on = ["copperhead.terrain", "copperhead.resolution"]
 
 [components."copperhead.magic.layers"]
 role = "product"
@@ -292,7 +311,6 @@ paths = ["python/src/atlas/generation/copperhead/products/magic.py"]
 role = "catalogue"
 responsibility = "Physical magic recipes read geological substrates, field values, and resolution contracts. They never run generation or own family policies."
 paths = ["python/src/atlas/generation/copperhead/catalogues/magic/**/*.py"]
-may_depend_on = ["copperhead.products", "copperhead.terrain", "copperhead.resolution"]
 
 [components."copperhead.processes.magic"]
 role = "process"
@@ -498,3 +516,13 @@ forbid_identifiers = [
     "Foreland",
     "Atoll",
 ]
+
+[[rules]]
+id = "ARCH-CLIMATE-INPUTS"
+principle = "Producer-owned physical interactions"
+description = "Climate consumers may only apply composed physical answers and completed products."
+remedy = "Ask the surface for a physical quantity or transport the incident field. Register each contribution at the producer."
+authority = "docs/design/copperhead.md"
+applies_to_components = ["copperhead.processes.climate"]
+forbid_imports = ["Sites", "Book", "Inputs", "Contribution", "Response", "magic"]
+forbid_calls_or_attrs = [".state_at", "._native_fields", ".magnitude", ".geology", ".magic", ".book", ".answers", ".contributions", ".peak", ".locations", ".scalar", ".sources", ".native_fields", ".combine", ".response"]

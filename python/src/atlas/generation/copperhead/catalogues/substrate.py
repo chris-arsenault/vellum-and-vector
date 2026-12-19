@@ -10,12 +10,12 @@ from atlas.generation.copperhead.grid import (
     GaborKernel,
     Grid,
     Spectrum,
+    accommodate,
     fractal2d,
     gabor2d,
     smoothstep,
     worley2d,
 )
-from atlas.generation.copperhead.products.terrain import accommodate
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.materials.crust import Crust
 

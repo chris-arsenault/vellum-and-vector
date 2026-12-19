@@ -1,6 +1,6 @@
 """Realized magical occurrences and their contributions at terrain resolution."""
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from math import ceil
 from typing import override
@@ -10,7 +10,9 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import XY, Field
-from atlas.generation.copperhead.catalogues.magic.fire import FireSystem
+from atlas.generation.copperhead.catalogues.interactions import Locations, Sources
+from atlas.generation.copperhead.catalogues.magic.fields import Aurora, Locus, Pressure
+from atlas.generation.copperhead.catalogues.magic.fire import FireSystem, geothermal
 from atlas.generation.copperhead.catalogues.magic.medium import (
     Influence,
     Model,
@@ -19,10 +21,9 @@ from atlas.generation.copperhead.catalogues.magic.medium import (
     Style,
 )
 from atlas.generation.copperhead.catalogues.magic.veil import Opening
+from atlas.generation.copperhead.displacement import Flow
 from atlas.generation.copperhead.families.resolution import Family, Subject
 from atlas.generation.copperhead.grid import Grid
-
-from .fields import Aurora, Locus, Pressure
 
 
 @dataclass(frozen=True)
@@ -139,6 +140,11 @@ class Layer(Mapping[UUID, Occurrence]):
 class FireLayer(Layer):
     systems: tuple[FireSystem, ...]
 
+    def active(self, grid: Grid) -> Field:
+        """Select geothermal sources before combining overlapping footprints."""
+        ids = [uid for uid, item in self.items() if geothermal(item.source.style)]
+        return self.sample(grid, "energy", ids=ids)
+
 
 @dataclass(frozen=True)
 class VeilLayer(Layer):
@@ -154,6 +160,36 @@ class Magic:
     aurora: Aurora
     pressure: Pressure
     veil: VeilLayer
+
+    @property
+    def locations(self) -> Locations:
+        return {"pressure.sources": self.pressure.origins}
+
+    def fields(
+        self, grid: Grid, material: Callable[[Field], Field], movement: Flow | None
+    ) -> Sources:
+        fields: dict[str, Callable[[], Field]] = {
+            "fire.energy": lambda: self.fire.sample(grid, "energy"),
+            "fire.energy.active": lambda: self.fire.active(grid),
+            "aurora.incident": lambda: self.aurora.incident,
+            "greenwood.vitality": lambda: self.greenwood.sample(grid, "vitality"),
+            "salt.deposit": lambda: self.salt.sample(grid, "deposit"),
+            "hallowed.sanctity": lambda: self.hallowed.sample(grid, "sanctity"),
+            "aurora.retained": lambda: self.aurora.retained,
+            "pressure.intensity": lambda: self.pressure.intensity,
+            "veil.tear": lambda: self.veil.sample(grid, "tear"),
+            "fire.hardening": lambda: material(self.fire.sample(grid, "hardening")),
+            "aurora.crystal": lambda: material(self.aurora.crystal),
+            "salt.deposit.material": lambda: material(self.salt.sample(grid, "deposit")),
+            "salt.dissolved": lambda: self.salt.sample(grid, "dissolved"),
+            "pressure.flux.east": lambda: self.pressure.flux_x,
+            "pressure.flux.north": lambda: self.pressure.flux_y,
+            "veil.residual": lambda: self.veil.sample(grid, "residual"),
+        }
+        if movement:
+            fields["veil.displacement.east"] = lambda: movement.forward.east
+            fields["veil.displacement.north"] = lambda: movement.forward.north
+        return fields
 
 
 __all__ = [

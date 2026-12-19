@@ -10,7 +10,7 @@ from atlas.generation.copperhead.catalogues.tectonics import Role
 from atlas.generation.copperhead.grid import smoothstep
 from atlas.generation.copperhead.processes.continents import Coast
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Samples, Structure
-from atlas.generation.copperhead.products.terrain import Surface, Window
+from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.spatial import copies
 from atlas.generation.materials.crust import CRUSTS, Crust
 from atlas.generation.materials.rock import ROCKS
@@ -82,5 +82,5 @@ def develop(coast: Coast, st: Structure, seed: int, roughness: float) -> tuple[S
         to_break,
     )
     target = np.where(shore > 0, land * smoothstep(0.0, wavelength * 0.02, shore), sea)
-    surface = coast.surface.apply([Window(grid).edit("blend", target, 1.0 - coast.coverage)])
+    surface = coast.blend_substrate(target)
     return surface, samples

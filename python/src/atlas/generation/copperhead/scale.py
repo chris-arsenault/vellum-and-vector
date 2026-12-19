@@ -55,6 +55,11 @@ class Scale(BaseModel):
         return sqrt(self.width * self.height)
 
     @property
+    def stations_across(self) -> int:
+        """Climate stations along the short side of the frame."""
+        return {"draft": 28, "standard": 48, "fine": 76}[self.quality]
+
+    @property
     def coarse(self) -> float:
         return {"draft": 2.0, "standard": 1.0, "fine": 0.5}[self.quality]
 

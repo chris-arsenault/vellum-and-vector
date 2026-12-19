@@ -13,14 +13,17 @@ from scipy import ndimage as ndi
 from shapely import LineString, Point, box
 
 from atlas.generation.copperhead.arrays import XY, Field, identity, key
-from atlas.generation.copperhead.families.population import Distribution
-from atlas.generation.copperhead.families.resolution import Effect, Family, Radii, Subject
+from atlas.generation.copperhead.catalogues.geography import (
+    CRUST_KEYS,
+    ROCK_KEYS,
+    Structure,
+    Surface,
+)
+from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms
 from atlas.generation.copperhead.grid import Grid, Spectrum, fractal2d, smoothstep
-from atlas.generation.copperhead.products.landforms import Feature, Landforms
-from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Structure
-from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.skeletons import Segment, rasterize_segments
 from atlas.generation.copperhead.spatial import parts
+from atlas.generation.copperhead.subjects import Distribution, Effect, Family, Radii, Subject
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
 

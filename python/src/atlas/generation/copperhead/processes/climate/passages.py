@@ -9,6 +9,7 @@ from shapely.affinity import translate
 from shapely.ops import nearest_points
 
 from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.catalogues.fields import BeamOrigin
 from atlas.generation.copperhead.chance import draws
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import (
@@ -18,7 +19,6 @@ from atlas.generation.copperhead.products.climate import (
     Passage,
     Wind,
 )
-from atlas.generation.copperhead.products.fields import Pressure
 from atlas.generation.copperhead.products.provinces import Indices
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import (
@@ -53,6 +53,7 @@ class MarineChart:
     seed: int
     interiors: Geometry
     coast: Field
+    height_m: Field
 
     def exchange(self, a: Geometry, b: Geometry) -> Geometry | None:
         """Test the short crossing and lateral deflections, favouring deep open water."""
@@ -63,7 +64,7 @@ class MarineChart:
         mid = (start + end) * 0.5
         options = mid + np.array([0.0, -0.12, 0.12, -0.3, 0.3, -0.6, 0.6])[:, None] * [-dy, dx]
         x, y = options[:, 0], options[:, 1]
-        depth = -self.wind.grid.linear(self.wind.height_m, x, y, wraps=self.wind.wraps)
+        depth = -self.wind.grid.linear(self.height_m, x, y, wraps=self.wind.wraps)
         clearance = -self.wind.grid.linear(self.coast, x, y, wraps=self.wind.wraps)
         scores = np.minimum(3500, depth) + 0.005 * np.minimum(clearance, 9.45 * self.wind.grid.step)
         order = np.argsort(-scores)
@@ -92,29 +93,17 @@ class MarineChart:
                     uid = identity(self.seed, f"strait/{self.scale.bounds}/{i}/{j}")
                     yield Passage(uid, path, min(width, path.length * 0.28), vigor * 0.6 * 0.86)
 
-    def beams(self, layer: Pressure) -> Iterator[Passage]:
-        """Follow the dominant travelling arrival of each actual Pressure source."""
-        grid, rows = layer.arrivals.grid, layer.arrivals.rows
-        for i, site in enumerate(layer.sources):
-            lanes = rows[rows[:, 1] == i]
-            if not len(lanes):
-                continue
-            lanes = np.asarray(lanes, dtype=np.float64)
-            strength: Field = np.hypot(lanes[:, 3], lanes[:, 4])
-            peak = int(strength.argmax())
-            r, c = divmod(int(lanes.item(peak, 0)), len(grid.x))
-            power = layer.intensity.item(r, c)
-            if power < MIN_BEAM or strength[peak] <= 0:
-                continue
-            direction: Field = lanes[peak, 3:5] / strength.item(peak)
-            centre = np.array([grid.x[c], grid.y[r]])
-            step = self.wind.grid.step
-            line = geo.LineString(centre + np.arange(-3, 13)[:, None] * step * direction)
-            yield from cut(
-                Passage(identity(site.id, "marine"), line, 1.4 * step, power, site.id),
-                self.domain,
-                self.ground,
-            )
+    def beam(self, provider: str, origin: BeamOrigin) -> Iterator[Passage]:
+        if origin.power < MIN_BEAM:
+            return
+        step = self.wind.grid.step
+        line = geo.LineString(
+            np.array(origin.launch) + np.arange(-3, 13)[:, None] * step * np.array(origin.direction)
+        )
+        route = Passage(
+            identity(origin.id, "marine"), line, 1.4 * step, origin.power, origin.id, provider
+        )
+        yield from cut(route, self.domain, self.ground)
 
     def refine(self, passage: Passage) -> Passage:
         points = coords(passage.path)
@@ -124,7 +113,7 @@ class MarineChart:
         u, v = unit(delta[:, 0], delta[:, 1])
         offset = np.column_stack((-v, u)) * min(passage.width_m, self.wind.grid.step) * 0.3
         options = np.stack((mid, mid + offset, mid - offset))
-        z = self.wind.grid.linear(self.wind.height_m, options[:, :, 0], options[:, :, 1])
+        z = self.wind.grid.linear(self.height_m, options[:, :, 0], options[:, :, 1])
         best = options[z.argmin(axis=0), np.arange(len(a))]
         path = geo.LineString(np.vstack((np.stack((a, best), axis=1).reshape(-1, 2), points[-1])))
         return (
@@ -134,18 +123,29 @@ class MarineChart:
         )
 
     def routes(
-        self, controls: CurrentControls, layer: Pressure, parent: Ocean | None, chart: Scale
+        self,
+        controls: CurrentControls,
+        origins: tuple[tuple[str, BeamOrigin], ...],
+        parent: Ocean | None,
+        chart: Scale,
     ) -> tuple[Passage, ...]:
+        proposed = (route for provider, origin in origins for route in self.beam(provider, origin))
         found: list[Passage] = []
         if parent is None:
-            found.extend(self.beams(layer))
+            found.extend(proposed)
         else:
             inherited = (
                 local_routes(parent.passages, chart, self.scale)
                 if parent.wraps
                 else parent.passages
             )
+            # A newly resolved source has its own local beam. Preserve inherited
+            # routes from outside the crop even when the source itself is absent.
+            local = {s.id for _, s in origins if self.domain.covers(geo.Point(s.centre))}
+            found.extend(route for route in proposed if route.source in local)
             for route in inherited:
+                if route.source in local:
+                    continue
                 if not self.domain.intersects(route.path):
                     found.append(route)
                     continue
@@ -191,14 +191,19 @@ class MarineChart:
                 break
             if not self.scale.bounds[1] <= y <= self.scale.bounds[3]:
                 break
-            height = wind.grid.linear(wind.height_m, np.array([x]), np.array([y]), wraps=wind.wraps)
+            height = wind.grid.linear(self.height_m, np.array([x]), np.array([y]), wraps=wind.wraps)
             if height.item() > BARRIER_M:
                 break
             points.append((x, y))
         if len(points) <= 1:
             return None
         return Passage(
-            identity(route.id, "storm"), geo.LineString(points), 2 * step, 1.0, route.source
+            identity(route.id, "storm"),
+            geo.LineString(points),
+            2 * step,
+            1.0,
+            route.source,
+            route.provider,
         )
 
     def apply(self, base: Drift, routes: tuple[Passage, ...]) -> Drift:

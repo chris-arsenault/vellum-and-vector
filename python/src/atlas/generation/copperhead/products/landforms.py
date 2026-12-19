@@ -2,14 +2,17 @@
 
 from dataclasses import dataclass
 
-from atlas.generation.copperhead.catalogues.landforms.definition import Formation, Group, Section
+from atlas.generation.copperhead.catalogues.landforms.definition import (
+    Feature,
+    Formation,
+    Group,
+    Section,
+)
 from atlas.generation.copperhead.controls import Landforms as Controls
-from atlas.generation.copperhead.families.resolution import Family, Subject
+from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.scale import Scale
 
 __all__ = ["Feature", "Formation", "Group", "Landforms", "Section"]
-
-type Feature = Subject[Formation]
 
 
 @dataclass(frozen=True)

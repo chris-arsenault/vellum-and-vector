@@ -1,20 +1,29 @@
 """Marine sources and directional force carried through shelves, coasts and rock."""
 
+from collections.abc import Callable, Iterator
 from math import ceil, cos, hypot, sin, tau
 
 import contourpy
 import numpy as np
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.arrays import Field, Indices, identity, key
+from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS, Continents, Surface
+from atlas.generation.copperhead.catalogues.interactions import (
+    BEAMS,
+    LIFT,
+    MOBILITY,
+    SEA_HEAT,
+    STORM,
+    WAVES,
+    Beams,
+    Inputs,
+)
+from atlas.generation.copperhead.catalogues.magic.fields import Locus, Pressure
 from atlas.generation.copperhead.chance import Stream
-from atlas.generation.copperhead.families.population import Distribution, members
 from atlas.generation.copperhead.grid import Grid, gradient, smoothstep
-from atlas.generation.copperhead.products.continents import Continents
-from atlas.generation.copperhead.products.fields import Locus, Pressure
-from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Indices
-from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.spatial import segments
+from atlas.generation.copperhead.subjects import Distribution, Member
 from atlas.generation.copperhead.transport import Arrivals, transport
 from atlas.generation.materials.rock import ROCKS
 
@@ -28,7 +37,12 @@ LANES_PER_CELL = 6
 HARDNESS = np.array([ROCKS[k].hardness for k in ROCK_KEYS])
 
 
-def sources(land: Continents, surface: Surface, shore: Field) -> tuple[Locus, ...]:
+def sources(
+    land: Continents,
+    surface: Surface,
+    shore: Field,
+    members: Callable[[Distribution], Iterator[Member]],
+) -> tuple[Locus, ...]:
     """Rank deep offshore sites in open water, with spacing across the seam."""
     scale = land.scale
     span = scale.span
@@ -234,7 +248,7 @@ def field(sites: tuple[Locus, ...], paths: Arrivals, z: Field, sigma: float) -> 
     standing = np.maximum(0.0, 0.5 * (intensity**2 + u * u + v * v) - x * x - y * y)
     opposition = np.divide(standing, intensity, out=np.zeros_like(x), where=intensity > 0)
     absorption = total(a[:, 5] + a[:, 6])
-    return Pressure(sites, paths, intensity, x, y, opposition, absorption)
+    return Pressure(sites, paths, intensity, x, y, opposition, absorption, sigma)
 
 
 def excavate(layer: Pressure, surface: Surface, rock: Indices, shore: Field) -> tuple[Field, Field]:
@@ -250,7 +264,46 @@ def excavate(layer: Pressure, surface: Surface, rock: Indices, shore: Field) -> 
     return -coverage * 400 * work / (work + 0.12), coverage
 
 
-def marine_response(power: Field, height_m: Field) -> tuple[Field, Field, Field]:
-    """Travelling Pressure warms the water. Shelves convert more of it to upwelling and storms."""
-    lift = power / (1 + np.abs(height_m) / 450)
-    return 6 * power, lift, 0.35 * power + 0.65 * lift
+def resistance(intensity: Field) -> Field:
+    """Travelling Pressure resists the near-surface wind."""
+    return 1.0 / (1.0 + 1.5 * intensity)
+
+
+def marine_power(s: Inputs) -> Field:
+    wet = s.native_fields["coast.distance"]() <= 0
+    power = np.where(wet, s.native_fields["pressure.intensity"](), 0.0)
+    peak = s.grid.strongest(s.native, power, wraps=s.wraps)
+    return np.where(s.coast <= 0, peak, 0.0)
+
+
+def marine_lift(s: Inputs) -> Field:
+    return s.value(POWER) / (1 + np.abs(s.elevation) / 450)
+
+
+def beams(s: Inputs) -> Beams:
+    """Keep direction and magnitude together when reducing a coastal footprint."""
+    wet = s.native_fields["coast.distance"]() <= 0
+    east, north = s.grid.strongest_vector(
+        s.native,
+        np.where(wet, s.native_fields["pressure.flux.east"](), 0.0),
+        np.where(wet, s.native_fields["pressure.flux.north"](), 0.0),
+        wraps=s.wraps,
+    )
+    return Beams(
+        s.locations["pressure.sources"](s.native_fields["coast.distance"]()),
+        s.value(POWER),
+        east,
+        north,
+    )
+
+
+POWER = WAVES.response("pressure.power", marine_power)
+
+RESPONSES = (
+    BEAMS.response("pressure.beams", beams),
+    POWER,
+    MOBILITY.response("pressure.resistance", lambda s: resistance(s.peak("pressure.intensity"))),
+    SEA_HEAT.response("pressure.warming", lambda s: 6 * s.value(POWER)),
+    LIFT.response("pressure.lift", marine_lift),
+    STORM.response("pressure.storms", lambda s: 0.35 * s.value(POWER) + 0.65 * marine_lift(s)),
+)

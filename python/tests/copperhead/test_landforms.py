@@ -9,6 +9,7 @@ from shapely import LineString, MultiPolygon, Point, Polygon, box, maximum_inscr
 
 from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.landforms import settings, volcanics
+from atlas.generation.copperhead.catalogues.landforms.constituents import constituents
 from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
 from atlas.generation.copperhead.catalogues.landforms.mountains import MountainStyle
 from atlas.generation.copperhead.catalogues.landforms.plateaus import PlateauStyle
@@ -149,21 +150,15 @@ def test_older_track_members_lose_heat_and_relief() -> None:
     at = settings.Ground(
         HOST,
         3e8,
-        Crust.OCEAN_BASALT,
-        Rock.BASALT,
         0.1,
-        Role.TRACK,
-        0.05,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
         -6.0,
-        marine=True,
+        settings.Tectonics(Role.TRACK, 0.05, 0.0, 0.0, 0.0),
+        settings.Bedrock(Crust.OCEAN_BASALT, Rock.BASALT, 0.0, 0.0),
     )
     young = settings.volcano(at, landforms.DEFAULT, Stream(17))
-    old = settings.volcano(replace(at, station=0.95), landforms.DEFAULT, Stream(17))
+    old = settings.volcano(
+        replace(at, tectonics=replace(at.tectonics, station=0.95)), landforms.DEFAULT, Stream(17)
+    )
     assert young.kind == old.kind == "seamount"
     assert young.heat > old.heat
     assert young.relief > old.relief
@@ -196,20 +191,12 @@ def test_peak_ring_is_part_of_one_signed_impact() -> None:
 
 def test_compression_favours_fold_belts_in_bedded_rock() -> None:
     ground = settings.Ground(
-        source=HOST,
-        area=8e9,
-        crust=Crust.SEDIMENTARY,
-        rock=Rock.SHALE,
-        bearing=0.0,
-        role=Role.SUTURE,
-        station=0.5,
-        compression=1.0,
-        extension=0.0,
-        bedding=0.95,
-        contact=0.0,
-        junction=0.0,
-        cold=10.0,
-        marine=False,
+        HOST,
+        8e9,
+        0.0,
+        10.0,
+        settings.Tectonics(Role.SUTURE, 0.5, 1.0, 0.0, 0.0),
+        settings.Bedrock(Crust.SEDIMENTARY, Rock.SHALE, 0.95, 0.0),
     )
 
     def folds(site: settings.Ground) -> int:
@@ -218,7 +205,9 @@ def test_compression_favours_fold_belts_in_bedded_rock() -> None:
             for i in range(48)
         )
 
-    rift = replace(ground, role=Role.RIFT, compression=0.0, extension=1.0)
+    rift = replace(
+        ground, tectonics=replace(ground.tectonics, role=Role.RIFT, compression=0.0, extension=1.0)
+    )
     assert folds(ground) > 2 * folds(rift)
 
 
@@ -655,3 +644,14 @@ def test_sanctuary_redirects_only_new_tectonic_load_into_exposed_flanks() -> Non
         inherited=InheritedRelief(frozenset({ridge.id}), ground.grid.step),
     )
     assert not np.any(inherited.change)
+
+
+def test_relabelling_a_range_does_not_change_its_subordinate_relief() -> None:
+
+    belt = fold_belt(Point(5e5, 5e5))
+    belt = replace(belt, body=belt.centre.buffer(1000))
+    labelled = replace(belt, domain=replace(belt.domain, kind="upland dome"))
+    for host in (belt, labelled):
+        spurs = constituents(host, landforms.DEFAULT, 1000)
+        assert spurs
+        assert all(not constituents(spur, landforms.DEFAULT, 1000) for spur in spurs)

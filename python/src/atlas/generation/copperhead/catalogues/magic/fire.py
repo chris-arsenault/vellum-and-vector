@@ -12,13 +12,23 @@ from shapely import LineString, Point, box
 from shapely.ops import linemerge, substring
 
 from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.catalogues.geography import (
+    ROCK_KEYS,
+    Structure,
+)
+from atlas.generation.copperhead.catalogues.interactions import (
+    DEEP,
+    HEAT,
+    PRESSURE,
+    Inputs,
+    Question,
+)
+from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Group, Landforms
 from atlas.generation.copperhead.chance import Stream, noise
 from atlas.generation.copperhead.contacts import trace
-from atlas.generation.copperhead.families.population import Distribution
 from atlas.generation.copperhead.grid import gaussian, smoothstep
-from atlas.generation.copperhead.products.landforms import Feature, Group, Landforms
-from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Structure
 from atlas.generation.copperhead.spatial import Geometry, coords, parts
+from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
 
@@ -29,6 +39,9 @@ SPENT_STAGE = 2
 MODERATE_JOINTING = 0.32
 HIGH_JOINTING = 0.61
 STORED_THRESHOLD = 0.46
+VEIN_WARMING_C = 4.0
+CORE_WARMING_C = 6.0
+MAX_WARMING_C = VEIN_WARMING_C + CORE_WARMING_C
 
 # Physical dimensions of the reference ore body used for the composition study.
 REFERENCE_SPAN_M = 32000.0
@@ -437,5 +450,29 @@ def geothermal(style: Style) -> bool:
 
 
 def warming_c(energy: Field) -> Field:
-    """Map active vein intensity into the four-degree source scale."""
-    return 4 * np.tanh(energy)
+    """Keep faint veins mild and concentrate extra heat in powerful cores."""
+    activity = np.tanh(energy)
+    return VEIN_WARMING_C * activity + CORE_WARMING_C * activity**2
+
+
+def pressure_change(energy: Field) -> Field:
+    """The atmospheric low follows geothermal activity independently of local heat."""
+    return -2.0 * np.tanh(energy)
+
+
+ACTIVE = Question("exposed geothermal energy")
+
+
+def active(s: Inputs) -> Field:
+    exposed = np.where(
+        s.native_fields["terrain"]() >= 0, s.native_fields["fire.energy.active"](), 0.0
+    )
+    return s.grid.strongest(s.native, exposed, wraps=s.wraps)
+
+
+RESPONSES = (
+    ACTIVE.response("fire.exposed", active),
+    HEAT.response("fire.warming", lambda s: warming_c(s.ask(ACTIVE))),
+    PRESSURE.response("fire.low", lambda s: pressure_change(s.ask(ACTIVE))),
+    DEEP.response("fire.circulation", lambda s: pressure_change(s.ask(ACTIVE))),
+)

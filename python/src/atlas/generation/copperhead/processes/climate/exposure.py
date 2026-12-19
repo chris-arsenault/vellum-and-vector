@@ -1,6 +1,6 @@
 """Turn and accelerate air over dry ground, using immediate-parent exterior support."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import cos, radians, sin
 from math import pow as power
 
@@ -8,8 +8,10 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.catalogues.interactions import CANOPY, MOBILITY, PRESSURE
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import Circulation, Flow, Wind, WindControls
+from atlas.generation.copperhead.products.questions import Forcing
 
 from .planetary import gradient, smooth, unit
 
@@ -28,6 +30,12 @@ class Stations:
     coast: Field
     wraps: bool
     period: float | None
+
+    @property
+    def ground(self) -> Field:
+        # At a shoreline the height and distance interpolations can pick different
+        # sides. Seafloor depth must never count as a below-sea-level land basin.
+        return np.where(self.coast > 0, np.maximum(self.height_m, 0.0), 0.0)
 
     def inherit(self, parent: Wind) -> Circulation:
         x, y = self.grid.points()
@@ -49,7 +57,7 @@ class Stations:
             return values.item(0) + grid.step * np.arange(-PAD, len(values) + PAD, dtype=float)
 
         padded = Grid(extend(grid.x), extend(grid.y), grid.step)
-        dry = np.maximum(self.height_m, 0.0)
+        dry = self.ground
         if parent is None:
             top = np.pad(dry, ((PAD, PAD), (0, 0)), mode="edge")
             return padded, np.pad(top, ((0, 0), (PAD, PAD)), mode="wrap" if self.wraps else "edge")
@@ -65,10 +73,7 @@ class Stations:
         u, v = unit(flow.east, flow.north)
         for anchor in controls.bearings:
             x, y = self.grid.points()
-            dx = x - anchor.center[0]
-            if self.period:
-                dx -= self.period * np.rint(dx / self.period)
-            weight = smooth(1 - np.hypot(dx, y - anchor.center[1]) / anchor.radius_metres)
+            weight = anchor.weight(x, y, self.period)
             theta = radians(anchor.value)
             u, v = unit(
                 (1 - weight) * u + weight * cos(theta), (1 - weight) * v + weight * sin(theta)
@@ -104,11 +109,7 @@ class Stations:
         barrier = np.clip(rise(1.5) / relief(1.5 * step), 0, 1)
         # Retain unresolved broad lee effects. Replacing a horizon with a second
         # estimate of the same ridge must never apply its attenuation twice.
-        shelter = (
-            np.zeros_like(x)
-            if parent is None
-            else parent.grid.linear(parent.shelter, x, y, wraps=parent.wraps)
-        )
+        shelter = np.zeros_like(x) if parent is None else parent.inherited_shelter(x, y)
         for factor in (1.5, 2.5, 4.5):
             np.maximum(shelter, np.minimum(0.9, rise(-factor) / relief(factor * step)), out=shelter)
         crest = np.clip((heights[inner] - blur(3.0)[inner]) / relief(3 * step), 0, 1)
@@ -124,3 +125,29 @@ class Stations:
         return Wind(
             self.grid, self.wraps, air, Flow(u * speed, v * speed, speed), shelter, self.height_m
         )
+
+
+def surface_wind(sites: Forcing, wind: Wind, strength: float) -> Wind:
+    """Apply local surface influences once, after inheriting the background."""
+    dx, dy = gradient(sites.ask(PRESSURE), wraps=wind.wraps)
+    # Drag persists in the wake downwind, including over a nearby sea.
+    grid = wind.grid
+    x, y = grid.points()
+    cover = sites.ask(CANOPY)
+    incoming = wind.surface
+    reach = 60000 / (1 + 60000 / (grid.step * min(len(grid.x), len(grid.y))))
+    shadow = grid.linear(
+        cover, x - reach * incoming.east, y - reach * incoming.north, wraps=wind.wraps
+    )
+    canopy = np.maximum(cover, shadow * 0.7)
+    drag = (1 - canopy) * sites.ask(MOBILITY)
+
+    east = sites.transport(drag * (incoming.east - strength * np.tanh(dx)))
+    north = sites.transport(drag * (incoming.north - strength * np.tanh(dy)))
+    shelter = 1 - (1 - wind.shelter) * (1 - canopy)
+    return replace(
+        wind,
+        surface=Flow(east, north, np.hypot(east, north)),
+        shelter=shelter,
+        terrain_shelter=wind.shelter,
+    )

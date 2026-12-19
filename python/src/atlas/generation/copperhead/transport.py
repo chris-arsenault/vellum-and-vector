@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import atlas_native
 import numpy as np
 
-from .arrays import Field, buffer, unpack
+from .arrays import Field, Indices, buffer, unpack
 from .grid import Grid
 
 
@@ -20,6 +20,14 @@ class Arrivals:
     @property
     def step(self) -> float:
         return self.grid.step
+
+    def gather(self, cells: Indices) -> tuple[Field, Indices]:
+        """Return all tagged arrivals and the request index for each lane."""
+        start = np.searchsorted(self.rows[:, 0], cells)
+        count = np.searchsorted(self.rows[:, 0], cells, side="right") - start
+        sample = np.repeat(np.arange(len(cells)), count)
+        offsets = np.arange(len(sample)) + (start + count - np.cumsum(count))[sample]
+        return self.rows[offsets], sample
 
     def inflow(self, target: Grid) -> Field:
         """Sample only inward travelling lanes across the four faces of a cut."""
@@ -54,11 +62,7 @@ class Arrivals:
                     0, len(self.grid.x) - 1
                 )
                 # Gather every arrival, including counter-propagating ones.
-                start = np.searchsorted(self.rows[:, 0], cell)
-                count = np.searchsorted(self.rows[:, 0], cell, side="right") - start
-                sample = np.repeat(np.arange(len(cell)), count)
-                offsets = np.arange(len(sample)) + (start + count - np.cumsum(count))[sample]
-                a = self.rows[offsets]
+                a, sample = self.gather(cell)
                 power = a[:, 3 + index] * sign * share[sample]
                 keep = power > 0
                 norm = np.hypot(a[keep, 3], a[keep, 4])

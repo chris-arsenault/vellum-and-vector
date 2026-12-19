@@ -1,6 +1,7 @@
 """Sanctity spreads along anchor links. A breach limits the whole enclosure."""
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from math import hypot, sqrt
 
 import numpy as np
@@ -8,11 +9,12 @@ from scipy import ndimage as ndi
 from shapely import box
 
 from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.catalogues.geography import Structure
+from atlas.generation.copperhead.catalogues.interactions import BARRIERS, Inputs
+from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms
 from atlas.generation.copperhead.chance import Stream
-from atlas.generation.copperhead.families.population import Distribution
 from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
-from atlas.generation.copperhead.products.landforms import Feature, Landforms
-from atlas.generation.copperhead.products.provinces import Structure
+from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
 
@@ -136,18 +138,41 @@ def obstacle_strength(sanctity: Field, width: float, *, wraps: bool) -> Field:
     return gaussian(sanctity, sigma)
 
 
-def flanks(blocked: Field, protected: Field, land: Field, width: float, *, wraps: bool) -> Field:
-    """Send signed relief along the exposed perimeter of a sanctuary."""
+@dataclass(frozen=True)
+class Diversion:
+    """Intercept signed work and return it to permeable flanks on this grid."""
 
-    def blur(field: Field, sigma: float) -> Field:
-        return ndi.gaussian_filter(field, sigma, mode=("constant", "wrap" if wraps else "constant"))
+    protected: Field
+    land: Field
+    width: float
+    wraps: bool
 
-    # The rim is permeable ground immediately beside protected ground.
-    # An open flank has room to take strain. A pinhole surrounded by
-    # strong links has very little, even when the hole itself is permeable.
-    free = land * openings(protected, protected)
-    rim = free * blur(protected, width / 2) * blur(free, width) ** 2
-    return divert(blocked, rim, lambda field: blur(field, 2 * width))
+    def split(self, incident: Field, intercept: Field) -> tuple[Field, Field]:
+        blocked = incident * intercept
+        if not np.any(blocked):
+            return blocked, blocked
+        protected, land, width, wraps = self.protected, self.land, self.width, self.wraps
+
+        def blur(field: Field, sigma: float) -> Field:
+            return ndi.gaussian_filter(
+                field, sigma, mode=("constant", "wrap" if wraps else "constant")
+            )
+
+        # The rim is permeable ground immediately beside protected ground.
+        # An open flank has room to take strain. A pinhole surrounded by
+        # strong links has very little, even when the hole itself is permeable.
+        free = land * openings(protected, protected)
+        rim = free * blur(protected, width / 2) * blur(free, width) ** 2
+        return blocked, divert(blocked, rim, lambda field: blur(field, 2 * width))
+
+    def __call__(self, incident: Field) -> Field:
+        blocked, received = self.split(incident, self.protected)
+        return incident - blocked + received
+
+
+def barrier(s: Inputs) -> Diversion:
+    ward = smoothstep(0, 0.6, s.peak("hallowed.sanctity"))
+    return Diversion(ward, np.ones_like(ward), 1.0, s.wraps)
 
 
 def crossing(incoming: Field, protected: Field) -> tuple[Field, Field]:
@@ -275,3 +300,5 @@ SANCTUARIES = Habitat(
     samples_per_cell=1,
     samples_per_source=REFERENCE_SAMPLES,
 )
+
+RESPONSES = (BARRIERS.response("hallowed.diversion", barrier),)

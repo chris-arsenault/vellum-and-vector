@@ -5,15 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum, auto
-from typing import TYPE_CHECKING
 
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.products.terrain import accommodate
-
-if TYPE_CHECKING:
-    from atlas.generation.copperhead.products.terrain import Edit, Patch, Window
+from atlas.generation.copperhead.grid import accommodate
+from atlas.generation.copperhead.patches import Edit, Patch, Window
 
 
 class Stage(IntEnum):
