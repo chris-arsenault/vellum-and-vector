@@ -18,7 +18,7 @@ from .impacts import INFILLED, ImpactStyle
 from .mountains import MountainStyle
 from .plans import Folds, Massif, Spine
 from .plateaus import FRIABLE, MASSIVE, STEPPED, Cuesta, Hogback, PlateauStyle, Tableland
-from .profiles import Profile, Situation
+from .profiles import Situation, Upland
 from .volcanics import (
     CALDERA,
     INTACT,
@@ -87,12 +87,6 @@ def pick[T](rng: Stream, options: list[tuple[T, float]]) -> T:
         if t < 0:
             return item
     return options[-1][0]
-
-
-def margin[P: Profile](
-    rng: Stream, options: tuple[P, ...], situation: Situation, **values: float
-) -> P:
-    return pick(rng, [(p, p.weight(situation, **values)) for p in options])
 
 
 def world_relief_scale(span: float) -> float:
@@ -171,16 +165,8 @@ def orogen(g: Ground, c: Controls, rng: Stream) -> Formation:
     ratio *= plan.elongation(rng.unit())
     length, width = g.dimensions(1 + (ratio - 1) * 0.64 / (0.32 + c.width))
     relief = uplift(width, wall, c) * gain
-    profile = margin(
-        rng,
-        possible,
-        Situation.RANGE,
-        relief=relief,
-        compression=a,
-        extension=d,
-        bedding=b,
-        cold=g.cold - 0.0055 * relief,
-    )
+    upland = Upland(relief, a, d, b, g.cold - 0.0055 * relief)
+    profile = pick(rng, [(p, p.weight(Situation.RANGE, upland)) for p in possible])
     style = MountainStyle(
         unit(c.asymmetry * (0.4 + d)),
         unit(1 - wall + 0.24 * (1 - ROCKS[g.bed.rock].hardness)),
@@ -240,7 +226,7 @@ def platform(g: Ground, c: Controls, rng: Stream) -> Formation:
     )
     length, width = g.dimensions(ratio, 0.68 + c.width)
     relief = uplift(width, wall, c) * gain
-    profile = margin(rng, profiles.RIMS, kind.margin, relief=relief)
+    profile = pick(rng, [(p, p.weight(kind.margin, relief)) for p in profiles.RIMS])
     beds = (
         FRIABLE
         if rock.competence < FRIABLE_COMPETENCE
@@ -286,12 +272,9 @@ def impact(g: Ground, c: Controls, rng: Stream) -> Formation:
     kept = SURVIVAL[g.bed.crust]
     preservation = g.tectonics.preservation(rng.uniform(kept.least, kept.most))
     diameter = sqrt(4 * g.area / pi)
-    profile = margin(
-        rng,
-        profiles.CRATERS,
-        Situation.WET if g.bed.marine else Situation.DRY,
-        diameter=diameter,
-        preservation=preservation,
+    situation = Situation.WET if g.bed.marine else Situation.DRY
+    profile = pick(
+        rng, [(p, p.weight(situation, diameter, preservation)) for p in profiles.CRATERS]
     )
     form = profile.cavity(diameter)
     buried = g.bed.marine or preservation < INFILL_PRESERVATION
@@ -380,7 +363,7 @@ def volcano(g: Ground, c: Controls, rng: Stream) -> Formation:
     lo, hi = edifice.ages
     years = lo + (hi - lo) * age
     ratio = rng.uniform(1.6, 3.2) if g.tectonics.role == Role.RIFT else edifice.elongation
-    profile = margin(rng, profiles.EDIFICES, edifice.vent, age=years, elongation=ratio)
+    profile = pick(rng, [(p, p.weight(edifice.vent, years, ratio)) for p in profiles.EDIFICES])
     build, collapse = profile.explain(edifice.build, edifice.collapse)
     style = VolcanicStyle(collapse, age, build)
     _, diameter = g.dimensions(ratio, 0.68 + c.width)

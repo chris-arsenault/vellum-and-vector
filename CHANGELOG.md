@@ -4,6 +4,11 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- New worlds order the rocks of a metamorphic belt by how deeply each was buried. In new
+  Copperhead worlds, coasts, mountain fronts and island chains answer temperature, relief
+  and size a little differently, so a seed draws somewhat different land than before.
+  [Copperhead](docs/design/copperhead.md)
+
 - Continents split by rifting are named as landmasses in Copperhead worlds. They were listed
   as islands. A region also regrows the crests of a mountain range when the range is given a
   new course, size or style. Copperhead maps made before this change stay viewable but cannot

@@ -1,9 +1,8 @@
 """How strongly each kind of ground favours a choice: one leaves it as likely as it was."""
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields
 from itertools import pairwise
-from typing import override
 
 from atlas.generation.copperhead.arrays import XY
 
@@ -28,56 +27,157 @@ class Spline:
         return last[1]
 
 
+def at(measure: float) -> dict[str, float]:
+    """Where a named ground lies on the measure of its cause."""
+    return {"at": measure}
+
+
 @dataclass(frozen=True, kw_only=True)
-class Preference(ABC):
-    """Weights for one cause, each named for the ground it describes."""
+class Preference:
+    """Weights for one cause, each named for the ground it describes.
+
+    Ground left unnamed takes its weight from the named ground either side. A preference which
+    names none is indifferent."""
 
     @property
-    @abstractmethod
-    def spline(self) -> Spline:
-        """Where on the cause's own measure each named ground lies."""
+    def points(self) -> tuple[XY, ...]:
+        weights: dict[str, float | None] = vars(self)
+        marks: dict[str, Mapping[str, float]] = {f.name: f.metadata for f in fields(self)}
+        return tuple(
+            (marks[name]["at"], weight) for name, weight in weights.items() if weight is not None
+        )
 
-    def value_at(self, measure: float) -> float:
-        return self.spline.value_at(measure)
+    @property
+    def stated(self) -> bool:
+        return bool(self.points)
+
+    def value_at(self, measure: float | None) -> float:
+        """The weight at any measure. A cause nobody has measured changes nothing."""
+        if measure is None or not self.stated:
+            return 1.0
+        return Spline(self.points).value_at(measure)
 
 
 @dataclass(frozen=True, kw_only=True)
 class LandSize(Preference):
     """By the share of the world's land which one continent holds."""
 
-    small: float
-    middling: float
-    large: float
-
-    @property
-    @override
-    def spline(self) -> Spline:
-        return Spline(((0.05, self.small), (0.25, self.middling), (0.6, self.large)))
+    small: float | None = field(default=None, metadata=at(0.05))
+    middling: float | None = field(default=None, metadata=at(0.25))
+    large: float | None = field(default=None, metadata=at(0.6))
 
 
 @dataclass(frozen=True, kw_only=True)
 class Breakup(Preference):
     """By how far the world's land has come apart, from one mass to many."""
 
-    whole: float
-    broken: float
-    shattered: float
-
-    @property
-    @override
-    def spline(self) -> Spline:
-        return Spline(((0.0, self.whole), (0.4, self.broken), (0.85, self.shattered)))
+    whole: float | None = field(default=None, metadata=at(0.0))
+    broken: float | None = field(default=None, metadata=at(0.4))
+    shattered: float | None = field(default=None, metadata=at(0.85))
 
 
 @dataclass(frozen=True, kw_only=True)
 class Latitude(Preference):
     """By distance from the equator, as a share of the way to the pole."""
 
-    tropical: float
-    temperate: float
-    polar: float
+    tropical: float | None = field(default=None, metadata=at(0.0))
+    temperate: float | None = field(default=None, metadata=at(0.55))
+    polar: float | None = field(default=None, metadata=at(0.9))
 
-    @property
-    @override
-    def spline(self) -> Spline:
-        return Spline(((0.0, self.tropical), (0.55, self.temperate), (0.9, self.polar)))
+
+@dataclass(frozen=True, kw_only=True)
+class Cold(Preference):
+    """By the temperature of the air in degrees Celsius. Glaciers last no warmer than cool."""
+
+    frozen: float | None = field(default=None, metadata=at(-25.0))
+    icy: float | None = field(default=None, metadata=at(-19.0))
+    cool: float | None = field(default=None, metadata=at(-12.0))
+    mild: float | None = field(default=None, metadata=at(2.0))
+    warm: float | None = field(default=None, metadata=at(13.0))
+
+
+@dataclass(frozen=True, kw_only=True)
+class Relief(Preference):
+    """By the height of the land in metres."""
+
+    flat: float | None = field(default=None, metadata=at(20.0))
+    low: float | None = field(default=None, metadata=at(100.0))
+    hilly: float | None = field(default=None, metadata=at(400.0))
+    high: float | None = field(default=None, metadata=at(1000.0))
+    alpine: float | None = field(default=None, metadata=at(2500.0))
+
+
+@dataclass(frozen=True, kw_only=True)
+class Concordance(Preference):
+    """By how closely the grain of the land runs along the shore."""
+
+    across: float | None = field(default=None, metadata=at(0.4))
+    oblique: float | None = field(default=None, metadata=at(0.6))
+    along: float | None = field(default=None, metadata=at(0.85))
+
+
+@dataclass(frozen=True, kw_only=True)
+class Strain(Preference):
+    """By how hard the crust is squeezed or stretched, as a share of the most it bears."""
+
+    slack: float | None = field(default=None, metadata=at(0.0))
+    moderate: float | None = field(default=None, metadata=at(0.5))
+    strong: float | None = field(default=None, metadata=at(1.0))
+
+
+@dataclass(frozen=True, kw_only=True)
+class Bedding(Preference):
+    """By how strongly the rock is layered."""
+
+    massive: float | None = field(default=None, metadata=at(0.0))
+    bedded: float | None = field(default=None, metadata=at(0.4))
+    laminated: float | None = field(default=None, metadata=at(0.75))
+
+
+@dataclass(frozen=True, kw_only=True)
+class Elongation(Preference):
+    """By length as a multiple of breadth."""
+
+    round: float | None = field(default=None, metadata=at(1.0))
+    oval: float | None = field(default=None, metadata=at(2.0))
+    drawn_out: float | None = field(default=None, metadata=at(3.0))
+
+
+@dataclass(frozen=True, kw_only=True)
+class Age(Preference):
+    """By years since the last eruption."""
+
+    fresh: float | None = field(default=None, metadata=at(1000.0))
+    mature: float | None = field(default=None, metadata=at(100000.0))
+    old: float | None = field(default=None, metadata=at(1000000.0))
+
+
+@dataclass(frozen=True, kw_only=True)
+class Diameter(Preference):
+    """By the breadth of a crater in metres."""
+
+    small: float | None = field(default=None, metadata=at(1000.0))
+    medium: float | None = field(default=None, metadata=at(7000.0))
+    broad: float | None = field(default=None, metadata=at(17000.0))
+    large: float | None = field(default=None, metadata=at(30000.0))
+    giant: float | None = field(default=None, metadata=at(80000.0))
+
+
+@dataclass(frozen=True, kw_only=True)
+class Preservation(Preference):
+    """By how much of a crater has survived."""
+
+    ruined: float | None = field(default=None, metadata=at(0.0))
+    worn: float | None = field(default=None, metadata=at(0.3))
+    weathered: float | None = field(default=None, metadata=at(0.6))
+    crisp: float | None = field(default=None, metadata=at(0.85))
+    pristine: float | None = field(default=None, metadata=at(1.0))
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChainLength(Preference):
+    """By the room a chain of islands has, in metres."""
+
+    short: float | None = field(default=None, metadata=at(50000.0))
+    long: float | None = field(default=None, metadata=at(160000.0))
+    vast: float | None = field(default=None, metadata=at(280000.0))

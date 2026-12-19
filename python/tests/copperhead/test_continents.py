@@ -34,7 +34,7 @@ from atlas.generation.copperhead.products.continents import (
 )
 from atlas.generation.copperhead.products.origins import OceanicIsland, Rifted, ShelfIsland
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.shapes import ZERO, Motif, Roughness
+from atlas.generation.copperhead.shapes import ZERO, BySize, Motif, Roughness
 from atlas.generation.copperhead.spatial import coords, polygons, union
 
 PLAIN = Scale(bounds=(0.0, 0.0, 800000.0, 400000.0), cylindrical=False, latitudes=None)
@@ -110,7 +110,7 @@ def test_child_shapes_wavelengths_just_below_parent_resolution(
     item = forms.COAST_BY_KEY["steam-fractured"]
     profile = replace(
         item.character,
-        roughness=Roughness(((6000.0, 0.0), (8000.0, 0.2), (10000.0, 0.0))),
+        roughness=Roughness(BySize(((6000.0, 0.0), (8000.0, 0.2), (10000.0, 0.0)))),
         inlets=Motif(),
         capes=Motif(),
         bodies=replace(item.character.bodies, rate=ZERO),

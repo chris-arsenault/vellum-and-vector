@@ -241,6 +241,7 @@ type _Layout = tuple[
     _Profile, bool, tuple[float, float], tuple[float, float, float, float], _Curve, _Curve, float
 ]
 
+def value_at_length(points: _Curve, metres: float) -> float: ...
 def keyed_draws(seed: int, stream: str, keys: list[int], count: int, normal: bool) -> bytes: ...
 def shape_courses(
     seed: int,

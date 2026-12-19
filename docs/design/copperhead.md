@@ -96,8 +96,11 @@ parameters and can request whole batches from the existing primitives.
 
 Preserve the [form catalogues and generic shaper](../adr/0032-shape-profiles-generic-shaper-and-feature-catalogues.md)
 along with their [teachers, descriptors and fitting workflow](../shape-profiles.md).
-The owning catalogue defines the forms, their causes and their curves over
-physical length. The process selects a form in context. The shaper evaluates
+The owning catalogue defines the forms, their causes and their traits over
+physical length. A trait is a [`BySize`](../../python/src/atlas/generation/copperhead/shapes.py),
+stated at named sizes or as a survey of real outlines and read by the same curve
+the shaper uses. A cause is a [preference](../../python/src/atlas/generation/copperhead/catalogues/preferences.py),
+a weight for each kind of ground it names. The process selects a form in context. The shaper evaluates
 it over the requested band. A child adds wavelengths its parent did not
 resolve. Keep the calibrated figures and the means to reproduce and inspect
 them in the science harness.

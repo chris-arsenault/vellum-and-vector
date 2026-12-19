@@ -1,98 +1,149 @@
 """Shape specifications shared by catalogues. Only this layer packs curves and primitives."""
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, replace
+from itertools import pairwise
+from typing import Literal, Self
 
 import atlas_native as native
 
 from .arrays import XY, Field, unpack
 
-type Curve = tuple[XY, ...]
+type Points = tuple[XY, ...]
 type Profile = tuple[
-    tuple[Curve, ...],
+    tuple[Points, ...],
     tuple[float, ...],
-    tuple[Curve, ...],
-    tuple[Curve, ...],
-    tuple[Curve, ...],
+    tuple[Points, ...],
+    tuple[Points, ...],
+    tuple[Points, ...],
     XY,
 ]
-type Layout = tuple[Profile, bool, XY, tuple[float, float, float, float], Curve, Curve, float]
+type Layout = tuple[Profile, bool, XY, tuple[float, float, float, float], Points, Points, float]
 CRYSTAL_CLEAVAGE = (0.0, 1.309)
-ZERO: Curve = ((1.0, 0.0),)
-ONE: Curve = ((1.0, 1.0),)
+# Sizes of feature which a trait is named for, in metres.
+FINE_M, MIDDLING_M, BROAD_M, GRAND_M = 300.0, 3000.0, 20000.0, 64000.0
+# Real outlines are measured on a detailed local map and on a map of the whole region.
+CLOSEST_SURVEY_M = 125.0
+NEAR_SURVEY_M = (500.0, 2000.0, 8000.0, 16000.0)
+FAR_SURVEY_M = (32000.0, 128000.0, 256000.0)
 
 
-def level(value: float) -> Curve:
-    """The same value at every size."""
-    return ((1.0, value),)
+@dataclass(frozen=True)
+class BySize:
+    """A trait of an outline which changes with the size of the feature, in metres.
+
+    Values run evenly from one doubling of size to the next, and hold beyond the first and
+    last. The shaper which draws the outlines reads them, here as there."""
+
+    points: Points
+
+    def __post_init__(self) -> None:
+        sizes = [size for size, _ in self.points]
+        if not sizes or sizes[0] <= 0 or any(a >= b for a, b in pairwise(sizes)):
+            raise ValueError("A trait needs values at increasing sizes")
+
+    @classmethod
+    def steady(cls, value: float) -> Self:
+        """The same at every size."""
+        return cls(((1.0, value),))
+
+    @classmethod
+    def across(
+        cls,
+        *,
+        fine: float | None = None,
+        middling: float | None = None,
+        broad: float | None = None,
+        grand: float | None = None,
+    ) -> Self:
+        """Named sizes from coves and gullies to gulfs and whole ranges."""
+        named = ((FINE_M, fine), (MIDDLING_M, middling), (BROAD_M, broad), (GRAND_M, grand))
+        return cls(tuple((size, value) for size, value in named if value is not None))
+
+    @classmethod
+    def surveyed(
+        cls,
+        near: tuple[float, float, float, float],
+        far: tuple[float, float, float],
+        closest: float | None = None,
+    ) -> Self:
+        """Fitted to measurements of real outlines, finest first, from both maps."""
+        detail = () if closest is None else ((CLOSEST_SURVEY_M, closest),)
+        sizes = NEAR_SURVEY_M + FAR_SURVEY_M
+        return cls((*detail, *zip(sizes, near + far, strict=True)))
+
+    def value_at(self, size_m: float) -> float:
+        return native.value_at_length(self.points, size_m)
+
+    def times(self, strength: float) -> Self:
+        return replace(self, points=tuple((size, v * strength) for size, v in self.points))
 
 
-def scale(c: Curve, strength: float) -> Curve:
-    return tuple((x, y * strength) for x, y in c)
+ZERO = BySize.steady(0.0)
+ONE = BySize.steady(1.0)
 
 
 @dataclass(frozen=True)
 class Roughness:
-    amplitude: Curve
-    cusp: Curve = ZERO
-    skew: Curve = ZERO
-    patchiness: Curve = ZERO
-    grain: Curve = ZERO
-    facet: Curve = ZERO
+    amplitude: BySize
+    cusp: float = 0.0
+    skew: float = 0.0
+    patchiness: float = 0.0
+    grain: float = 0.0
+    facet: BySize = ZERO
     facets: tuple[float, ...] = ()
 
-    def to_packed(self, strength: float) -> tuple[Curve, ...]:
+    def to_packed(self, strength: float) -> tuple[Points, ...]:
         return (
-            scale(self.amplitude, strength),
-            self.cusp,
-            self.skew,
-            self.patchiness,
-            self.grain,
-            self.facet,
+            self.amplitude.times(strength).points,
+            BySize.steady(self.cusp).points,
+            BySize.steady(self.skew).points,
+            BySize.steady(self.patchiness).points,
+            BySize.steady(self.grain).points,
+            self.facet.points,
         )
 
 
 @dataclass(frozen=True)
 class Motif:
-    rate: Curve = ZERO
-    aspect: Curve = ONE
-    spread: Curve = ZERO
-    taper: Curve = ONE
-    wander: Curve = ZERO
-    lean: Curve = ZERO
-    grain: Curve = ZERO
+    rate: BySize = ZERO
+    aspect: BySize = ONE
+    spread: float = 0.0
+    taper: float = 1.0
+    wander: float = 0.0
+    lean: float = 0.0
+    grain: float = 0.0
 
-    def to_packed(self, strength: float) -> tuple[Curve, ...]:
+    def to_packed(self, strength: float) -> tuple[Points, ...]:
         return (
-            scale(self.rate, strength),
-            self.aspect,
-            self.spread,
-            self.taper,
-            self.wander,
-            self.lean,
-            self.grain,
+            self.rate.times(strength).points,
+            self.aspect.points,
+            BySize.steady(self.spread).points,
+            BySize.steady(self.taper).points,
+            BySize.steady(self.wander).points,
+            BySize.steady(self.lean).points,
+            BySize.steady(self.grain).points,
         )
 
 
 @dataclass(frozen=True)
 class Bodies:
-    rate: Curve
-    members: Curve
-    offset: Curve
-    spread: Curve
-    elongation: Curve
-    parallel: Curve = ZERO
-    grain: Curve = ZERO
+    rate: BySize
+    members: float
+    offset: BySize
+    spread: float
+    elongation: BySize
+    parallel: float = 0.0
+    grain: float = 0.0
 
-    def to_packed(self, strength: float) -> tuple[Curve, ...]:
+    def to_packed(self, strength: float) -> tuple[Points, ...]:
         return (
-            scale(self.rate, strength),
-            self.members,
-            self.offset,
-            self.spread,
-            self.elongation,
-            self.parallel,
-            self.grain,
+            self.rate.times(strength).points,
+            BySize.steady(self.members).points,
+            self.offset.points,
+            BySize.steady(self.spread).points,
+            self.elongation.points,
+            BySize.steady(self.parallel).points,
+            BySize.steady(self.grain).points,
         )
 
 

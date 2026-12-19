@@ -200,7 +200,6 @@ def profile_figures(key, knots):
     if not COPPERHEAD:
         return atlas_native.profile_figures(key, knots)
     from atlas.generation.copperhead.catalogues.landforms.profiles import BY_KEY
-    from atlas.generation.copperhead.catalogues.selection import ramp
 
     c = BY_KEY[key].shape
     curves = dict(
@@ -209,21 +208,22 @@ def profile_figures(key, knots):
         capes=c.capes.rate,
         islands=c.bodies.rate,
     )
-    return {name: [ramp(curve, r) for r in knots] for name, curve in curves.items()}
+    return {name: [curve.value_at(r) for r in knots] for name, curve in curves.items()}
 
 
 def trial(p):
     from dataclasses import replace
     from atlas.generation.copperhead.catalogues.landforms.profiles import BY_KEY
+    from atlas.generation.copperhead.shapes import BySize
 
     c = BY_KEY[p["form"]].shape
     if values := p["figures"]:
         c = replace(
             c,
-            roughness=replace(c.roughness, amplitude=tuple(values["roughness"])),
-            inlets=replace(c.inlets, rate=tuple(values["inlets"])),
-            capes=replace(c.capes, rate=tuple(values["capes"])),
-            bodies=replace(c.bodies, rate=tuple(values["islands"])),
+            roughness=replace(c.roughness, amplitude=BySize(tuple(values["roughness"]))),
+            inlets=replace(c.inlets, rate=BySize(tuple(values["inlets"]))),
+            capes=replace(c.capes, rate=BySize(tuple(values["capes"]))),
+            bodies=replace(c.bodies, rate=BySize(tuple(values["islands"]))),
         )
     return c.to_packed(p["strength"])
 

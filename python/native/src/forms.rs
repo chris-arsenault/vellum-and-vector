@@ -34,6 +34,12 @@ impl Knots {
     }
 }
 
+/// A trait at one physical length, as the shaper reads it.
+#[pyfunction]
+fn value_at_length(points: Knots, metres: f64) -> PyResult<f64> {
+    Ok(points.curve()?.at(metres))
+}
+
 type Profile = (
     [Knots; 6],
     Vec<f64>,
@@ -541,6 +547,7 @@ fn grow_skeleton<'py>(
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(weighted_ranks, m)?)?;
+    m.add_function(wrap_pyfunction!(value_at_length, m)?)?;
     m.add_function(wrap_pyfunction!(noise_fields, m)?)?;
     m.add_function(wrap_pyfunction!(frequency_bands, m)?)?;
     m.add_function(wrap_pyfunction!(rough_ovals, m)?)?;
