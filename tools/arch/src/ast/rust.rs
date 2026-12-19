@@ -37,6 +37,7 @@ impl LanguageExtractor for RustExtractor {
             imports: Vec::new(),
             types: Vec::new(),
             top_level_functions: Vec::new(),
+            top_level_fn_param_types: Vec::new(),
             imported_aliases: BTreeSet::new(),
             inline_suppressions: Vec::new(),
             arconis_backlinks: Vec::new(),
@@ -176,6 +177,7 @@ fn extract_rust_struct(child: Node<'_>, bytes: &[u8], types: &mut Vec<TypeDef>) 
         is_dataclass: false,
         is_abstract: false,
         declared_fields: fields,
+        mutable_default_fields: Vec::new(),
         methods: Vec::new(),
     });
 }
@@ -194,6 +196,7 @@ fn extract_rust_enum(child: Node<'_>, bytes: &[u8], types: &mut Vec<TypeDef>) {
         is_dataclass: false,
         is_abstract: false,
         declared_fields: Vec::new(),
+        mutable_default_fields: Vec::new(),
         methods: Vec::new(),
     });
 }
@@ -223,6 +226,7 @@ fn extract_rust_trait(child: Node<'_>, bytes: &[u8], types: &mut Vec<TypeDef>) {
         is_dataclass: false,
         is_abstract: true,
         declared_fields: Vec::new(),
+        mutable_default_fields: Vec::new(),
         methods,
     });
 }

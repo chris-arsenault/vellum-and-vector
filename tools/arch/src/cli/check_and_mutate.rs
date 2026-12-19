@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -8,9 +8,9 @@ use anyhow::{Context, Result, bail};
 use crate::arconis::{check_arconis_diagram, emit_arconis_layer};
 use crate::ast::WorkspaceScanner;
 use crate::cli::args::{ArconisCommands, ComponentCommands, ExemptCommands, PatternCommands};
+use crate::cli::report::render_check_report;
 use crate::domain::manifest::{ComponentSpec, Exemption, Manifest, PatternSpec};
 use crate::domain::matcher::CompiledComponentMatcher;
-use crate::domain::violation::{CheckReport, Violation};
 use crate::rules::{ArchitectureEngine, CheckFilter};
 
 pub struct CheckArgs<'a> {
@@ -56,113 +56,31 @@ pub fn cmd_check(
     }
 
     let matcher = CompiledComponentMatcher::compile(manifest)?;
-    render_check_report(&report, &matcher, args.summary_only);
+    render_check_report(&report, manifest, &matcher, args.summary_only);
     Ok(if report.is_clean() { 0 } else { 1 })
-}
-
-fn render_check_report(
-    report: &CheckReport,
-    matcher: &CompiledComponentMatcher,
-    summary_only: bool,
-) {
-    let mut out = std::io::stdout();
-    if !report.manifest_notices.is_empty() {
-        let _ = writeln!(out, "MANIFEST BOUNDARY DRIFT vs HEAD:");
-        for notice in &report.manifest_notices {
-            let _ = writeln!(out, "  ! {notice}");
-        }
-        let _ = writeln!(out);
-    }
-
-    if report.is_clean() {
-        let _ = writeln!(
-            out,
-            "arch check: OK ({} files, {} AST types, {} import edges verified)",
-            report.scanned_files, report.scanned_types, report.evaluated_edges
-        );
-        return;
-    }
-
-    if !summary_only {
-        for v in &report.violations {
-            print_single_violation(&mut out, v);
-        }
-    }
-    print_violation_scoreboard(&mut out, report, matcher);
-    eprintln!(
-        "arch check: FAILED with {} architectural and SOLID violation(s)",
-        report.violations.len()
-    );
-}
-
-fn print_single_violation(out: &mut dyn Write, v: &Violation) {
-    let _ = writeln!(out, "{} [{}]", v.rule_id, v.principle);
-    let _ = writeln!(out, "  Location: {}:{}", v.file, v.line);
-    let _ = writeln!(out, "  Summary:  {}", v.summary);
-    let _ = writeln!(out, "  Why:      {}", v.explanation);
-    let _ = writeln!(out, "  Remedy:   {}", v.remedy);
-    if let Some(auth) = &v.authority {
-        let _ = writeln!(out, "  Authority: {auth}");
-    }
-    let _ = writeln!(out);
-}
-
-fn print_violation_scoreboard(
-    out: &mut dyn Write,
-    report: &CheckReport,
-    matcher: &CompiledComponentMatcher,
-) {
-    let mut by_rule: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-    let mut by_comp: BTreeMap<String, usize> = BTreeMap::new();
-    for v in &report.violations {
-        *by_rule
-            .entry((v.rule_id.as_str(), v.principle.as_str()))
-            .or_default() += 1;
-        let owner = matcher
-            .owner_of(&v.file)
-            .unwrap_or("(unmapped/manifest)")
-            .to_string();
-        *by_comp.entry(owner).or_default() += 1;
-    }
-
-    let mut rule_rows: Vec<_> = by_rule.into_iter().collect();
-    rule_rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.0.cmp(b.0.0)));
-    let mut comp_rows: Vec<_> = by_comp.into_iter().collect();
-    comp_rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-
-    let _ = writeln!(
-        out,
-        "=== ARCHITECTURE & SOLID VIOLATION SUMMARY ({} files, {} types, {} edges) ===",
-        report.scanned_files, report.scanned_types, report.evaluated_edges
-    );
-    let _ = writeln!(out, "\nBy Rule / Principle:");
-    for ((rule_id, principle), count) in rule_rows {
-        let _ = writeln!(out, "  {:>4}  {:<24} {}", count, rule_id, principle);
-    }
-    let _ = writeln!(out, "\nBy Component:");
-    for (comp, count) in comp_rows {
-        let _ = writeln!(out, "  {:>4}  {}", count, comp);
-    }
-    let _ = writeln!(out);
 }
 
 fn git_changed_files(repo_root: &Path) -> Result<BTreeSet<String>> {
     let out = Command::new("git")
         .arg("-C")
         .arg(repo_root)
-        .args(["status", "--porcelain"])
+        // Directory summaries do not match the scanner's individual file paths.
+        // Disable rename pairing so each NUL-delimited entry has exactly one path.
+        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"])
         .output()
         .context("failed to invoke git status --porcelain")?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut paths = BTreeSet::new();
-    for line in text.lines() {
-        if line.len() > 3 {
-            let entry = line[3..].trim();
-            let actual = entry.rsplit(" -> ").next().unwrap_or(entry);
-            paths.insert(actual.to_string());
-        }
+    if !out.status.success() {
+        bail!(
+            "cannot determine changed files: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
-    Ok(paths)
+    Ok(out
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| entry.get(3..))
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect())
 }
 
 pub fn cmd_component(

@@ -238,6 +238,7 @@ impl Manifest {
     pub fn diff_weakened_against(&self, baseline: &Self) -> Vec<String> {
         let mut notices = Vec::new();
         self.diff_exemptions(baseline, &mut notices);
+        self.diff_roles(baseline, &mut notices);
         self.diff_components(baseline, &mut notices);
         self.diff_project_policies(baseline, &mut notices);
         notices
@@ -254,9 +255,45 @@ impl Manifest {
         }
     }
 
+    fn diff_roles(&self, baseline: &Self, notices: &mut Vec<String>) {
+        for (role_id, role) in &self.roles {
+            let Some(prev) = baseline.roles.get(role_id) else {
+                continue;
+            };
+            if prev.immutability == ImmutabilityPolicy::FrozenTypes
+                && role.immutability != ImmutabilityPolicy::FrozenTypes
+            {
+                notices.push(format!("weakened immutability on role '{role_id}'"));
+            }
+            if prev.forbid_tag_switches && !role.forbid_tag_switches {
+                notices.push(format!("disabled forbid_tag_switches on role '{role_id}'"));
+            }
+            let prev_deps: BTreeSet<_> = prev.may_depend_on_roles.iter().collect();
+            for dep in &role.may_depend_on_roles {
+                if !prev_deps.contains(dep) {
+                    notices.push(format!(
+                        "widened role boundary: '{role_id}' now allows dependency on role '{dep}'"
+                    ));
+                }
+            }
+        }
+    }
+
     fn diff_components(&self, baseline: &Self, notices: &mut Vec<String>) {
         for (comp_id, comp) in &self.components {
             if let Some(prev) = baseline.components.get(comp_id) {
+                if let (Some(prev_r), Some(curr_r)) =
+                    (baseline.roles.get(&prev.role), self.roles.get(&comp.role))
+                    && curr_r.tier > prev_r.tier
+                {
+                    notices.push(format!(
+                        "promoted component '{comp_id}' from role '{}' ({}) to outer role '{}' ({})",
+                        prev.role,
+                        prev_r.tier.label(),
+                        comp.role,
+                        curr_r.tier.label()
+                    ));
+                }
                 diff_single_component(comp_id, prev, comp, notices);
             }
         }

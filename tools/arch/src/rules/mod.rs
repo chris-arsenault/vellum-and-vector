@@ -3,6 +3,7 @@ pub mod cycles;
 pub mod dependencies;
 pub mod manifest_integrity;
 pub mod mechanisms;
+pub mod qlty;
 pub mod solid_lsp_isp;
 pub mod solid_ocp;
 pub mod solid_srp;
@@ -16,12 +17,14 @@ use anyhow::Result;
 use crate::domain::code_graph::CodeGraph;
 use crate::domain::manifest::Manifest;
 use crate::domain::matcher::CompiledComponentMatcher;
+use crate::domain::remediation::build_playbooks;
 use crate::domain::violation::{CheckReport, Violation};
 pub use crate::rules::contract::{EvaluationContext, RuleEvaluator};
 use crate::rules::cycles::AcyclicDependenciesRule;
 use crate::rules::dependencies::DependencyAndEncapsulationRule;
 use crate::rules::manifest_integrity::ManifestIntegrityRule;
 use crate::rules::mechanisms::MechanismAndIntegrityRule;
+use crate::rules::qlty::{QltyMaintainabilityRule, qlty_active_for};
 use crate::rules::solid_lsp_isp::LspAndIspRule;
 use crate::rules::solid_ocp::PolymorphismOcpRule;
 use crate::rules::solid_srp::SrpAndImmutabilityRule;
@@ -53,6 +56,7 @@ impl ArchitectureEngine {
                 Box::new(LspAndIspRule),
                 Box::new(SrpAndImmutabilityRule),
                 Box::new(MechanismAndIntegrityRule),
+                Box::new(QltyMaintainabilityRule),
             ],
         }
     }
@@ -94,12 +98,16 @@ impl ArchitectureEngine {
         );
         let manifest_notices =
             detect_git_head_manifest_drift(repo_root, &manifest_rel_path, manifest);
+        let playbooks = build_playbooks(&violations, manifest, &matcher);
+        let qlty_active = qlty_active_for(repo_root, &manifest.project.scan_roots);
 
         Ok(CheckReport {
             scanned_files: graph.files.len(),
             scanned_types: graph.files.values().map(|f| f.types.len()).sum(),
             evaluated_edges: graph.files.values().map(|f| f.imports.len()).sum(),
+            qlty_active,
             manifest_notices,
+            playbooks,
             violations,
         })
     }

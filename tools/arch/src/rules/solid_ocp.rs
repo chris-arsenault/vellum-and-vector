@@ -23,10 +23,40 @@ impl RuleEvaluator for PolymorphismOcpRule {
             };
 
             if role.forbid_tag_switches {
-                check_tag_switches(unit, comp_id, comp, out);
+                emit_ocp_sites(
+                    &TAG_SWITCH_RULE,
+                    unit.tag_switches.iter().map(|sw| {
+                        (
+                            sw.line,
+                            sw.subject.as_str(),
+                            format!(
+                                "Component '{comp_id}' switches on string tags {:?} via '{}'",
+                                sw.literals, sw.subject
+                            ),
+                        )
+                    }),
+                    unit,
+                    comp,
+                    out,
+                );
             }
             if model.polymorphic_roles.contains(comp.role.as_str()) {
-                check_catalogue_self_lookups(unit, comp_id, comp, out);
+                emit_ocp_sites(
+                    &SELF_LOOKUP_RULE,
+                    unit.registry_lookups.iter().map(|lk| {
+                        (
+                            lk.line,
+                            lk.expression.as_str(),
+                            format!(
+                                "Polymorphic class method in '{comp_id}' hardcodes lookup '{}' on variant key '{}'",
+                                lk.expression, lk.key_literal
+                            ),
+                        )
+                    }),
+                    unit,
+                    comp,
+                    out,
+                );
             } else if !model.root_set.is_empty() {
                 check_external_downcasts(unit, comp_id, comp, &model, out);
                 check_external_key_switches(unit, comp_id, comp, &model, out);
@@ -96,49 +126,44 @@ fn harvest_keys(
     harvested
 }
 
-fn check_tag_switches(
-    unit: &FileUnit,
-    comp_id: &str,
-    comp: &ComponentSpec,
-    out: &mut Vec<Violation>,
-) {
-    for sw in &unit.tag_switches {
-        out.push(Violation {
-            rule_id: "ARCH-OCP-TAG-SWITCH".to_string(),
-            principle: "SOLID — Open/Closed & Polymorphism over Tag Switching".to_string(),
-            file: unit.rel_path.clone(),
-            line: sw.line,
-            subject: Some(sw.subject.clone()),
-            summary: format!(
-                "Component '{comp_id}' switches on string tags {:?} via '{}'",
-                sw.literals, sw.subject
-            ),
-            explanation: "Dispatching behavior through `if/elif`, `match`, or tuple membership on string tags replaces OOP polymorphism with procedural type-switching.".to_string(),
-            remedy: "Replace the string tag with a polymorphic strategy/catalogue class hierarchy or domain object method owning the variant behavior.".to_string(),
-            authority: comp.authorities.first().cloned(),
-        });
-    }
+struct OcpSiteRule {
+    rule_id: &'static str,
+    principle: &'static str,
+    explanation: &'static str,
+    remedy: &'static str,
 }
 
-fn check_catalogue_self_lookups(
+const TAG_SWITCH_RULE: OcpSiteRule = OcpSiteRule {
+    rule_id: "ARCH-OCP-TAG-SWITCH",
+    principle: "SOLID — Open/Closed & Polymorphism over Tag Switching",
+    explanation: "Dispatching behavior through `if/elif`, `match`, string sets, or string-keyed dicts replaces OOP polymorphism with procedural type-switching.",
+    remedy: "Replace the string tag with a polymorphic strategy/catalogue class hierarchy or domain object method owning the variant behavior.",
+};
+
+const SELF_LOOKUP_RULE: OcpSiteRule = OcpSiteRule {
+    rule_id: "ARCH-OCP-SELF-LOOKUP",
+    principle: "SOLID — Open/Closed (Cross-Variant Coupling)",
+    explanation: "A base catalogue class reaching into a global registry or hardcoded variant tuple couples the base contract to specific concrete entries.",
+    remedy: "Override the method on the specialized entry subclass or pass the needed domain property on the entry itself.",
+};
+
+fn emit_ocp_sites<'a>(
+    rule: &OcpSiteRule,
+    sites: impl IntoIterator<Item = (usize, &'a str, String)>,
     unit: &FileUnit,
-    comp_id: &str,
     comp: &ComponentSpec,
     out: &mut Vec<Violation>,
 ) {
-    for lookup in &unit.registry_lookups {
+    for (line, subject, summary) in sites {
         out.push(Violation {
-            rule_id: "ARCH-OCP-SELF-LOOKUP".to_string(),
-            principle: "SOLID — Open/Closed (Cross-Variant Coupling)".to_string(),
+            rule_id: rule.rule_id.to_string(),
+            principle: rule.principle.to_string(),
             file: unit.rel_path.clone(),
-            line: lookup.line,
-            subject: Some(lookup.expression.clone()),
-            summary: format!(
-                "Polymorphic class method in '{comp_id}' hardcodes lookup '{}' on variant key '{}'",
-                lookup.expression, lookup.key_literal
-            ),
-            explanation: "A base catalogue class reaching into a global registry or hardcoded variant tuple couples the base contract to specific concrete entries.".to_string(),
-            remedy: "Override the method on the specialized entry subclass or pass the needed domain property on the entry itself.".to_string(),
+            line,
+            subject: Some(subject.to_string()),
+            summary,
+            explanation: rule.explanation.to_string(),
+            remedy: rule.remedy.to_string(),
             authority: comp.authorities.first().cloned(),
         });
     }

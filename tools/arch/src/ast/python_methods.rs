@@ -49,11 +49,8 @@ fn node_text<'a>(node: Node<'_>, bytes: &'a [u8]) -> &'a str {
 }
 
 fn is_property_decorator(d: &str) -> bool {
-    d == "property"
-        || d == "cached_property"
-        || d.ends_with(".property")
-        || d.ends_with(".cached_property")
-        || d.ends_with(".setter")
+    let leaf = d.rsplit('.').next().unwrap_or(d);
+    matches!(leaf, "property" | "cached_property" | "setter")
 }
 
 #[derive(Default)]
@@ -146,7 +143,7 @@ fn collect_self_usage(node: Node<'_>, bytes: &[u8], usage: &mut SelfUsage) {
     match node.kind() {
         "assignment" | "augmented_assignment" => {
             if let Some(left) = node.child_by_field_name("left")
-                && let Some(attr) = self_attribute_name(left, bytes)
+                && let Some(attr) = self_mutated_target(left, bytes)
             {
                 usage.mutations.insert(attr.to_string());
             }
@@ -156,14 +153,17 @@ fn collect_self_usage(node: Node<'_>, bytes: &[u8], usage: &mut SelfUsage) {
             return;
         }
         "call" => {
-            if let Some(func) = node.child_by_field_name("function")
-                && let Some(attr) = self_attribute_name(func, bytes)
-            {
-                usage.calls.insert(attr.to_string());
-                if let Some(args) = node.child_by_field_name("arguments") {
-                    collect_self_usage(args, bytes, usage);
+            if let Some(func) = node.child_by_field_name("function") {
+                if let Some(mutated_field) = self_collection_mutation(func, bytes) {
+                    usage.mutations.insert(mutated_field.to_string());
+                    usage.reads.insert(mutated_field.to_string());
+                } else if let Some(attr) = self_attribute_name(func, bytes) {
+                    usage.calls.insert(attr.to_string());
+                    if let Some(args) = node.child_by_field_name("arguments") {
+                        collect_self_usage(args, bytes, usage);
+                    }
+                    return;
                 }
-                return;
             }
         }
         "attribute" => {
@@ -189,4 +189,42 @@ fn self_attribute_name<'a>(node: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
     let obj = node.child_by_field_name("object")?;
     let attr = node.child_by_field_name("attribute")?;
     (obj.kind() == "identifier" && node_text(obj, bytes) == "self").then(|| node_text(attr, bytes))
+}
+
+fn self_mutated_target<'a>(left: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
+    if let Some(attr) = self_attribute_name(left, bytes) {
+        return Some(attr);
+    }
+    if left.kind() == "subscript"
+        && let Some(val) = left.child_by_field_name("value")
+    {
+        return self_attribute_name(val, bytes);
+    }
+    None
+}
+
+fn self_collection_mutation<'a>(func: Node<'_>, bytes: &'a [u8]) -> Option<&'a str> {
+    if func.kind() != "attribute" {
+        return None;
+    }
+    let method = node_text(func.child_by_field_name("attribute")?, bytes);
+    if !matches!(
+        method,
+        "append"
+            | "extend"
+            | "insert"
+            | "pop"
+            | "remove"
+            | "clear"
+            | "update"
+            | "setdefault"
+            | "add"
+            | "discard"
+            | "sort"
+            | "reverse"
+    ) {
+        return None;
+    }
+    let obj = func.child_by_field_name("object")?;
+    self_attribute_name(obj, bytes)
 }

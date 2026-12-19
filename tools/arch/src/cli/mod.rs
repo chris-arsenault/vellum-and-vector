@@ -2,6 +2,7 @@ pub mod args;
 pub mod check_and_mutate;
 pub mod inspect;
 pub mod queries;
+pub mod report;
 
 use anyhow::{Context, Result};
 

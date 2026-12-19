@@ -1,7 +1,11 @@
+use std::collections::BTreeSet;
+
 use crate::domain::code_graph::{CodeGraph, FileUnit, TypeDef, TypeKind};
 use crate::domain::manifest::{ComponentSpec, ImmutabilityPolicy, RoleSpec};
 use crate::domain::violation::Violation;
 use crate::rules::contract::{EvaluationContext, RuleEvaluator};
+
+const WIDE_ANEMIC_MIN_FIELDS: usize = 10;
 
 pub struct SrpAndImmutabilityRule;
 
@@ -26,6 +30,7 @@ impl RuleEvaluator for SrpAndImmutabilityRule {
             for ty in &unit.types {
                 check_type_immutability(ctx, &owner, ty, out);
                 check_type_cohesion(ctx, &owner, ty, out);
+                check_anemic_parameter_bag(&owner, ty, out);
             }
         }
     }
@@ -47,6 +52,28 @@ fn check_type_immutability(
     if owner.role.immutability == ImmutabilityPolicy::FrozenTypes
         && !ctx.graph.is_transitively_frozen(owner.unit, ty)
     {
+        let mut details = format!(
+            "Role '{}' enforces frozen domain types ({}) so geographic state and catalogue facts cannot be silently mutated across consumers.",
+            owner.comp.role, owner.role.summary
+        );
+        if !ty.mutable_default_fields.is_empty() {
+            details.push_str(&format!(
+                " Mutable container default_factory detected on field(s): {:?}.",
+                ty.mutable_default_fields
+            ));
+        }
+        let in_place: BTreeSet<&str> = ty
+            .methods
+            .iter()
+            .filter(|m| m.name != "__init__")
+            .flat_map(|m| m.mutated_self_fields.iter().map(String::as_str))
+            .collect();
+        if !in_place.is_empty() {
+            details.push_str(&format!(
+                " In-place mutation detected on self field(s): {:?} (marking a mutable accumulator `@dataclass(frozen=True)` does not make it immutable).",
+                in_place
+            ));
+        }
         out.push(Violation {
             rule_id: "ARCH-IMMUT".to_string(),
             principle: "Value Immutability / Clean Domain State".to_string(),
@@ -54,14 +81,11 @@ fn check_type_immutability(
             line: ty.line,
             subject: Some(ty.name.clone()),
             summary: format!(
-                "Type '{}' in component '{}' (role '{}') must be immutable",
+                "Type '{}' in component '{}' (role '{}') must be genuinely immutable",
                 ty.name, owner.comp_id, owner.comp.role
             ),
-            explanation: format!(
-                "Role '{}' enforces frozen domain types ({}) so geographic state and catalogue facts cannot be silently mutated across consumers.",
-                owner.comp.role, owner.role.summary
-            ),
-            remedy: "Use `@dataclass(frozen=True)` (or inherit from a frozen base without mutable state) and return new values instead of mutating `self`.".to_string(),
+            explanation: details,
+            remedy: "Use `@dataclass(frozen=True)` with immutable tuple/value fields and pure functions returning new values—never mutate `list`/`dict`/`set` accumulators on `self`.".to_string(),
             authority: owner.comp.authorities.first().cloned(),
         });
     }
@@ -104,6 +128,52 @@ fn check_type_cohesion(
                 clusters
             ),
             remedy: "Extract each independent state cluster into its own focused value object or collaborator class.".to_string(),
+            authority: owner.comp.authorities.first().cloned(),
+        });
+    }
+}
+
+fn check_anemic_parameter_bag(owner: &OwnerCtx<'_>, ty: &TypeDef, out: &mut Vec<Violation>) {
+    if owner.role.max_stateful_lcom4.is_none()
+        || ty.kind != TypeKind::Class
+        || ty.is_abstract
+        || ty.declared_fields.len() < WIDE_ANEMIC_MIN_FIELDS
+    {
+        return;
+    }
+    let own_methods = ty
+        .methods
+        .iter()
+        .filter(|m| !m.name.starts_with("__"))
+        .count();
+    if own_methods > 1 {
+        return;
+    }
+    let consumers: BTreeSet<&str> = owner
+        .unit
+        .top_level_fn_param_types
+        .iter()
+        .filter(|(_, p_ty)| p_ty == &ty.name)
+        .map(|(fn_name, _)| fn_name.as_str())
+        .collect();
+    if consumers.len() >= 2 {
+        let fn_list: Vec<&str> = consumers.into_iter().collect();
+        out.push(Violation {
+            rule_id: "ARCH-SRP-ANEMIC".to_string(),
+            principle: "SOLID — Single Responsibility & Rich Domain Model".to_string(),
+            file: owner.unit.rel_path.clone(),
+            line: ty.line,
+            subject: Some(ty.name.clone()),
+            summary: format!(
+                "Wide data bag '{}' bundles {} fields with {} method(s) while {} module functions ({:?}) unpack it procedurally",
+                ty.name,
+                ty.declared_fields.len(),
+                own_methods,
+                fn_list.len(),
+                fn_list
+            ),
+            explanation: "Stuffing 10+ fields into an anemic parameter struct and peeling behavior off into free functions smuggles wide signatures and multiple responsibilities past cohesion and argument limits.".to_string(),
+            remedy: "Decompose the wide bag into cohesive 3–6 field domain value objects that own their own behavior methods.".to_string(),
             authority: owner.comp.authorities.first().cloned(),
         });
     }

@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use tree_sitter::{Node, Parser};
 
 use crate::ast::contract::LanguageExtractor;
-use crate::ast::python_expr::walk_expressions_and_comments;
+use crate::ast::python_expr::{ModuleStringTables, walk_expressions_and_comments};
 use crate::ast::python_types::{collect_decorators, extract_class};
 use crate::domain::code_graph::{FileUnit, ImportEdge, Language, strip_generics};
 
@@ -73,6 +73,7 @@ impl LanguageExtractor for PythonExtractor {
             imports: Vec::new(),
             types: Vec::new(),
             top_level_functions: Vec::new(),
+            top_level_fn_param_types: Vec::new(),
             imported_aliases: BTreeSet::new(),
             inline_suppressions: Vec::new(),
             arconis_backlinks: Vec::new(),
@@ -92,8 +93,9 @@ impl LanguageExtractor for PythonExtractor {
             in_type_checking: false,
         };
         let root = tree.root_node();
+        let tables = ModuleStringTables::collect(root, bytes);
         extract_top_level(root, bytes, ctx, &mut unit);
-        walk_expressions_and_comments(root, bytes, &mut unit);
+        walk_expressions_and_comments(root, bytes, &tables, &mut unit);
 
         Ok(unit)
     }
@@ -148,10 +150,7 @@ fn extract_top_level(parent: Node<'_>, bytes: &[u8], ctx: ModuleCtx<'_>, unit: &
                 extract_nested_imports(child, bytes, ctx, unit);
             }
             "function_definition" => {
-                if let Some(name_node) = child.child_by_field_name("name") {
-                    unit.top_level_functions
-                        .push(node_text(name_node, bytes).trim().to_string());
-                }
+                record_top_level_function(child, bytes, unit);
                 extract_nested_imports(child, bytes, ctx, unit);
             }
             "type_alias_statement" => {
@@ -192,13 +191,29 @@ fn handle_decorated_top_level(node: Node<'_>, bytes: &[u8], unit: &mut FileUnit)
                 unit.types.push(ty);
             }
         }
-        "function_definition" => {
-            if let Some(name_node) = def.child_by_field_name("name") {
-                unit.top_level_functions
-                    .push(node_text(name_node, bytes).trim().to_string());
+        "function_definition" => record_top_level_function(def, bytes, unit),
+        _ => {}
+    }
+}
+
+fn record_top_level_function(node: Node<'_>, bytes: &[u8], unit: &mut FileUnit) {
+    let Some(name_node) = node.child_by_field_name("name") else {
+        return;
+    };
+    let fn_name = node_text(name_node, bytes).trim().to_string();
+    unit.top_level_functions.push(fn_name.clone());
+    let Some(params) = node.child_by_field_name("parameters") else {
+        return;
+    };
+    let mut cursor = params.walk();
+    for param in params.named_children(&mut cursor) {
+        if let Some(ty_node) = param.child_by_field_name("type") {
+            let clean = strip_generics(node_text(ty_node, bytes).trim());
+            if !clean.is_empty() {
+                unit.top_level_fn_param_types
+                    .push((fn_name.clone(), clean.to_string()));
             }
         }
-        _ => {}
     }
 }
 

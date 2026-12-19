@@ -29,6 +29,7 @@ pub struct FileUnit {
     pub imports: Vec<ImportEdge>,
     pub types: Vec<TypeDef>,
     pub top_level_functions: Vec<String>,
+    pub top_level_fn_param_types: Vec<(String, String)>,
     pub imported_aliases: BTreeSet<String>,
     pub inline_suppressions: Vec<SuppressionComment>,
     pub arconis_backlinks: Vec<ArconisBacklink>,
@@ -86,6 +87,7 @@ pub struct TypeDef {
     pub is_dataclass: bool,
     pub is_abstract: bool,
     pub declared_fields: Vec<String>,
+    pub mutable_default_fields: Vec<String>,
     pub methods: Vec<MethodDef>,
 }
 

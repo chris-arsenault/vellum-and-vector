@@ -8,7 +8,95 @@ use crate::domain::code_graph::{
     RegistryLookupSite, TagSwitchSite, TypeCheckSite,
 };
 
-pub fn walk_expressions_and_comments(node: Node<'_>, bytes: &[u8], unit: &mut FileUnit) {
+pub struct ModuleStringTables {
+    pub sets: BTreeMap<String, Vec<String>>,
+    pub dicts: BTreeMap<String, Vec<String>>,
+}
+
+impl ModuleStringTables {
+    pub fn collect(root: Node<'_>, bytes: &[u8]) -> Self {
+        let mut sets = BTreeMap::new();
+        let mut dicts = BTreeMap::new();
+        let mut cursor = root.walk();
+        for stmt in root.named_children(&mut cursor) {
+            let assign = if stmt.kind() == "expression_statement" {
+                stmt.named_child(0).filter(|n| n.kind() == "assignment")
+            } else {
+                (stmt.kind() == "assignment").then_some(stmt)
+            };
+            if let Some(a) = assign {
+                inspect_module_constant_assignment(a, bytes, &mut sets, &mut dicts);
+            }
+        }
+        Self { sets, dicts }
+    }
+}
+
+fn inspect_module_constant_assignment(
+    assign: Node<'_>,
+    bytes: &[u8],
+    sets: &mut BTreeMap<String, Vec<String>>,
+    dicts: &mut BTreeMap<String, Vec<String>>,
+) {
+    let Some(left) = assign.child_by_field_name("left") else {
+        return;
+    };
+    let Some(right) = assign.child_by_field_name("right") else {
+        return;
+    };
+    if left.kind() != "identifier" {
+        return;
+    }
+    let name = node_text(left, bytes).trim();
+    if let Some(items) = extract_pure_string_sequence(right, bytes) {
+        sets.insert(name.to_string(), items);
+    } else if right.kind() == "dictionary"
+        && let Some(keys) = extract_pure_string_dict_keys(right, bytes)
+    {
+        dicts.insert(name.to_string(), keys);
+    }
+}
+
+fn extract_pure_string_sequence(node: Node<'_>, bytes: &[u8]) -> Option<Vec<String>> {
+    let seq = if node.kind() == "call" {
+        let fn_name = node_text(node.child_by_field_name("function")?, bytes).trim();
+        if !matches!(fn_name, "frozenset" | "set" | "tuple") {
+            return None;
+        }
+        node.child_by_field_name("arguments")?.named_child(0)?
+    } else {
+        node
+    };
+    if !matches!(seq.kind(), "tuple" | "set" | "list") {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut cursor = seq.walk();
+    for item in seq.named_children(&mut cursor) {
+        out.push(unquote_python_string(item, bytes)?);
+    }
+    (out.len() >= 2).then_some(out)
+}
+
+fn extract_pure_string_dict_keys(dict_node: Node<'_>, bytes: &[u8]) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    let mut cursor = dict_node.walk();
+    for pair in dict_node.named_children(&mut cursor) {
+        if pair.kind() != "pair" {
+            return None;
+        }
+        let key_node = pair.child_by_field_name("key")?;
+        keys.push(unquote_python_string(key_node, bytes)?);
+    }
+    (keys.len() >= 2).then_some(keys)
+}
+
+pub fn walk_expressions_and_comments(
+    node: Node<'_>,
+    bytes: &[u8],
+    tables: &ModuleStringTables,
+    unit: &mut FileUnit,
+) {
     if node.kind() == "comment" {
         parse_comment_metadata(
             node_text(node, bytes),
@@ -18,16 +106,21 @@ pub fn walk_expressions_and_comments(node: Node<'_>, bytes: &[u8], unit: &mut Fi
         );
         return;
     }
-    inspect_python_expr_node(node, bytes, unit);
+    inspect_python_expr_node(node, bytes, tables, unit);
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if child.is_named() || child.kind() == "comment" {
-            walk_expressions_and_comments(child, bytes, unit);
+            walk_expressions_and_comments(child, bytes, tables, unit);
         }
     }
 }
 
-fn inspect_python_expr_node(node: Node<'_>, bytes: &[u8], unit: &mut FileUnit) {
+fn inspect_python_expr_node(
+    node: Node<'_>,
+    bytes: &[u8],
+    tables: &ModuleStringTables,
+    unit: &mut FileUnit,
+) {
     match node.kind() {
         "identifier" => {
             let txt = node_text(node, bytes);
@@ -36,10 +129,10 @@ fn inspect_python_expr_node(node: Node<'_>, bytes: &[u8], unit: &mut FileUnit) {
             }
         }
         "call" => inspect_python_call(node, bytes, unit),
-        "subscript" => inspect_python_subscript(node, bytes, &mut unit.registry_lookups),
+        "subscript" => inspect_python_subscript(node, bytes, tables, unit),
         "attribute" => inspect_python_attribute(node, bytes, unit),
         "if_statement" => inspect_python_if_tag_switch(node, bytes, &mut unit.tag_switches),
-        "comparison_operator" => inspect_python_comparison(node, bytes, unit),
+        "comparison_operator" => inspect_python_comparison(node, bytes, tables, unit),
         "match_statement" => inspect_python_match(node, bytes, unit),
         _ => {}
     }
@@ -81,10 +174,12 @@ fn inspect_python_attribute(node: Node<'_>, bytes: &[u8], unit: &mut FileUnit) {
     }
 }
 
-fn inspect_python_subscript(node: Node<'_>, bytes: &[u8], lookups: &mut Vec<RegistryLookupSite>) {
-    if !is_inside_class_method(node) {
-        return;
-    }
+fn inspect_python_subscript(
+    node: Node<'_>,
+    bytes: &[u8],
+    tables: &ModuleStringTables,
+    unit: &mut FileUnit,
+) {
     let Some(val) = node.child_by_field_name("value") else {
         return;
     };
@@ -92,14 +187,31 @@ fn inspect_python_subscript(node: Node<'_>, bytes: &[u8], lookups: &mut Vec<Regi
         return;
     };
     let container = node_text(val, bytes).trim();
-    if container.contains("BY_KEY")
+    if is_inside_class_method(node)
+        && container.contains("BY_KEY")
         && let Some(lit) = unquote_python_string(sub, bytes)
     {
-        lookups.push(RegistryLookupSite {
+        unit.registry_lookups.push(RegistryLookupSite {
             expression: node_text(node, bytes).trim().to_string(),
             key_literal: lit,
             line: line_of(node),
         });
+    }
+    if sub.kind() == "attribute" {
+        let dict_keys = if val.kind() == "identifier" {
+            tables.dicts.get(container).cloned()
+        } else if val.kind() == "dictionary" {
+            extract_pure_string_dict_keys(val, bytes)
+        } else {
+            None
+        };
+        if let Some(literals) = dict_keys {
+            unit.tag_switches.push(TagSwitchSite {
+                subject: node_text(sub, bytes).trim().to_string(),
+                literals,
+                line: line_of(node),
+            });
+        }
     }
 }
 
@@ -270,7 +382,14 @@ fn collect_subject_string_comparisons(
     }
 }
 
-fn inspect_python_comparison(node: Node<'_>, bytes: &[u8], unit: &mut FileUnit) {
+fn inspect_python_comparison(
+    node: Node<'_>,
+    bytes: &[u8],
+    tables: &ModuleStringTables,
+    unit: &mut FileUnit,
+) {
+    let raw_cmp = node_text(node, bytes);
+    let is_membership = raw_cmp.contains(" in ");
     let mut disc_attr = None;
     let mut full_subject = None;
     let mut literals = Vec::new();
@@ -284,6 +403,11 @@ fn inspect_python_comparison(node: Node<'_>, bytes: &[u8], unit: &mut FileUnit) 
                     disc_attr = Some(name.to_string());
                 }
             }
+        } else if is_membership
+            && child.kind() == "identifier"
+            && let Some(set_items) = tables.sets.get(node_text(child, bytes).trim())
+        {
+            literals.extend(set_items.iter().cloned());
         } else {
             collect_string_literals(child, bytes, &mut literals);
         }

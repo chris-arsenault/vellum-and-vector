@@ -580,6 +580,199 @@ class Form(Entry):
 }
 
 #[test]
+fn catches_anti_gaming_loopholes_fake_frozen_indirect_tags_tier_bypass_and_anemic_bags() {
+    let tmp = TempDir::new().unwrap();
+    let mut manifest = seed_clean_workspace(tmp.path());
+    manifest
+        .roles
+        .get_mut("catalogue")
+        .unwrap()
+        .forbid_tag_switches = true;
+    // Illegal upward may_depend_on from Tier-1 `catalogues` into Tier-2 `resolver`.
+    manifest
+        .components
+        .get_mut("catalogues")
+        .unwrap()
+        .may_depend_on
+        .push("resolver".to_string());
+
+    // Fake `@dataclass(frozen=True)` mutating `self.segs.append(...)` & `default_factory=list`,
+    // plus indirect `frozenset` tag membership and string-keyed dict dispatch.
+    write_repo_file(
+        tmp.path(),
+        "src/pkg/catalogues/cheats.py",
+        r#"from dataclasses import dataclass, field
+
+TERMINAL = frozenset(("outcrop", "spur"))
+WEIGHTS = {"outcrop": 1.0, "spur": 0.5}
+
+@dataclass(frozen=True)
+class FakeFrozenGrower:
+    kind: str
+    segs: list[int] = field(default_factory=list, init=False)
+
+    def grow(self) -> float:
+        self.segs.append(1)
+        if self.kind in TERMINAL:
+            return WEIGHTS[self.kind]
+        return 0.0
+"#,
+    );
+
+    // 10-field anemic parameter bag unpacked by 2 procedural free functions.
+    write_repo_file(
+        tmp.path(),
+        "src/pkg/processes/bag.py",
+        r#"from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class MegaInputs:
+    f1: int
+    f2: int
+    f3: int
+    f4: int
+    f5: int
+    f6: int
+    f7: int
+    f8: int
+    f9: int
+    f10: int
+
+def part_one(bag: MegaInputs) -> int:
+    return bag.f1 + bag.f2
+
+def part_two(bag: MegaInputs) -> int:
+    return bag.f9 + bag.f10
+"#,
+    );
+
+    let scanner = WorkspaceScanner::from_manifest(&manifest);
+    let graph = scanner.scan(tmp.path(), &manifest).unwrap();
+    let engine = ArchitectureEngine::new();
+    let report = engine
+        .check(
+            tmp.path(),
+            &tmp.path().join("architecture.toml"),
+            &manifest,
+            &graph,
+            CheckFilter::default(),
+        )
+        .unwrap();
+    let rules: Vec<String> = report
+        .violations
+        .iter()
+        .map(|v| v.rule_id.clone())
+        .collect();
+    assert!(
+        rules.contains(&"ARCH-TIER-BYPASS".to_string()),
+        "got {rules:?}"
+    );
+    assert!(rules.contains(&"ARCH-IMMUT".to_string()), "got {rules:?}");
+    assert!(
+        rules.contains(&"ARCH-SRP-ANEMIC".to_string()),
+        "got {rules:?}"
+    );
+    let tag_hits = rules
+        .iter()
+        .filter(|r| r.as_str() == "ARCH-OCP-TAG-SWITCH")
+        .count();
+    assert_eq!(
+        tag_hits, 2,
+        "expected both frozenset and dict tag dispatch hits, got {:#?}",
+        report.violations
+    );
+}
+
+#[test]
+fn catches_qlty_duplication_and_builds_inverted_remediation_playbooks() {
+    let tmp = TempDir::new().unwrap();
+    let manifest = seed_clean_workspace(tmp.path());
+
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(tmp.path())
+        .args(["init", "-q"])
+        .status();
+    write_repo_file(
+        tmp.path(),
+        ".qlty/qlty.toml",
+        "config_version = \"0\"\n[smells]\nmode = \"comment\"\n[[source]]\nname = \"default\"\ndefault = true\n",
+    );
+    write_repo_file(
+        tmp.path(),
+        "src/pkg/processes/clones.py",
+        r#"def alpha(items: list[int], scale: int, offset: int) -> list[int]:
+    results: list[int] = []
+    running = offset
+    for idx, val in enumerate(items):
+        if val > 10:
+            step = (val * scale) + (idx * 3) - offset
+            running += step
+            results.append(running)
+        elif val > 0:
+            step = (val + scale) * 2 + idx
+            running += step
+            results.append(running)
+        else:
+            running -= idx + scale
+            results.append(max(0, running))
+    return results
+
+
+def beta(values: list[int], factor: int, base: int) -> list[int]:
+    outputs: list[int] = []
+    accum = base
+    for pos, num in enumerate(values):
+        if num > 10:
+            delta = (num * factor) + (pos * 3) - base
+            accum += delta
+            outputs.append(accum)
+        elif num > 0:
+            delta = (num + factor) * 2 + pos
+            accum += delta
+            outputs.append(accum)
+        else:
+            accum -= pos + factor
+            outputs.append(max(0, accum))
+    return outputs
+"#,
+    );
+
+    let scanner = WorkspaceScanner::from_manifest(&manifest);
+    let graph = scanner.scan(tmp.path(), &manifest).unwrap();
+    let engine = ArchitectureEngine::new();
+    let report = engine
+        .check(
+            tmp.path(),
+            &tmp.path().join("architecture.toml"),
+            &manifest,
+            &graph,
+            CheckFilter::default(),
+        )
+        .unwrap();
+
+    if report.qlty_active {
+        let dup_hits: Vec<_> = report
+            .violations
+            .iter()
+            .filter(|v| v.rule_id == "ARCH-QLTY-DUP")
+            .collect();
+        assert_eq!(
+            dup_hits.len(),
+            1,
+            "expected deduplicated clone cluster: {dup_hits:#?}"
+        );
+        assert!(dup_hits[0].summary.contains("YOU HAVE CODE DUPLICATION"));
+        let pb = report
+            .playbooks
+            .get("ARCH-QLTY-DUP")
+            .expect("playbook present");
+        assert!(!pb.solid_recipe.is_empty());
+        assert!(!pb.forbidden_bypasses.is_empty());
+    }
+}
+
+#[test]
 fn arch_crate_upholds_its_own_clean_architecture_manifest() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest_path = crate_dir.join("architecture.toml");

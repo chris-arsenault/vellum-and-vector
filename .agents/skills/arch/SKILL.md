@@ -13,7 +13,8 @@ description: >-
 
 ## Responsibility Split with Language Linters
 
-- **`scripts/arch` (`make test-architecture`)** owns multi-entity structural rules: component tiers & inward dependency direction (`ARCH-DEP`), component/module acyclicity (`ARCH-CYCLE-COMP`, `ARCH-CYCLE-MOD`), public contract encapsulation (`ARCH-ENCAP`), Law of Demeter (`ARCH-LOD`), polymorphic Open/Closed dispatch vs tag switching (`ARCH-OCP-*`), Liskov substitution (`ARCH-LSP-*`), narrow protocols (`ARCH-ISP-*`), LCOM4 class cohesion (`ARCH-SRP-COHESION`), transitive domain value immutability (`ARCH-IMMUT`), mechanism bans, and Arconis diagram link verification.
+- **`scripts/arch` (`make test-architecture`)** owns multi-entity structural rules and pinned `qlty 0.641.0` structural maintainability checks: component tiers & inward dependency direction (`ARCH-DEP`, `ARCH-TIER-BYPASS`), component/module acyclicity (`ARCH-CYCLE-COMP`, `ARCH-CYCLE-MOD`), public contract encapsulation (`ARCH-ENCAP`), Law of Demeter (`ARCH-LOD`), polymorphic Open/Closed dispatch vs tag switching (`ARCH-OCP-*`), Liskov substitution (`ARCH-LSP-*`), narrow protocols (`ARCH-ISP-*`), LCOM4 class cohesion & anti-bag modeling (`ARCH-SRP-COHESION`, `ARCH-SRP-ANEMIC`), transitive domain value immutability (`ARCH-IMMUT`), structural code duplication & control-flow smells (`ARCH-QLTY-DUP`, `ARCH-QLTY-NESTING`, `ARCH-QLTY-BOOL`), mechanism bans, and Arconis diagram link verification.
+- **`scripts/arch check` emits an inverted, playbook-first report:** Read the `REMEDIATION EXECUTION ORDER`, `CORRECT (NON-BYPASS) REMEDIATION`, `FORBIDDEN SHORTCUTS`, and `REPO REFERENCE PATTERNS` sections at the head of each rule block before editing affected sites.
 - **Language linters (`make lint-python` / Ruff, Clippy, ESLint)** own scalar code metrics: cyclomatic/cognitive complexity, parameter count, function/file length, naming, unused arguments, and formatting.
 - **Run both without fail-fast short-circuiting:** `make -k lint` (or `scripts/arch check` and `make lint-python` separately).
 
@@ -38,7 +39,12 @@ description: >-
 ## Manifest Maintenance Rules (Agent-Only Authoring)
 
 - Agents maintain `architecture.toml` through `scripts/arch` mutators (`component set`, `pattern set`, `exempt add`), which validate file globs and AST symbol locators before saving.
-- **Never weaken architectural boundaries or add inline suppressions** (`# noqa`, `# type: ignore`, `# pyright: ignore`, `#[allow(clippy::...)]`) to silence a failure. `arch check` diffs `architecture.toml` against Git `HEAD` and reports boundary widenings and new exemptions.
+- **Never weaken architectural boundaries, punch upward `may_depend_on` tier exceptions (`ARCH-TIER-BYPASS`), relabel inner modules to outer roles, loosen Ruff thresholds (`max-args = 5`), or add inline suppressions** (`# noqa`, `# type: ignore`, `# pyright: ignore`, `#[allow(clippy::...)]`). `arch check` diffs `architecture.toml` against Git `HEAD` and reports role/tier promotions, boundary widenings, and new exemptions.
+- **Never game AST rules with superficial syntax rewrites:**
+  - Do **not** slap `@dataclass(frozen=True)` onto mutable builders/caches using `default_factory=list|dict|set` or `self.<field>.append(...)` (`ARCH-IMMUT` checks in-place collection mutations).
+  - Do **not** replace string-tag `if/elif` switches with `frozenset` constants (`x.kind in TERMINAL_FORMS`) or string-keyed callback/weight dicts (`FABRICS[st.fabric]`, `{...}[self.relief]`); `ARCH-OCP-TAG-SWITCH` flags indirect set/dict string-tag dispatch. Use frozen polymorphic strategy/entry classes with `@override`.
+  - Do **not** peel methods off a bloated class into procedural `fn(bag: WideRecord)` free functions or bundle 10+ local variables into an anemic parameter bag (`ARCH-SRP-ANEMIC`). Decompose into cohesive 3–6 field domain value objects owning their behavior.
+  - Do **not** split `a.b.c` across two lines (`tmp = a.b; tmp.c`) to evade `ARCH-LOD`; add a Tell-Don't-Ask query/command method on `a`'s type.
 - When adding a new package or module under `python/src/atlas/` (`ARCH-UNMAPPED`), assign it to the appropriate component or register a new component:
   ```bash
   scripts/arch component set <component.id> \

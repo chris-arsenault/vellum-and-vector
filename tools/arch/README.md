@@ -46,11 +46,12 @@ scripts/arch arconis emit [--layer architecture]
 | `ARCH-CYCLE-COMP` | Clean Architecture (ADP) | Component dependency graph must be a strict DAG (Tarjan SCC). |
 | `ARCH-CYCLE-MOD` | Acyclic Modules | Runtime module import graph must contain zero circular import loops. |
 | `ARCH-DEP` | Clean Architecture / DIP | Dependencies must point inward along role tiers (`foundation` -> `domain-value` -> `domain-mechanism` -> `domain-policy` -> `application` -> `delivery`) and declared role/component allow-lists. |
+| `ARCH-TIER-BYPASS` | Inward Tier Direction | `component.may_depend_on` may only authorize peer/inward dependencies (`target_tier <= source_tier`), never upward holes from an inner tier into an outer tier. |
 | `ARCH-ENCAP` | Component Encapsulation | External callers may only import modules/symbols listed in a component's `public_contracts`. |
 | `ARCH-LOD` | Law of Demeter | Cross-object attribute traversals (`a.b.c.d`, excluding `self` and imported module namespaces/constants) cannot exceed the role's `max_chain_depth`. |
 | `ARCH-OCP-DOWNCAST` | SOLID — Open/Closed | Forbids `isinstance(x, ConcreteSubtype)` downcasts against subtypes of a role's `polymorphic_roots`. |
-| `ARCH-OCP-SWITCH` | SOLID — Open/Closed | Harvests concrete catalogue entry keys from AST instantiations and forbids `if/elif/match` branching on those discriminator keys outside the catalogue. |
-| `ARCH-OCP-TAG-SWITCH` | Polymorphism over Tag Switching | On roles with `forbid_tag_switches = true`, forbids multi-branch string-tag dispatch (`if x.mode == "a": elif ...` / scalar `match` tag switches) in favor of polymorphic objects. |
+| `ARCH-OCP-SWITCH` | SOLID — Open/Closed | Harvests concrete catalogue entry keys from AST instantiations and forbids `if/elif/match` or string-set branching on those discriminator keys outside the catalogue. |
+| `ARCH-OCP-TAG-SWITCH` | Polymorphism over Tag Switching | On roles with `forbid_tag_switches = true`, forbids multi-branch string-tag dispatch (`if/elif`, scalar `match`, `x.tag in MODULE_STRING_SET`, `MODULE_STRING_DICT[x.tag]`, and `{...}[x.tag]`) in favor of polymorphic objects. |
 | `ARCH-OCP-SELF-LOOKUP` | Variant Independence | Forbids class methods from indexing `BY_KEY["..."]` or hardcoded variant key tuples to special-case sibling variants. |
 | `ARCH-LSP-OVERRIDE` | SOLID — Liskov Substitution | Subtype methods overriding a known base/protocol method must carry explicit `@override`. |
 | `ARCH-LSP-REFUSED` | SOLID — Liskov Substitution | Concrete subclasses cannot stub out an inherited concrete method with `raise NotImplementedError`. |
@@ -58,7 +59,11 @@ scripts/arch arconis emit [--layer architecture]
 | `ARCH-ISP-BLOATED` | SOLID — Interface Segregation | `Protocol` / `Trait` definitions cannot exceed `max_protocol_methods`. |
 | `ARCH-ISP-STUB` | SOLID — Interface Segregation | Concrete classes implementing a `Protocol` cannot stub methods with `pass` / `...` / `NotImplementedError`. |
 | `ARCH-SRP-COHESION` | SOLID — Single Responsibility | Stateful mutable classes and wide (`>= 6` field) records cannot split into disconnected field-method islands (`LCOM4 > max_stateful_lcom4`). |
-| `ARCH-IMMUT` | Value Immutability | Roles with `immutability = "frozen-types"` require every declared class to be transitively immutable (`@dataclass(frozen=True)`, frozen Pydantic `Contract`, `Enum`, `Protocol`, or stateless). |
+| `ARCH-SRP-ANEMIC` | Rich Domain Model | Forbids wide (`>= 10` field) anemic parameter bags (`<= 1` method) unpacked by `>= 2` procedural free functions in the same module. |
+| `ARCH-IMMUT` | Value Immutability | Roles with `immutability = "frozen-types"` require every declared class to be genuinely, transitively immutable (forbids mutable `default_factory=list\|dict\|set` fields and in-place `self.<field>.append(...)` / `self.<field>[k] = v` mutations even on `@dataclass(frozen=True)`). |
+| `ARCH-QLTY-DUP` | DRY -> SOLID Extraction | Shells out to pinned `qlty 0.641.0` (`identical-code` & `similar-code`), deduplicates clone clusters, and prescribes same-module, intra-component, or cross-component SOLID abstractions (Template Method, Strategy, or Value-Object named constructors). |
+| `ARCH-QLTY-NESTING` | Composed Control Flow | Shells out to `qlty 0.641.0` (`nested-control-flow`, depth `>= 5`) and prescribes Guard Clauses + Composed Methods on owning domain objects. |
+| `ARCH-QLTY-BOOL` | Domain Predicates | Shells out to `qlty 0.641.0` (`boolean-logic`) and prescribes named predicate methods (`Tell-Don't-Ask`) on the owning entity. |
 | `ARCH-SUPPRESS` | Verification Integrity | Forbids inline checker suppression comments (`# noqa`, `# type: ignore`, `# pyright: ignore`, `# arch: ignore`, `#[allow(clippy::...)]`). |
 | `ARCH-UNMAPPED` | Manifest Coverage | Every source file under `project.require_component_coverage` must belong to a declared component. |
 | `ARCH-MANIFEST-*` | Manifest AST Integrity | Every component must match `>= 1` file, and every `public_contracts` / `patterns` symbol locator must resolve in the live AST. |

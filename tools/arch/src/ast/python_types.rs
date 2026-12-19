@@ -29,8 +29,7 @@ pub fn extract_class(node: Node<'_>, decorators: &[String], bytes: &[u8]) -> Opt
     let is_frozen = decorators
         .iter()
         .any(|d| d.contains("frozen=True") || d.contains("frozen = True"));
-    let (final_abstract, final_frozen, fields, methods) =
-        collect_class_members(node, (is_abstract, is_frozen), bytes);
+    let acc = collect_class_members(node, (is_abstract, is_frozen), bytes);
 
     Some(TypeDef {
         name: class_name,
@@ -38,11 +37,12 @@ pub fn extract_class(node: Node<'_>, decorators: &[String], bytes: &[u8]) -> Opt
         line: node.start_position().row + 1,
         bases,
         decorators: decorators.to_vec(),
-        is_explicit_frozen: final_frozen,
+        is_explicit_frozen: acc.is_frozen,
         is_dataclass,
-        is_abstract: final_abstract,
-        declared_fields: fields,
-        methods,
+        is_abstract: acc.is_abstract,
+        declared_fields: acc.fields,
+        mutable_default_fields: acc.mutable_default_fields,
+        methods: acc.methods,
     })
 }
 
@@ -50,6 +50,7 @@ struct ClassAccum {
     is_abstract: bool,
     is_frozen: bool,
     fields: Vec<String>,
+    mutable_default_fields: Vec<String>,
     methods: Vec<MethodDef>,
 }
 
@@ -57,15 +58,12 @@ fn node_text<'a>(node: Node<'_>, bytes: &'a [u8]) -> &'a str {
     node.utf8_text(bytes).unwrap_or("")
 }
 
-fn collect_class_members(
-    node: Node<'_>,
-    flags: (bool, bool),
-    bytes: &[u8],
-) -> (bool, bool, Vec<String>, Vec<MethodDef>) {
+fn collect_class_members(node: Node<'_>, flags: (bool, bool), bytes: &[u8]) -> ClassAccum {
     let mut accum = ClassAccum {
         is_abstract: flags.0,
         is_frozen: flags.1,
         fields: Vec::new(),
+        mutable_default_fields: Vec::new(),
         methods: Vec::new(),
     };
     if let Some(body) = node.child_by_field_name("body") {
@@ -74,12 +72,7 @@ fn collect_class_members(
             inspect_class_stmt(stmt, bytes, &mut accum);
         }
     }
-    (
-        accum.is_abstract,
-        accum.is_frozen,
-        accum.fields,
-        accum.methods,
-    )
+    accum
 }
 
 fn parse_superclasses(node: Node<'_>, bytes: &[u8]) -> (Vec<String>, bool) {
@@ -142,20 +135,15 @@ fn inspect_class_stmt(stmt: Node<'_>, bytes: &[u8], acc: &mut ClassAccum) {
             if let Some(inner) = stmt.named_child(0)
                 && inner.kind() == "assignment"
             {
-                record_class_assignment(inner, bytes, &mut acc.is_frozen, &mut acc.fields);
+                record_class_assignment(inner, bytes, acc);
             }
         }
-        "assignment" => record_class_assignment(stmt, bytes, &mut acc.is_frozen, &mut acc.fields),
+        "assignment" => record_class_assignment(stmt, bytes, acc),
         _ => {}
     }
 }
 
-fn record_class_assignment(
-    assign: Node<'_>,
-    bytes: &[u8],
-    is_frozen: &mut bool,
-    fields: &mut Vec<String>,
-) {
+fn record_class_assignment(assign: Node<'_>, bytes: &[u8], acc: &mut ClassAccum) {
     let Some(left) = assign.child_by_field_name("left") else {
         return;
     };
@@ -166,13 +154,41 @@ fn record_class_assignment(
     if name == "model_config" {
         let rhs = node_text(assign, bytes);
         if rhs.contains("frozen=True") || rhs.contains("frozen = True") {
-            *is_frozen = true;
+            acc.is_frozen = true;
         }
         return;
     }
     let has_type = assign.child_by_field_name("type").is_some();
     let is_const_upper = name.chars().all(|c| !c.is_ascii_lowercase());
     if has_type || !is_const_upper {
-        fields.push(name.to_string());
+        acc.fields.push(name.to_string());
+        if assign
+            .child_by_field_name("right")
+            .is_some_and(|r| has_mutable_default_factory(node_text(r, bytes)))
+        {
+            acc.mutable_default_fields.push(name.to_string());
+        }
     }
+}
+
+fn has_mutable_default_factory(rhs: &str) -> bool {
+    let Some((_, after)) = rhs.split_once("default_factory") else {
+        return false;
+    };
+    let rest = after
+        .trim_start()
+        .strip_prefix('=')
+        .unwrap_or("")
+        .trim_start();
+    for container in ["list", "dict", "set", "bytearray"] {
+        if let Some(tail) = rest.strip_prefix(container)
+            && tail
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+        {
+            return true;
+        }
+    }
+    false
 }

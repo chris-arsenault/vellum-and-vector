@@ -46,6 +46,7 @@ impl LanguageExtractor for TypeScriptExtractor {
             imports: Vec::new(),
             types: Vec::new(),
             top_level_functions: Vec::new(),
+            top_level_fn_param_types: Vec::new(),
             imported_aliases: BTreeSet::new(),
             inline_suppressions: Vec::new(),
             arconis_backlinks: Vec::new(),
@@ -147,6 +148,7 @@ fn extract_ts_type(node: Node<'_>, bytes: &[u8], types: &mut Vec<TypeDef>) {
         is_dataclass: false,
         is_abstract: kind == TypeKind::Protocol,
         declared_fields: Vec::new(),
+        mutable_default_fields: Vec::new(),
         methods: Vec::new(),
     });
 }

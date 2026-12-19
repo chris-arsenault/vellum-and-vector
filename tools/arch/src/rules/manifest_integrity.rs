@@ -8,6 +8,7 @@ pub struct ManifestIntegrityRule;
 impl RuleEvaluator for ManifestIntegrityRule {
     fn evaluate(&self, ctx: &EvaluationContext<'_>, out: &mut Vec<Violation>) {
         check_components_integrity(ctx, out);
+        check_component_tier_bypasses(ctx, out);
         check_unmapped_files(ctx, out);
         check_patterns_integrity(ctx, out);
     }
@@ -53,6 +54,56 @@ fn check_components_integrity(ctx: &EvaluationContext<'_>, out: &mut Vec<Violati
                     explanation: "Every public_contracts entry must match an existing module, file, or top-level symbol owned by the component.".to_string(),
                     remedy: "Update public_contracts to match the live module or symbol name.".to_string(),
                     authority: None,
+                });
+            }
+        }
+    }
+}
+
+fn check_component_tier_bypasses(ctx: &EvaluationContext<'_>, out: &mut Vec<Violation>) {
+    for (comp_id, comp) in &ctx.manifest.components {
+        let Some(src_role) = ctx.manifest.roles.get(&comp.role) else {
+            continue;
+        };
+        for dep_id in &comp.may_depend_on {
+            let Some(dst_comp) = ctx.manifest.components.get(dep_id) else {
+                out.push(Violation {
+                    rule_id: "ARCH-MANIFEST-DEP".to_string(),
+                    principle: "Manifest Integrity".to_string(),
+                    file: ctx.manifest_rel_path.clone(),
+                    line: 1,
+                    subject: Some(format!("{comp_id} -> {dep_id}")),
+                    summary: format!(
+                        "Component '{comp_id}' lists unknown target '{dep_id}' in `may_depend_on`"
+                    ),
+                    explanation: "Every `may_depend_on` entry must name a declared component."
+                        .to_string(),
+                    remedy: "Remove the stale dependency or declare the target component."
+                        .to_string(),
+                    authority: None,
+                });
+                continue;
+            };
+            let Some(dst_role) = ctx.manifest.roles.get(&dst_comp.role) else {
+                continue;
+            };
+            if dst_role.tier > src_role.tier {
+                out.push(Violation {
+                    rule_id: "ARCH-TIER-BYPASS".to_string(),
+                    principle: "Clean Architecture — Inward Tier Direction".to_string(),
+                    file: ctx.manifest_rel_path.clone(),
+                    line: 1,
+                    subject: Some(format!("{comp_id} -> {dep_id}")),
+                    summary: format!(
+                        "Component '{comp_id}' (role '{}', {}) cannot override inward direction via `may_depend_on` -> '{dep_id}' (role '{}', {})",
+                        comp.role,
+                        src_role.tier.label(),
+                        dst_comp.role,
+                        dst_role.tier.label()
+                    ),
+                    explanation: "`may_depend_on` may only authorize peer/inward dependencies (`target_tier <= source_tier`). Punching upward dependency exceptions from an inner tier into an outer tier breaks Clean Architecture.".to_string(),
+                    remedy: "Extract pure value types/protocols inward, or move outer mechanism/policy consumers into a higher-tier component.".to_string(),
+                    authority: comp.authorities.first().cloned(),
                 });
             }
         }

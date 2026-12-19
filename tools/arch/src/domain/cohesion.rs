@@ -126,11 +126,11 @@ pub fn check_frozen_type(
     ty: &TypeDef,
     visited: &mut BTreeSet<String>,
 ) -> bool {
-    if is_inherently_immutable(ty) {
-        return true;
-    }
     if has_mutable_state(ty) {
         return false;
+    }
+    if is_inherently_immutable(ty) {
+        return true;
     }
     if ty.bases.is_empty() {
         let has_instance_fields = ty.methods.iter().any(|m| !m.mutated_self_fields.is_empty());
@@ -156,7 +156,8 @@ fn is_inherently_immutable(ty: &TypeDef) -> bool {
 }
 
 fn has_mutable_state(ty: &TypeDef) -> bool {
-    (ty.is_dataclass && !ty.is_explicit_frozen)
+    !ty.mutable_default_fields.is_empty()
+        || (ty.is_dataclass && !ty.is_explicit_frozen)
         || ty
             .methods
             .iter()
