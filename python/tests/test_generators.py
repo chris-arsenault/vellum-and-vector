@@ -5,7 +5,10 @@ from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
+from shapely import LineString
 
+from atlas.generation.checkpoint import decode, encode
+from atlas.generation.copperhead.products.origins import Mainland, Rifted
 from atlas.generation.drafts import Session
 from atlas.generation.engines import COPPERHEAD, GENERATORS, V2, choose
 from atlas.generation.packs import Disk
@@ -44,3 +47,9 @@ def test_world_estimate_and_stage_limit(session: Session) -> None:
     assert draft.progress.empty
     with pytest.raises(ValueError, match="regional"):
         session.estimate(Source.model_validate({"local": {"kind": "city"}}))
+
+
+def test_checkpoint_keeps_the_cause_of_each_landmass() -> None:
+    axis = LineString([(0.0, 0.0), (4.0, 9.0)])
+    causes = (Mainland(form="shield"), Rifted(axis=axis, half_opening=250.0))
+    assert decode(encode(causes)) == causes

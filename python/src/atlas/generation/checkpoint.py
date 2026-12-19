@@ -157,7 +157,14 @@ class Decoder:
         factory = self.known[str(key)]
         if not product(factory):
             raise ValueError("Unknown geology product")
-        return factory(*map(self.value, items(args[0])))
+        values = [self.value(x) for x in items(args[0])]
+        if not is_dataclass(factory):
+            return factory(*values)
+        # Values are stored in field order. Some products accept their fields only by name.
+        names = [f.name for f in fields(factory) if f.init]
+        if len(values) > len(names):
+            raise ValueError("Unexpected geology product fields")
+        return factory(**dict(zip(names, values, strict=False)))
 
     def recipe_node(self, key: object, _args: list[object]) -> object:
         recipe = self.known[str(key)]

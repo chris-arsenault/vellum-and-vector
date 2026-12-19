@@ -274,8 +274,8 @@ the shore. The [coupled systems](../../python/src/atlas/generation/copperhead/ca
 develop an inlet and its basin, an island and its sound, or a cape and
 its offshore chain together, from the mainland, bay, sound and island
 forms of their [setting](../../python/src/atlas/generation/copperhead/catalogues/coastal_settings.py).
-Each construction blends back into the surrounding coast. New land must clear other landmasses and protected
-channels. Detached pieces stay with their source landmass.
+Each construction blends back into the surrounding coast. New land clears other
+landmasses and protected channels. Detached pieces stay with their source landmass.
 
 Each established reach retains a local terrain grid, orientation and
 physical span. A child samples the part of that grid in view, including
@@ -301,6 +301,13 @@ accepts observations of inland relief, grain and coastal wonders. Each path
 checks pinned settings and applies island declarations. The [product](../../python/src/atlas/generation/copperhead/products/continents.py)
 exposes land geometry, origins, reaches, island subjects, connected waters
 and signed distance in metres, positive inland.
+
+Each landmass carries its [origin](../../python/src/atlas/generation/copperhead/products/origins.py):
+a mainland, a rifted continent, a shelf island or an oceanic island. The origin
+supplies the land's crust and kind of margin, and describes what making it did to
+the sea floor. A rifted continent opens a spreading axis between its blocks. An
+oceanic island bows up the floor along its volcanic track. These lines bend with
+the land they explain when its coast is refined.
 
 Shore distance is derived from geometry. The child replaces the parent's
 coast inside its footprint and carries the exterior shoreline segments that

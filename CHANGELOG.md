@@ -4,6 +4,12 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Continents split by rifting are named as landmasses in Copperhead worlds. They were listed
+  as islands. A region also regrows the crests of a mountain range when the range is given a
+  new course, size or style. Copperhead maps made before this change stay viewable but cannot
+  be refined or rerun, so generate a new world.
+  [Copperhead](docs/design/copperhead.md#continental-products)
+
 - In new Copperhead worlds, sanctuaries turn aside eruptions, impacts and the ground changes
   of every other magic as well as mountain building. Heat and cold pile up at their edges the
   same way. Wind and currents part around them, speeding along their sides and leaving a
