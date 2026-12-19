@@ -32,8 +32,7 @@ def registry() -> dict[str, object]:
     for name, module in tuple(sys.modules.items()):
         if not (
             name.startswith(("atlas.generation.copperhead.", "atlas.generation.materials."))
-            or name
-            in ("atlas.generation.requests", "atlas.generation.candidates", "atlas.contracts")
+            or name in ("atlas.generation.candidates", "atlas.contracts")
         ):
             continue
         namespace: dict[str, object] = vars(module)

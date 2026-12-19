@@ -2,10 +2,10 @@
 
 from atlas.generation.copperhead.products.climate import Atmosphere, Wind, WindControls
 
-from .exposure import AirInputs, Stations, station_grid, survey
+from .exposure import AirInputs, Stations
 from .lines import streamlines
-from .maritime import Links, maritime_path
-from .ocean import SeaInputs, ocean, upwelling_c
+from .maritime import Links
+from .ocean import SeaInputs, ocean
 from .planetary import PlanetaryGrid, Pressure, history
 from .thermal import ThermalModel
 
@@ -13,18 +13,13 @@ __all__ = [
     "AirInputs",
     "Links",
     "PlanetaryGrid",
-    "Pressure",
     "SeaInputs",
     "Stations",
     "ThermalModel",
     "atmosphere",
     "history",
-    "maritime_path",
     "ocean",
-    "station_grid",
     "streamlines",
-    "survey",
-    "upwelling_c",
     "world_wind",
 ]
 
@@ -34,7 +29,7 @@ DEFAULT = WindControls()
 def world_wind(air: AirInputs, seed: int, controls: WindControls) -> tuple[Wind, Pressure]:
     s = air.stations
     domain = PlanetaryGrid(air.chart, s.grid, s.coast)
-    pressure = domain.pressure(seed, controls, air.planetary_pressure)
+    pressure = domain.pressure(seed, controls, air.pressure)
     wind = s.expose(domain.circulation(pressure, controls), controls, None)
     return air.surface_wind(wind, controls.strength), pressure
 

@@ -178,4 +178,3 @@ PLANS: tuple[Plan, ...] = (
         poleward_share=((0.0, 1.0), (0.6, 1.0), (0.9, 0.85)),
     ),
 )
-BY_KEY = {item.key: item for item in PLANS}

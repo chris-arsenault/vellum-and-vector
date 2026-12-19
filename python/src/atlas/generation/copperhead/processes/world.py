@@ -75,7 +75,6 @@ class Run:
     controls: Controls = field(default_factory=Controls.standard)
     constraints: Constraints = field(default_factory=Constraints)
     edits: Instructions = field(default_factory=Instructions)
-    roll: int = 0
     wind: WindControls = field(default_factory=WindControls)
     currents: CurrentControls = field(default_factory=CurrentControls)
     thermal: ThermalControls = field(default_factory=ThermalControls)
@@ -233,20 +232,20 @@ class World:
         after = shift.movement.forward.sample(elevation.change("coherence"))
         return before.raised(after)
 
-    def deform(self, stage: str, cause: str, change: Deformation) -> "World":
+    def deform(self, stage: str, change: Deformation) -> "World":
         """Move the ground. Hallowed ground stays still and piles the change on its rim."""
         surface = self.terrain
         moved = surface.raised(change.metres)
-        elevation = self.elevation.to(stage, cause, moved)
+        elevation = self.elevation.to(stage, stage, moved)
         if wards := self.find(Sanctuaries):
             turned = wards.shell.turn(moved.heights, surface.step, change)
             if turned is not None:
                 elevation = elevation.to(stage, "hallowed", moved.raised(turned))
         return self.adding(elevation)
 
-    def settle(self, stage: str, cause: str, surface: Surface) -> "World":
+    def settle(self, stage: str, surface: Surface) -> "World":
         """Record ground an author placed or a correction finished. No magic turns it."""
-        return self.adding(self.elevation.to(stage, cause, surface))
+        return self.adding(self.elevation.to(stage, stage, surface))
 
     # Magic on the climate stations.
 
@@ -293,17 +292,11 @@ class World:
         """The share of the wind that crosses standing Pressure."""
         return pressure.resistance(self.strongest(self.pressure.intensity))
 
-    def local_pressure(self) -> dict[str, Field]:
-        """Highs and lows magic builds above its own ground, by cause."""
+    def pressure_changes(self) -> dict[str, Field]:
+        """Highs and lows magic builds in the air above it, by cause."""
         return {
             "fire": fire.pressure_change(self.heat_at_surface),
             "aurora": aurora.pressure_change(self.curtains),
-        }
-
-    def planetary_pressure(self) -> dict[str, Field]:
-        return {
-            "fire": fire.pressure_change(self.heat_at_surface),
-            "aurora": aurora.planetary_pressure_change(self.curtains),
         }
 
     def doors(self) -> tuple[Door, ...]:

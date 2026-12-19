@@ -50,8 +50,6 @@ def test_later_cut_uses_the_graded_surface_and_only_its_own_window() -> None:
     cut = built.apply([channel])
     assert cut.heights[20, 20] < 310
     assert cut.heights[20, 10] > 390
-    relaxed = cut.redistribute(np.zeros_like(cut.heights), 0.01, 3)
-    assert relaxed.heights[20, 19] > cut.heights[20, 19]
 
 
 def test_coherence_keeps_the_boundary_and_new_coast_and_applies_local_constraints() -> None:

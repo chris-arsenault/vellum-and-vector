@@ -145,7 +145,6 @@ SPREADING = Setting(
 )
 OCEANIC = Setting("oceanic volcanism", Crust.VOLCANIC, Role.TRACK, 0.0, 0.0)
 INTERIOR = (FAULTING, COLLISION, RIFTING)
-SETTINGS = {s.key: s for s in (*INTERIOR, SUBDUCTION, SPREADING, OCEANIC)}
 
 
 def deform(strain: float) -> Setting:

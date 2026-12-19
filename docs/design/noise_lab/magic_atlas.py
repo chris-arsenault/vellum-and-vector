@@ -40,7 +40,6 @@ def capture(g, parent, timings):
     start = perf_counter()
     fire, ward = fire_effect(g, parent), g.elevation.change("hallowed")
     grid = ground.raw(g).grid
-    m = g
     motion = (
         np.hypot(g.dislocation.movement.forward.east, g.dislocation.movement.forward.north)
         if g.dislocation.movement
@@ -51,14 +50,7 @@ def capture(g, parent, timings):
         raw=ground.raw(g).heights,
         finished=g.terrain.heights,
         shore=g.coast.distance,
-        crystal=m.aurora.crystal,
         motion=motion,
-        opposing=m.pressure.opposition,
-        loss=m.pressure.absorption,
-        diverted=g.elevation.change("hallowed"),
-        incident=g.elevation.change("relief"),
-        brine=m.salt.sample(grid, "dissolved"),
-        hard=m.fire.sample(grid, "hardening"),
     )
     meta = dict(
         seed=g.seed,
@@ -83,7 +75,7 @@ def capture(g, parent, timings):
         ),
         strict=True,
     ):
-        layer = getattr(m, name.lower())
+        layer = getattr(g, name.lower())
         info = dict(channel=channel, contour=FIELD_CONTOUR)
         if name in ("Pressure", "Aurora"):
             strength = getattr(layer, channel)
@@ -376,22 +368,21 @@ def materials(levels, stats, path):
         rgb, _ = topo.shade_elevation(surface.heights[::-1], grid.step, grid.step)
         shade = rgb[::-1, :, :3] @ [0.25, 0.60, 0.15]
         bg = shade[..., None] * np.array([0.43, 0.48, 0.54]) + 0.03
-        m = g
         metrics = {}
         fields = (
             (
                 "Salt deposit",
-                m.salt.sample(grid, "deposit"),
+                g.salt.sample(grid, "deposit"),
                 SALT.boundary,
                 [1.0, 0.69, 0.24],
             ),
             (
                 "Fire hardening",
-                m.fire.sample(grid, "hardening"),
+                g.fire.sample(grid, "hardening"),
                 0.1,
                 [1.0, 0.32, 0.17],
             ),
-            ("Aurora crystal", m.aurora.crystal, 0.1, [0.18, 0.94, 0.91]),
+            ("Aurora crystal", g.aurora.crystal, 0.1, [0.18, 0.94, 0.91]),
         )
         for ax, (label, source, level, colour) in zip(row, fields, strict=True):
             moved = g.dislocation.material(source)

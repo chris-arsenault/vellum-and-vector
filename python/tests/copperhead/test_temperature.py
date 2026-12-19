@@ -39,6 +39,7 @@ def model(
         surface=flow,
         shelter=zero,
         height_m=height,
+        terrain_shelter=zero,
     )
     water = zero + water_c
     return climate.ThermalModel(
@@ -81,8 +82,6 @@ def test_a_door_brings_the_air_of_a_distant_sea() -> None:
     plain, joined = warm.solve(7), replace(warm, links=links).solve(7)
     row, col = 25, 75
     assert joined.seasonal_range_c.item(row, col) < plain.seasonal_range_c.item(row, col) - 4
-    assert joined.marine_c is not None
-    assert plain.marine_c is not None
     # The air keeps the warmth of the water where it entered.
     assert joined.marine_c.item(row, col) > plain.marine_c.item(row, col) + 8
     assert joined.maritime_cost_m.item(row, col) < 1000
@@ -144,7 +143,6 @@ def test_an_authored_temperature_holds_over_magic_heat_on_every_scale() -> None:
     px, py = np.array([center[0] + 40000]), np.array([center[1]])
     before, after = old.sample(px, py, heat[0]), child.sample(px, py, heat[1])
     assert abs(after.mean_c.item() - before.mean_c.item()) < 1
-    assert after.summer_c.item() > after.mean_c.item() > after.winter_c.item()
     assert child.sample(px, py, ground * 0).mean_c.item() < after.mean_c.item() - 1
     px, py = np.array([center[0]]), np.array([center[1]])
     assert abs(child.sample(px, py, heat[1]).mean_c.item() - 30) < 0.5

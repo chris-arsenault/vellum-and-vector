@@ -946,14 +946,12 @@ def build(st: CoastalSystemStyle, cseed: int, n_macro: int, ground: Field | None
     bed_resistance = np.clip(0.30 + 0.55 * ridges, 0.10, 0.96)
     pos_land = np.maximum(z_carved, 0.0)
     if np.any(pos_land > INCISION_FLOOR):
-        incised, area = native.incise(
+        incised, _ = native.incise(
             pos_land, bed_resistance, kappa=0.034 * (0.4 + 0.8 * rel), diffusion=0.02, iters=7
         )
         z_carved = np.where(z_carved > 0.0, np.maximum(incised, 0.002), z_carved)
-    else:
-        area = np.ones_like(z_carved)
 
-    return Margin(grid, cseed, z_carved, bed_resistance, area, th_sec, zoom_xy)
+    return Margin(grid, cseed, z_carved, bed_resistance, th_sec, zoom_xy)
 
 
 def sample(st: CoastalSystemStyle, mac: Margin, grid_x: Field, grid_y: Field, dx: float) -> Shore:

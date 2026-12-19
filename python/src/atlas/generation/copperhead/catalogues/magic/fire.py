@@ -34,7 +34,6 @@ HIGH_JOINTING = 0.61
 STORED_THRESHOLD = 0.46
 VEIN_WARMING_C = 4.0
 CORE_WARMING_C = 6.0
-MAX_WARMING_C = VEIN_WARMING_C + CORE_WARMING_C
 
 # Physical dimensions of the reference ore body used for the composition study.
 REFERENCE_SPAN_M = 32000.0

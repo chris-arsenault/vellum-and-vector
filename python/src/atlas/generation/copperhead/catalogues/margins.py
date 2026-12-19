@@ -29,7 +29,6 @@ class Margin:
     seed: int
     heights: Field
     rock: Field
-    flow: Field
     angle: float
     focus: XY = (0.0, 0.0)
     original: Field | None = None

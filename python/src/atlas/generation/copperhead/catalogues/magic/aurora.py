@@ -179,7 +179,3 @@ def cooling_c(incident: Field) -> Field:
 def pressure_change(incident: Field) -> Field:
     """Cold air sinks beneath a bright sky and builds a local high."""
     return 2 * incident
-
-
-def planetary_pressure_change(incident: Field) -> Field:
-    return 2 * np.clip(incident, 0, 1)

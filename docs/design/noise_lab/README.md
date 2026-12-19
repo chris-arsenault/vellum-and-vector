@@ -167,9 +167,9 @@ Presence uses each family's own body contour. Aurora and Pressure use
 a fixed display contour for the two continuous fields. Compare coverage
 across scales within each system. The measures have different units.
 
-Fire and Hallowed each get a matched construction replay with that one
-influence removed. This adds inspection time, reported separately as
-`review_seconds`. The other panels compare adjacent stages. Veil shows
+Fire gets a matched construction replay with its hardening removed. This
+adds inspection time, reported separately as `review_seconds`. Hallowed sums
+every change it turned aside. The other panels read the recorded change of each stage. Veil shows
 the change at a location as terrain moves through it. Read the effects
 individually since they depend on earlier stages. Use `--before-coherence`
 to stop the entire chain at raw construction.

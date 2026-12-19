@@ -14,7 +14,6 @@ from atlas.generation.copperhead.grid import Grid
 @dataclass(frozen=True)
 class Patch:
     relief_m: Field
-    hardness: Field
     coverage: Field
     heat: Field
 

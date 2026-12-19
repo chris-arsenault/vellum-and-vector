@@ -90,11 +90,10 @@ class Wind:
     shelter: Field
     height_m: Field
     # Child stations inherit unresolved terrain shelter. The canopy is evaluated afresh.
-    terrain_shelter: Field | None = None
+    terrain_shelter: Field
 
     def inherited_shelter(self, x: Field, y: Field) -> Field:
-        lee = self.terrain_shelter if self.terrain_shelter is not None else self.shelter
-        return self.grid.linear(lee, x, y, wraps=self.wraps)
+        return self.grid.linear(self.terrain_shelter, x, y, wraps=self.wraps)
 
     def sample(self, x: Field, y: Field) -> Flow:
         return self.surface.sample(self.grid, x, y, wraps=self.wraps)
@@ -174,14 +173,6 @@ class Temperature:
     mean_c: Field
     seasonal_range_c: Field
 
-    @property
-    def summer_c(self) -> Field:
-        return self.mean_c + self.seasonal_range_c / 2
-
-    @property
-    def winter_c(self) -> Field:
-        return self.mean_c - self.seasonal_range_c / 2
-
 
 @dataclass(frozen=True)
 class Thermal:
@@ -195,7 +186,7 @@ class Thermal:
     seasonal_range_c: Field
     maritime_cost_m: Field
     anchors: tuple[Bearing, ...]
-    marine_c: Field | None = None
+    marine_c: Field
 
     def sample(self, x: Field, y: Field, change_c: Field) -> Temperature:
         """Add the world's magic change on these stations, then any authored temperature."""

@@ -10,8 +10,8 @@ import atlas_native
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, buffer, unpack
-from atlas.generation.copperhead.grid import Grid, accommodate, finer, talus
-from atlas.generation.copperhead.patches import Edit, Operation, Packed, Patch, Window
+from atlas.generation.copperhead.grid import Grid, accommodate, finer
+from atlas.generation.copperhead.patches import Edit, Window
 from atlas.generation.copperhead.scale import Bounds
 
 LAND_MAJORITY = 0.5
@@ -51,17 +51,8 @@ class Surface:
         )
         return Surface(self.grid, unpack(raw, len(self.grid.x)))
 
-    def redistribute(self, hardness: Field, slope: float, iterations: int) -> Surface:
-        return Surface(
-            self.grid, talus(self.heights, hardness, slope * self.grid.step, iters=iterations)
-        )
-
     def sample(self, x: Field, y: Field, *, wraps: bool = False) -> Field:
         """Keep the inherited land and seafloor grades independent at a shore."""
-        return self.sample_component(self.heights, x, y, wraps=wraps)
-
-    def sample_component(self, values: Field, x: Field, y: Field, *, wraps: bool) -> Field:
-        """Sample signed contributions on the same side as the finished grade."""
 
         def sample(field: Field) -> Field:
             return self.grid.linear(field, x, y, wraps=wraps)
@@ -69,7 +60,7 @@ class Surface:
         dry = self.heights >= 0
         land = sample(dry.astype(float)) >= LAND_MAJORITY
         return np.where(
-            land, sample(np.where(dry, values, 0.0)), sample(np.where(dry, 0.0, values))
+            land, sample(np.where(dry, self.heights, 0.0)), sample(np.where(dry, 0.0, self.heights))
         )
 
     def refine(
@@ -107,7 +98,7 @@ class Surface:
 
 @dataclass(frozen=True)
 class Change:
-    """Metres added to the ground during one stage, and what caused it."""
+    """Metres added to the ground during one stage, by that stage or by a magic it met."""
 
     stage: str
     cause: str
@@ -149,4 +140,4 @@ class Elevation:
         return Elevation(self.foundation, Surface(self.surface.grid, heights), kept)
 
 
-__all__ = ["Change", "Edit", "Elevation", "Operation", "Packed", "Patch", "Surface", "Window"]
+__all__ = ["Change", "Edit", "Elevation", "Surface", "Window"]

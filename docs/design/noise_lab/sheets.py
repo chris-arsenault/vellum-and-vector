@@ -22,13 +22,6 @@ TERRAIN_CMAP = LinearSegmentedColormap.from_list("alp", [
     (0.75, "#a7a39e"), (0.88, "#d9d7d3"), (1.00, "#ffffff"),
 ])
 
-BATHY_TERRAIN_CMAP = LinearSegmentedColormap.from_list("bathy_alp", [
-    (0.00, "#0b2239"), (0.28, "#1e4e79"), (0.47, "#5a93b8"), (0.499, "#9ecae1"),
-    (0.501, "#3d5a3a"), (0.60, "#5f7246"), (0.72, "#8a7d5c"), (0.84, "#a7a39e"),
-    (0.93, "#d9d7d3"), (1.00, "#ffffff"),
-])
-
-
 OCEAN_CMAP = LinearSegmentedColormap.from_list("ocean_bathy", [
     (0.00, "#081d33"), (0.38, "#163f66"), (0.72, "#38749e"), (0.92, "#6faec9"), (1.00, "#a8d8ea"),
 ])

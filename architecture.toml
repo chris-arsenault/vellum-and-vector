@@ -312,7 +312,7 @@ paths = [
 
 [components."copperhead.magic.layers"]
 role = "product"
-responsibility = "Realized discrete magical occurrences, their lineage, sampleable layers and combined magic product."
+responsibility = "Realized discrete magical occurrences, their lineage and sampleable layers."
 paths = ["python/src/atlas/generation/copperhead/products/magic.py"]
 
 [components."copperhead.magic.models"]
@@ -532,5 +532,4 @@ description = "Climate processes take composed physical inputs and never read ma
 remedy = "Take the physical quantity as an input. Write the law in its magic catalogue and apply it in World."
 authority = "docs/design/copperhead.md"
 applies_to_components = ["copperhead.processes.climate"]
-forbid_imports = ["Sites", "Book", "Inputs", "Contribution", "Response", "magic"]
-forbid_calls_or_attrs = [".state_at", "._native_fields", ".magnitude", ".geology", ".magic", ".book", ".answers", ".contributions", ".peak", ".locations", ".scalar", ".sources", ".native_fields", ".combine", ".response"]
+forbid_imports = ["magic"]

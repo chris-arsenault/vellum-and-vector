@@ -652,9 +652,7 @@ def build(
     )
     z_marine = MARINE[st.marine].rework(shore)
 
-    return Margin(
-        grid, cseed, z_marine, bed_resistance, area, th, original=z_pre, exposure=promontory
-    )
+    return Margin(grid, cseed, z_marine, bed_resistance, th, original=z_pre, exposure=promontory)
 
 
 def sample(st: CoastStyle4D, mac: Margin, grid_x: Field, grid_y: Field, dx: float) -> Shore:

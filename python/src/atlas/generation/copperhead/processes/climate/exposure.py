@@ -124,7 +124,13 @@ class Stations:
             * (1 - 0.32 * barrier)
         )
         return Wind(
-            self.grid, self.wraps, air, Flow(u * speed, v * speed, speed), shelter, self.height_m
+            self.grid,
+            self.wraps,
+            air,
+            Flow(u * speed, v * speed, speed),
+            shelter,
+            self.height_m,
+            terrain_shelter=shelter,
         )
 
 
@@ -134,15 +140,14 @@ class AirInputs:
 
     stations: Stations
     chart: Scale
-    planetary_pressure: Field
-    local_pressure: Field
+    pressure: Field
     canopy: Field
     mobility: Field
     carry: Carry
 
     def surface_wind(self, wind: Wind, strength: float) -> Wind:
         """Apply local surface influences once, after inheriting the background."""
-        dx, dy = gradient(self.local_pressure, wraps=wind.wraps)
+        dx, dy = gradient(self.pressure, wraps=wind.wraps)
         # Drag persists in the wake downwind, including over a nearby sea.
         grid = wind.grid
         x, y = grid.points()
@@ -159,7 +164,6 @@ class AirInputs:
             wind,
             surface=Flow(east, north, np.hypot(east, north)),
             shelter=1 - (1 - wind.shelter) * (1 - canopy),
-            terrain_shelter=wind.shelter,
         )
 
 

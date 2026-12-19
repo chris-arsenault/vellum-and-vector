@@ -1,4 +1,4 @@
-"""Inspect physical heights at the four geological checkpoints."""
+"""Inspect physical heights between stages of construction."""
 
 import json
 from pathlib import Path
@@ -784,7 +784,7 @@ def aurora_review(levels, path):
 
 def run(args):
     from atlas.generation.copperhead.processes.stages import generate
-    from atlas.generation.copperhead.processes.world import Run
+    from atlas.generation.copperhead.processes.world import Instructions, Run
     from atlas.generation.copperhead.products.landforms import Group
     from atlas.generation.copperhead.scale import Scale
     from atlas.generation.requests import Defaults
@@ -818,7 +818,7 @@ def run(args):
                 update={"bounds": bounds, "cylindrical": False}
             )
         g = generate(
-            Run(args.seed, scale, controls, roll=args.roll),
+            Run(args.seed, scale, controls, edits=Instructions(rolls=(0, 0, args.roll, 0))),
             parent,
             through="veil" if args.before_coherence else "coherence",
             timings=timings,

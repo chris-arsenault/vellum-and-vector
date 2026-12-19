@@ -518,7 +518,7 @@ Adjacent districts share a trunk endpoint. Each takes its share of the
 remaining supply according to local rock conductance. Spent reaches keep
 the mineralized path between active districts.
 
-`magic.fire.systems` records the system ID, tectonic host and complete course.
+`world.fire.systems` records the system ID, tectonic host and complete course.
 Each district has its own occurrence ID with the system as its parent.
 Only districts in reach are carried into a refinement, together with the
 system they belong to. A child can follow a trunk back to its origin
@@ -535,7 +535,7 @@ the body's physical size. If a strand or its influence reaches a numerical
 edge, the grid grows at the same spacing. A deliberate cut outside a
 child's working margin can still cross the inherited network.
 
-Both construction and finished geology expose `magic.fire` by occurrence ID.
+`world.fire` indexes deposits by occurrence ID.
 The [product](../../python/src/atlas/generation/copperhead/products/magic.py)
 retains core stock, current, spent paths, buried reserves and other
 quantities independently of terrain. The baked margins of veins increase
@@ -553,29 +553,30 @@ At each link strength, a path to the exterior distinguishes an open corridor
 from a protected interior. An inner circuit can survive a breach in the
 outer one. No settlement or incident force is needed for sanctity.
 
-`magic.hallowed` retains the source and province IDs, links, anchor strength,
+`world.hallowed` retains the source and province IDs, links, anchor strength,
 boundary, enclosed interior, sanctity and permeability. A child resolves
 finer strands and inherits protection from circuits extending beyond its
 window. The flat study supplies a passing current for inspection.
 
-Each generated land fault or uplift pass supplies its signed displacement.
+Every generated change of dry ground meets the sanctuaries, whether it comes
+from faults, uplift, eruptions, impacts or another magical system.
 Overlapping sanctuaries intercept it once at the strongest local sanctity.
 Each shares the load in proportion to its strength. The same transport
 rule as the flat study divides each blocked parcel among reachable outlets.
 For vertical motion these are permeable sites beside the actual circuit,
 weighted by the open ground around them. A narrow breach takes little.
 A rising ridge builds a rim and a subsiding fault cuts a trough. Quiet
-ground stays quiet. Pinned formations and the seafloor bypass diversion.
+ground stays quiet. Pinned formations, Veil displacement,
+coherence and the seafloor bypass diversion.
 
-When a child inherits both the formation and the sanctuary, the full
-ridge or fault drives diversion. The child adds only the finer detail
-of the formation and its response. This resolves the perimeter without
+When a child inherits both the change and the sanctuary, the full
+change drives diversion. The child adds only the finer detail
+of the change and its response. This resolves the perimeter without
 repeating the parent’s broad uplift. A newly discovered sanctuary
 redirects only movement added at its own scale.
 
-`tectonic_m` sums incident displacements before detail filtering and
-`hallowed_change` sums the signed adjustments applied at this resolution.
-Later landforms act on the changed grade.
+`world.elevation.change("hallowed")` sums the signed adjustments applied at
+this resolution. Later stages act on the changed grade.
 
 ### Aurora in geological construction
 
@@ -586,7 +587,7 @@ meet and fade within that geography. Light falls over land and water alike.
 The substrate pass supplies the actual rock and grain samples to both
 terrain construction and Aurora.
 
-`magic.aurora` holds continuous fields on the terrain grid. `incident`
+`world.aurora` holds continuous fields on the terrain grid. `incident`
 measures incoming light. The bed catches a share, keeps some and releases
 the rest to nearby beds. Quartz content, porosity and jointing determine
 how much the receiving rock holds as `retained` charge. Long-term
@@ -597,7 +598,7 @@ product retains the rock indices and crystal axis in radians.
 On exposed ground, faces grow out from local high points along the two
 cleavage directions shared with crystalline coasts. The surrounding relief
 sets the slope. Growth draws material from its neighbourhood, so
-`aurora_change` records both rises and cuts in metres. The shoreline
+`world.elevation.change("aurora")` records both rises and cuts in metres. The shoreline
 limits the edit. Flat ground can carry charge without acquiring relief.
 
 A child samples the immediate parent's sky and retained charge. Local
@@ -624,11 +625,11 @@ exploratory skeleton resolves at a coarser spacing than the local exchanges
 between roots. Active vitality and dormant reserves each have an independent
 footprint. Either can carry the colony into a child without the spring.
 
-`magic.greenwood` indexes the resulting fields by colony ID. Only active
+`world.greenwood` indexes the resulting fields by colony ID. Only active
 exchange through soluble, permeable beds removes rock. The terrain edit
 applies after landforms and before coherence. Inherited cuts contribute only
 finer detail, while newly resolved colonies contribute their full cut.
-`greenwood_change` records the signed change at the current scale. A positive
+`world.elevation.change("greenwood")` records the signed change at the current scale. A positive
 residual in a refinement means the inherited depression is locally shallower.
 
 ### Salt in geological construction
@@ -646,7 +647,7 @@ towards receding margins. Each drying cycle leaves crystals that seed the
 next generation. Transport distances follow the physical source and the
 scale of local exchange, independent of the work grid's padding.
 
-`magic.salt` indexes deposits by occurrence ID. The crystalline body,
+`world.salt` indexes deposits by occurrence ID. The crystalline body,
 dissolved brine and unspent reserve have separate footprints. Even a
 crop containing only seepage can retain the deposit without its source
 or basin. The child inherits pressure, first precipitation and the three
@@ -654,7 +655,7 @@ stocks, then resolves local rewetting along the earlier margins.
 
 Only solid residue exceeding pore capacity expands a buried bed. Bedding
 confines that expansion while joints and faults release pressure.
-`expansion_m` is the response of one deposit. `salt_change` is the actual
+`expansion_m` is the response of one deposit. `world.elevation.change("salt")` is the actual
 signed terrain edit across the map. The shared displacement operation
 applies the full response for new sources and only finer detail for
 inherited ones. Negative detail locally reduces inherited expansion.
@@ -672,7 +673,7 @@ a beam even when both neighbouring samples are water.
 Python supplies the medium, interfaces and emissions to the shared
 [transport kernel](../../crates/atlas-hpc/src/transport.rs). It traces
 the paths and accumulates directional arrivals by source and cell.
-`magic.pressure` exposes intensity, horizontal and vertical components
+`world.pressure` exposes intensity, horizontal and vertical components
 of travel in map coordinates, opposition and absorption. Two strong
 head-on arrivals have little net movement and high opposition.
 
@@ -684,7 +685,7 @@ neither the source nor its central axis.
 
 Absorption and opposing fronts concentrate excavation in shallow water.
 The process reads the bed once, then applies the response before coherence.
-The signed `pressure_change` records only the edit at this level. As with
+The signed `world.elevation.change("pressure")` records only the edit at this level. As with
 Aurora, refinements add fine detail to the inherited grade. A positive
 correction leaves a locally shallower cut.
 
@@ -706,7 +707,7 @@ rupture discharges its neighbourhood before the next one opens. A quiet
 contact can finish without a tear. A realized tear retains occurrence
 IDs and references to the continuous fields that contributed.
 
-`magic.veil` carries seams, apertures, residual strain and signed offsets
+`world.veil` carries seams, apertures, residual strain and signed offsets
 in metres. A child carries the parent's remaining strain plus the change
 in interference. Only newly opened paths add movement. The distortion
 footprint can carry a tear into a crop beyond its visible seam. On the
@@ -718,30 +719,29 @@ The shared [displacement operation](../../python/src/atlas/generation/copperhead
 integrates movement in both directions. Forward coordinates move landform
 outlines, centres and axes. Reverse coordinates sample the surface and
 identify which cells support a summit. Motion fades near the established
-waterline. `original_forms` and `before_veil` keep the construction
-coordinates for refinement. The child brings any final coherence correction
+waterline. `world.placed` keeps the landforms in construction coordinates, and
+`world.reference()` returns the ground there for refinement. The child brings any final coherence correction
 back into that frame, builds finer detail, then applies the combined movement
-once. The realized positions are in `forms` and `formed`.
+once. The realized positions are in `world.forms` and `world.terrain`.
 
 ### Comparing the seven systems
 
-Query `magic` in construction coordinates. Sample the discrete layers
-with `sample(grid, channel)` for Fire energy, Hallowed sanctity, Greenwood
+Query the magical products in construction coordinates. Sample the discrete
+layers with `sample(grid, channel)` for Fire energy, Hallowed sanctity, Greenwood
 vitality, Salt deposit and Veil tear strength. Aurora retained charge
-and Pressure intensity are continuous arrays on that grid. The
+and Pressure intensity are continuous arrays on the terrain grid. The
 [geology comparison](noise_lab/README.md#geology) shows these quantities
-separately from their effects. Fire and Hallowed act during construction,
-then Aurora, Greenwood, Salt and Pressure change the grade in sequence.
-Veil moves that grade and coherence takes `formed` to `terrain`.
+separately from their effects. Fire hardens rock during construction and
+Hallowed turns aside each change as it happens. Aurora, Greenwood, Salt and
+Pressure change the grade in sequence. Veil moves that grade and coherence finishes it.
 
-For a scalar carried by the rock, use `material` on either construction
-or finished geology. Supply a field sampled on the construction grid.
+To see a scalar carried by the rock on the finished ground, pass a field
+sampled in construction coordinates to the Veil displacement.
 
 ```python
-grid = geology.formed.grid
-deposit = geology.magic.salt.sample(grid, "deposit")
-salt_in_ground = geology.material(deposit)
-crystal_in_ground = geology.material(geology.magic.aurora.crystal)
+deposit = world.salt.sample(world.terrain.grid, "deposit")
+salt_in_ground = world.dislocation.material(deposit)
+crystal_in_ground = world.dislocation.material(world.aurora.crystal)
 ```
 
 The query samples the same reverse displacement that supplied the
@@ -844,8 +844,8 @@ interpolated separately so converging vectors preserve their strength.
 ### Ocean circulation
 
 Call [climate.ocean](../../python/src/atlas/generation/copperhead/processes/climate/ocean.py)
-with the world after atmosphere generation. A region also supplies its immediate parent
-ocean. The [basin solve](../../python/src/atlas/generation/copperhead/processes/climate/gyres.py)
+with the marine inputs from `stages.sea(world)`. A region also supplies its
+immediate parent ocean. The [basin solve](../../python/src/atlas/generation/copperhead/processes/climate/gyres.py)
 balances wind curl against friction and rotation on wet stations. The
 streamfunction vanishes on land and wraps in longitude on a cylinder.
 Rotated local wind drag adds surface drift. Pressure flux drives water
@@ -864,19 +864,18 @@ checks the crossing against the actual land polygons. Authored currents
 must also stay in connected water. A travelling Pressure source drives a
 current with its source ID. At a crossing, each emitter gets its own share
 of the launch cell's power. The weights use the same smoothing width and
-shore separation as the wave field. The combined field warms the water and drives stronger
+shore separation as the wave field. The combined field drives stronger
 upwelling on shelves. Storms start at Pressure current ends and follow
 the wind inland until blocked by high ground.
 
 The child inherits basin flow and transported temperature before local
 adjustments. It fits inherited passages to the finer seabed, discovers
 newly resolved straits and re-evaluates wind drift and heat transport.
-Sources outside the crop retain their inherited routes. Dissolved Salt
-cools seawater. Wind carries the effects of active Fire, incident Aurora
+Sources outside the crop retain their inherited routes. Wind carries the effects of active Fire, incident Aurora
 and Greenwood into surface drift. Storm paths retain their world widths and sources even on a crop outside the
 source's footprint. The checkpoint keeps marine exposure for coastal
 processes, upwelling for fog and fishing banks, and storminess for rainfall.
-The warming contribution is consumed when computing sea temperature.
+The stored temperature is natural. World adds Pressure and Salt when it is read.
 
 ### Air temperature
 
@@ -892,11 +891,11 @@ air behind a ridge. Seasonal range increases inland. Subtropical interiors
 warm and high-latitude interiors cool. Broad elevated terrain retains heat
 and enclosed basins amplify continental extremes.
 
-The world keeps this background separate from local elevation cooling,
-slope aspect, cold-air pooling, lee warming, geothermal Fire and incident
-Aurora. The Fire catalogue adds a quadratic warming contribution in strong
-cores and veins. Salt reflects sunlight. Hallowed redirects local thermal
-anomalies towards the perimeter.
+The product keeps this background separate from elevation cooling, slope
+aspect, cold-air pooling and lee warming. It holds no magical change.
+World adds that when the temperature is read. Geothermal Fire warms with a
+quadratic contribution in strong cores and veins, incident Aurora cools and
+Salt reflects sunlight. Hallowed turns each of them towards the perimeter.
 
 A child inherits the background, replaces the marine anomaly where water
 is resolved and recomputes the local contribution on its own terrain. It seeds land edges with the parent's realized
@@ -904,8 +903,7 @@ maritime travel costs and recalculates routes from the edges and local sea.
 Seasonal range changes with the difference in maritime influence and
 blends into the parent range at the edges. Every station uses the child's
 local terrain and magic, including a source crossing the edge of the map.
-Temperature anchors act once at sampling time. Summer and winter estimates
-use the mean plus or minus half the seasonal range.
+Temperature anchors act once at sampling time.
 
 Changing world temperature controls keeps geology, wind and ocean.
 The checkpoint retains the background, marine anomaly, local adjustment, seasonal
@@ -914,7 +912,7 @@ shows the local contributions separately.
 
 ### Climate publication
 
-The atlas publishes wind speed, wind shelter, sea surface temperature, mean air temperature
+The atlas publishes wind speed, sea surface temperature, mean air temperature
 and seasonal range on a coarser display grid. Sea temperature uses the land
 polygons to mask dry pixels. The two air temperature rasters cover land
 and water in degrees Celsius.

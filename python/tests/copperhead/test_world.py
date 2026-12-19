@@ -41,7 +41,7 @@ def holy_ground() -> tuple[World, Field]:
 def test_an_invented_uplift_piles_up_on_the_rim_of_a_sanctuary() -> None:
     w, strength = holy_ground()
     rise = np.full_like(X, 100.0)
-    after = w.deform("invented", "invented", Deformation(rise))
+    after = w.deform("invented", Deformation(rise))
     change = after.terrain.heights - w.terrain.heights
     inside, rim = strength > 0.8, after.elevation.change("hallowed") > 1
     assert change[inside].mean() < 25
@@ -50,7 +50,7 @@ def test_an_invented_uplift_piles_up_on_the_rim_of_a_sanctuary() -> None:
     # The lineage tells the invented rise from the diversion.
     assert np.array_equal(after.elevation.change("invented"), rise)
     # What an author places stays where it was placed.
-    placed = w.settle("invented", "invented", w.terrain.raised(rise))
+    placed = w.settle("invented", w.terrain.raised(rise))
     assert not np.any(placed.elevation.change("hallowed"))
 
 
@@ -69,14 +69,14 @@ def test_an_invented_heat_goes_around_a_sanctuary() -> None:
 def test_ground_without_magic_moves_exactly_as_asked() -> None:
     w = stand(Surface(GRID, np.full_like(X, 1500.0)))
     rise = 10 * np.sin(X / 3000)
-    after = w.deform("invented", "invented", Deformation(rise))
+    after = w.deform("invented", Deformation(rise))
     assert np.array_equal(after.terrain.heights, w.terrain.heights + rise)
 
 
 def test_rewinding_a_stage_restores_the_ground_and_drops_later_products() -> None:
     w = stand(Surface(GRID, np.full_like(X, 1500.0)))
-    formed = w.deform("relief", "relief", Deformation(X * 0 + 300)).adding(Raised({}))
-    torn = formed.settle("veil", "veil", formed.terrain.raised(X * 0 + 7))
+    formed = w.deform("relief", Deformation(X * 0 + 300)).adding(Raised({}))
+    torn = formed.settle("veil", formed.terrain.raised(X * 0 + 7))
     torn = torn.adding(Dislocation(w.placed, None))
     back = rewind(torn, "veil")
     assert back.find(Dislocation) is None

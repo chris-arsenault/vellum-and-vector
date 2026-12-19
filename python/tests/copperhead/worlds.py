@@ -61,4 +61,4 @@ def sanctuaries(ground: Surface, *items: Occurrence, established: bool = False) 
 def calm(s: Stations, scale: Scale) -> AirInputs:
     """Air over ground that holds no magic."""
     zero = np.zeros_like(s.coast)
-    return AirInputs(s, scale, zero, zero, zero, zero + 1, lambda flow: flow)
+    return AirInputs(s, scale, zero, zero, zero + 1, lambda flow: flow)

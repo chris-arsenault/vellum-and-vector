@@ -114,9 +114,7 @@ def make_landforms(w: World, parent: World | None) -> World:
     roll, pins, controls = run.edits.rolls[2], run.edits.formations, run.controls.landforms
     if parent is None:
         return w.adding(
-            landforms.world(
-                run.seed, w.land, w.structure, controls, pins=pins, roll=run.roll or roll
-            )
+            landforms.world(run.seed, w.land, w.structure, controls, pins=pins, roll=roll)
         )
     seed = rerolled(run, parent.placed.seed, "landforms", roll)
     prior = replace(parent.placed, seed=seed, controls=controls)
@@ -151,9 +149,9 @@ def make_relief(w: World, parent: World | None) -> World:
             if rise is None:
                 continue
             if batch.pinned:
-                w = w.settle("relief", "relief", w.terrain.raised(rise.metres))
+                w = w.settle("relief", w.terrain.raised(rise.metres))
             else:
-                w = w.deform("relief", "relief", rise)
+                w = w.deform("relief", rise)
         raised = raised.including(proposal.cells)
     return w.adding(raised)
 
@@ -167,7 +165,7 @@ def make_aurora(w: World, parent: World | None) -> World:
         w.coast.distance,
         parent.aurora if parent else None,
     )
-    return w.adding(layer).deform("aurora", "aurora", change)
+    return w.adding(layer).deform("aurora", change)
 
 
 def make_greenwood(w: World, parent: World | None) -> World:
@@ -189,10 +187,10 @@ def displace(
     held = layer.keys() & parent.read(type(layer)).keys() if parent else set[UUID]()
     shore = w.coast.distance
     if fresh := layer.keys() - held:
-        w = w.deform(stage, stage, magic.displacement(layer, fresh, w.terrain, shore))
+        w = w.deform(stage, magic.displacement(layer, fresh, w.terrain, shore))
     if held and parent:
         change = magic.displacement(layer, held, w.terrain, shore, parent.terrain.step)
-        w = w.deform(stage, stage, change)
+        w = w.deform(stage, change)
     return w
 
 
@@ -201,7 +199,7 @@ def make_pressure(w: World, parent: World | None) -> World:
     rock = w.substrate.samples.rock.reshape(terrain.heights.shape)
     prior = parent.pressure if parent else None
     layer, change = magic.crush(w.land, w.chart, rock, terrain, w.coast.distance, prior)
-    return w.adding(layer).deform("pressure", "pressure", change)
+    return w.adding(layer).deform("pressure", change)
 
 
 def make_veil(w: World, parent: World | None) -> World:
@@ -214,7 +212,7 @@ def make_veil(w: World, parent: World | None) -> World:
     )
     layer = tears(w.seed, w.run.scale, contacts, parent.veil if parent else None)
     shift, surface = dislocate(layer, w.terrain, shore, w.placed)
-    return w.adding(layer, shift).settle("veil", "veil", surface)
+    return w.adding(layer, shift).settle("veil", surface)
 
 
 def make_coherence(w: World, parent: World | None) -> World:
@@ -233,15 +231,14 @@ def make_coherence(w: World, parent: World | None) -> World:
     )
     raised = coherence.moved(w.raised.cells, w.dislocation.movement)
     summits = coherence.measure(finished, wraps=w.wraps, raised=raised)
-    return w.settle("coherence", "coherence", finished).adding(summits)
+    return w.settle("coherence", finished).adding(summits)
 
 
 def air(w: World) -> AirInputs:
     return AirInputs(
         w.stations,
         w.chart,
-        total(w.planetary_pressure()),
-        total(w.local_pressure()),
+        total(w.pressure_changes()),
         w.canopy,
         w.wind_mobility,
         w.carry,

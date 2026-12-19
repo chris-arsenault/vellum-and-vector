@@ -69,7 +69,7 @@ def test_opposing_magic_cells_and_finite_fire_stock() -> None:
     c = WindControls()
     plain = domain.pressure(7, c, np.zeros_like(x))
     low = domain.pressure(7, c, fire.pressure_change(charge))
-    high = domain.pressure(7, c, aurora.planetary_pressure_change(charge))
+    high = domain.pressure(7, c, aurora.pressure_change(charge))
     assert low.surface[29, 40] < plain.surface[29, 40] - 0.5
     assert low.forcing.min() > -2.0
     assert high.surface[29, 40] > plain.surface[29, 40] + 0.5

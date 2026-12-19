@@ -133,7 +133,7 @@ class ThermalModel:
         change = np.exp(-read(parent.maritime_cost_m) / reach) - np.exp(-cost / reach)
         swing = 25 * self.controls.seasonality * np.abs(np.sin(np.radians(latitude)))
         seasonal = read(parent.seasonal_range_c) + fade * swing * change
-        prior = read(parent.marine_c) if parent.marine_c is not None else np.zeros_like(cost)
+        prior = read(parent.marine_c)
         wet = self.stations.coast <= 0
         if wet.any():
             distance = ndi.distance_transform_edt(~wet) * grid.step

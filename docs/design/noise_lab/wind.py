@@ -152,20 +152,10 @@ def plot(
     palette="viridis",
     limits=None,
     flow=False,
-    grid=None,
 ):
     a, b, c, d = g.scale.bounds
     extent = (a, c, b, d)
-    if grid is None:
-        grid = wind.grid
-    else:
-        half = grid.step / 2
-        extent = (
-            grid.x[0] - half,
-            grid.x[-1] + half,
-            grid.y[0] - half,
-            grid.y[-1] + half,
-        )
+    grid = wind.grid
     if data is None:
         paint(ax, g.terrain)
     else:
@@ -250,8 +240,7 @@ def planetary(args, g, controls, stats):
     calm = np.zeros_like(s.height_m)
     plain = replace(
         inputs,
-        planetary_pressure=calm,
-        local_pressure=calm,
+        pressure=calm,
         canopy=calm,
         mobility=calm + 1,
         carry=lambda flow: flow,
@@ -298,7 +287,7 @@ def planetary(args, g, controls, stats):
     )
     yield save(fig, args.out / "circulation.png")
     planet = climate.PlanetaryGrid(g.scale, s.grid, s.coast)
-    terms = {k: planet.pressure_change(v) for k, v in g.planetary_pressure().items()}
+    terms = {k: planet.pressure_change(v) for k, v in g.pressure_changes().items()}
     fig, axes = panels(2 + len(terms))
     fig.suptitle(
         "Magical forcing    /    identical terrain and planetary draws", fontsize=16

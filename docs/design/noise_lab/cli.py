@@ -66,7 +66,7 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
     register_landforms(sub)
 
-    from . import continents, geology, impact, landforms, magic, provinces, wind
+    from . import continents, geology, landforms, magic, provinces, wind
 
     continents.register(sub, DEFAULT_OUT / "continents")
     provinces.register(sub, DEFAULT_OUT / "provinces")
