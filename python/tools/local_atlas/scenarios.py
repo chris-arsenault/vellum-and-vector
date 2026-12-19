@@ -10,7 +10,20 @@ from atlas.maps.features import Entity, History
 from atlas.maps.geometry import Point, Polygon
 from atlas.maps.layout import Category
 
-from .scene import Item, Scene, identity, line, overlay, rectangle, turned
+from .scene import (
+    Field,
+    Item,
+    Measure,
+    Scene,
+    constant,
+    eastward,
+    identity,
+    line,
+    northward,
+    patch,
+    rectangle,
+    turned,
+)
 
 
 def reference(map_id: str, revision: str = "published") -> MapRef:
@@ -23,11 +36,29 @@ COAST = reference("5b1f0c2e-8f3a-4d6b-9c71-2a4e6d8f0b13", "captured")
 GLEN = reference("4b0f6b52-6c1e-4f0b-9d5e-1f7f2f9b3a10")
 VILLAGE = reference("6d2c1e7a-3b84-4f5e-9a61-0c2b7e4d5f88")
 BOUNDS = [0.0, 0.0, 100.0, 100.0]
+PERCENT = Measure("ratio", "%", 100)
 MAGIC: Record = {
     "id": "veil",
     "name": "Veil",
     "kinds": [{"id": "wild", "name": "Wandering ground", "interaction": False}],
 }
+
+
+# The sea lies west of here on the world map.
+SHORE = 20.0
+# Climate and life change in eight equal steps across a map. Tundra holds the first three.
+COLUMNS = 8
+TUNDRA = 3
+
+
+def basalt_island(shape: Polygon) -> Item:
+    return Item(
+        "island", "geology", "island", "Basalt island", shape, causes=["Lava built the island"]
+    )
+
+
+def wandering_ground(shape: Polygon) -> Item:
+    return Item("wild", "magic", "veil:wild", "Wandering ground", shape)
 
 
 def ancestry(scene: Scene) -> None:
@@ -37,13 +68,11 @@ def ancestry(scene: Scene) -> None:
             Entity(id=identity(key), name=label, kind="language", people=None, places=None)
         )
 
-    def event(
-        key: str, title: str, name: str, kind: str, shape: Polygon, epoch: int | None = None
-    ) -> History:
+    def event(title: str, item: Item, epoch: int | None = None) -> History:
         observation: Record = {
-            "id": str(identity(key)),
-            "name": name,
-            "geometry": RECORD.validate_json(shape.model_dump_json()),
+            "id": str(item.id),
+            "name": item.name,
+            "geometry": RECORD.validate_json(item.shape.model_dump_json()),
         }
         ancestry: list[JsonValue] = []
         if epoch is not None:
@@ -51,17 +80,17 @@ def ancestry(scene: Scene) -> None:
                 {"id": f"Epoch {epoch + 1}", "duration": 100, "parentEpoch": None, "variables": {}}
             )
         return History(
-            id=identity(f"history-{key}" if epoch is None else f"history-{key}-{epoch}"),
+            id=identity(f"history-{item.key}" if epoch is None else f"history-{item.key}-{epoch}"),
             title=title,
             description="geography",
             epoch=None,
-            feature_ids=[identity(key)],
+            feature_ids=[item.id],
             attributes={
                 "ancestry": ancestry,
                 "cause": {
                     "kind": "geography",
                     "process": title,
-                    "featureKind": kind,
+                    "featureKind": item.kind,
                     "observations": [observation],
                 },
             },
@@ -69,18 +98,9 @@ def ancestry(scene: Scene) -> None:
 
     for i, west in enumerate((70, 75)):
         scene.history.append(
-            event(
-                "wild",
-                "atlas.magic-history",
-                "Wandering ground",
-                "veil:wild",
-                rectangle(west, 5, west + 15, 15),
-                i,
-            )
+            event("atlas.magic-history", wandering_ground(rectangle(west, 5, west + 15, 15)), i)
         )
-    scene.history.append(
-        event("island", "Island formed", "Basalt island", "island", rectangle(25, 25, 75, 75))
-    )
+    scene.history.append(event("Island formed", basalt_island(rectangle(25, 25, 75, 75))))
 
 
 def category(
@@ -105,25 +125,26 @@ def rock(
     )
     group = ["Rock and ground", "Rock"]
     depth = metres * 1024.0
+    west, east = classes[0].value, classes[-1].value
     scene.fields.extend(
         [
-            overlay(
-                "RockLayerDepth0",
+            Field(
+                "raster:RockLayerDepth0",
                 "Rock · layer 1 (top) · thickness",
                 group,
-                lambda x, y: depth,
+                constant(depth),
                 (depth, depth),
-                "native-length",
-                "m",
-                1 / 1024,
+                Measure("native-length", "m", 1 / 1024),
             ),
-            overlay(
-                "RockLayerKind0",
+            Field(
+                "raster:RockLayerKind0",
                 "Rock · layer 1 (top) · kind",
                 group,
-                lambda x, y: classes[0 if boundary is None or x < boundary else -1].value,
-                (classes[0].value, classes[-1].value),
-                categories=classes,
+                constant(west)
+                if boundary is None
+                else eastward(lambda x: west if x < boundary else east),
+                (west, east),
+                Measure(categories=tuple(classes)),
             ),
         ]
     )
@@ -140,65 +161,56 @@ def island(*, coastal: bool = False) -> Scene:
         bounds,
         parent=ISLAND if coastal else None,
     )
-    scene.items.append(
-        Item(
-            "island",
-            "geology",
-            "island",
-            "Basalt island",
-            rectangle(*bounds) if coastal else rectangle(25, 25, 75, 75),
-            causes=["Lava built the island"],
-        )
-    )
-    scene.elevation = lambda x, y: -50 if x < 20 else 100 + x * 12.5 + y * 6.25
+    scene.items.append(basalt_island(rectangle(*bounds) if coastal else rectangle(25, 25, 75, 75)))
+    scene.elevation = lambda x, y: -50 if x < SHORE else 100 + x * 12.5 + y * 6.25
     west, _, east, _ = bounds
 
     def column(x: float) -> int:
-        return int(8 * (x - west) / (east - west))
+        return int(COLUMNS * (x - west) / (east - west))
 
     life = ["Biomes and life"]
+    tundra = category(3, "Tundra", "#8f9e85")
     forest = category(4, "Boreal forest", "#3d6647")
     scene.fields.extend(
         [
-            overlay(
-                "BiomeCodes",
+            Field(
+                "raster:BiomeCodes",
                 "Biomes",
                 life,
-                lambda x, y: 3 if column(x) < 3 else 4,
-                (3, 4),
-                categories=[category(3, "Tundra", "#8f9e85"), forest],
+                eastward(lambda x: tundra.value if column(x) < TUNDRA else forest.value),
+                (tundra.value, forest.value),
+                Measure(categories=(tundra, forest)),
             ),
-            overlay(
-                "TreeCover", "Tree cover", life, lambda x, y: 0.8, (0.8, 0.8), "ratio", "%", 100
-            ),
+            Field("raster:TreeCover", "Tree cover", life, constant(0.8), (0.8, 0.8), PERCENT),
         ]
     )
     rock(
         scene, (3, 3) if coastal else (5, 5), 12, [category(11, "Basalt", "#4a4a52", soluble=False)]
     )
     scene.fields.append(
-        overlay(
-            "Temperature",
+        Field(
+            "raster:Temperature",
             "Temperature",
             ["Climate"],
-            lambda x, y: column(x) * 5 - 20,
+            eastward(lambda x: column(x) * 5 - 20),
             (-20, 20),
-            "celsius",
-            "celsius",
+            Measure("celsius", "celsius"),
         )
     )
-    for key, label in (("finalSurface", "Land cover"), ("naturalSurface", "Natural land cover")):
+    wood = category(31, "Forest", "#4f7348")
+    boreal = category(32, "Boreal forest", "#3d6647")
+    for key, label in (
+        ("raster:finalSurface", "Land cover"),
+        ("raster:naturalSurface", "Natural land cover"),
+    ):
         scene.fields.append(
-            overlay(
+            Field(
                 key,
                 label,
                 ["Terrain"],
-                lambda x, y: 32,
-                (31, 32),
-                categories=[
-                    category(31, "Forest", "#4f7348"),
-                    category(32, "Boreal forest", "#3d6647"),
-                ],
+                constant(boreal.value),
+                (wood.value, boreal.value),
+                Measure(categories=(wood, boreal)),
             )
         )
     if coastal:
@@ -245,7 +257,7 @@ def island(*, coastal: bool = False) -> Scene:
         {"population": 50},
         causes=town.causes,
     )
-    scene.water = rectangle(0, 0, 20, 100)
+    scene.water = rectangle(0, 0, SHORE, 100)
     scene.items.extend(
         [
             town,
@@ -263,7 +275,7 @@ def island(*, coastal: bool = False) -> Scene:
                     "roadClass": "road",
                 },
             ),
-            Item("wild", "magic", "veil:wild", "Wandering ground", rectangle(80, 5, 95, 15)),
+            wandering_ground(rectangle(80, 5, 95, 15)),
         ]
     )
     return scene
@@ -371,7 +383,7 @@ def glen() -> Scene:
                 {"rotation": angle},
             )
         )
-    scene.elevation = lambda x, y: 300 + int((62.5 - y) * 48 / 22.5) * 0.2
+    scene.elevation = northward(lambda y: 300 + int((62.5 - y) * 48 / 22.5) * 0.2)
     rock(
         scene,
         (6, 5),
@@ -381,25 +393,21 @@ def glen() -> Scene:
     )
     scene.fields.extend(
         [
-            overlay(
-                "magic:aurora:coverage",
+            Field(
+                "raster:magic:aurora:coverage",
                 "Aurora · Coverage",
                 ["Magical influences"],
-                lambda x, y: 0.6 if x >= 60 and y <= 49 else 0,
+                patch(60, 40, 70, 49, 0.6),
                 (0, 0.6),
-                "ratio",
-                "%",
-                100,
+                PERCENT,
             ),
-            overlay(
-                "magic:fire:coverage:vein",
+            Field(
+                "raster:magic:fire:coverage:vein",
                 "Fire · Coverage · vein",
                 ["Magical influences"],
-                lambda x, y: 0.5 if 52 <= x <= 58 and 51 <= y <= 56 else 0,
+                patch(52, 51, 58, 56, 0.5),
                 (0, 0.5),
-                "ratio",
-                "%",
-                100,
+                PERCENT,
             ),
         ]
     )

@@ -12,10 +12,21 @@ from pydantic import Field, JsonValue, TypeAdapter
 from atlas.contracts import RECORD, Contract, MapRef, Record
 from atlas.maps.geometry import Geometry
 
-from .client import EMPTY_NAVIGATION, ENGINE, ROWS, Atlas, Descriptor, compact, wire, write
+from .client import (
+    EMPTY_NAVIGATION,
+    ENGINE,
+    ROWS,
+    Atlas,
+    Descriptor,
+    Generator,
+    compact,
+    wire,
+    write,
+)
 from .inspect_map import compare, history, raster
 from .picture import extent
 from .report import report
+from .supplied import reports
 
 GEOMETRY = TypeAdapter(Geometry)
 
@@ -187,7 +198,7 @@ def rerun_start(atlas: Atlas, o: Options, name: str) -> Record:
         "allStages": False,
     }
     descriptor = Descriptor.model_validate(atlas.open(ref))
-    if descriptor.generator_version == 3:
+    if descriptor.generator_version == Generator.COPPERHEAD:
         if o.parent:
             raise ValueError("Copperhead uses the retained parent")
         return action
@@ -214,7 +225,9 @@ def start(atlas: Atlas, o: Options, name: str) -> Record:
         "adaptive": o.adaptive,
     }
     if o.command == "world":
-        action["generatorVersion"] = 2 if ENGINE == "V2" else 3
+        action["generatorVersion"] = (
+            Generator.V2 if ENGINE == "V2" else Generator.COPPERHEAD
+        ).value
         action["frame"] = [0, 0, o.width or 6000000, o.height or 3000000]
     else:
         action["selection"] = region_selection(atlas, o)
@@ -296,44 +309,57 @@ def generate(atlas: Atlas, o: Options) -> None:
         write(atlas.world, {"reference": wire(ref)})
     if o.command == "rerun":
         end = perf_counter()
-        print(
-            f"Reran {o.args[0]} from '{o.start_from}' -> {name} in {end - began:.1f}s "
-            + f"(open {opened - began:.1f}s, compute {computed - opened:.1f}s, "
-            + f"publish {published - computed:.1f}s, report {end - published:.1f}s)"
-        )
+        phases = {
+            "open": opened - began,
+            "compute": computed - opened,
+            "publish": published - computed,
+            "report": end - published,
+        }
+        spent = ", ".join(f"{phase} {seconds:.1f}s" for phase, seconds in phases.items())
+        print(f"Reran {o.args[0]} from '{o.start_from}' -> {name} in {end - began:.1f}s ({spent})")
+
+
+def geology(atlas: Atlas, action: Record) -> None:
+    """Send one editor action. An accepted candidate is kept under the name it was given."""
+    match action:
+        case {"action": "accept", "name": str(name)}:
+            folder = atlas.folder(name)
+            ref = MapRef.model_validate(atlas.geology(action))
+            atlas.save(ref)
+            write(folder / "map.json", atlas.open(ref))
+            print(compact(wire(ref)))
+        case {"action": "accept"}:
+            raise ValueError("Accept requires a map name")
+        case _:
+            print(compact(atlas.geology(action)))
+
+
+def inspect(atlas: Atlas, o: Options) -> None:
+    """Read one kept map. Opening it is the whole of check-map."""
+    name, *layers = o.args
+    if o.command == "raster" and not layers:
+        raise ValueError("raster MAP_FOLDER LAYER...")
+    ref = atlas.reference(name)
+    match o.command:
+        case "summary":
+            report(atlas, ref, atlas.folder(name))
+        case "history":
+            history(atlas, name, ref)
+        case "raster":
+            raster(atlas, name, ref, layers)
+        case _:
+            pass
 
 
 def run(atlas: Atlas, o: Options) -> None:
     match o.command:
         case "supplied":
-            from .supplied import reports
-
             reports(atlas.reports / "supplied", o.args)
         case "world" | "region" | "rerun":
             generate(atlas, o)
         case "geology":
-            action = RECORD.validate_json(o.args[0])
-            if action.get("action") == "accept":
-                name = action.get("name")
-                if not isinstance(name, str):
-                    raise ValueError("Accept requires a map name")
-                folder = atlas.folder(name)
-                ref = MapRef.model_validate(atlas.geology(action))
-                atlas.save(ref)
-                write(folder / "map.json", atlas.open(ref))
-                print(compact(wire(ref)))
-            else:
-                print(compact(atlas.geology(action)))
+            geology(atlas, RECORD.validate_json(o.args[0]))
         case "compare":
             compare(atlas, o.args[0], o.args[1])
         case _:
-            name = o.args[0]
-            if o.command == "raster" and len(o.args) < 2:
-                raise ValueError("raster MAP_FOLDER LAYER...")
-            ref = atlas.reference(name)
-            if o.command == "summary":
-                report(atlas, ref, atlas.folder(name))
-            elif o.command == "history":
-                history(atlas, name, ref)
-            elif o.command == "raster":
-                raster(atlas, name, ref, o.args[1:])
+            inspect(atlas, o)

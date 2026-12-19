@@ -164,7 +164,7 @@ def test_street_reports_show_addresses_roofs_and_district_detail(tmp_path: Path)
             ),
         )
     assert "Kept: 2 of 3 occupied buildings have a street address" in report.summary()
-    assert [i.style[2] for i in report.things[:3]] == ["#ab6e58", "#bc883a", "#587689"]
+    assert [i.style.ink for i in report.things[:3]] == ["#ab6e58", "#bc883a", "#587689"]
     assert "market 1" in report.summary()
     assert {p.name for p in report.pictures(atlas, tmp_path)} == {
         "map.png",

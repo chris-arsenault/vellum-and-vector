@@ -7,6 +7,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass
+from enum import IntEnum
+from http import HTTPStatus
 from http.client import HTTPConnection
 from pathlib import Path
 from subprocess import check_output
@@ -18,6 +20,14 @@ from pydantic.alias_generators import to_camel
 
 from atlas.contracts import RECORD, MapRef, Record, decode_cbor
 from atlas.maps.geometry import Bounds, Geometry
+
+
+class Generator(IntEnum):
+    """The generator versions a map can record."""
+
+    V2 = 2
+    COPPERHEAD = 3
+
 
 ENGINE = "V2" if os.environ.get("ATLAS_LOCAL_ENGINE") == "v2" else "Copperhead"
 ROOT = Path(__file__).resolve().parents[3]
@@ -62,6 +72,33 @@ class Descriptor(View):
     footprint: Geometry
     layers: list[Layer]
     spaces: list[Space]
+
+    @property
+    def aspect(self) -> float:
+        w, s, e, n = self.bounds
+        return (e - w) / (n - s)
+
+    @property
+    def geological(self) -> bool:
+        """Whether a generator made this map's terrain, by its version or its layers' credits."""
+        return self.generator_version == Generator.COPPERHEAD or any(
+            credit in ("Continental geology V2", "Local geology V2")
+            for layer in self.layers
+            for credit in layer.attribution
+        )
+
+    @property
+    def land_cover(self) -> Layer | None:
+        """The first raster listed that shows the ground of the primary space."""
+        return next(
+            (
+                layer
+                for layer in self.layers
+                if layer.id in ("raster:finalSurface", "terrain")
+                and layer.space_id == self.primary_space_id
+            ),
+            None,
+        )
 
 
 class Feature(View):
@@ -149,7 +186,7 @@ class Atlas(MapReader):
             Path(os.environ.get("ATLAS_LOCAL_HOME", home)),
             ROOT / ".artifacts/local-atlas",
             os.environ.get("ATLAS_LOCAL_HOST", "127.0.0.1"),
-            int(os.environ.get("ATLAS_LOCAL_PORT", 44138)),
+            int(os.environ.get("ATLAS_LOCAL_PORT", "44138")),
         )
 
     @property
@@ -177,7 +214,7 @@ class Atlas(MapReader):
                 ) from exc
             with conn.getresponse() as response:
                 reply = response.read()
-                if not 200 <= response.status < 300:
+                if not HTTPStatus.OK <= response.status < HTTPStatus.MULTIPLE_CHOICES:
                     raise OSError(f"HTTP {response.status} {reply.decode(errors='replace')}")
                 return reply
 

@@ -11,11 +11,20 @@ from atlas.contracts import MapRef
 from atlas.maps.geometry import Position
 
 from .client import ROWS, Descriptor, Feature, Layer, MapReader, compact, wire, write
-from .layers import hydrology, overlay, theme
-from .picture import Box, Canvas, Frame, Surface, extent, union
+from .layers import hydrology_overview, overlay, theme
+from .picture import Box, Canvas, Frame, Stroke, Surface, extent, union
 from .relief import surface
-from .streets import ROOFS, Drawn, symbol
-from .streets import Layer as Order
+from .streets import PLAN, REAL_SCALE, ROOFS, Drawn, symbol
+from .symbols import Layer as Order
+
+# The colour around a city drawn over its land cover.
+PAPER = "#f3f1e9"
+OUTCROP = (Stroke(4.5, "#fff2db"), Stroke(2, "#743e24"))
+# The metres across each settlement view, or the least it shows around a small settlement.
+CITY_WIDTH = 1500
+DISTRICT_WIDTH = 500
+CENTRE_WIDTH = 450
+TOWN_WIDTH = 250
 
 
 def annal(f: Feature) -> str | None:
@@ -33,6 +42,46 @@ def annal(f: Feature) -> str | None:
             return f"  {event} at {era}: {casualties} died, {displaced} fled{refuge}"
         case _:
             return None
+
+
+@dataclass
+class Album:
+    """The pictures of one map, written as they are made."""
+
+    atlas: MapReader
+    descriptor: Descriptor
+    directory: Path
+    written: list[Path] = field(default_factory=list[Path], init=False)
+
+    @property
+    def frame(self) -> Frame:
+        """The whole map, filling the picture."""
+        return Frame.around(self.descriptor.bounds, self.descriptor.aspect)
+
+    def relief(self, layer: Layer) -> Surface:
+        m = self.descriptor
+        image = surface(self.atlas.asset(m.reference, layer), layer, m.profile)
+        return Surface(image, layer.bounds, m.footprint)
+
+    def interior(self) -> Position | None:
+        """A point inside the map's footprint, found by the map's own server."""
+        m = self.descriptor
+        result = self.atlas.call(
+            "read",
+            "geometries",
+            wire(m.reference),
+            m.primary_space_id,
+            [{"operation": "interior", "geometry": m.footprint.model_dump(mode="json")}],
+        )
+        found = ROWS.validate_python(result)[0]
+        if found["kind"] != "position":
+            return None
+        return TypeAdapter(Position).validate_python(found["value"])
+
+    def save(self, canvas: Canvas, name: str, base: Surface | None = None) -> None:
+        path = self.directory / f"{name}.png"
+        canvas.save(path, base)
+        self.written.append(path)
 
 
 @dataclass
@@ -81,7 +130,7 @@ class Report:
             self.layers.setdefault(layer, []).append(f)
         if f.attributes.get("refinedApproach") is True:
             self.refined = True
-        if style := symbol(f, self.real):
+        if style := symbol(REAL_SCALE if self.real else PLAN, f):
             self.things.append(Drawn(f, style))
 
     def summary(self) -> str:
@@ -111,95 +160,82 @@ class Report:
         return "\n".join(lines)
 
     def pictures(self, atlas: MapReader, directory: Path) -> list[Path]:
-        m = self.descriptor
-        w, s, e, n = m.bounds
-        aspect = (e - w) / (n - s)
         if self.real and self.refined:
             self.things = [thing for thing in self.things if not thing.regional()]
-        self.things.sort(key=lambda thing: thing.style[0])
-        written: list[Path] = []
-
-        def relief(layer: Layer) -> Surface:
-            image = surface(atlas.asset(m.reference, layer), layer, m.profile == "local")
-            return Surface(image, layer.bounds, m.footprint)
-
-        def save(canvas: Canvas, name: str, base: Surface | None = None) -> None:
-            path = directory / f"{name}.png"
-            canvas.save(path, base)
-            written.append(path)
-
-        def streets(frame: Frame, name: str, base: Surface | None = None) -> None:
-            canvas = Canvas(
-                frame, background="#f3f1e9" if base and name.startswith("city") else "#d9ddc7"
-            )
-            for thing in self.things:
-                thing.draw(canvas, self.real)
-            save(canvas, name, base)
-
-        geology = m.generator_version == 3 or any(
-            a in ("Continental geology V2", "Local geology V2")
-            for item in m.layers
-            for a in item.attribution
-        )
-        terrain = next((item for item in m.layers if item.id == "terrain"), None)
-        base = relief(terrain) if terrain else None
-        frame = Frame.around(m.bounds, aspect)
-        if geology and base:
-            canvas = Canvas(frame)
-            hydrology(canvas, self.layers.get("hydrology", []), True)
-            for f in self.exposures:
-                canvas.outline(f.geometry, 0, 4.5, "#fff2db")
-                canvas.outline(f.geometry, 0, 2, "#743e24")
-            save(canvas, "map", base)
-        else:
-            streets(Frame.around(m.bounds, margin=0.04 if self.real else 0), "map", base)
+        self.things.sort(key=lambda thing: thing.style.layer)
+        album = Album(atlas, self.descriptor, directory)
+        terrain = next((item for item in self.descriptor.layers if item.id == "terrain"), None)
+        base = album.relief(terrain) if terrain else None
+        self.whole(album, base)
         if base:
-            for name, features in sorted(self.layers.items()):
-                canvas = Canvas(frame)
-                overlay(canvas, name, features)
-                save(canvas, f"layer-{name}", base)
+            self.themes(album, base)
         if self.city:
-            city = union(self.city)
-            layer = next(
-                (
-                    item
-                    for item in m.layers
-                    if item.id in ("raster:finalSurface", "terrain")
-                    and item.space_id == m.primary_space_id
-                ),
-                None,
-            )
-            if layer and not self.real:
-                city_base = base if layer is terrain and base else relief(layer)
-                streets(Frame.around(m.bounds, max(0.5, min(2, aspect))), "city", city_base)
-                streets(Frame.around(city, margin=0.14, least=1500), "city-close", city_base)
-            else:
-                streets(Frame.around(city, margin=0.05, least=1500), "city")
-            if self.real and any(t.style[0] == Order.BUILDING for t in self.things):
-                result = atlas.call(
-                    "read",
-                    "geometries",
-                    wire(m.reference),
-                    m.primary_space_id,
-                    [{"operation": "interior", "geometry": m.footprint.model_dump(mode="json")}],
-                )
-                position = ROWS.validate_python(result)[0]
-                if position["kind"] == "position":
-                    point = TypeAdapter(Position).validate_python(position["value"])
-                    streets(Frame(point[0], point[1], 500), "district-detail")
+            self.city_sheets(album, base)
         if self.towns:
-            boxes = max(reversed(self.towns.values()), key=lambda t: len(t.buildings)).buildings
+            self.town_sheets(album, base)
+        return album.written
+
+    def streets(self, canvas: Canvas) -> Canvas:
+        for thing in self.things:
+            thing.draw(canvas)
+        return canvas
+
+    def whole(self, album: Album, base: Surface | None) -> None:
+        """The map itself: water and outcrops over generated geology, or every street symbol."""
+        if base and self.descriptor.geological:
+            canvas = Canvas(album.frame)
+            hydrology_overview(canvas, self.layers.get("hydrology", []))
+            for f in self.exposures:
+                for line in OUTCROP:
+                    line.draw(canvas, f.geometry)
+        else:
+            margin = 0.04 if self.real else 0
+            canvas = self.streets(Canvas(Frame.around(self.descriptor.bounds, margin=margin)))
+        album.save(canvas, "map", base)
+
+    def themes(self, album: Album, base: Surface) -> None:
+        for name, features in sorted(self.layers.items()):
+            canvas = Canvas(album.frame)
+            overlay(canvas, name, features)
+            album.save(canvas, f"layer-{name}", base)
+
+    def city_sheets(self, album: Album, base: Surface | None) -> None:
+        m = self.descriptor
+        city = union(self.city)
+        cover = None if self.real else m.land_cover
+        if cover:
+            relief = base if base and cover.id == "terrain" else album.relief(cover)
+            whole = Frame.around(m.bounds, max(0.5, min(2, m.aspect)))
+            close = Frame.around(city, margin=0.14, least=CITY_WIDTH)
+            album.save(self.streets(Canvas(whole, background=PAPER)), "city", relief)
+            album.save(self.streets(Canvas(close, background=PAPER)), "city-close", relief)
+        else:
+            frame = Frame.around(city, margin=0.05, least=CITY_WIDTH)
+            album.save(self.streets(Canvas(frame)), "city")
+        if self.real and any(t.style.layer == Order.BUILDING for t in self.things):
+            self.district_detail(album)
+
+    def district_detail(self, album: Album) -> None:
+        """A street-scale view around a point well inside the map."""
+        if point := album.interior():
+            frame = Frame(point[0], point[1], DISTRICT_WIDTH)
+            album.save(self.streets(Canvas(frame)), "district-detail")
+
+    def town_sheets(self, album: Album, base: Surface | None) -> None:
+        """The town with the most buildings, whole and at its centre."""
+        boxes = max(reversed(self.towns.values()), key=lambda t: len(t.buildings)).buildings
+        # A street-scale sheet can be smaller than either standard town view.
+        sheet = Frame.around(self.descriptor.bounds)
+        town = Frame.around(union(boxes), margin=0.08, least=TOWN_WIDTH)
+        smaller = min(sheet, town, key=lambda frame: frame.width)
+        album.save(self.streets(Canvas(smaller)), "town", base)
+        if sheet.width < CENTRE_WIDTH:
+            centre = Frame.around(union(boxes), margin=0.2)
+        else:
             x = fmean((b[0] + b[2]) / 2 for b in boxes)
             y = fmean((b[1] + b[3]) / 2 for b in boxes)
-            # A street-scale sheet can be smaller than either standard town view.
-            whole = Frame.around(m.bounds)
-            town = Frame.around(union(boxes), margin=0.08, least=250)
-            streets(min(whole, town, key=lambda frame: frame.width), "town", base)
-            centre = (
-                Frame.around(union(boxes), margin=0.2) if whole.width < 450 else Frame(x, y, 450)
-            )
-            streets(centre, "town-centre", base)
-        return written
+            centre = Frame(x, y, CENTRE_WIDTH)
+        album.save(self.streets(Canvas(centre)), "town-centre", base)
 
 
 def report(atlas: MapReader, ref: MapRef, directory: Path) -> None:

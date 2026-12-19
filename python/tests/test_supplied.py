@@ -19,10 +19,10 @@ def test_surface_and_underground_coverage_are_independent() -> None:
     descriptor, batch, _ = prepare(scene)
     stream = next(f for f in batch.features if f.kind == "stream")
     bridge = next(f for f in batch.features if f.kind == "bridge")
-    assert stream.footprint and any(
-        r.kind == "spans" and r.target_id == stream.id for r in bridge.relations
-    )
-    assert descriptor.real_scale and descriptor.real_scale["feet"] == 5
+    assert stream.footprint
+    assert any(r.kind == "spans" and r.target_id == stream.id for r in bridge.relations)
+    assert descriptor.real_scale
+    assert descriptor.real_scale["feet"] == 5
 
     def marks(layer: str) -> set[str]:
         return {
@@ -34,8 +34,10 @@ def test_surface_and_underground_coverage_are_independent() -> None:
 
     surface = marks("vector:hexes")
     caves = marks("vector:caveHexes")
-    assert {"way", "water", "structure"} <= surface and "cave" not in surface
-    assert "cave" in caves and "way" not in caves
+    assert {"way", "water", "structure"} <= surface
+    assert "cave" not in surface
+    assert "cave" in caves
+    assert "way" not in caves
 
 
 def test_report_recognizes_addresses_from_structures() -> None:
@@ -63,7 +65,8 @@ def test_supplied_field_retains_geographic_orientation() -> None:
         lambda start, length: data[start : start + length],
         [(1, width - 1, 0), (1, 0, height - 1), (1, width - 1, height - 1)],
     )
-    assert southeast > 0.5 and north == west == 0
+    assert southeast > 0.5
+    assert north == west == 0
 
 
 def test_unknown_scene_rejected_before_starting_postgis(tmp_path: Path) -> None:

@@ -1,34 +1,28 @@
-"""Town, street and city symbols, ordered from water to landmarks."""
+"""The keys of town, street and city sheets: which symbol each kind of feature takes."""
 
 from dataclasses import dataclass
-from enum import IntEnum, auto
-from statistics import fmean
-
-from atlas.maps.geometry import Point
 
 from .client import Feature
-from .picture import Canvas, area, extent
+from .picture import Canvas
+from .symbols import (
+    Arterial,
+    Boundary,
+    ByDemand,
+    ByName,
+    ByText,
+    Course,
+    Emblem,
+    Entry,
+    Footworn,
+    Landmark,
+    Layer,
+    Stepped,
+    Surveyed,
+    Symbol,
+    Wash,
+)
 
-
-class Layer(IntEnum):
-    WATER = auto()
-    RIVER = auto()
-    FIELD = auto()
-    BLOCK = auto()
-    GROUND = auto()
-    TRACT = auto()
-    PARK = auto()
-    PLOT = auto()
-    SQUARE = auto()
-    FOOTPATH = auto()
-    WAY = auto()
-    WALL = auto()
-    DISTRICT = auto()
-    AVENUE = auto()
-    CITY_DISTRICT = auto()
-    BUILDING = auto()
-    MARK = auto()
-
+type Key = dict[str, Entry]
 
 ROOFS = {
     "house": "#ab6e58",
@@ -48,14 +42,6 @@ MARKS = {
     "sanitation": "#6b7b57",
     "craft-ward": "#7b4b94",
 }
-GROUND = {
-    "Crowded housing": ("#aa7557", "#d9c6b399"),
-    "Garden housing": ("#b9c69b", "#dce0c699"),
-    "Trade frontage": ("#c8915d", "#e1ceb399"),
-    "Working ground": ("#aaa394", "#d7d2c499"),
-    "Civic precinct": ("#ad9cb4", "#d9d0cc99"),
-    "Common ground": ("#c4d1b7", "#c4d1b799"),
-}
 TRACT = {
     "housing": "#d6b79d",
     "work": "#aaa394",
@@ -63,132 +49,160 @@ TRACT = {
     "civic": "#b3a5ba",
     "green": "#b9c69b",
 }
+OTHER_TRACT = "#debf9c"
 WATER = "#8fb1cf"
-MINIMUM = {
-    "mainStreet": 2.2,
-    "thoroughfare": 2.2,
-    "road": 1.5,
-    "street": 1.5,
-    "lane": 0.95,
-    "track": 0.75,
-    "trail": 0.75,
-    "alley": 0.58,
+
+PLAIN = Wash()
+LOT = Wash("#ae9f81")
+ROOF = Wash("#65584f")
+SITE = Landmark(5)
+
+OPEN_WATER = Symbol(Layer.WATER, WATER, PLAIN)
+FARMLAND = Symbol(Layer.FIELD, "#d4c9a5", Wash("#b3a682"))
+YARD = Symbol(Layer.PLOT, "#e7ddbf", LOT)
+GARDEN = Symbol(Layer.PLOT, "#beceaa", LOT)
+MARKET = Symbol(Layer.SQUARE, "#ece2c6", LOT)
+BUILDINGS = {kind: Symbol(Layer.BUILDING, ink, ROOF) for kind, ink in ROOFS.items()}
+
+
+def ground(ink: str) -> Symbol:
+    return Symbol(Layer.GROUND, ink, PLAIN)
+
+
+def block(ink: str) -> Symbol:
+    return Symbol(Layer.BLOCK, ink, LOT)
+
+
+def tract(ink: str) -> Symbol:
+    return Symbol(Layer.TRACT, ink, LOT)
+
+
+SHARED: Key = {
+    **BUILDINGS,
+    **{kind: Symbol(Layer.MARK, ink, SITE) for kind, ink in MARKS.items()},
+    **dict.fromkeys(
+        ("ocean", "sea", "lake", "pool", "lagoon", "reservoir", "channel-surface"), OPEN_WATER
+    ),
+    **dict.fromkeys(("field", "pasture", "orchard"), FARMLAND),
+    **dict.fromkeys(
+        ("yard", "house-lot", "work-yard", "trading-lot", "civic-lot", "court", "farmstead"), YARD
+    ),
+    **dict.fromkeys(("garden", "common"), GARDEN),
+    **dict.fromkeys(("market", "meeting-ground"), MARKET),
+    "building": ByText(
+        "buildingFunction",
+        {"economic": BUILDINGS["shop"], "civic": BUILDINGS["institution"]},
+        BUILDINGS["house"],
+    ),
+    "park": Symbol(Layer.PARK, "#a8bd90", PLAIN),
+    "square": ByName(
+        "name",
+        {
+            "Common green": Symbol(Layer.PARK, "#a9be8e", PLAIN),
+            "Grove clearing": Symbol(Layer.PARK, "#8ead79", PLAIN),
+        },
+        Symbol(Layer.SQUARE, "#ece5cf", LOT),
+    ),
+    "cityWall": Symbol(Layer.WALL, "#3b2f28", Boundary(8, 2)),
+    "cityGate": Symbol(Layer.MARK, "#584335", Landmark(3)),
+    "majorWork": Symbol(Layer.MARK, "#1d1d1d", Landmark(14)),
+    "cityPlace": Symbol(Layer.MARK, "#853c55", Landmark(4)),
+    "footpath": Symbol(Layer.FOOTPATH, "#735c3f", Footworn(1.5)),
 }
-type Symbol = tuple[Layer, float, str]
+
+# A settlement drawn as a plan, where colour tells the uses of its parts apart.
+PLAN: Key = {
+    **SHARED,
+    "city-tract": ByDemand({use: tract(ink) for use, ink in TRACT.items()}, tract(OTHER_TRACT)),
+    "urbanGround": ByText(
+        "groundUse",
+        {
+            "Crowded housing": ground("#aa7557"),
+            "Garden housing": ground("#b9c69b"),
+            "Trade frontage": ground("#c8915d"),
+            "Working ground": ground("#aaa394"),
+            "Civic precinct": ground("#ad9cb4"),
+            "Common ground": ground("#c4d1b7"),
+        },
+        ground("#debf9c"),
+    ),
+    "cityBlock": ByText(
+        "use",
+        {
+            "residential": block("#d9a77f"),
+            "business": block("#c2553f"),
+            "civic": block("#7a68b0"),
+        },
+        block("#c8c08a"),
+    ),
+    "district": Symbol(Layer.CITY_DISTRICT, "#334f64", Boundary(1, 1.2)),
+    "millrace": Symbol(Layer.RIVER, WATER, Course(2)),
+    **dict.fromkeys(("river", "stream", "canal"), Symbol(Layer.RIVER, WATER, Emblem(8))),
+    "street": ByText(
+        "roadClass",
+        {"mainStreet": Symbol(Layer.AVENUE, "#f4d69b", Arterial(8))},
+        Symbol(Layer.WAY, "#82796b", Course(6)),
+    ),
+    "lane": Symbol(Layer.WAY, "#82796b", Course(6)),
+    **dict.fromkeys(("trail", "track", "alley"), Symbol(Layer.WAY, "#a08f6a", Course(2.5))),
+    "road": Symbol(Layer.WAY, "#8a7350", Course(8)),
+    "thoroughfare": ByText(
+        "class",
+        dict.fromkeys(
+            ("Avenue", "Approach", "Civic approach"),
+            Symbol(Layer.AVENUE, "#fff1cf", Arterial(12)),
+        ),
+        Symbol(Layer.WAY, "#f4e5c9", Course(6)),
+    ),
+}
+
+# A settlement at real scale, where ways cover their published ground and tints stay pale.
+REAL_SCALE: Key = {
+    **SHARED,
+    "city-tract": ByDemand(
+        {use: tract(ink + "88") for use, ink in TRACT.items()}, tract(OTHER_TRACT + "88")
+    ),
+    "urbanGround": ByText(
+        "groundUse",
+        {
+            "Crowded housing": ground("#d9c6b399"),
+            "Garden housing": ground("#dce0c699"),
+            "Trade frontage": ground("#e1ceb399"),
+            "Working ground": ground("#d7d2c499"),
+            "Civic precinct": ground("#d9d0cc99"),
+            "Common ground": ground("#c4d1b799"),
+        },
+        ground("#e3d8c599"),
+    ),
+    "cityBlock": block("#ddd7be"),
+    "district": Symbol(Layer.DISTRICT, "#627679", Boundary(1, 1.2)),
+    "millrace": Symbol(Layer.RIVER, WATER, Surveyed(Course(2), None)),
+    **dict.fromkeys(
+        ("river", "stream", "canal"), Symbol(Layer.RIVER, WATER, Surveyed(Course(8), None))
+    ),
+    "street": ByText(
+        "roadClass",
+        {"mainStreet": Symbol(Layer.AVENUE, "#f4d69b", Surveyed(Arterial(8)))},
+        Symbol(Layer.WAY, "#f1e6cd", Surveyed(Course(6))),
+    ),
+    "lane": Symbol(Layer.WAY, "#d8cbb0", Surveyed(Course(3.8))),
+    "alley": Stepped(
+        level=Symbol(Layer.WAY, "#b8a88a", Surveyed(Course(2.2))),
+        stairs=Symbol(Layer.WAY, "#7e6a50", Surveyed(Course(2.2))),
+    ),
+    "track": Symbol(Layer.WAY, "#9c8a65", Surveyed(Course(2.6))),
+    "trail": Symbol(Layer.WAY, "#a08f6a", Surveyed(Course(2.5))),
+    "road": Symbol(Layer.WAY, "#8a7350", Surveyed(Course(8))),
+    "thoroughfare": Symbol(Layer.AVENUE, "#f3d18a", Surveyed(Arterial(9))),
+}
 
 
-def tract(f: Feature, real: bool) -> str:
-    demand = f.attributes.get("demand")
-    best, colour = float("-inf"), "#debf9c"
-    if isinstance(demand, dict):
-        for name, ink in TRACT.items():
-            value = demand.get(name)
-            if isinstance(value, (float, int)) and value >= best:
-                best, colour = value, ink
-    return colour + ("88" if real else "")
+def symbol(key: Key, f: Feature) -> Symbol | None:
+    entry = key.get(f.kind)
+    return entry.symbol(f) if entry else None
 
 
-def course(f: Feature, real: bool) -> Symbol | None:
-    def width(default: float) -> float:
-        widths = f.attributes.get("widths")
-        if isinstance(widths, list):
-            numbers = [v for v in widths if isinstance(v, (int, float))]
-            if numbers:
-                default = fmean(numbers)
-        return f.number("widthM", default)
-
-    match f.kind:
-        case "millrace":
-            return Layer.RIVER, width(2), WATER
-        case "river" | "stream" | "canal":
-            return Layer.RIVER, width(8) if real else 8, WATER
-        case "street" if f.text("roadClass") == "mainStreet":
-            return Layer.AVENUE, width(8), "#f4d69b"
-        case "street" if real:
-            return Layer.WAY, width(6), "#f1e6cd"
-        case "lane" if real:
-            return Layer.WAY, width(3.8), "#d8cbb0"
-        case "alley" if real:
-            return Layer.WAY, width(2.2), "#7e6a50" if f.attributes.get("stairs") else "#b8a88a"
-        case "track" if real:
-            return Layer.WAY, width(2.6), "#9c8a65"
-        case "street" | "lane":
-            return Layer.WAY, width(6), "#82796b"
-        case "trail" | "track" | "alley":
-            return Layer.WAY, width(2.5), "#a08f6a"
-        case "footpath":
-            return Layer.FOOTPATH, width(1.5), "#866e53"
-        case "road":
-            return Layer.WAY, width(8), "#8a7350"
-        case "thoroughfare" if real:
-            return Layer.AVENUE, width(9), "#f3d18a"
-        case "thoroughfare":
-            if f.text("class") in ("Avenue", "Approach", "Civic approach"):
-                return Layer.AVENUE, width(12), "#fff1cf"
-            return Layer.WAY, width(6), "#f4e5c9"
-        case _:
-            return None
-
-
-def symbol(f: Feature, real: bool) -> Symbol | None:
-    if f.kind in ROOFS:
-        return Layer.BUILDING, 0, ROOFS[f.kind]
-    if f.kind in MARKS:
-        return Layer.MARK, 5, MARKS[f.kind]
-    match f.kind:
-        case "park":
-            return Layer.PARK, 0, "#a8bd90"
-        case "square":
-            match f.name or f.text("name"):
-                case "Common green":
-                    return Layer.PARK, 0, "#a9be8e"
-                case "Grove clearing":
-                    return Layer.PARK, 0, "#8ead79"
-                case _:
-                    return Layer.SQUARE, 0, "#ece5cf"
-        case "ocean" | "sea" | "lake" | "pool" | "lagoon" | "reservoir" | "channel-surface":
-            return Layer.WATER, 0, WATER
-        case "field" | "pasture" | "orchard":
-            return Layer.FIELD, 0, "#d4c9a5"
-        case (
-            "yard" | "house-lot" | "work-yard" | "trading-lot" | "civic-lot" | "court" | "farmstead"
-        ):
-            return Layer.PLOT, 0, "#e7ddbf"
-        case "garden" | "common":
-            return Layer.PLOT, 0, "#beceaa"
-        case "city-tract":
-            return Layer.TRACT, 0, tract(f, real)
-        case "urbanGround":
-            return (
-                Layer.GROUND,
-                0,
-                GROUND.get(f.text("groundUse"), ("#debf9c", "#e3d8c599"))[int(real)],
-            )
-        case "cityBlock":
-            palette = {"residential": "#d9a77f", "business": "#c2553f", "civic": "#7a68b0"}
-            return Layer.BLOCK, 0, "#ddd7be" if real else palette.get(f.text("use"), "#c8c08a")
-        case "cityWall":
-            return Layer.WALL, 8, "#3b2f28"
-        case "district" if real:
-            return Layer.DISTRICT, 1, "#627679"
-        case "district":
-            return Layer.CITY_DISTRICT, 1, "#334f64"
-        case "cityGate":
-            return Layer.MARK, 3, "#584335"
-        case "majorWork":
-            return Layer.MARK, 14, "#1d1d1d"
-        case "cityPlace":
-            return Layer.MARK, 4, "#853c55"
-        case "market" | "meeting-ground":
-            return Layer.SQUARE, 0, "#ece2c6"
-        case "building":
-            roofs = {"economic": ROOFS["shop"], "civic": ROOFS["institution"]}
-            return Layer.BUILDING, 0, roofs.get(f.text("buildingFunction"), ROOFS["house"])
-        case _:
-            return course(f, real)
-
-
-@dataclass
+@dataclass(frozen=True)
 class Drawn:
     feature: Feature
     style: Symbol
@@ -197,51 +211,5 @@ class Drawn:
         f = self.feature
         return f.kind in ("road", "trail") or (f.kind == "track" and "from" not in f.attributes)
 
-    def draw(self, c: Canvas, real: bool) -> None:
-        f = self.feature
-        g = f.geometry
-        layer, width, ink = self.style
-        match layer:
-            case Layer.WATER | Layer.PARK | Layer.GROUND:
-                c.fill(g, ink)
-            case Layer.FIELD:
-                c.fill(g, ink, "#b3a682")
-            case Layer.PLOT | Layer.BLOCK | Layer.TRACT | Layer.SQUARE:
-                c.fill(g, ink, "#ae9f81")
-            case Layer.BUILDING:
-                c.fill(g, ink, "#65584f")
-            case Layer.WALL:
-                c.outline(g, width, 2, ink)
-            case Layer.DISTRICT | Layer.CITY_DISTRICT:
-                c.outline(g, width, 1.2, ink)
-            case Layer.MARK:
-                if area(g):
-                    w, s, e, n = extent(g)
-                    g = Point(type="Point", coordinates=[(w + e) / 2, (s + n) / 2])
-                c.mark(g, width, ink)
-            case Layer.FOOTPATH:
-                wear = max(f.number("wear", 4), 0)
-                pigment = 0.12 + 0.72 * wear / (wear + 4)
-                opacity = min(0.84, pigment / min(width / 0.7, 1)) if width > 0 else 0.84
-                c.outline(g, width, 0, f"#735c3f{round(255 * opacity):02x}")
-            case Layer.RIVER | Layer.WAY | Layer.AVENUE:
-                face = MINIMUM.get(f.text("roadClass", f.kind), 0.7)
-                footprint = f.footprint if real else None
-                if layer == Layer.AVENUE:
-                    strength = f.attributes.get("arterialStrength")
-                    face = (
-                        0.8 + 2.8 * strength
-                        if isinstance(strength, (float, int))
-                        else max(face, 1.6)
-                    )
-                    if footprint is None:
-                        c.outline(g, width + 2, face + 1.2, "#80694e")
-                if footprint is None:
-                    c.outline(g, width, face, ink)
-                else:
-                    road = layer != Layer.RIVER
-                    c.fill(footprint, ink, "#897454" if road else None)
-                    if width * c.scale < face:
-                        if road:
-                            c.outline(g, 0, face + 0.8, "#897454")
-                        c.outline(g, 0, face, ink)
+    def draw(self, c: Canvas) -> None:
+        self.style.pen.draw(c, self.feature, self.style.ink)

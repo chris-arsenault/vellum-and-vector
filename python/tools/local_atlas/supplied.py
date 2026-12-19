@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import override
@@ -59,7 +60,7 @@ class Published(MapReader):
         if body is not None:
             return dispatch(self.maps, path, body)
         reply = get_asset(self.maps, path, None)
-        if reply.status != 200:
+        if reply.status != HTTPStatus.OK:
             raise OSError(f"Cannot read {path} ({reply.status})")
         return reply.body
 

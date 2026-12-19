@@ -153,7 +153,9 @@ pub fn mark_edit(
                         && map.layers.iter().any(|l| l.id == f.layer_id)
                 }) && authoring::in_locked_layer(f, real)
                 {
-                    return Err(EditRejectedError::new_err("Unlock the feature's layer first"));
+                    return Err(EditRejectedError::new_err(
+                        "Unlock the feature's layer first",
+                    ));
                 }
             }
         }

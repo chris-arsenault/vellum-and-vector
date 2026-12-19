@@ -1,10 +1,12 @@
 """Draw the published geometry in metres, north up, with pixel-sized symbols."""
 
+from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from io import BytesIO
 from math import inf
 from pathlib import Path
+from typing import override
 
 from PIL import Image
 from resvg_py import svg_to_bytes
@@ -158,3 +160,47 @@ class Surface:
     image: Image.Image
     bounds: Bounds
     footprint: Geometry
+
+
+class Style(ABC):
+    """How one kind of feature looks whatever its size on the ground."""
+
+    @abstractmethod
+    def draw(self, c: Canvas, g: Geometry) -> None: ...
+
+
+@dataclass(frozen=True)
+class Fill(Style):
+    """Areas, with an optional edge. Lines and points leave no mark."""
+
+    colour: str
+    edge: str | None = None
+    width: float = 0.6
+
+    @override
+    def draw(self, c: Canvas, g: Geometry) -> None:
+        c.fill(g, self.colour, self.edge, self.width)
+
+
+@dataclass(frozen=True)
+class Stroke(Style):
+    """The line of a course or the edge of an area, in pixels."""
+
+    width: float
+    colour: str
+
+    @override
+    def draw(self, c: Canvas, g: Geometry) -> None:
+        c.outline(g, 0, self.width, self.colour)
+
+
+@dataclass(frozen=True)
+class Dot(Style):
+    """A round mark at every position, in pixels."""
+
+    size: float
+    colour: str
+
+    @override
+    def draw(self, c: Canvas, g: Geometry) -> None:
+        c.mark(g, self.size, self.colour)

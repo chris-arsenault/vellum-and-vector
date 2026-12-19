@@ -2,6 +2,8 @@
 
 import json
 from collections import defaultdict
+from dataclasses import dataclass
+from uuid import UUID
 
 import atlas_native
 from pydantic import TypeAdapter
@@ -11,7 +13,7 @@ from atlas.gis.database import Maps
 from atlas.gis.publication import Publisher
 from atlas.gis.terrain import publish_raster, publish_terrain
 from atlas.maps.features import Asset, Batch, Feature
-from atlas.maps.geometry import Outline, Polygon
+from atlas.maps.geometry import Bounds, Outline, Polygon
 from atlas.maps.layout import (
     SUBDIVISION,
     AssetRef,
@@ -54,41 +56,78 @@ class Coverage(Contract):
 FEATURES = TypeAdapter(list[Feature])
 
 
-def space(scene: Scene, below: bool) -> MapSpace:
+@dataclass(frozen=True)
+class Lattice:
+    """The hexagons of a real-scale map: their size and the point they are laid out from."""
+
+    map_id: UUID
+    bounds: Bounds
+    origin: list[float]
+    size: HexSize
+
+    @classmethod
+    def centred(cls, scene: Scene, size: HexSize) -> "Lattice":
+        w, s, e, n = scene.bounds
+        return cls(scene.reference.map_id, scene.bounds, [(w + e) / 2, (s + n) / 2], size)
+
+    def cover(self, space: MapSpace, features: list[Feature]) -> Coverage:
+        """Surface hexagons belong to the map, and those of a cave to the cave's own space."""
+        grid = {
+            "owner": str(self.map_id if space.parent_space_id is None else space.id),
+            "bounds": self.bounds,
+            "precision": space.precision,
+            "origin": self.origin,
+            "acrossFlats": self.size.across_flats,
+        }
+        return Coverage.model_validate_json(
+            atlas_native.hex_coverage(
+                json.dumps(grid), FEATURES.dump_json(features, by_alias=True).decode()
+            )
+        )
+
+    def real_scale(self, vocab: Vocabulary) -> Record:
+        return {
+            "kind": "ground",
+            "hexSize": self.size.id,
+            "acrossFlats": self.size.across_flats,
+            "feet": self.size.feet,
+            "origin": list(self.origin),
+            "trianglesPerEdge": 2,
+            "creatorLayers": [vocab.base],
+            "edits": 0,
+            "authoring": vocab.authoring,
+        }
+
+
+def surface(scene: Scene) -> MapSpace:
     return MapSpace(
-        id=scene.underground if below and scene.underground else scene.world,
-        parent_space_id=scene.world if below else None,
-        bounds=scene.bounds if below else scene.surface_bounds,
+        id=scene.world,
+        parent_space_id=None,
+        bounds=scene.surface_bounds,
         precision=1e-6,
         periodic_width=None,
         metres_per_unit=1,
-        frame=Frame(origin=[0, 0, 0], rotation=0, floor="underground" if below else None),
+        frame=Frame(origin=[0, 0, 0], rotation=0, floor=None),
     )
 
 
-def add_grid(
-    scene: Scene,
-    frame: MapSpace,
-    rows: list[Feature],
-    kind: FeatureType,
-    origin: list[float],
-    size: HexSize,
-) -> None:
-    below = frame.parent_space_id is not None
-    owner = frame.id if below else scene.reference.map_id
-    selected = [f for f in rows if f.space_id == frame.id]
-    grid = {
-        "owner": str(owner),
-        "bounds": scene.bounds,
-        "precision": frame.precision,
-        "origin": origin,
-        "acrossFlats": size.across_flats,
-    }
-    coverage = Coverage.model_validate_json(
-        atlas_native.hex_coverage(
-            json.dumps(grid), FEATURES.dump_json(selected, by_alias=True).decode()
-        )
+def underground(scene: Scene, space: UUID) -> MapSpace:
+    """The space beneath the surface, as wide as the map itself."""
+    return MapSpace(
+        id=space,
+        parent_space_id=scene.world,
+        bounds=scene.bounds,
+        precision=1e-6,
+        periodic_width=None,
+        metres_per_unit=1,
+        frame=Frame(origin=[0, 0, 0], rotation=0, floor="underground"),
     )
+
+
+def add_hexes(rows: list[Feature], lattice: Lattice, space: MapSpace, kind: FeatureType) -> None:
+    """Publish the hexagons of one space, and the ground each of its features covers."""
+    selected = [f for f in rows if f.space_id == space.id]
+    coverage = lattice.cover(space, selected)
     footprints = {f.id: fp for f, fp in zip(selected, coverage.footprints, strict=True) if fp}
     for index, f in enumerate(rows):
         if f.id in footprints:
@@ -101,8 +140,8 @@ def add_grid(
         rows.append(
             Feature(
                 id=cell.id,
-                space_id=frame.id,
-                layer_id="vector:caveHexes" if below else "vector:hexes",
+                space_id=space.id,
+                layer_id="vector:hexes" if space.parent_space_id is None else "vector:caveHexes",
                 name=name,
                 kind="hex",
                 type_id=kind.id,
@@ -117,9 +156,9 @@ def add_grid(
 
 def prepare(scene: Scene) -> tuple[Descriptor, Batch, list[bytes]]:
     """The bodies are those of the batch's assets, in order."""
-    spaces = [space(scene, False)]
+    spaces = [surface(scene)]
     if scene.underground:
-        spaces.append(space(scene, True))
+        spaces.append(underground(scene, scene.underground))
     requested = [(i.layer, i.kind, i.attributes) for i in scene.items]
     vocab = Vocabulary.model_validate_json(
         atlas_native.vector_catalog(scene.profile, json.dumps(scene.magic), json.dumps(requested))
@@ -146,32 +185,13 @@ def prepare(scene: Scene) -> tuple[Descriptor, Batch, list[bytes]]:
             )
         )
 
-    w, s, e, n = scene.bounds
-    real: Record | None = None
+    lattice: Lattice | None = None
     if scene.hex_size:
         size = next(size for size in vocab.hex_sizes if size.id == scene.hex_size)
-        origin = [(w + e) / 2, (s + n) / 2]
-        real = {
-            "kind": "ground",
-            "hexSize": size.id,
-            "acrossFlats": size.across_flats,
-            "feet": size.feet,
-            "origin": list(origin),
-            "trianglesPerEdge": 2,
-            "creatorLayers": [vocab.base],
-            "edits": 0,
-            "authoring": vocab.authoring,
-        }
-        for frame in spaces:
-            kinds = types["caveHexes" if frame.parent_space_id else "hexes"]
-            add_grid(
-                scene,
-                frame,
-                features,
-                next(t for t in kinds.values() if t.kind == "hex"),
-                origin,
-                size,
-            )
+        lattice = Lattice.centred(scene, size)
+        for space in spaces:
+            kinds = types["caveHexes" if space.parent_space_id else "hexes"]
+            add_hexes(features, lattice, space, next(t for t in kinds.values() if t.kind == "hex"))
 
     grouped = defaultdict[str, list[Feature]](list)
     for feature in features:
@@ -210,6 +230,7 @@ def prepare(scene: Scene) -> tuple[Descriptor, Batch, list[bytes]]:
         )
         bodies.append(body)
         assets.append(asset)
+    w, s, e, n = scene.bounds
     m = Descriptor(
         reference=scene.reference,
         world_id=scene.world,
@@ -229,7 +250,7 @@ def prepare(scene: Scene) -> tuple[Descriptor, Batch, list[bytes]]:
         parent=scene.parent,
         state="incomplete",
         layers=vectors,
-        real_scale=real,
+        real_scale=lattice.real_scale(vocab) if lattice else None,
     )
     batch = Batch(
         features=features,
@@ -259,6 +280,6 @@ def publish(maps: Maps, scene: Scene) -> None:
         metadata, data = atlas_native.field_raster(
             grid, field.band.model_dump_json(), memoryview(samples)
         )
-        sheet = Sheet(field.key, field.band.name, field.path)
+        sheet = Sheet(field.key, field.name, field.path)
         publish_raster(publisher, descriptor, sheet, metadata, data)
     publisher.finish(scene.reference)
