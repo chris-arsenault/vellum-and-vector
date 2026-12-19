@@ -1,5 +1,6 @@
 """Variable-width bands and constrained, branching paths on a physical chart."""
 
+from dataclasses import dataclass
 from math import pi
 
 import atlas_native
@@ -12,6 +13,9 @@ from atlas.generation.copperhead.chance import bands, draws, fields
 from atlas.generation.copperhead.spatial import Geometry, area, segments
 
 SEGMENT_ENDPOINTS = 2
+
+# Position and direction.
+type Step = tuple[float, float, float]
 
 
 def breadths(points: Field, base: float, spread: float, seed: int) -> Field:
@@ -65,42 +69,58 @@ def site(host: Geometry, seed: int) -> Point:
     return Point(points[ok[0]]) if len(ok) else host.representative_point()
 
 
-def trace(
-    host: Geometry,
-    start: Point,
-    heading: float,
-    reach: float,
-    counts: tuple[int, int],
-    seed: int,
-    *,
-    splay: bool = False,
-) -> tuple[LineString, ...]:
-    edges = segments(host.boundary)
-    rolls = draws(seed, "arm length", 4).ravel()
+@dataclass(frozen=True)
+class Root:
+    """Where a fracture starts and the way it first runs."""
 
-    def steps(i: int) -> int:
-        return counts[0] + int(rolls.item(i) * counts[1])
+    at: Point
+    heading: float
 
-    def walk(starts: list[tuple[tuple[float, float, float], int]]) -> list[Field]:
+    def turned(self, angle: float) -> Step:
+        return (self.at.x, self.at.y, self.heading + angle)
+
+
+@dataclass(frozen=True)
+class Walk:
+    """How fractures wander: the length of each step and the range in their number."""
+
+    reach: float
+    counts: tuple[int, int]
+    seed: int
+
+    def steps(self, arm: int) -> int:
+        rolls = draws(self.seed, "arm length", 4)
+        return self.counts[0] + int(rolls.item(arm) * self.counts[1])
+
+    def within(self, host: Geometry, starts: list[tuple[Step, int]]) -> list[Field]:
         return [
-            unpack(b, 3)
-            for b in atlas_native.bounded_walks(
-                seed,
+            unpack(course, 3)
+            for course in atlas_native.bounded_walks(
+                self.seed,
                 starts,
-                buffer(edges),
+                buffer(segments(host.boundary)),
                 [-0.65, -0.3, 0.0, 0.3, 0.65],
-                (reach, 0.22, 0.18, reach * 2),
-                (reach * 4, 3, 1.4),
+                (self.reach, 0.22, 0.18, self.reach * 2),
+                (self.reach * 4, 3, 1.4),
             )
         ]
 
-    roots = [((start.x, start.y, heading), steps(0))]
-    if not splay:
-        roots.append(((start.x, start.y, heading + pi), steps(1)))
-    paths = walk(roots)
-    if len(paths[0]) > SEGMENT_ENDPOINTS and not splay:
-        p = paths[0]
-        paths += walk(
-            [((p.item(2, 0), p.item(2, 1), p.item(2, 2) + 0.65 + 0.8 * rolls.item(3)), steps(2))]
+    def splay(self, host: Geometry, root: Root) -> tuple[LineString, ...]:
+        """One arm running away from a fracture which already exists."""
+        return drawn(self.within(host, [(root.turned(0.0), self.steps(0))]))
+
+    def system(self, host: Geometry, root: Root) -> tuple[LineString, ...]:
+        """A fracture growing both ways from its root, with a branch off the first arm."""
+        paths = self.within(
+            host, [(root.turned(0.0), self.steps(0)), (root.turned(pi), self.steps(1))]
         )
+        first = paths[0]
+        if len(first) > SEGMENT_ENDPOINTS:
+            x, y, heading = (first.item(2, i) for i in range(3))
+            fork = heading + 0.65 + 0.8 * draws(self.seed, "arm length", 4).item(3)
+            paths += self.within(host, [((x, y, fork), self.steps(2))])
+        return drawn(paths)
+
+
+def drawn(paths: list[Field]) -> tuple[LineString, ...]:
     return tuple(LineString(p[:, :2]) for p in paths if len(p) > 1)

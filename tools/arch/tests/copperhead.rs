@@ -5,7 +5,7 @@ use arch::rules::{ArchitectureEngine, CheckFilter};
 use std::fs;
 
 #[test]
-fn climate_cannot_bypass_world_composition() {
+fn climate_cannot_read_magic() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let policy = root.join("architecture.toml");
@@ -19,35 +19,15 @@ fn climate_cannot_bypass_world_composition() {
         ),
         (
             "processes/climate/__init__.py",
-            "def solve(state): return state.surface.ask(HEAT)\n",
+            "def solve(state): return state.warming_c\n",
         ),
         (
             "processes/climate/direct.py",
             "from atlas.generation.copperhead.catalogues.magic.fire import warming_c\n",
         ),
         (
-            "processes/climate/raw.py",
-            "def solve(state): return state.geology.magic.fire\n",
-        ),
-        (
-            "processes/climate/lookup.py",
-            "def solve(state): return state.surface.scalar('fire.warming')\n",
-        ),
-        (
-            "processes/climate/point.py",
-            "def solve(state): return state.state_at(10, 20)['fire.energy']\n",
-        ),
-        (
-            "processes/climate/private.py",
-            "def solve(state): return state._native_fields['fire.energy']()\n",
-        ),
-        (
             "processes/climate/provider.py",
             "from atlas.generation.copperhead.catalogues.magic.fields import Pressure as Force\n",
-        ),
-        (
-            "processes/climate/aggregate.py",
-            "def solve(s): return sum(s.answers(HEAT).values())\n",
         ),
     ] {
         let path = package.join(file);
@@ -62,13 +42,9 @@ fn climate_cannot_bypass_world_composition() {
         .unwrap();
     for (file, rule) in [
         ("direct.py", "ARCH-DEP"),
+        ("direct.py", "ARCH-CLIMATE-INPUTS"),
         ("fire.py", "ARCH-DEP"),
-        ("raw.py", "ARCH-CLIMATE-INPUTS"),
-        ("lookup.py", "ARCH-CLIMATE-INPUTS"),
-        ("point.py", "ARCH-CLIMATE-INPUTS"),
-        ("private.py", "ARCH-CLIMATE-INPUTS"),
         ("provider.py", "ARCH-CLIMATE-INPUTS"),
-        ("aggregate.py", "ARCH-CLIMATE-INPUTS"),
     ] {
         assert!(
             report
@@ -88,7 +64,7 @@ fn climate_cannot_bypass_world_composition() {
 }
 
 #[test]
-fn changed_check_catches_raw_access_inside_a_new_package() {
+fn changed_check_catches_magic_read_inside_a_new_package() {
     use std::process::Command;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -110,7 +86,7 @@ fn changed_check_catches_raw_access_inside_a_new_package() {
     fs::create_dir_all(&package).unwrap();
     fs::write(
         package.join("consumer.py"),
-        "def solve(state): return state.geology.magic.fire\n",
+        "from atlas.generation.copperhead.catalogues.magic.fire import warming_c\n",
     )
     .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_arch"))

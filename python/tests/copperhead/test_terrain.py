@@ -7,19 +7,32 @@ from shapely import LineString, Point, box
 from worlds import relief, stand
 
 from atlas.generation.copperhead.arrays import identity
-from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
+from atlas.generation.copperhead.catalogues.landforms.impacts import (
+    PEAK_RING,
+    SCALLOPED,
+    ImpactStyle,
+)
 from atlas.generation.copperhead.catalogues.landforms.mountains import MountainStyle
+from atlas.generation.copperhead.catalogues.landforms.plans import Spine
 from atlas.generation.copperhead.catalogues.substrate import Spectra
 from atlas.generation.copperhead.families.landforms import feature
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes.coherence import (
     Anchor,
+    Collar,
     Constraints,
     Grade,
     finish,
     measure,
 )
-from atlas.generation.copperhead.products.landforms import Feature, Formation, Group, Section
+from atlas.generation.copperhead.products.landforms import (
+    Feature,
+    Formation,
+    Group,
+    Raised,
+    Section,
+)
+from atlas.generation.copperhead.products.relief import Relief
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.materials.rock import Rock
@@ -60,7 +73,7 @@ def test_coherence_keeps_the_boundary_and_new_coast_and_applies_local_constraint
         anchors=(Anchor(Point(20500, 20500), 1100.0, 5000.0),),
         grades=(Grade(box(16000.0, 14000.0, 29000.0, 26000.0), 700.0, 2000.0),),
     )
-    result = finish(ground, distance, constraints, parent=np.full_like(x, 250.0)).heights
+    result = finish(ground, distance, constraints, Collar(np.full_like(x, 250.0))).heights
     assert result[20, 20] > 1050
     assert 690 < result[20, 27] < 710
     assert result[20, 32] < 410
@@ -78,8 +91,7 @@ def test_edge_blend_respects_a_new_beach_on_the_same_side_of_sea_level() -> None
         bed,
         np.full_like(weights, -500.0),
         Constraints(),
-        parent=np.full_like(weights, -3500.0),
-        parent_weight=weights,
+        Collar(np.full_like(weights, -3500.0), weights),
     ).heights
     assert z[0, 20] > -20
     assert z[-1, 20] < -3400
@@ -121,7 +133,7 @@ def test_overlapping_sections_do_not_stack_and_inherited_relief_only_adds_detail
     assert carved.heights[20, 20] < 200
     assert carved.heights[20, 20] > 0.9 * single.heights[20, 20]
     coarse = Surface(Grid.cover((0.0, 0.0, 40000.0, 40000.0), 4000.0), np.full((10, 10), 400.0))
-    parent = stand(coarse, sites=(rift,))
+    parent = stand(coarse, sites=(rift,)).adding(Raised({}, {}))
     refined = relief(carved, ground.heights, (rift,), parent=parent).terrain
     assert refined.heights[20, 20] > 0.8 * carved.heights[20, 20]
     assert np.max(np.abs(refined.heights - carved.heights)) > 10
@@ -139,7 +151,7 @@ def test_mountain_and_impact_apply_in_geological_order_and_supply_actual_summits
             36000.0,
             36000.0,
             1700.0,
-            MountainStyle(0.0, 0.5, "spine"),
+            MountainStyle(0.0, 0.5, Spine()),
             None,
         )
     )
@@ -153,7 +165,7 @@ def test_mountain_and_impact_apply_in_geological_order_and_supply_actual_summits
             18000.0,
             18000.0,
             1100.0,
-            ImpactStyle(1, 0.12, "peak_ring"),
+            ImpactStyle(SCALLOPED, 0.12, PEAK_RING),
             None,
         )
     )
@@ -202,7 +214,7 @@ def test_trench_refinement_changes_the_seafloor_only_inside_its_support() -> Non
         )
     )
     coarse = Surface(Grid.cover((0.0, 0.0, 40000.0, 40000.0), 8000.0), np.full((5, 5), -1200.0))
-    parent = stand(coarse, sites=(trench,))
+    parent = stand(coarse, sites=(trench,)).adding(Raised({}, {}))
     child = relief(bed, distance, (trench,), parent=parent).terrain
     change = child.heights - bed.heights
     outside = (distance >= 0) | (np.hypot(x - 20500, y - 20500) > 15000)
@@ -295,3 +307,41 @@ def test_broad_shelf_develops_depth_even_without_a_nearby_ocean() -> None:
         assert sea[0, 0] > -1
         assert sea[0, 10] < -5
         assert sea[0, -1] < sea[0, 10] - 20
+
+
+def test_region_refines_the_ridges_its_parent_grew() -> None:
+    ground = Surface(Grid.cover((0.0, 0.0, 80000.0, 80000.0), 1000.0), np.full((80, 80), 400.0))
+    form = Formation(
+        Group.OROGEN,
+        "range",
+        HOST,
+        Rock.BASALT,
+        0.0,
+        60000.0,
+        30000.0,
+        1700.0,
+        MountainStyle(0.0, 0.5, Spine()),
+        None,
+    )
+    centre = Point(40000, 40000)
+    range_ = replace(feature(identity(HOST, "range"), centre, form), body=centre.buffer(20000))
+    parent = relief(ground, None, (range_,))
+    whole = parent.raised.crests[range_.id]
+    assert [n.zoom for n in whole.networks] == [1.0]
+
+    grid = Grid.cover((36000.0, 36000.0, 44000.0, 44000.0), 200.0)
+    flat = Surface(grid, np.full((len(grid.y), len(grid.x)), 400.0))
+    region = relief(flat, None, (range_,), parent=parent)
+    grown = region.raised.crests[range_.id]
+    assert grown.networks[0] is whole.networks[0]
+    assert len(grown.networks[-1].bands) == 2
+    assert len(whole.networks) == 1
+
+    # The ridges the parent raised are the ones the region draws in finer detail.
+    patch, _ = Relief(range_).develop(grid, whole)
+    raised = parent.terrain.heights_on(grid, wraps=False) - 400.0
+    assert np.corrcoef(patch.relief_m.ravel(), raised.ravel()).item(0, 1) > 0.7
+
+    moved = replace(range_, domain=replace(form, bearing=1.0))
+    redrawn = relief(flat, None, (moved,), parent=parent)
+    assert redrawn.raised.crests[range_.id].networks[0] is not whole.networks[0]

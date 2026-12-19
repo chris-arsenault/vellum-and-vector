@@ -180,11 +180,13 @@ def run(args):
     st = provinces.world(args.seed, land)
     from .sheets import flank_score
     from atlas.generation.copperhead.grid import Grid
+    from atlas.generation.copperhead.catalogues.landforms.crests import UNGROWN
     from atlas.generation.copperhead.products.relief import Relief
     from shapely import Point
 
     views = []
     trace = []
+    held = {}
     host = None
     maps = []
     stats = {}
@@ -194,14 +196,16 @@ def run(args):
         if prev is not None:
             bounds = focus(land.scale, point)
             land = continents.region(
-                land, bounds, context=continents.CoastContext(grain_at=st.grain)
+                land, land.scale.window(bounds), context=continents.CoastContext(grain_at=st.grain)
             )
             st = provinces.region(st, land)
         t = perf_counter()
         w = (
-            landforms.region(prev, land, st)
+            landforms.place(prev, land, st)
             if prev
-            else landforms.world(args.seed, land, st, roll=args.roll)
+            else landforms.place(
+                landforms.unplaced(args.seed, land.scale, roll=args.roll), land, st
+            )
         )
         elapsed = perf_counter() - t
         ids = {s.id for s in prev.formations} if prev else set()
@@ -241,11 +245,9 @@ def run(args):
         if site and site.geometry.intersects(land.domain):
             grid = Grid.cover((x - h, y - h, x + h, y + h), 2 * h / 240)
             start = perf_counter()
-            patch = Relief(site).sample(grid)
-            graph = site.domain.crests
-            network = max(
-                graph.windows.values(), key=lambda n: n.zoom, default=graph.root
-            )
+            patch, crests = Relief(site).develop(grid, held.get(site.id, UNGROWN))
+            held[site.id] = crests
+            network = max(crests.networks, key=lambda n: n.zoom, default=None)
             trace.append(
                 dict(
                     id=str(site.id),

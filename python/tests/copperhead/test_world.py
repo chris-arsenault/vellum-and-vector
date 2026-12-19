@@ -26,8 +26,8 @@ X, Y = GRID.points()
 
 
 def hallowed_site() -> Occurrence:
-    origin = Origin(identity(7, "hallowed"), 7, (0, 0))
-    return establish(magic.MODELS["hallowed"], origin, (1, 1, 1), chart(GRID), GRID, ())
+    origin = Origin(identity(7, "hallowed"), 7, (0, 0), magic.MODELS["hallowed"], (1, 1, 1))
+    return establish(origin, chart(GRID), GRID)
 
 
 def holy_ground() -> tuple[World, Field]:
@@ -100,7 +100,7 @@ def test_ground_without_magic_moves_exactly_as_asked() -> None:
 
 def test_rewinding_a_stage_restores_the_ground_and_drops_later_products() -> None:
     w = stand(Surface(GRID, np.full_like(X, 1500.0)))
-    formed = w.deform("relief", Deformation(X * 0 + 300)).adding(Raised({}))
+    formed = w.deform("relief", Deformation(X * 0 + 300)).adding(Raised({}, {}))
     torn = formed.settle("veil", formed.terrain.raised(X * 0 + 7))
     torn = torn.adding(Dislocation(w.placed, None))
     back = rewind(torn, "veil")

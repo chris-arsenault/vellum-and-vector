@@ -1,57 +1,587 @@
-"""4-Dimensional Real-World 3D Coastal Geomorphology Synthesizer (4x4 = 16 Orthogonal Graeco-Latin Square).
+"""Coasts made by flooding carved land and letting the sea rework its edge.
 
-Grounded in coastal geomorphology classification:
-  - Axis 1 (Rows 0..3) — Tectonic Margin & Hinterland Relief (Inman & Nordstrom 1971):
-      0: Mountainous collision margin   | 1: Stepped tableland / cliff margin
-      2: Dissected hilly headland-bay   | 3: Low trailing-edge coastal plain
-  - Axis 2 (Cols 0..3) — Sea-Level Trend (Valentin 1952):
-      0: Deeply drowned / archipelagic  | 1: Indented estuarine
-      2: Equilibrium / bay-bridged      | 3: Emergent terraced / prograding
-  - Axis 3 (Latin A..D) — Primary Terrestrial Fabric (Shepard 1973):
-      0: Dendritic fluvial valleys      | 1: Glacial U-troughs & strandflat skerries
-      2: Plunging Gabor fold belts      | 3: Fractured / karst limestone blocks
-  - Axis 4 (Greek alpha..delta) — Marine Reworking Regime (Boyd-Dalrymple-Zaitlin 1992 + Biogenic):
-      0: Wave-erosional cliff & stacks  | 1: Longshore spits, tombolos & barriers
-      2: Macrotidal funnels & marshes   | 3: Coral reef flats, patch reefs & passes
+A margin combines four independent facts:
+  - relief, the tectonic setting of the hinterland (Inman & Nordstrom 1971)
+  - submergence, the trend of the sea against the land (Valentin 1952)
+  - fabric, the rock and the agent which carved it (Shepard 1973)
+  - marine regime, the agent reworking the shore (Boyd, Dalrymple & Zaitlin 1992, plus reefs)
 
-Zero geometric stamps: every bay, fjord, ria, Dalmatian island, spit, tombolo, barrier breach,
-reef pass, and tidal creek emerges from submerging a real stream-power-incised 3D margin and
-reworking its contours by exposure, longshore smoothing, river discharge flux, and Gabor fields.
+Bays, fjords, drowned fold islands, spits, barriers, reef passes and tidal creeks follow from
+flooding one stream-carved surface and reworking its contours by exposure and river discharge.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from math import cos, sin
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, replace
+from functools import cached_property
+from math import copysign, cos, sin
 from math import pow as power
-from typing import Literal
+from typing import override
 
 import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead import grid as native
-from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.arrays import XY, Field
 from atlas.generation.copperhead.chance import draws
-from atlas.generation.copperhead.grid import lerp, norm01, smoothstep
+from atlas.generation.copperhead.grid import Incision, Spectrum, Stripes, lerp, norm01, smoothstep
 
-from .margins import REFERENCE, VMIN, Margin, Shore, margin_grid
+from .coastal_ground import (
+    Bedrock,
+    CloseUp,
+    Displacement,
+    FineRock,
+    MarshCreeks,
+    Plot,
+    Upland,
+    band,
+    bump,
+)
+from .margins import REFERENCE, VMIN, Margin, Shore, Wear, margin_grid
 
-STRIKE_REVERSAL = 0.5
-OVERWASH_DEPTH = -0.02
-BAR_CEILING = 0.035
-BAR_COVERAGE = 0.22
-LAGOON_CEILING = -0.005
-FORE_REEF_CEILING = -0.03
-SLOPE_BREAK = 0.04
-TROUGH_SEAWARD_LIMIT = -0.22
-TROUGH_INLAND_LIMIT = 0.42
-TERRACE_FLOOR = 0.005
 
-Relief = Literal["mountainous", "tableland", "hilly", "plain"]
-Submergence = Literal["drowned", "estuarine", "equilibrium", "emergent"]
-Fabric = Literal["dendritic", "glacial_strandflat", "plunging_folds", "karst_fractured"]
-Marine = Literal["wave_scour", "longshore_drift", "macrotidal", "biogenic_reef"]
+@dataclass(frozen=True)
+class Relief:
+    """How high the hinterland stands, and whether its own beds form steps."""
+
+    height: float
+    benches: float = 0.0
+    lowland: bool = False
+
+
+MOUNTAINOUS = Relief(1.0)
+TABLELAND = Relief(0.72, benches=0.68)
+HILLY = Relief(0.48)
+PLAIN = Relief(0.20, lowland=True)
+
+
+@dataclass(frozen=True)
+class Submergence:
+    """How far the sea stands over the carved land, and what a falling sea leaves behind."""
+
+    depth: float
+    raised_benches: float = 0.0
+    flight: float = 3.2
+    progrades: bool = False
+    bench_floor: float = 0.005
+
+    def builds_strandplain(self, relief: Relief) -> bool:
+        return self.progrades or relief.lowland
+
+    def terrace(self, heights: Field, relief: Relief) -> Field:
+        """Step rocky uplands. A plain has no rock for the sea to bench as it falls."""
+        weight = max(relief.benches, 0.0 if relief.lowland else self.raised_benches)
+        if weight <= 0:
+            return heights
+        rise = max(0.25 + 0.55 * relief.height, 0.2)
+        flight = np.maximum(heights, 0.0) * self.flight / rise
+        tread = flight - np.floor(flight)
+        steps = np.floor(flight) + 0.80 * smoothstep(0.0, 0.28, tread) + 0.20 * tread
+        benched = lerp(
+            heights, steps * (rise / self.flight), weight * smoothstep(0.0, 0.06, heights)
+        )
+        return np.where(heights > self.bench_floor, benched, heights)
+
+
+DROWNED = Submergence(1.0)
+ESTUARINE = Submergence(0.66)
+EQUILIBRIUM = Submergence(0.34, progrades=True)
+EMERGENT = Submergence(0.0, raised_benches=0.52, flight=4.5, progrades=True)
+
+
+@dataclass(frozen=True)
+class Course:
+    """Where the shore runs before the land behind it is carved, and how the rock strikes."""
+
+    distance: Field
+    trend: float
+    strike: float
+
+    @classmethod
+    def surveyed(cls, distance: Field, grain: float | None, rolls: Field) -> Course:
+        """Follow a real reach, which lies along the sheet."""
+        return cls(distance, 0.0, oblique(0.0, rolls[:2]) if grain is None else grain)
+
+    @classmethod
+    def imagined(cls, plot: Plot, grain: float | None, rolls: Field) -> Course:
+        """Supply a plausible cape or gulf for the gallery, where there is no reach."""
+        trend = lerp(-0.32 * np.pi, 0.42 * np.pi, rolls.item(0))
+        curve = lerp(-0.18, 0.18, rolls.item(1))
+        sway = lerp(-0.11, 0.11, rolls.item(2))
+        c, s = cos(trend), sin(trend)
+        along = plot.x * c + plot.y * s
+        distance = (
+            -plot.x * s
+            + plot.y * c
+            + curve * (1.0 - 2.2 * (along**2))
+            + sway * np.sin(2.0 * np.pi * 0.85 * along + lerp(0, 6, rolls.item(3)))
+        )
+        return cls(distance, trend, oblique(trend, rolls[4:]) if grain is None else grain)
+
+
+def oblique(trend: float, rolls: Field) -> float:
+    """A strike turned 7 to 29 degrees to either side of the shore."""
+    side = copysign(1.0, rolls.item(0) - 0.5)
+    return trend + side * lerp(0.04 * np.pi, 0.16 * np.pi, rolls.item(1))
+
+
+@dataclass(frozen=True)
+class Lowstand:
+    """The margin as rivers and ice find it, while the sea still stands at the shelf edge."""
+
+    rock: Bedrock
+    inland: Field
+    submergence: float
+    strike: float
+    slope_break: float = 0.04
+
+    @classmethod
+    def behind(cls, course: Course, rock: Bedrock, submergence: float) -> Lowstand:
+        distance = course.distance + 0.13 * rock.wander.x + 0.055 * rock.roughness
+        # A deeply drowned coast floods far up the carved valleys.
+        datum = lerp(-0.14, 0.15, submergence)
+        return cls(rock, distance - datum, submergence, course.strike)
+
+    def ramp(self) -> Field:
+        """A continuous slope from the deep shelf up to the hinterland."""
+        inland, relief = self.inland, self.rock.relief
+        shelf = lerp(VMIN, 0.02, smoothstep(-0.46, 0.04, inland))
+        grade = (0.14 + 0.72 * relief) * (
+            np.clip((inland + 0.08) / 0.62, 0.0, 1.35) ** lerp(1.15, 0.72, relief)
+        )
+        return np.where(
+            inland < self.slope_break,
+            lerp(shelf, shelf + grade, smoothstep(-0.08, 0.08, inland)),
+            0.02 + grade,
+        )
+
+
+@dataclass(frozen=True)
+class Structure:
+    relief: Field
+    resistance: Field
+
+
+@dataclass(frozen=True)
+class Valleys:
+    """Ground after carving, and the flow which carved it."""
+
+    land: Lowstand
+    heights: Field
+    flow: Field
+    step: float
+
+
+@dataclass(frozen=True)
+class Fabric(ABC):
+    incision: float = 0.046
+    stacks: float = 0.03
+
+    @abstractmethod
+    def shape(self, land: Lowstand) -> Structure: ...
+
+    def carve(self, land: Lowstand, ground: Field, resistance: Field, step: float) -> Valleys:
+        # Lift the shelf above the sea so one drainage network crosses it before the flood.
+        streams = Incision(self.incision * (0.65 + 0.55 * land.rock.relief), 0.025, steps=11)
+        lifted, flow = streams.cut(ground - VMIN + 0.05, resistance)
+        return self.deepen(Valleys(land, lifted + VMIN - 0.05, flow, step))
+
+    def deepen(self, valleys: Valleys) -> Valleys:
+        return valleys
+
+
+@dataclass(frozen=True)
+class Dendritic(Fabric):
+    """Uneven hills cut by branching rivers."""
+
+    incision: float = 0.068
+
+    @override
+    def shape(self, land: Lowstand) -> Structure:
+        rock = land.rock
+        amplitude = 0.14 + 0.56 * rock.relief
+        relief = (
+            amplitude
+            * (0.58 * rock.ridges + 0.42 * rock.hills - 0.26)
+            * smoothstep(-0.26, 0.18, land.inland)
+        )
+        return Structure(relief, np.clip(0.28 + 0.52 * rock.ridges, 0.10, 0.95))
+
+
+@dataclass(frozen=True)
+class GlacialStrandflat(Fabric):
+    """A glaciated massif behind a low apron of frost-shattered knobs."""
+
+    stacks: float = 0.09
+    trough_reach: XY = (-0.22, 0.42)
+    trunk_percentile: float = 96.6
+
+    @override
+    def shape(self, land: Lowstand) -> Structure:
+        rock, inland = land.rock, land.inland
+        nearest, _ = rock.plot.cells(25, 0.065, rock.wander.shear(rock.plot.points, 0.04))
+        knobs = norm01(
+            0.55 * (1.0 - np.clip(nearest / 0.045, 0.0, 1.0)) + 0.45 * rock.ridges, 5.0, 96.0
+        )
+        strandflat = bump(inland + 0.03, 0.14 + 0.08 * land.submergence)
+        upland = (
+            (0.22 + 0.64 * rock.relief)
+            * (0.68 * rock.ridges + 0.32 * rock.hills - 0.18)
+            * smoothstep(-0.08, 0.26, inland)
+        )
+        # The strandflat bevels broad relief down to the sea but leaves its knobs as skerries.
+        relief = (
+            upland * (1.0 - 0.72 * strandflat)
+            + (0.09 + 0.07 * rock.relief) * (knobs - 0.54) * strandflat
+        )
+        return Structure(relief, np.clip(0.40 + 0.52 * knobs, 0.15, 0.98))
+
+    @override
+    def deepen(self, valleys: Valleys) -> Valleys:
+        """Ice overdeepens the trunk valleys and leaves a moraine sill at their mouths."""
+        land, heights, flow = valleys.land, valleys.heights, valleys.flow
+        seaward, inner = self.trough_reach
+        trunks = (
+            (flow > np.percentile(flow, self.trunk_percentile))
+            & (land.inland > seaward)
+            & (land.inland < inner)
+        )
+        if not np.any(trunks):
+            return valleys
+        cells, nearest = ndi.distance_transform_edt(~trunks, return_indices=True)
+        flux = np.log10(np.maximum(flow[nearest[0], nearest[1]], 1.0)) / 3.6
+        fine = land.rock.roughness
+        half_width = (0.018 + 0.022 * np.clip(flux, 0.3, 1.25)) * (0.80 + 0.35 * fine)
+        trough = 1.0 - smoothstep(0.48, 1.05, cells * valleys.step / np.maximum(half_width, 0.008))
+        sill = bump(land.inland + 0.055 + 0.03 * fine, 0.042)
+        floor = (
+            (-0.28 - 0.14 * land.rock.relief + 0.21 * sill)
+            * trough
+            * smoothstep(-0.22, -0.06, land.inland)
+        )
+        return replace(
+            valleys, heights=np.minimum(heights, heights * (1.0 - 0.65 * trough) + floor)
+        )
+
+
+@dataclass(frozen=True)
+class PlungingFolds(Fabric):
+    """Short fold belts which swell, plunge below the sea and trail off as islands."""
+
+    wavelength: float = 0.115
+
+    @override
+    def shape(self, land: Lowstand) -> Structure:
+        rock, inland = land.rock, land.inland
+        # The waves run across their crests, so a quarter turn lays the crests along the strike.
+        bearing = land.strike + 0.5 * np.pi + 0.22 * rock.wander.x
+        folds = rock.plot.waves(
+            29, Stripes(0.16, bearing, self.wavelength, impulses_per_kernel=7.0)
+        )
+        plunge = rock.plot.texture(
+            30,
+            Spectrum(wavelength=0.36, octaves=4, hurst=0.85),
+            rock.plot.scaled(1.3),
+            (8.0, 92.0),
+        )
+        amplitude = (
+            (0.22 + 0.46 * rock.relief)
+            * (0.40 + 0.90 * plunge)
+            * smoothstep(-0.34, -0.05, inland)
+            * (1.0 - 0.30 * smoothstep(0.24, 0.50, inland))
+        )
+        relief = amplitude * (norm01(folds, 2.0, 98.0) - 0.48) + (0.12 + 0.26 * rock.relief) * (
+            rock.ridges - 0.42
+        ) * smoothstep(0.04, 0.32, inland)
+        return Structure(relief, np.clip(0.30 + 0.62 * norm01(folds, 5.0, 95.0), 0.12, 0.96))
+
+
+@dataclass(frozen=True)
+class KarstFractured(Fabric):
+    """A limestone table cut by joint gorges, with clustered towers and sinkholes near the sea."""
+
+    stacks: float = 0.09
+
+    @override
+    def shape(self, land: Lowstand) -> Structure:
+        rock, inland = land.rock, land.inland
+        plot, wander = rock.plot, rock.wander
+        block, next_block = plot.cells(33, 0.17, wander.bend(plot.points, 0.055))
+        tower, next_tower = plot.cells(34, 0.068, wander.shear(plot.points, 0.035))
+        sinkhole, _ = plot.cells(35, 0.11, wander.shear(plot.scaled(1.5), -0.03))
+
+        clustered = smoothstep(0.32, 0.72, rock.hills)
+        coastal = smoothstep(0.26, -0.04, inland) * smoothstep(-0.32, -0.10, inland)
+        joints = (1.0 - smoothstep(0.0, 0.015, next_block - block)) * smoothstep(
+            0.25, -0.12, inland
+        )
+        pits = smoothstep(0.022, 0.004, sinkhole) * clustered * smoothstep(0.20, -0.08, inland)
+        towers = smoothstep(0.010, 0.030, next_tower - tower) * clustered * coastal
+
+        swell = 0.55 * rock.hills + 0.45 * rock.ridges
+        table = (0.16 + 0.46 * rock.relief) * (swell - 0.28) * smoothstep(-0.10, 0.16, inland)
+        solution = (0.16 + 0.36 * rock.relief) * (0.62 * towers - 0.48 * joints - 0.56 * pits)
+        resistance = np.clip(0.38 + 0.52 * (1.0 - joints) * (0.5 + 0.5 * towers), 0.10, 0.98)
+        return Structure(table + solution, resistance)
+
+
+DENDRITIC = Dendritic()
+GLACIAL_STRANDFLAT = GlacialStrandflat()
+PLUNGING_FOLDS = PlungingFolds()
+KARST_FRACTURED = KarstFractured()
+
+
+@dataclass(frozen=True)
+class Shoreline:
+    """Flooded land, with the exposure and river discharge which steer marine reworking."""
+
+    land: Lowstand
+    submerged: Field
+    longshore: Field
+    promontory: Field
+    river_breach: Field
+    strandplain: bool
+
+    @classmethod
+    def flooded(cls, valleys: Valleys, *, strandplain: bool) -> Shoreline:
+        heights = valleys.heights
+        # Smoothing lengths are in cells of the reference sheet.
+        cells = len(heights) / REFERENCE
+        longshore = native.gaussian(heights, sigma=26.0 * cells)
+        discharge = native.gaussian(
+            np.log10(np.maximum(valleys.flow / (cells * cells), 1.0)), sigma=4.5 * cells
+        )
+        return cls(
+            valleys.land,
+            heights,
+            longshore,
+            np.clip((heights - longshore) / 0.14, -1.0, 1.0),
+            smoothstep(1.85, 2.75, discharge),
+            strandplain,
+        )
+
+    @property
+    def rock(self) -> Bedrock:
+        return self.land.rock
+
+
+@dataclass(frozen=True)
+class Marine(ABC):
+    stacks: float = 0.03
+
+    @abstractmethod
+    def rework(self, shore: Shoreline) -> Field: ...
+
+    def detail(self, near: CloseUp) -> Field:
+        """Relief too small for the reworked margin, which appears close up."""
+        return np.zeros_like(near.base)
+
+
+@dataclass(frozen=True)
+class WaveScour(Marine):
+    """Waves plane a rock platform and steepen the cliffs behind it on exposed headlands."""
+
+    stacks: float = 0.09
+    platform: float = -0.018
+
+    @override
+    def rework(self, shore: Shoreline) -> Field:
+        heights, relief = shore.submerged, shore.rock.relief
+        exposed = smoothstep(-0.25, 0.35, shore.promontory) * (0.45 + 0.55 * relief)
+        surf = band(heights, (-0.085, -0.004), (0.0, 0.055))
+        bench = lerp(heights, self.platform + 0.008 * shore.rock.roughness, 0.78 * surf * exposed)
+        cliff = (
+            (0.06 + 0.14 * relief)
+            * smoothstep(0.001, 0.028, heights)
+            * (1.0 - smoothstep(0.06, 0.22, heights))
+            * exposed
+        )
+        planed = np.where(heights < 0.0, bench, heights)
+        return np.where(heights > 0.0, planed + cliff, planed)
+
+
+@dataclass(frozen=True)
+class Barrier:
+    """A sand bar along one smoothed contour, and the gaps rivers and storms keep open in it."""
+
+    offset: Field
+    width: Field
+    swell: Field
+    gaps: Field
+
+    @cached_property
+    def envelope(self) -> Field:
+        return bump(self.offset, np.maximum(self.width, 0.012))
+
+    @cached_property
+    def crest(self) -> Field:
+        body = self.envelope
+        return (0.032 + 0.042 * self.swell) * body * (
+            1.0 - 1.55 * self.gaps
+        ) - 0.065 * self.gaps * body
+
+
+@dataclass(frozen=True)
+class LongshoreDrift(Marine):
+    """Sand moved along the shore builds spits, tombolos, barriers and lagoons."""
+
+    overwash_depth: float = -0.02
+    bar_ceiling: float = 0.035
+    bar_coverage: float = 0.22
+
+    @override
+    def rework(self, shore: Shoreline) -> Field:
+        heights, fine = shore.submerged, shore.rock.roughness
+        contour = lerp(-0.075, -0.025, 1.0 - shore.land.submergence)
+        bar = self.barrier(shore, contour)
+        # Tidal sand collects inside the river mouths and fills part of the lagoon.
+        lagoon = smoothstep(contour, contour + 0.04, shore.longshore) * smoothstep(
+            0.01, -0.025, heights
+        )
+        shoal = 0.032 * shore.river_breach * bump(bar.offset, bar.width * 2.4)
+        floor = lerp(-0.055, -0.016, smoothstep(-0.18, -0.01, heights)) + 0.018 * fine + shoal
+        filled = lerp(heights, floor, 0.82 * lagoon)
+        on_bar = (heights < self.bar_ceiling) & (bar.envelope > self.bar_coverage)
+        worked = np.where(
+            on_bar, np.maximum(filled * (1.0 - 0.65 * bar.envelope), bar.crest), filled
+        )
+        return worked + self.beach_ridges(worked, shore) if shore.strandplain else worked
+
+    def barrier(self, shore: Shoreline, contour: float) -> Barrier:
+        plot = shore.rock.plot
+        swell = 0.65 + 0.55 * norm01(
+            plot.noise(51, Spectrum(wavelength=0.2, octaves=4, hurst=0.82), plot.scaled(2.2))
+        )
+        storms = norm01(
+            plot.noise(
+                52,
+                Spectrum(wavelength=0.14, octaves=4, hurst=0.8, mode="ridged"),
+                plot.scaled(3.1),
+            )
+        )
+        overwash = smoothstep(0.84, 0.96, storms) * (shore.submerged < self.overwash_depth)
+        return Barrier(
+            (shore.longshore - contour) + 0.016 * shore.rock.roughness,
+            (0.024 + 0.018 * (1.0 - shore.rock.relief)) * swell,
+            swell,
+            np.clip(1.25 * shore.river_breach + 0.85 * overwash, 0.0, 1.0),
+        )
+
+    def beach_ridges(self, heights: Field, shore: Shoreline) -> Field:
+        """Parallel ridges left as the beach builds seaward."""
+        phase = 2.0 * np.pi * shore.longshore / 0.018 + 2.5 * shore.rock.roughness
+        ridges = 0.5 + 0.5 * np.sin(phase)
+        return 0.024 * band(heights, (-0.01, 0.015), (0.06, 0.16)) * (ridges**1.5)
+
+    @override
+    def detail(self, near: CloseUp) -> Field:
+        """Foredunes behind the beach."""
+        billows = near.plot.texture(
+            83,
+            Spectrum(wavelength=0.042, octaves=6, hurst=0.8, mode="billow"),
+            (near.plot.x - 0.01 * near.warp, near.plot.y + 0.01 * near.warp),
+        )
+        dunes = band(near.base, (0.002, 0.018), (0.05, 0.11))
+        return 0.018 * near.gain * (billows - 0.4) * dunes
+
+
+SALT_CREEKS = MarshCreeks(0.022, 0.76, (-0.025, 0.0), (0.025, 0.06))
+
+
+@dataclass(frozen=True)
+class Macrotidal(Marine):
+    """Strong tides flare the estuaries, comb the shelf into bars and build salt marsh."""
+
+    bar_wavelength: float = 0.048
+    creeks: MarshCreeks = SALT_CREEKS
+
+    @override
+    def rework(self, shore: Shoreline) -> Field:
+        rock = shore.rock
+        plot = rock.plot
+        funnel = shore.river_breach * smoothstep(0.10, -0.14, shore.longshore)
+        heights = shore.submerged - (0.055 + 0.045 * shore.land.submergence) * funnel
+        # Bars lie along the tidal currents, which cross the smoothed shore.
+        gradient: Field = np.asarray(np.gradient(shore.longshore), dtype=np.float64)
+        currents: Field = np.arctan2(gradient[0, :, :], gradient[1, :, :])
+        bars = plot.waves(61, Stripes(0.075, currents, self.bar_wavelength))
+        shelf = band(heights, (-0.22, -0.10), (-0.005, 0.025))
+        heights = heights + (
+            0.034 * (norm01(bars, 5.0, 95.0) - 0.48) * shelf * (0.45 + 0.85 * funnel)
+        )
+        marsh = band(heights, (-0.05, -0.01), (0.03, 0.09)) * (
+            1.0 - 0.6 * shore.promontory.clip(0, 1)
+        )
+        branches = plot.texture(
+            63,
+            Spectrum(wavelength=0.075, octaves=5, hurst=0.82, mode="ridged"),
+            rock.wander.shear(plot.scaled(3.4), 0.04),
+        )
+        table = 0.012 + 0.010 * rock.hills - 0.048 * smoothstep(0.80, 0.97, branches)
+        return lerp(heights, table, 0.76 * marsh)
+
+    @override
+    def detail(self, near: CloseUp) -> Field:
+        return self.creeks.cut(near)
+
+
+@dataclass(frozen=True)
+class BiogenicReef(Marine):
+    """Reefs grow up to the light and stay open where rivers freshen the water."""
+
+    lagoon_ceiling: float = -0.005
+    fore_reef_ceiling: float = -0.03
+
+    @override
+    def rework(self, shore: Shoreline) -> Field:
+        rock, heights, longshore = shore.rock, shore.submerged, shore.longshore
+        fine = rock.roughness
+        salt_water = 1.0 - np.clip(1.35 * shore.river_breach, 0.0, 1.0)
+        nearest, _ = rock.plot.cells(71, 0.075, rock.wander.shear(rock.plot.scaled(1.8), 0.03))
+        patches = smoothstep(0.028, 0.005, nearest)
+        blue_holes = smoothstep(0.009, 0.0, nearest)
+
+        sunlit = band(heights, (-0.21, -0.13), (-0.012, 0.012))
+        crest = bump(longshore + 0.10 + 0.02 * fine, 0.048)
+        growth = np.clip(0.85 * crest + 0.65 * patches * sunlit, 0.0, 1.0) * sunlit * salt_water
+        back_reef = smoothstep(-0.10, -0.03, longshore) * (heights < self.lagoon_ceiling)
+        lagoon = lerp(heights, -0.075 + 0.020 * fine, 0.70 * back_reef * salt_water)
+        top = (
+            -0.010
+            + 0.018 * smoothstep(0.65, 0.95, crest * rock.hills)
+            - 0.12 * blue_holes * patches
+        )
+        grown = lerp(lagoon, top, 0.90 * growth)
+        fore_reef = smoothstep(-0.11, -0.19, longshore) * (grown < self.fore_reef_ceiling)
+        drop = lerp(-0.04, VMIN, smoothstep(-0.10, -0.24, longshore))
+        return lerp(grown, np.minimum(grown, drop), 0.75 * fore_reef)
+
+
+WAVE_SCOUR = WaveScour()
+LONGSHORE_DRIFT = LongshoreDrift()
+MACROTIDAL = Macrotidal()
+BIOGENIC_REEF = BiogenicReef()
+
+DISPLACEMENT = Displacement(
+    broad=Spectrum(wavelength=0.52, octaves=5, hurst=0.85),
+    offset=(4.7, -3.1),
+    fine=Spectrum(wavelength=0.22, octaves=6, hurst=0.8),
+    follow=0.08,
+)
+UPLAND = Upland(
+    salt=21,
+    ridges=Spectrum(wavelength=0.26, octaves=7, hurst=0.84, mode="ridged"),
+    ridge_bend=0.06,
+    hills=Spectrum(wavelength=0.19, octaves=6, hurst=0.84),
+    hill_turn=0.05,
+)
+FINE_ROCK = FineRock(
+    warp=Spectrum(wavelength=0.055, octaves=7, hurst=0.78),
+    ridges=Spectrum(wavelength=0.048, octaves=7, hurst=0.8, mode="ridged"),
+    shear=0.012,
+)
+WEAR = Wear(incision=0.020, diffusion=0.016, boost=4.4, sea_sigma=0.38)
 
 
 @dataclass(frozen=True)
@@ -61,16 +591,6 @@ class CoastStyle4D:
     fabric: Fabric
     marine: Marine
 
-    @property
-    def relief_u(self) -> float:
-        return {"mountainous": 1.0, "tableland": 0.72, "hilly": 0.48, "plain": 0.20}[self.relief]
-
-    @property
-    def submerge_u(self) -> float:
-        return {"drowned": 1.0, "estuarine": 0.66, "equilibrium": 0.34, "emergent": 0.0}[
-            self.submergence
-        ]
-
     def build(
         self,
         seed: int,
@@ -79,677 +599,54 @@ class CoastStyle4D:
         ground: Field | None = None,
         grain: float | None = None,
     ) -> Margin:
-        return build(self, seed, count, ground, grain)
+        """Carve the whole margin before the flood, so every closer view inherits its valleys."""
+        grid = margin_grid(count)
+        plot = Plot.over(grid, seed)
+        rolls = draws(seed, "coastal fabric", 1, 6).ravel()
+        course = (
+            Course.imagined(plot, grain, rolls)
+            if ground is None
+            else Course.surveyed(ground, grain, rolls)
+        )
+        rock = UPLAND.rise(plot, DISPLACEMENT.over(plot), self.relief.height)
+        land = Lowstand.behind(course, rock, self.submergence.depth)
+        structure = self.fabric.shape(land)
+        original = land.ramp() + structure.relief
+        valleys = self.fabric.carve(land, original, structure.resistance, grid.step)
+        benched = self.submergence.terrace(valleys.heights, self.relief)
+        shore = Shoreline.flooded(
+            replace(valleys, heights=benched),
+            strandplain=self.submergence.builds_strandplain(self.relief),
+        )
+        return Margin(
+            grid,
+            seed,
+            self.marine.rework(shore),
+            structure.resistance,
+            course.trend,
+            original=original,
+            exposure=shore.promontory,
+        )
 
     def sample(self, margin: Margin, x: Field, y: Field, step: float) -> Shore:
-        return sample(self, margin, x, y, step)
-
-
-@dataclass(frozen=True)
-class Bedrock:
-    grid: native.Grid
-    seed: int
-    x: Field
-    y: Field
-    inland: Field
-    ridges: Field
-    hills: Field
-    warp_x: Field
-    warp_y: Field
-    warp_mid: Field
-    relief: float
-    submergence: float
-    trend: float
-    grain: float | None
-    uniform: Callable[[float, float], float]
-
-
-def dendritic(rock: Bedrock) -> tuple[Field, Field]:
-    inland = rock.inland
-    hills = rock.hills
-    ridges = rock.ridges
-    rel = rock.relief
-    bed_resistance = np.clip(0.28 + 0.52 * ridges, 0.10, 0.95)
-    # Heterogeneous dendritic bedrock hills/cordillera ready for multi-order river tree incision
-    amp = 0.14 + 0.56 * rel
-    structural_relief = (
-        amp * (0.58 * ridges + 0.42 * hills - 0.26) * smoothstep(-0.26, 0.18, inland)
-    )
-    return structural_relief, bed_resistance
-
-
-def glacial_strandflat(rock: Bedrock) -> tuple[Field, Field]:
-    grid_x = rock.x
-    grid_y = rock.y
-    inland = rock.inland
-    cseed = rock.seed
-    hills = rock.hills
-    ridges = rock.ridges
-    w_mid = rock.warp_mid
-    rel = rock.relief
-    sub = rock.submergence
-    # High glaciated massif inland + uneven frost-shattered bedrock knob apron near sea level!
-    amp = 0.22 + 0.64 * rel
-    f1_kn, _f2_kn = native.worley2d(
-        grid_x + 0.04 * w_mid, grid_y - 0.04 * w_mid, cseed + 25, spacing=0.065
-    )
-    knobs = norm01(0.55 * (1.0 - np.clip(f1_kn / 0.045, 0.0, 1.0)) + 0.45 * ridges, 5.0, 96.0)
-    in_strandflat = np.exp(-(((inland + 0.03) / (0.14 + 0.08 * sub)) ** 2))
-    upland = amp * (0.68 * ridges + 0.32 * hills - 0.18) * smoothstep(-0.08, 0.26, inland)
-    # Strandflat bevels macro relief down near 0 m while leaving hundreds of rocky skerry knobs!
-    structural_relief = (
-        upland * (1.0 - 0.72 * in_strandflat) + (0.09 + 0.07 * rel) * (knobs - 0.54) * in_strandflat
-    )
-    bed_resistance = np.clip(0.40 + 0.52 * knobs, 0.15, 0.98)
-    return structural_relief, bed_resistance
-
-
-def plunging_folds(rock: Bedrock) -> tuple[Field, Field]:
-    grid_x = rock.x
-    grid_y = rock.y
-    inland = rock.inland
-    grid = rock.grid
-    n_macro = len(rock.x)
-    cseed = rock.seed
-    ridges = rock.ridges
-    w_big_x = rock.warp_x
-    th = rock.trend
-    grain = rock.grain
-    rel = rock.relief
-    uniform = rock.uniform
-    # Finite-length plunging Gabor en-echelon fold belts aligned concordant to gently oblique (5..26 deg)
-    # to the shoreline! (`gabor2d` wavevector points normal to crests, so `th + 0.5*pi` aligns crests alongshore.)
-    strike_obliquity = (-1.0 if uniform(0.0, 1.0) < STRIKE_REVERSAL else 1.0) * uniform(
-        0.04 * np.pi, 0.16 * np.pi
-    )
-    strike = th + strike_obliquity if grain is None else grain
-    fold_bearing = strike + 0.5 * np.pi + 0.22 * w_big_x
-    gabor_folds = native.gabor2d(
-        (n_macro, n_macro),
-        grid.centres,
-        cseed + 29,
-        native.GaborKernel(0.16, impulses_per_kernel=7.0),
-        bearing=fold_bearing,
-        wavelength=0.115,
-        amplitude=1.0,
-    )
-    # Modulate plunge envelope so anticlines swell, plunge underwater into trailing Dalmatian islands, and hook around bays!
-    plunge_env = norm01(
-        native.fractal2d(
-            grid_x * 1.3,
-            grid_y * 1.3,
-            cseed + 30,
-            native.Spectrum(wavelength=0.36, octaves=4, hurst=0.85, mode="fbm"),
-        ),
-        8.0,
-        92.0,
-    )
-    folds_n = norm01(gabor_folds, 2.0, 98.0) - 0.48
-    fold_amp = (
-        (0.22 + 0.46 * rel)
-        * (0.40 + 0.90 * plunge_env)
-        * smoothstep(-0.34, -0.05, inland)
-        * (1.0 - 0.30 * smoothstep(0.24, 0.50, inland))
-    )
-    structural_relief = fold_amp * folds_n + (0.12 + 0.26 * rel) * (ridges - 0.42) * smoothstep(
-        0.04, 0.32, inland
-    )
-    bed_resistance = np.clip(0.30 + 0.62 * norm01(gabor_folds, 5.0, 95.0), 0.12, 0.96)
-    return structural_relief, bed_resistance
-
-
-def karst_fractured(rock: Bedrock) -> tuple[Field, Field]:
-    grid_x = rock.x
-    grid_y = rock.y
-    inland = rock.inland
-    cseed = rock.seed
-    hills = rock.hills
-    ridges = rock.ridges
-    w_big_x = rock.warp_x
-    w_big_y = rock.warp_y
-    w_mid = rock.warp_mid
-    rel = rock.relief
-    # Karst & Jointed Carbonate Tableland: massive stepped limestone plateau inland cut by narrow calanque
-    # fracture gorges, breaking near the coast into clustered tower-karst islets and circular cenote coves!
-    f1_blk, f2_blk = native.worley2d(
-        grid_x + 0.055 * w_big_x, grid_y + 0.055 * w_big_y, cseed + 33, spacing=0.17
-    )
-    f1_twr, f2_twr = native.worley2d(
-        grid_x + 0.035 * w_mid, grid_y - 0.035 * w_mid, cseed + 34, spacing=0.068
-    )
-    f1_cen, _ = native.worley2d(
-        grid_x * 1.5 - 0.03 * w_mid, grid_y * 1.5 + 0.03 * w_mid, cseed + 35, spacing=0.11
-    )
-
-    cluster_mask = smoothstep(
-        0.32, 0.72, hills
-    )  # Towers & cenotes cluster organically rather than tiling everywhere!
-    coastal_karst_zone = smoothstep(0.26, -0.04, inland) * smoothstep(-0.32, -0.10, inland)
-
-    calanque_joints = (1.0 - smoothstep(0.0, 0.015, f2_blk - f1_blk)) * smoothstep(
-        0.25, -0.12, inland
-    )
-    cenote_pits = smoothstep(0.022, 0.004, f1_cen) * cluster_mask * smoothstep(0.20, -0.08, inland)
-    karst_towers = smoothstep(0.010, 0.030, f2_twr - f1_twr) * cluster_mask * coastal_karst_zone
-
-    plateau_swell = 0.55 * hills + 0.45 * ridges
-    inland_table = (0.16 + 0.46 * rel) * (plateau_swell - 0.28) * smoothstep(-0.10, 0.16, inland)
-    dissolution = (0.16 + 0.36 * rel) * (
-        0.62 * karst_towers - 0.48 * calanque_joints - 0.56 * cenote_pits
-    )
-    structural_relief = inland_table + dissolution
-    bed_resistance = np.clip(
-        0.38 + 0.52 * (1.0 - calanque_joints) * (0.5 + 0.5 * karst_towers), 0.10, 0.98
-    )
-    return structural_relief, bed_resistance
-
-
-@dataclass(frozen=True)
-class FabricRecipe:
-    shape: Callable[[Bedrock], tuple[Field, Field]]
-    incision: float
-    stacks: float
-    glaciated: bool = False
-
-
-FABRICS: dict[Fabric, FabricRecipe] = {
-    "dendritic": FabricRecipe(dendritic, 0.068, 0.03),
-    "glacial_strandflat": FabricRecipe(glacial_strandflat, 0.046, 0.09, glaciated=True),
-    "plunging_folds": FabricRecipe(plunging_folds, 0.046, 0.03),
-    "karst_fractured": FabricRecipe(karst_fractured, 0.046, 0.09),
-}
-
-
-@dataclass(frozen=True)
-class Shoreline:
-    rock: Bedrock
-    submerged: Field
-    longshore: Field
-    promontory: Field
-    river_breach: Field
-    strandplain: bool
-
-
-def wave_scour(shore: Shoreline) -> Field:
-    rock = shore.rock
-    w_mid = rock.warp_mid
-    rel = rock.relief
-    z_sub = shore.submerged
-    promontory = shore.promontory
-    # Wave-cut intertidal rock platform (-0.018..0) + sheer vertical sea-cliffs on exposed headlands + rocky stacks!
-    exp_w = smoothstep(-0.25, 0.35, promontory) * (0.45 + 0.55 * rel)
-    in_surf = smoothstep(-0.085, -0.004, z_sub) * (1.0 - smoothstep(0.0, 0.055, z_sub))
-    # Plane underwater surf zone toward flat -0.018 wave-cut bench
-    z_marine = np.where(
-        z_sub < 0.0, lerp(z_sub, -0.018 + 0.008 * w_mid, 0.78 * in_surf * exp_w), z_sub
-    )
-    # Steepen positive cliff face immediately behind the wave-cut notch!
-    cliff_boost = (
-        (0.06 + 0.14 * rel)
-        * smoothstep(0.001, 0.028, z_sub)
-        * (1.0 - smoothstep(0.06, 0.22, z_sub))
-        * exp_w
-    )
-    return np.where(z_sub > 0.0, z_marine + cliff_boost, z_marine)
-
-
-def longshore_drift(shore: Shoreline) -> Field:
-    rock = shore.rock
-    grid_x = rock.x
-    grid_y = rock.y
-    cseed = rock.seed
-    w_mid = rock.warp_mid
-    rel = rock.relief
-    sub = rock.submergence
-    z_sub = shore.submerged
-    z_longshore = shore.longshore
-    river_breach = shore.river_breach
-    z_marine = z_sub.copy()
-    # Contour-anchored spits, tombolos, drumstick barriers & prograding beach-ridge strandplains!
-    # Bar naturally follows the -0.055 contour of z_longshore (touching headlands/islands, bridging across bays!)
-    target_c = lerp(-0.075, -0.025, 1.0 - sub)
-    bar_dist = (z_longshore - target_c) + 0.016 * w_mid
-    # Drumstick width modulation + cuspate foreland swells alongshore
-    drumstick = 0.65 + 0.55 * norm01(
-        native.fractal2d(
-            grid_x * 2.2,
-            grid_y * 2.2,
-            cseed + 51,
-            native.Spectrum(wavelength=0.2, octaves=4, hurst=0.82, mode="fbm"),
+        if margin.exposure is None:
+            raise ValueError("A coast requires headland exposure")
+        near = FINE_ROCK.over(margin, x, y, step)
+        exposure = margin.grid.sample(margin.exposure, x, y)
+        heights = (
+            near.base
+            + near.crags(0.032 * self.relief.height, 0.01)
+            + near.crenulation(0.014, 0.065) * (0.4 + 0.6 * near.rock)
+            + self.sea_stacks(near, exposure)
+            + self.marine.detail(near)
         )
-    )
-    bar_hw = (0.024 + 0.018 * (1.0 - rel)) * drumstick
-    bar_env = np.exp(-((bar_dist / np.maximum(bar_hw, 0.012)) ** 2))
+        return Shore(heights, near.resistance(0.22), np.clip(exposure, 0.0, 1.0), near.zoom, WEAR)
 
-    # Breach the barrier ONLY where real river estuaries discharge (plus rare storm overwash passes)!
-    overwash = smoothstep(
-        0.84,
-        0.96,
-        norm01(
-            native.fractal2d(
-                grid_x * 3.1,
-                grid_y * 3.1,
-                cseed + 52,
-                native.Spectrum(wavelength=0.14, octaves=4, hurst=0.8, mode="ridged"),
-            )
-        ),
-    )
-    inlet_gap = np.clip(1.25 * river_breach + 0.85 * overwash * (z_sub < OVERWASH_DEPTH), 0.0, 1.0)
-
-    # Sheltered lagoon behind the barrier (where z_longshore > target_c but actual z_sub < 0)
-    in_lagoon = smoothstep(target_c, target_c + 0.04, z_longshore) * smoothstep(0.01, -0.025, z_sub)
-    # Flood/ebb tidal delta sand shoals flanking real river-mouth breaches!
-    tidal_shoal = 0.032 * river_breach * np.exp(-((bar_dist / (bar_hw * 2.4)) ** 2))
-    lagoon_floor = (
-        lerp(-0.055, -0.016, smoothstep(-0.18, -0.01, z_sub)) + 0.018 * w_mid + tidal_shoal
-    )
-    z_marine = lerp(z_marine, lagoon_floor, 0.82 * in_lagoon)
-
-    bar_h = (0.032 + 0.042 * drumstick) * bar_env * (
-        1.0 - 1.55 * inlet_gap
-    ) - 0.065 * inlet_gap * bar_env
-    on_bar = (z_sub < BAR_CEILING) & (bar_env > BAR_COVERAGE)
-    z_marine = np.where(on_bar, np.maximum(z_marine * (1.0 - 0.65 * bar_env), bar_h), z_marine)
-
-    # Prograding parallel beach-ridge strandplain on emergent / low-relief shores!
-    if shore.strandplain:
-        strand_band = smoothstep(-0.01, 0.015, z_marine) * (1.0 - smoothstep(0.06, 0.16, z_marine))
-        ridges_rip = 0.5 + 0.5 * np.sin(2.0 * np.pi * z_longshore / 0.018 + 2.5 * w_mid)
-        z_marine += 0.024 * strand_band * (ridges_rip**1.5)
-    return z_marine
-
-
-def macrotidal(shore: Shoreline) -> Field:
-    rock = shore.rock
-    grid_x = rock.x
-    grid_y = rock.y
-    grid = rock.grid
-    n_macro = len(rock.x)
-    cseed = rock.seed
-    hills = rock.hills
-    w_mid = rock.warp_mid
-    sub = rock.submergence
-    z_sub = shore.submerged
-    z_longshore = shore.longshore
-    river_breach = shore.river_breach
-    promontory = shore.promontory
-    z_marine = z_sub.copy()
-    # Flaring macrotidal funnel estuaries + shore-normal elongated tidal sand ridges + salt-marsh tidal creeks!
-    funnel_scour = river_breach * smoothstep(0.10, -0.14, z_longshore)
-    z_marine -= (0.055 + 0.045 * sub) * funnel_scour
-
-    # Elongated tidal-current sandbars aligned perpendicular to the smoothed coast gradient!
-    gradient: Field = np.asarray(np.gradient(z_longshore), dtype=np.float64)
-    current_ang: Field = np.arctan2(gradient[0, :, :], gradient[1, :, :])
-    tidal_bars = native.gabor2d(
-        (n_macro, n_macro),
-        grid.centres,
-        cseed + 61,
-        native.GaborKernel(0.075, impulses_per_kernel=6.0),
-        bearing=current_ang,
-        wavelength=0.048,
-        amplitude=1.0,
-    )
-    in_tidal_shelf = smoothstep(-0.22, -0.10, z_marine) * (
-        1.0 - smoothstep(-0.005, 0.025, z_marine)
-    )
-    z_marine += (
-        0.034
-        * (norm01(tidal_bars, 5.0, 95.0) - 0.48)
-        * in_tidal_shelf
-        * (0.45 + 0.85 * funnel_scour)
-    )
-
-    # Intertidal mudflat & meandering salt-marsh terrace (-0.025 .. +0.035) sliced by dendritic marsh creeks!
-    in_marsh = (
-        smoothstep(-0.05, -0.01, z_marine)
-        * (1.0 - smoothstep(0.03, 0.09, z_marine))
-        * (1.0 - 0.6 * promontory.clip(0, 1))
-    )
-    creek_n = norm01(
-        native.fractal2d(
-            grid_x * 3.4 + 0.04 * w_mid,
-            grid_y * 3.4 - 0.04 * w_mid,
-            cseed + 63,
-            native.Spectrum(wavelength=0.075, octaves=5, hurst=0.82, mode="ridged"),
-        ),
-        3.0,
-        97.0,
-    )
-    creek_cut = smoothstep(0.80, 0.97, creek_n)
-    marsh_table = 0.012 + 0.010 * hills - 0.048 * creek_cut
-    return lerp(z_marine, marsh_table, 0.76 * in_marsh)
-
-
-def biogenic_reef(shore: Shoreline) -> Field:
-    rock = shore.rock
-    grid_x = rock.x
-    grid_y = rock.y
-    cseed = rock.seed
-    hills = rock.hills
-    w_mid = rock.warp_mid
-    z_sub = shore.submerged
-    z_longshore = shore.longshore
-    river_breach = shore.river_breach
-    z_marine = z_sub.copy()
-    # Biogenic Coral Reef: accretes up to -0.010 on sunlit submerged highs & outer breaker contours,
-    # naturally suppressed at freshwater river mouths (`river_breach`) to form real sinuous reef passes!
-    freshwater_pass = np.clip(1.35 * river_breach, 0.0, 1.0)
-    f1_rf, _f2_rf = native.worley2d(
-        grid_x * 1.8 + 0.03 * w_mid, grid_y * 1.8 - 0.03 * w_mid, cseed + 71, spacing=0.075
-    )
-    patch_cells = smoothstep(0.028, 0.005, f1_rf)
-    blue_holes = smoothstep(0.009, 0.0, f1_rf)
-
-    # Barrier/fringing reef crest along outer -0.14..-0.03 contour + patch reefs on lagoon highs!
-    in_photic = smoothstep(-0.21, -0.13, z_sub) * (1.0 - smoothstep(-0.012, 0.012, z_sub))
-    outer_crest = np.exp(-(((z_longshore + 0.10 + 0.02 * w_mid) / 0.048) ** 2))
-    reef_grow = (
-        np.clip(0.85 * outer_crest + 0.65 * patch_cells * in_photic, 0.0, 1.0)
-        * in_photic
-        * (1.0 - freshwater_pass)
-    )
-
-    # Back-reef lagoon (-0.075) behind outer reef crest; sheer fore-reef drop-off seaward!
-    in_back_lagoon = smoothstep(-0.10, -0.03, z_longshore) * (z_sub < LAGOON_CEILING)
-    z_lag = lerp(z_marine, -0.075 + 0.020 * w_mid, 0.70 * in_back_lagoon * (1.0 - freshwater_pass))
-    reef_top = (
-        -0.010
-        + 0.018 * smoothstep(0.65, 0.95, outer_crest * hills)
-        - 0.12 * blue_holes * patch_cells
-    )
-    z_marine = lerp(z_lag, reef_top, 0.90 * reef_grow)
-    # Sharpen outer fore-reef drop-off
-    fore_drop = smoothstep(-0.11, -0.19, z_longshore) * (z_marine < FORE_REEF_CEILING)
-    return lerp(
-        z_marine,
-        np.minimum(z_marine, lerp(-0.04, VMIN, smoothstep(-0.10, -0.24, z_longshore))),
-        0.75 * fore_drop,
-    )
-
-
-def marsh_creeks(z_base: Field, detail_gain: float, fine_rid: Field, _billow: Field) -> Field:
-    in_m = smoothstep(-0.025, 0.0, z_base) * (1.0 - smoothstep(0.025, 0.06, z_base))
-    return -0.022 * detail_gain * smoothstep(0.76, 0.96, fine_rid) * in_m
-
-
-def foredunes(z_base: Field, detail_gain: float, _ridges: Field, fine_bil: Field) -> Field:
-    in_d = smoothstep(0.002, 0.018, z_base) * (1.0 - smoothstep(0.05, 0.11, z_base))
-    return 0.018 * detail_gain * (fine_bil - 0.4) * in_d
-
-
-@dataclass(frozen=True)
-class MarineRecipe:
-    rework: Callable[[Shoreline], Field]
-    detail: Callable[[Field, float, Field, Field], Field] | None = None
-    stacks: float = 0.03
-
-
-MARINE: dict[Marine, MarineRecipe] = {
-    "wave_scour": MarineRecipe(wave_scour, stacks=0.09),
-    "longshore_drift": MarineRecipe(longshore_drift, foredunes),
-    "macrotidal": MarineRecipe(macrotidal, marsh_creeks),
-    "biogenic_reef": MarineRecipe(biogenic_reef),
-}
-
-STRANDPLAIN_STATES: frozenset[Submergence] = frozenset(("equilibrium", "emergent"))
-
-
-def build(
-    st: CoastStyle4D, cseed: int, n_macro: int, ground: Field | None, grain: float | None
-) -> Margin:
-    """Build and carve the continuous pre-submergence 3D margin + drainage network on [-0.58, 0.58]^2
-    so zoomed 5x and 25x windows inherit the exact drowned river/fjord/bar topology without boundary artifacts."""
-    grid = margin_grid(n_macro)
-    grid_x, grid_y = grid.points()
-    # Trend, cape curvature, wave phase and fold obliquity.
-    rolls = iter(draws(cseed, "coastal fabric", 1, 6).ravel())
-
-    def uniform(low: float, high: float) -> float:
-        return low + (high - low) * next(rolls).item()
-
-    # Distinct natural coastal trend & macro embayment/promontory curve per archetype (no uniform diagonal!)
-    th = 0.0 if ground is not None else uniform(-0.32 * np.pi, 0.42 * np.pi)
-    w_big_x = native.fractal2d(
-        grid_x,
-        grid_y,
-        cseed + 11,
-        native.Spectrum(wavelength=0.52, octaves=5, hurst=0.85, mode="fbm"),
-    )
-    w_big_y = native.fractal2d(
-        grid_x + 4.7,
-        grid_y - 3.1,
-        cseed + 12,
-        native.Spectrum(wavelength=0.52, octaves=5, hurst=0.85, mode="fbm"),
-    )
-    w_mid = native.fractal2d(
-        grid_x + 0.08 * w_big_x,
-        grid_y + 0.08 * w_big_y,
-        cseed + 13,
-        native.Spectrum(wavelength=0.22, octaves=6, hurst=0.8, mode="fbm"),
-    )
-
-    # The gallery supplies a synthetic cape or gulf when there is no real reach.
-    if ground is None:
-        cs, sn = cos(th), sin(th)
-        along = grid_x * cs + grid_y * sn
-        normal_distance = -grid_x * sn + grid_y * cs
-        curve_amp = uniform(-0.18, 0.18)
-        s_amp = uniform(-0.11, 0.11)
-        ground = (
-            normal_distance
-            + curve_amp * (1.0 - 2.2 * (along**2))
-            + s_amp * np.sin(2.0 * np.pi * 0.85 * along + uniform(0, 6))
-        )
-    distance = ground + 0.13 * w_big_x + 0.055 * w_mid
-
-    rel = st.relief_u
-    sub = st.submerge_u
-
-    # Continuous pre-submergence slope from deep shelf (distance < -0.35) up to coastal hinterland (distance > +0.35)
-    # Shift datum by submergence so deeply drowned coasts flood far up into the carved 3D valleys!
-    datum_shift = lerp(-0.14, 0.15, sub)
-    inland = distance - datum_shift
-
-    shelf_slope = lerp(VMIN, 0.02, smoothstep(-0.46, 0.04, inland))
-    land_grade = (0.14 + 0.72 * rel) * (
-        np.clip((inland + 0.08) / 0.62, 0.0, 1.35) ** lerp(1.15, 0.72, rel)
-    )
-    base_ramp = np.where(
-        inland < SLOPE_BREAK,
-        lerp(shelf_slope, shelf_slope + land_grade, smoothstep(-0.08, 0.08, inland)),
-        0.02 + land_grade,
-    )
-
-    ridges = norm01(
-        native.fractal2d(
-            grid_x + 0.06 * w_big_x,
-            grid_y + 0.06 * w_big_y,
-            cseed + 21,
-            native.Spectrum(wavelength=0.26, octaves=7, hurst=0.84, mode="ridged"),
-        ),
-        2.0,
-        98.0,
-    )
-    hills = norm01(
-        native.fractal2d(
-            grid_x - 0.05 * w_big_y,
-            grid_y + 0.05 * w_big_x,
-            cseed + 22,
-            native.Spectrum(wavelength=0.19, octaves=6, hurst=0.84, mode="fbm"),
-        ),
-        3.0,
-        97.0,
-    )
-
-    rock = Bedrock(
-        grid,
-        cseed,
-        grid_x,
-        grid_y,
-        inland,
-        ridges,
-        hills,
-        w_big_x,
-        w_big_y,
-        w_mid,
-        rel,
-        sub,
-        th,
-        grain,
-        uniform,
-    )
-    fabric = FABRICS[st.fabric]
-    structural_relief, bed_resistance = fabric.shape(rock)
-
-    z_pre = base_ramp + structural_relief
-
-    # Lift z_pre temporarily above 0 so MFD stream-power carves a continuous dendritic drainage tree
-    # all the way across the coastal plain & exposed lowstand shelf BEFORE Holocene sea-level flooding!
-    z_lift = z_pre - VMIN + 0.05
-    kappa_fluv = fabric.incision * (0.65 + 0.55 * rel)
-    z_carved_lift, area = native.incise(
-        z_lift, bed_resistance, kappa=kappa_fluv, diffusion=0.025, iters=11
-    )
-    z_sub = z_carved_lift + VMIN - 0.05
-
-    if fabric.glaciated:
-        z_sub = glacial_troughs(z_sub, area, inland, w_mid, (grid.step, rel))
-    # Stepped tableland / emergent flight of marine terraces on rocky uplands!
-    if st.relief == "tableland" or (st.submergence == "emergent" and st.relief != "plain"):
-        n_terr = 4.5 if st.submergence == "emergent" else 3.2
-        pos = np.maximum(z_sub, 0.0)
-        ph = pos * n_terr / max(0.25 + 0.55 * rel, 0.2)
-        terr = (
-            np.floor(ph)
-            + 0.80 * smoothstep(0.0, 0.28, ph - np.floor(ph))
-            + 0.20 * (ph - np.floor(ph))
-        ) * (max(0.25 + 0.55 * rel, 0.2) / n_terr)
-        terr_w = 0.68 if st.relief == "tableland" else 0.52
-        z_sub = np.where(
-            z_sub > TERRACE_FLOOR, lerp(z_sub, terr, terr_w * smoothstep(0.0, 0.06, z_sub)), z_sub
-        )
-
-    # Marine Regime Reworking (Axis 4) driven organically by z_sub contours, exposure & real river discharge `area`!
-    pixels = n_macro / REFERENCE
-    z_longshore = native.gaussian(z_sub, sigma=26.0 * pixels)
-    area_smooth = native.gaussian(
-        np.log10(np.maximum(area / (pixels * pixels), 1.0)), sigma=4.5 * pixels
-    )
-    river_breach = smoothstep(
-        1.85, 2.75, area_smooth
-    )  # High ONLY where real carved rivers enter the sea!
-
-    # Promontory exposure (> 0 on jutting headlands, < 0 inside sheltered bays)
-    promontory = np.clip((z_sub - z_longshore) / 0.14, -1.0, 1.0)
-    shore = Shoreline(
-        rock,
-        z_sub,
-        z_longshore,
-        promontory,
-        river_breach,
-        st.submergence in STRANDPLAIN_STATES or st.relief == "plain",
-    )
-    z_marine = MARINE[st.marine].rework(shore)
-
-    return Margin(grid, cseed, z_marine, bed_resistance, th, original=z_pre, exposure=promontory)
-
-
-def sample(st: CoastStyle4D, mac: Margin, grid_x: Field, grid_y: Field, dx: float) -> Shore:
-    cseed = mac.seed
-    zoom = 0.96 / (512 * dx)
-    z_base = mac.grid.sample(mac.heights, grid_x, grid_y)
-    base_resistance = np.clip(mac.grid.sample(mac.rock, grid_x, grid_y), 0.08, 0.98)
-    if mac.exposure is None:
-        raise ValueError("A coast requires headland exposure")
-    prom = mac.grid.sample(mac.exposure, grid_x, grid_y)
-    fine_wx = native.fractal2d(
-        grid_x,
-        grid_y,
-        cseed + 81,
-        native.Spectrum(wavelength=0.055, octaves=7, hurst=0.78, mode="fbm"),
-        pixel_span=dx,
-    )
-    fine_rid = norm01(
-        native.fractal2d(
-            grid_x + 0.012 * fine_wx,
-            grid_y - 0.012 * fine_wx,
-            cseed + 82,
-            native.Spectrum(wavelength=0.048, octaves=7, hurst=0.8, mode="ridged"),
-            pixel_span=dx,
-        ),
-        3.0,
-        97.0,
-    )
-    fine_bil = norm01(
-        native.fractal2d(
-            grid_x - 0.01 * fine_wx,
-            grid_y + 0.01 * fine_wx,
-            cseed + 83,
-            native.Spectrum(wavelength=0.042, octaves=6, hurst=0.8, mode="billow"),
-            pixel_span=dx,
-        ),
-        3.0,
-        97.0,
-    )
-
-    detail_gain = smoothstep(0.8, 3.5, zoom) * 0.55 + 0.45
-    near_zero = np.exp(-((z_base / 0.065) ** 2))
-
-    # Fine rocky crags on cliffs/uplands, sea-stack needles on wave-cut platforms, dune/marsh micro-relief on lowlands!
-    upland_detail = (
-        (0.032 * st.relief_u * detail_gain) * (fine_rid - 0.46) * smoothstep(0.01, 0.14, z_base)
-    )
-    shore_cren = 0.014 * detail_gain * fine_wx * near_zero * (0.4 + 0.6 * base_resistance)
-
-    # Fine sea stacks & skerry rocks in rocky surf zones
-    f1_st, _ = native.worley2d(
-        grid_x + 0.008 * fine_wx,
-        grid_y - 0.008 * fine_wx,
-        cseed + 88,
-        spacing=0.026 / power(zoom, 0.35),
-    )
-    stack_zone = (
-        smoothstep(-0.045, -0.006, z_base)
-        * (1.0 - smoothstep(0.0, 0.018, z_base))
-        * smoothstep(-0.1, 0.4, prom)
-    )
-    marine = MARINE[st.marine]
-    stack_amp = max(marine.stacks, FABRICS[st.fabric].stacks) * st.relief_u
-    stacks = stack_amp * smoothstep(0.0065 / power(zoom, 0.35), 0.0, f1_st) * stack_zone
-
-    # Fine salt-marsh creeks or foredune blowouts at high zoom
-    detail = marine.detail
-    marsh_micro = 0.0 if detail is None else detail(z_base, detail_gain, fine_rid, fine_bil)
-
-    h1 = z_base + upland_detail + shore_cren + stacks + marsh_micro
-
-    # Local subaerial gully & cliff-talus refinement on positive land!
-    fine_resistance = np.clip(base_resistance + 0.22 * (fine_rid - 0.5), 0.06, 0.98)
-    return Shore(h1, fine_resistance, np.clip(prom, 0.0, 1.0), zoom, 0.020, 0.016, 4.4, 0.38)
-
-
-def glacial_troughs(
-    z_sub: Field, area: Field, inland: Field, w_mid: Field, coast: tuple[float, float]
-) -> Field:
-    dx_m, rel = coast
-    # If glacial_strandflat: U-overdeepen the real high-flux trunk valleys into branching glacial fjords + mouth moraine sills!
-    trunk_mask = (
-        (area > np.percentile(area, 96.6))
-        & (inland > TROUGH_SEAWARD_LIMIT)
-        & (inland < TROUGH_INLAND_LIMIT)
-    )
-    if np.any(trunk_mask):
-        dist_px, indices = ndi.distance_transform_edt(~trunk_mask, return_indices=True)
-        dist_w = dist_px * dx_m
-        flux_at = np.clip(np.log10(np.maximum(area[indices[0], indices[1]], 1.0)) / 3.6, 0.3, 1.25)
-        hw_trough = (0.018 + 0.022 * flux_at) * (0.80 + 0.35 * w_mid)
-        u_prof = 1.0 - smoothstep(0.48, 1.05, dist_w / np.maximum(hw_trough, 0.008))
-        # Terminal moraine sill bar where the ice trunk meets the outer coast (D_eff ~ -0.05)!
-        sill_bump = np.exp(-(((inland + 0.055 + 0.03 * w_mid) / 0.042) ** 2))
-        overdeep = (
-            (-0.28 - 0.14 * rel + 0.21 * sill_bump) * u_prof * smoothstep(-0.22, -0.06, inland)
-        )
-        z_sub = np.minimum(z_sub, z_sub * (1.0 - 0.65 * u_prof) + overdeep)
-
-    return z_sub
+    def sea_stacks(self, near: CloseUp, exposure: Field) -> Field:
+        """Needles left standing in the surf off exposed rock."""
+        plot, size = near.plot, power(near.zoom, 0.35)
+        at = plot.x + 0.008 * near.warp, plot.y - 0.008 * near.warp
+        nearest, _ = plot.cells(88, 0.026 / size, at)
+        surf = band(near.base, (-0.045, -0.006), (0.0, 0.018)) * smoothstep(-0.1, 0.4, exposure)
+        height = max(self.marine.stacks, self.fabric.stacks) * self.relief.height
+        return height * smoothstep(0.0065 / size, 0.0, nearest) * surf

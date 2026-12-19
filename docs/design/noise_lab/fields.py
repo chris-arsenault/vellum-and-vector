@@ -31,13 +31,8 @@ def render_field_gallery(out_dir: Path, seed: int = 42) -> list[Path]:
     cells = f2 - f1
     bearing = 0.55 * np.sin(X / 22.0) + 0.3 * np.cos(Y / 30.0)
     wl = 8.5 + 3.0 * np.sin(Y / 28.0)
-    gabor = native.gabor2d(
-        (n, n),
-        (0.0, 0.0, 100.0, 100.0),
-        seed + 5,
-        native.GaborKernel(11.0),
-        bearing=bearing,
-        wavelength=wl,
+    gabor = native.Stripes(11.0, bearing, wl).draw(
+        seed + 5, (n, n), (0.0, 0.0, 100.0, 100.0)
     )
     cascade = native.cascade(
         0.5 + 0.5 * (fbm - fbm.min()) / (np.ptp(fbm) + 1e-9),

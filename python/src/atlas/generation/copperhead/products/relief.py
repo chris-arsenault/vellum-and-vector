@@ -1,10 +1,11 @@
 """Project a signed, coverage-weighted contribution onto a physical grid."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, key
+from atlas.generation.copperhead.catalogues.landforms.crests import UNGROWN, Crests
 from atlas.generation.copperhead.catalogues.landforms.sampling import Frame, coordinates
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.patches import Patch
@@ -25,6 +26,14 @@ class Relief:
         object.__setattr__(self, "edge", GroundIndex([subject.geometry]))
 
     def sample(self, grid: Grid, hardening: Field | None = None) -> Patch:
+        """The contribution of a landform seen for the first time."""
+        patch, _ = self.develop(grid, UNGROWN, hardening)
+        return patch
+
+    def develop(
+        self, grid: Grid, crests: Crests, hardening: Field | None = None
+    ) -> tuple[Patch, Crests]:
+        """The contribution, and the crests held once this view has refined them."""
         s = self.subject
         f = s.domain
         x, y = grid.points()
@@ -40,12 +49,14 @@ class Relief:
             signed,
             grid.step,
             hardening,
+            crests,
         )
         inside = f.model.coverage(frame)
         heat = f.model.thermal(frame)
         if not np.any(inside):
-            return Patch(np.zeros_like(x), inside, heat)
-        z, _ = f.model.sample(frame)
+            return Patch(np.zeros_like(x), inside, heat), crests
+        grown = f.model.crests(frame)
+        z, _ = f.model.sample(replace(frame, crests=grown))
         rock = ROCKS[f.rock]
         z = z * (0.86 + 0.28 * rock.hardness)
-        return Patch(z * f.relief * inside, inside, heat)
+        return Patch(z * f.relief * inside, inside, heat), grown

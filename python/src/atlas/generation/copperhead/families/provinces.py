@@ -1,14 +1,16 @@
 """Material regions persist by area. A split inherits the rock layout until the suite changes."""
 
+from dataclasses import dataclass, replace
 from math import sqrt
 from uuid import UUID
 
 import shapely as geo
 
 from atlas.generation.copperhead.arrays import identity, key
+from atlas.generation.copperhead.catalogues.geography import PathSystem, Strand
 from atlas.generation.copperhead.catalogues.tectonics import FAULTING, Setting
 from atlas.generation.copperhead.chance import draws
-from atlas.generation.copperhead.contacts import band, carve, site, trace
+from atlas.generation.copperhead.contacts import Root, Walk, band, carve, site
 from atlas.generation.copperhead.controls import Tectonics
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.provinces import Block, Province, Trace
@@ -16,35 +18,45 @@ from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.materials.crust import CRUSTS, Crust
 
 from .resolution import Radii, Subject
-from .systems import PathSystem, route
 
 
-def province(
-    uid: UUID,
-    parent: UUID | Block,
-    shape: Geometry,
-    crust: Crust,
-    strike: float,
-    setting: Setting | None = None,
-    *,
-    pinned: bool = False,
-) -> Block:
-    marine = CRUSTS[crust].marine
+@dataclass(frozen=True)
+class Suite:
+    """What a province is made of, the way it runs and the setting that made it."""
+
+    crust: Crust
+    strike: float
+    setting: Setting | None = None
+
+    @property
+    def marine(self) -> bool:
+        return CRUSTS[self.crust].marine
+
+    def facts(self, uid: UUID, length: float) -> Province:
+        return Province(self.crust, self.strike, length, uid, self.strike, self.setting)
+
+
+def province(uid: UUID, parent: UUID, shape: Geometry, suite: Suite) -> Block:
+    """Ground with a rock layout of its own."""
     span = sqrt(shape.area)
-    length = span * (0.4 if marine else 0.43)
-    layout, bedding = uid, strike
-    if not isinstance(parent, UUID) and parent.domain.crust == crust:
-        layout, bedding = parent.domain.layout, parent.domain.bedding
-    facts = Province(crust, strike, length, layout, bedding, setting)
+    length = span * (0.4 if suite.marine else 0.43)
     return Subject(
         uid,
         shape.representative_point(),
-        Radii(span, span, None if marine else length * 0.5),
-        facts,
-        parent=parent if isinstance(parent, UUID) else parent.id,
-        pinned=pinned,
+        Radii(span, span, None if suite.marine else length * 0.5),
+        suite.facts(uid, length),
+        parent=parent,
         body=shape,
     )
+
+
+def piece(uid: UUID, host: Block, shape: Geometry, suite: Suite) -> Block:
+    """Part of a host, which keeps its rock layout until the suite changes."""
+    made = province(uid, host.id, shape, suite)
+    if suite.crust != host.domain.crust:
+        return made
+    layout, bedding = host.domain.layout, host.domain.bedding
+    return replace(made, domain=replace(made.domain, layout=layout, bedding=bedding))
 
 
 def subdivide(
@@ -77,7 +89,8 @@ def subdivide(
             break
         roll = draws(local, "contact", 4)
         strike = source.strike + orientation + 1.3 * (roll.item(0) - 0.5)
-        arms = trace(host, centre, strike, length * (0.55 + activity) / 12, kind.steps, local)
+        walk = Walk(length * (0.55 + activity) / 12, kind.steps, local)
+        arms = walk.system(host, Root(centre, strike))
         if not arms:
             continue
         width = length * 0.14
@@ -87,11 +100,11 @@ def subdivide(
         crust = source.crust
         if roll.item(1) < diversity:
             crust = kind.response(crust, activity, roll.item(2))
-        children.append(province(uid, p, patch, crust, strike, kind))
+        children.append(piece(uid, p, patch, Suite(crust, strike, kind)))
         if kind.active(activity, roll.item(3)):
+            system = PathSystem(identity(uid, "structure"), uid, FAULTING)
             paths.extend(
-                route(PathSystem(identity(uid, "structure"), uid, FAULTING), line, width, str(j))
-                for j, line in enumerate(arms)
+                Strand.primary(system, width, str(j)).along(line) for j, line in enumerate(arms)
             )
         host = rest
     return host, children

@@ -238,16 +238,10 @@ def shape(course, parts, finest, coarsest, seeds, measure_at=()):
         stops = [p["from"] for p in parts[1:]] + [length]
         runs = [(p["from"], stops[i], i, i, p["grain"]) for i, p in enumerate(parts)]
         outlines = [(np.asarray(course, dtype=np.float64), False, runs)]
+        batch = production.Batch(outlines, packed, [(1, finest, coarsest)])
         results = []
         for seed in seeds:
-            lines, detached = production.shape(
-                seed,
-                ("formation.margin", "formation.field"),
-                packed,
-                [(1, finest, coarsest)],
-                outlines,
-                [],
-            )
+            lines, detached = batch.draw(seed, ("formation.margin", "formation.field"))
             courses = [line.tolist() for line in lines]
             rings = [body.tolist() for _, body in detached]
             results.append(

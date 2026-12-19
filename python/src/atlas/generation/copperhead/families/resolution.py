@@ -358,13 +358,24 @@ class Localization[D]:
     settlement: Settlement[D] | None = None
 
 
+@dataclass(frozen=True)
+class View:
+    """The part of the world being resolved. The period joins a parent's two edges."""
+
+    scale: Scale
+    frame: Geometry
+    period: float | None = None
+
+    @property
+    def offsets(self) -> tuple[float, ...]:
+        return (0.0,) if self.period is None else (0.0, -self.period, self.period)
+
+
 def resolve[D, G](
-    scale: Scale,
-    frame: Geometry,
+    view: View,
     parent: Family[D],
     *,
     known: tuple[Subject[D], ...] = (),
-    period: float | None = None,
     localization: Localization[D] | None = None,
     realization: Realization[D, G] | None = None,
 ) -> tuple[Family[D], list[G]]:
@@ -373,6 +384,7 @@ def resolve[D, G](
     Known subjects can come directly from authors or from delineated ground.
     A population is needed only to discover additional occurrences.
     """
+    scale, frame, period = view.scale, view.frame, view.period
     policies = localization or Localization[D]()
     population, claim, settlement = policies.population, policies.claim, policies.settlement
     carried = parent.within(frame, period)
@@ -411,9 +423,7 @@ def resolve[D, G](
 
 def refine[D](
     parent: Family[D],
-    scale: Scale,
-    frame: Geometry,
-    period: float | None,
+    view: View,
     localize_body: Callable[[Subject[D], Geometry], Geometry],
     develop: Callable[[Subject[D]], tuple[Geometry, list[Subject[D]]]],
 ) -> Family[D]:
@@ -423,10 +433,10 @@ def refine[D](
     A crop can see several images of one body across the chart cut.
     """
 
+    scale, frame = view.scale, view.frame
     result: list[Subject[D]] = []
-    offsets = (0.0,) if period is None else (0.0, -period, period)
     for s in parent.resolved:
-        images = [image for dx in offsets if (image := s.shifted(dx)).reaches(frame)]
+        images = [image for dx in view.offsets if (image := s.shifted(dx)).reaches(frame)]
         bodies = [i.body for i in images if i.body is not None]
         if not bodies:
             continue
@@ -464,6 +474,7 @@ __all__ = [
     "Settlement",
     "Site",
     "Subject",
+    "View",
     "discoveries",
     "open_distributions",
     "refine",

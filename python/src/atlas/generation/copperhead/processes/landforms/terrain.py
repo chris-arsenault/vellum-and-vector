@@ -3,15 +3,17 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import groupby
+from typing import Self
 from uuid import UUID
 
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, Indices
+from atlas.generation.copperhead.catalogues.landforms.crests import UNGROWN, Crests
 from atlas.generation.copperhead.catalogues.landforms.terrain import Stage
 from atlas.generation.copperhead.grid import accommodate, finer, smoothstep
 from atlas.generation.copperhead.patches import Deformation, Edit, Patch, Window
-from atlas.generation.copperhead.products.landforms import Feature
+from atlas.generation.copperhead.products.landforms import Feature, Landforms, Raised
 from atlas.generation.copperhead.products.relief import Relief
 from atlas.generation.copperhead.products.terrain import Surface
 
@@ -37,35 +39,59 @@ def batches(sites: tuple[Feature, ...]) -> Iterator[Batch]:
 
 @dataclass(frozen=True)
 class InheritedRelief:
+    """Landforms the parent already raised, and the crests it grew for them."""
+
     sites: frozenset[UUID]
     step: float
+    crests: dict[UUID, Crests]
+
+    @classmethod
+    def carried(
+        cls, sites: tuple[Feature, ...], prior: Landforms, raised: Raised, step: float
+    ) -> Self:
+        before = {s.id: s.domain for s in prior.formations}
+        held = {
+            s.id: raised.crests[s.id]
+            for s in sites
+            if s.id in raised.crests and s.domain.retraces(before[s.id])
+        }
+        return cls(frozenset(before), step, held)
+
+
+FRESH = InheritedRelief(frozenset(), 0.0, {})
+
+
+@dataclass(frozen=True)
+class Refinement:
+    """Edits for landforms whose broad shape the parent already contains."""
+
+    edits: tuple[Edit, ...]
+    coverage: Field
+    parent_step: float
+
+    def on(self, surface: Surface) -> Deformation:
+        """Refine their combined displacement once, avoiding a second uplift for each site."""
+        broad = surface.apply(self.edits).heights - surface.heights
+        detail = finer(broad, surface.grid.step, self.parent_step, self.coverage)
+        return Deformation(accommodate(surface.heights, detail), broad, self.parent_step)
+
+
+@dataclass(frozen=True)
+class Uplift:
+    """Edits for landforms which stand for the first time."""
+
+    edits: tuple[Edit, ...]
+
+    def on(self, surface: Surface) -> Deformation:
+        return Deformation(surface.apply(self.edits).heights - surface.heights)
 
 
 @dataclass(frozen=True)
 class Proposal:
-    """Edits proposed by one batch, and the cells each landform raises."""
+    """The changes one batch makes, in order, and what each landform leaves behind."""
 
-    carried: tuple[Edit, ...]
-    fresh: tuple[Edit, ...]
-    coverage: Field
-    parent_step: float
-    cells: dict[UUID, Indices]
-
-    def refinement(self, surface: Surface) -> Deformation | None:
-        """The parent already contains the broad shape of carried landforms.
-
-        Refine their combined displacement once, avoiding a second uplift for each site.
-        """
-        if not self.carried:
-            return None
-        broad = surface.apply(self.carried).heights - surface.heights
-        detail = finer(broad, surface.grid.step, self.parent_step, self.coverage)
-        return Deformation(accommodate(surface.heights, detail), broad, self.parent_step)
-
-    def uplift(self, surface: Surface) -> Deformation | None:
-        if not self.fresh:
-            return None
-        return Deformation(surface.apply(self.fresh).heights - surface.heights)
+    changes: tuple[Refinement | Uplift, ...]
+    raised: Raised
 
 
 @dataclass(frozen=True)
@@ -73,10 +99,15 @@ class ReliefInputs:
     shore: Field
     period: float | None
     hardening: Field | None = None
-    inherited: InheritedRelief | None = None
+    inherited: InheritedRelief = FRESH
 
     def edits(
-        self, surface: Surface, site: Feature, coverage: Field, cells: list[Indices]
+        self,
+        surface: Surface,
+        site: Feature,
+        coverage: Field,
+        cells: list[Indices],
+        crests: dict[UUID, Crests],
     ) -> Iterator[Edit]:
         offsets = (0.0, -self.period, self.period) if self.period else (0.0,)
         f = site.domain
@@ -86,7 +117,9 @@ class ReliefInputs:
             w = surface.window((a + dx, b, c + dx, d), f.width * action.apron)
             if w is None:
                 continue
-            p = self.profile(site.shifted(dx), w)
+            p, grown = self.profile(site.shifted(dx), w, crests.get(site.id, UNGROWN))
+            if grown.networks:
+                crests[site.id] = grown
             if not np.any(p.coverage):
                 continue
             local = w.read(coverage)
@@ -94,16 +127,12 @@ class ReliefInputs:
             if f.relief > 0.0:
                 row, col = np.nonzero(p.relief_m > 0.05 * f.relief)
                 cells.append((row + w.row) * len(surface.grid.x) + col + w.col)
-            edit = action.change(w, w.read(surface.heights), p)
-            if isinstance(edit, tuple):
-                yield from edit
-            else:
-                yield edit
+            yield from action.change(w, w.read(surface.heights), p)
 
-    def profile(self, site: Feature, w: Window) -> Patch:
+    def profile(self, site: Feature, w: Window, crests: Crests) -> tuple[Patch, Crests]:
         f = site.domain
         hardening = w.read(self.hardening) if self.hardening is not None else None
-        p = Relief(site).sample(w.grid, hardening)
+        p, grown = Relief(site).develop(w.grid, crests, hardening)
         shore = w.read(self.shore)
         run = f.model.coastal_run(f)
         if run:
@@ -113,25 +142,31 @@ class ReliefInputs:
         outside = np.not_equal(shore < 0, f.marine)
         p.coverage[outside] = 0.0
         p.relief_m[outside] = 0.0
-        return p
+        return p, grown
 
 
 def propose(inputs: ReliefInputs, surface: Surface, batch: Batch) -> Proposal:
-    held = inputs.inherited or InheritedRelief(frozenset(), 0.0)
+    held = inputs.inherited
     coverage, unused = np.zeros_like(surface.heights), np.zeros_like(surface.heights)
     carried: list[Edit] = []
     fresh: list[Edit] = []
     cells: dict[UUID, Indices] = {}
+    crests = dict(held.crests)
     for site in batch.sites:
         raised: list[Indices] = []
         if site.id in held.sites:
-            carried.extend(inputs.edits(surface, site, coverage, raised))
+            carried.extend(inputs.edits(surface, site, coverage, raised, crests))
         else:
-            fresh.extend(inputs.edits(surface, site, unused, raised))
+            fresh.extend(inputs.edits(surface, site, unused, raised, crests))
         if raised:
             cells[site.id] = np.concatenate(raised)
     # Combine contemporaneous raises before cuts, independent of the
     # order in which intersecting tectonic courses were localized.
     carried.sort(key=lambda e: e.operation == "lower")
     fresh.sort(key=lambda e: e.operation == "lower")
-    return Proposal(tuple(carried), tuple(fresh), coverage, held.step, cells)
+    changes: list[Refinement | Uplift] = []
+    if carried:
+        changes.append(Refinement(tuple(carried), coverage, held.step))
+    if fresh:
+        changes.append(Uplift(tuple(fresh)))
+    return Proposal(tuple(changes), Raised(cells, crests))

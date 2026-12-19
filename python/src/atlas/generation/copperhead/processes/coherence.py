@@ -129,27 +129,35 @@ def constrain(
     return surface.apply(edits)
 
 
-def finish(
-    surface: Surface,
-    distance: Field,
-    constraints: Constraints,
-    *,
-    parent: Field | None = None,
-    parent_weight: Field | float = 1.0,
-    period: float | None = None,
-) -> Surface:
-    """Ease the edge into the parent. A refined shoreline owns its new crossings."""
-    grid = surface.grid
-    if parent is not None:
+@dataclass(frozen=True)
+class Collar:
+    """The parent's heights, which a region meets at its edge."""
+
+    heights: Field
+    weight: Field | float = 1.0
+
+    def ease(self, surface: Surface, distance: Field) -> Surface:
+        grid = surface.grid
         x, y = grid.points()
         a, b, c, d = grid.centres
         edge = np.minimum(np.minimum(x - a, c - x), np.minimum(y - b, d - y))
         # A new beach can share the parent's sign but have a different grade.
         # Use the same coastal influence as construction throughout the collar.
-        weight = parent_weight * (1.0 - smoothstep(0.0, 0.08 * min(c - a, d - b), edge))
-        surface = surface.apply(
-            [Window(grid).edit("blend", parent, np.where(parent * distance > 0.0, weight, 0.0))]
-        )
+        weight = self.weight * (1.0 - smoothstep(0.0, 0.08 * min(c - a, d - b), edge))
+        kept = np.where(self.heights * distance > 0.0, weight, 0.0)
+        return surface.apply([Window(grid).edit("blend", self.heights, kept)])
+
+
+def finish(
+    surface: Surface,
+    distance: Field,
+    constraints: Constraints,
+    collar: Collar | None = None,
+    period: float | None = None,
+) -> Surface:
+    """Ease the edge into the parent. A refined shoreline owns its new crossings."""
+    if collar is not None:
+        surface = collar.ease(surface, distance)
     # Continue linearly down to the datum transition, then approach it
     # smoothly. The transition narrows to zero at the accepted coast.
     sign = np.sign(distance)
@@ -161,4 +169,4 @@ def finish(
         np.minimum(0.0, depth - start) / np.maximum(span, np.finfo(float).eps)
     )
     z = sign * np.where(depth < start, soft, depth)
-    return constrain(Surface(grid, z), distance, constraints, period)
+    return constrain(Surface(surface.grid, z), distance, constraints, period)

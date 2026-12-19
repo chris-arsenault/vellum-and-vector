@@ -2,20 +2,27 @@
 
 from __future__ import annotations
 from pathlib import Path
-from typing import get_args
 import numpy as np
 from atlas.generation.copperhead.catalogues.coastal_systems import (
+    BOTTLENECK_BAY,
+    KEY_ARC,
+    SOUND_ISLAND,
     CoastalSystemStyle,
-    System,
-    Setting,
+)
+from atlas.generation.copperhead.catalogues.coastal_settings import (
+    CARBONATE_PLAIN,
+    GLACIAL_HILLY,
+    TECTONIC_HIGH,
 )
 from atlas.generation.copperhead.catalogues.margins import VMIN, Margin
 from . import coastal_gallery
 from .. import sheets
 
 N = 512
-SYSTEM = get_args(System)
-MARGIN = get_args(Setting)
+SYSTEM = (BOTTLENECK_BAY, SOUND_ISLAND, KEY_ARC)
+# The keys by which a command selects a system.
+SYSTEM_KEYS = ("bottleneck_bay", "sound_island", "key_arc")
+MARGIN = (TECTONIC_HIGH, GLACIAL_HILLY, CARBONATE_PLAIN)
 SYSTEM_NAMES = (
     "bottleneck inland bay (San Fran)",
     "sound-enclosing isle / banks (Long Island)",
@@ -45,6 +52,10 @@ def cell_title(st: CoastalSystemStyle) -> str:
 
 def label(st: CoastalSystemStyle) -> str:
     return f"{MARGIN_NAMES[MARGIN.index(st.margin)]} · {cell_title(st)}"
+
+
+def key(st: CoastalSystemStyle) -> str:
+    return SYSTEM_KEYS[SYSTEM.index(st.system)]
 
 
 def system_grid() -> list[list[CoastalSystemStyle]]:
@@ -78,13 +89,13 @@ def sections(
 def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
     exemplars = [
         CoastalSystemStyle(
-            "bottleneck_bay", "tectonic_high"
+            BOTTLENECK_BAY, TECTONIC_HIGH
         ),  # Golden Gate throat & rocky bay islands (San Fran)
         CoastalSystemStyle(
-            "sound_island", "glacial_hilly"
+            SOUND_ISLAND, GLACIAL_HILLY
         ),  # Long Island Peconic forks & Fire Island barrier
         CoastalSystemStyle(
-            "key_arc", "carbonate_plain"
+            KEY_ARC, CARBONATE_PLAIN
         ),  # Florida Keys cross-bars, tidal pass & outer reef
     ]
     rows_data = []

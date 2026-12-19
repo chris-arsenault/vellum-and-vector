@@ -404,7 +404,7 @@ contracts = [
 ]
 references = [
     "python/src/atlas/generation/copperhead/families/provinces.py:subdivide",
-    "python/src/atlas/generation/copperhead/families/systems.py:route",
+    "python/src/atlas/generation/copperhead/families/systems.py:branch",
 ]
 guarantees = [
     "Immediate-parent refinement across periodic longitude seams.",
@@ -423,7 +423,7 @@ contracts = [
 ]
 references = [
     "python/src/atlas/generation/copperhead/families/coasts.py:establish",
-    "python/src/atlas/generation/copperhead/families/coasts.py:shape",
+    "python/src/atlas/generation/copperhead/families/coasts.py:form",
 ]
 guarantees = [
     "Parent accepted waterline stays authoritative via smoothed inherited coverage.",

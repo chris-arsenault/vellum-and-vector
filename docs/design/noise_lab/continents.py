@@ -170,6 +170,8 @@ def coastal_sites(product):
         CoastalSystemStyle,
     )
 
+    from .features import coastal_systems, coasts
+
     scale = product.scale
     west = scale.bounds[0]
     for land in product.land:
@@ -184,12 +186,14 @@ def coastal_sites(product):
                 form=site.form,
                 centre=(x, y),
                 span_m=site.span,
-                kind=model.system if system else "margin",
-                setting=model.margin if system else [model.fabric, model.marine],
+                kind=coastal_systems.key(model) if system else "margin",
+                setting=coastal_systems.label(model) if system else coasts.label(model),
             )
 
 
 def family_summary(product, parent=None):
+    from .features import islands
+
     family = product.islands
     prior = {s.id for s in parent.islands.subjects} if parent else set()
     current = {s.id for s in family.subjects}
@@ -203,7 +207,7 @@ def family_summary(product, parent=None):
         new_subjects=len(current - prior),
         bodies=len(family.resolved),
         bank_cuts=Counter(
-            s.domain.bank.cut_mode for s in family.resolved if s.domain.bank
+            islands.cut_name(s.domain.bank) for s in family.resolved if s.domain.bank
         ),
         without_outline=len(family.pending),
         decomposed=sum(s.decomposed for s in family.subjects),
@@ -353,6 +357,7 @@ def render(path, w, trace, child, stats, baseline):
 def run(args):
     from atlas.generation.copperhead.processes.continents import (
         Controls,
+        Instructions,
         Scale,
         Trace,
         world,
@@ -375,7 +380,7 @@ def run(args):
     )
     trace = Trace()
     start = perf_counter()
-    w = world(args.seed, scale, controls, roll=args.roll, trace=trace)
+    w = world(args.seed, scale, controls, Instructions(roll=args.roll), trace)
     elapsed = perf_counter() - start
     stats = dict(
         seed=args.seed,
@@ -444,7 +449,7 @@ def run(args):
             y = min(height * 0.9, max(0, p.y - height * 0.05))
             bounds = (x, y, x + width * 0.1, y + height * 0.1)
         started = perf_counter()
-        child = region(w, bounds, controls)
+        child = region(w, scale.window(bounds), controls)
         stats["child"] = dict(
             seconds=perf_counter() - started,
             bounds=child.scale.bounds,

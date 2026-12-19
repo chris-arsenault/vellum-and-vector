@@ -1,6 +1,7 @@
 """Marine sources and directional force carried through shelves, coasts and rock."""
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from math import ceil, cos, hypot, sin, tau
 
 import contourpy
@@ -15,7 +16,7 @@ from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import Grid, gradient, smoothstep
 from atlas.generation.copperhead.spatial import segments
 from atlas.generation.copperhead.subjects import Distribution, Member
-from atlas.generation.copperhead.transport import Arrivals, transport
+from atlas.generation.copperhead.transport import Arrivals, Medium
 from atlas.generation.materials.rock import ROCKS
 
 SLOPE_EPSILON = 1e-12
@@ -28,13 +29,62 @@ LANES_PER_CELL = 6
 HARDNESS = np.array([ROCKS[k].hardness for k in ROCK_KEYS])
 
 
-def sources(
-    land: Continents,
-    surface: Surface,
-    shore: Field,
-    members: Callable[[Distribution], Iterator[Member]],
-) -> tuple[Locus, ...]:
+@dataclass(frozen=True)
+class Seabed:
+    """The ground, rock and shores a beam meets on one map."""
+
+    land: Continents
+    surface: Surface
+    rock: Indices
+    shore: Field
+
+    @property
+    def wraps(self) -> bool:
+        return self.land.scale.cylindrical
+
+    def steering(self) -> tuple[Field, Field]:
+        """Turn toward shallower water by the component of the depth gradient across a ray."""
+        z = self.surface.heights
+        # Smooth over the front to avoid steering by individual roughness samples.
+        mode = ("nearest", "wrap" if self.wraps else "nearest")
+        bed = ndi.gaussian_filter(np.minimum(z, 0), 1.5, mode=mode)
+        gy, gx = gradient(bed)
+        if self.wraps:
+            gx[:, 0] = (bed[:, 1] - bed[:, -1]) * 0.5
+            gx[:, -1] = (bed[:, 0] - bed[:, -2]) * 0.5
+        # V2 evaluated the turn over a section of the beam. Integrate the
+        # same response per metre, even when that section spans many cells.
+        stride = WIDTH_M / self.surface.grid.step
+        turn = np.where(z < 0, 0.3 / np.maximum(400, stride * np.hypot(gx, gy)), 0)
+        return gx * turn, gy * turn
+
+    def losses(self) -> Field:
+        """The share of a beam lost in crossing one cell."""
+        z = self.surface.heights
+        shelf = smoothstep(900.0, 0.0, -z)
+        rate = np.where(z > 0, 4 + 10 * HARDNESS[self.rock], 1 + 1.5 * shelf)
+        return self.surface.grid.step / FADE_M * rate
+
+    def yielding(self) -> tuple[Field, Field]:
+        """How readily the floor breaks, and how fully a front bears on it.
+
+        A broad bank breaks a front gradually. Focus work where it meets
+        the shelf, including the approaches to constrictions.
+        """
+        shelf = smoothstep(1600.0, SHELF_M, -self.surface.heights)
+        offshore = smoothstep(0.0, self.surface.grid.step, -self.shore)
+        return 1.3 - HARDNESS[self.rock], shelf * offshore
+
+    def medium(self) -> Medium:
+        """What carries a beam: where it bends, where it fades and what it reflects from."""
+        rates = np.stack((*self.steering(), self.losses()), axis=-1)
+        edges = interfaces(self.land, self.surface)
+        return Medium(self.surface.grid, rates, edges, wraps=self.wraps)
+
+
+def sources(bed: Seabed, members: Callable[[Distribution], Iterator[Member]]) -> tuple[Locus, ...]:
     """Rank deep offshore sites in open water, with spacing across the seam."""
+    land, surface, shore = bed.land, bed.surface, bed.shore
     scale = land.scale
     span = scale.span
     spacing = 0.22 * span
@@ -162,43 +212,20 @@ def interfaces(land: Continents, surface: Surface) -> Field:
 
 
 def propagate(
-    land: Continents,
-    surface: Surface,
-    rock: Indices,
-    sites: tuple[Locus, ...],
-    period: float | None,
-    parent: Pressure | None = None,
+    bed: Seabed, sites: tuple[Locus, ...], period: float | None, parent: Pressure | None = None
 ) -> Pressure:
-    grid = surface.grid
-    wraps = land.scale.cylindrical
+    grid = bed.surface.grid
     starts = emit(sites, grid, period)
     if parent:
         starts = np.vstack((starts, parent.arrivals.inflow(grid)))
-    z = surface.heights
-    mode = ("nearest", "wrap" if wraps else "nearest")
-    # V2 turns toward shallower water by the component of the depth
-    # gradient across a ray. Smooth over the front to avoid steering by
-    # individual roughness samples.
-    bed = ndi.gaussian_filter(np.minimum(z, 0), 1.5, mode=mode)
-    gy, gx = gradient(bed)
-    if wraps:
-        gx[:, 0] = (bed[:, 1] - bed[:, -1]) * 0.5
-        gx[:, -1] = (bed[:, 0] - bed[:, -2]) * 0.5
-    # V2 evaluated the turn over a section of the beam. Integrate the
-    # same response per metre, even when that section spans many cells.
-    stride = WIDTH_M / grid.step
-    turn = np.where(z < 0, 0.3 / np.maximum(400, stride * np.hypot(gx, gy)), 0)
-    shelf = smoothstep(900.0, 0.0, -z)
-    decay = grid.step / FADE_M * np.where(z > 0, 4 + 10 * HARDNESS[rock], 1 + 1.5 * shelf)
-    medium = np.stack((gx * turn, gy * turn, decay), axis=-1)
     # Use the original beam as the reference at every scale. Resetting
     # tolerance at each crop repeatedly revives spent reflected branches.
     resolution = max((s.strength for s in sites), default=1.0) * 0.005 / LANES_PER_CELL
-    paths = transport(grid, medium, interfaces(land, surface), starts, resolution, wraps=wraps)
+    paths = bed.medium().carry(starts, resolution)
     # Incoming lanes are known only to within the parent footprint.
     # Integrate over that uncertainty, up to the scale of a beam fold.
     aperture = min(WIDTH_M * 0.06, 0.65 * parent.arrivals.step) if parent else 0.0
-    return field(sites, paths, z, hypot(1.2, aperture / grid.step))
+    return field(sites, paths, bed.surface.heights, hypot(1.2, aperture / grid.step))
 
 
 def field(sites: tuple[Locus, ...], paths: Arrivals, z: Field, sigma: float) -> Pressure:
@@ -242,16 +269,12 @@ def field(sites: tuple[Locus, ...], paths: Arrivals, z: Field, sigma: float) -> 
     return Pressure(sites, paths, intensity, x, y, opposition, absorption, sigma)
 
 
-def excavate(layer: Pressure, surface: Surface, rock: Indices, shore: Field) -> tuple[Field, Field]:
+def excavate(layer: Pressure, bed: Seabed) -> tuple[Field, Field]:
     """Concentrated losses and standing fronts crush the receiving seabed."""
-    grid = surface.grid
     mode = ("nearest", "wrap" if layer.arrivals.wraps else "nearest")
     load = ndi.gaussian_filter(layer.absorption + 0.14 * layer.opposition, 1.5, mode=mode)
-    # A broad bank breaks a front gradually. Focus work where it meets
-    # the shelf, including the approaches to constrictions.
-    shelf = smoothstep(1600.0, SHELF_M, -surface.heights)
-    coverage = shelf * smoothstep(0.0, grid.step, -shore)
-    work = load * (1.3 - HARDNESS[rock])
+    weakness, coverage = bed.yielding()
+    work = load * weakness
     return -coverage * 400 * work / (work + 0.12), coverage
 
 

@@ -60,14 +60,8 @@ def shape(
             bands.append((1, detail, upper))
             indices_by_ring.append((i, j))
     if courses:
-        lines, detached = forms.shape(
-            seed,
-            ("formation.margin", "formation.field"),
-            [p.shape.to_packed(1.0) for p in profiles.values()],
-            bands,
-            courses,
-            [],
-        )
+        batch = forms.Batch(courses, [p.shape.to_packed(1.0) for p in profiles.values()], bands)
+        lines, detached = batch.draw(seed, ("formation.margin", "formation.field"))
         assemble(features, originals, components, indices_by_ring, (lines, detached))
     return constrain(features, originals, land, prior)
 

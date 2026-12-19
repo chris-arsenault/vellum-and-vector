@@ -1,7 +1,8 @@
 """Shelf island habits. Each item selects, orients and composes its own geometry."""
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
-from math import atan2, cos, pi, sin, tau
+from math import atan2, copysign, cos, pi, sin, tau
 from typing import override
 
 from shapely import Polygon
@@ -10,21 +11,27 @@ from atlas.generation.copperhead.arrays import XY, Field
 from atlas.generation.copperhead.shapes import Frame, Primitive, realize
 from atlas.generation.copperhead.spatial import area, union
 
-from .island_bank import Developed, Style, outlines
+from .island_bank import (
+    SINGLE_SKERRIES,
+    STEPPING_ARC,
+    STRAIT_CLUSTER,
+    Developed,
+    Style,
+    outlines,
+)
+from .island_relief import MESA_ATOLL, RIDGE_OROGEN, VOLCANIC_CONE
 from .selection import Entry, unit
 
 RING_POINTS = 3
-NOTCH_RUGGEDNESS = 0.58
-NOTCH_CHANCE = 0.72
-SIDE_SPLIT = 0.5
-BAR_WARMTH = 0.52
-BAR_RUGGEDNESS = 0.62
-SHOAL_RUGGEDNESS = 0.52
-CROSS_FRACTION = 0.62
 
 # One row per outline. Keys use three layout draws, three per bar (up to
 # ten bars) and a separate bearing for each of up to five shoals.
 OUTLINE_DRAWS = 3 + 3 * 10 + 5
+
+
+def side(roll: float) -> float:
+    """Either side of a line with equal chance."""
+    return copysign(1.0, 0.5 - roll)
 
 
 @dataclass(frozen=True)
@@ -85,7 +92,7 @@ class Island(Entry):
         return Outline(seed, f, style, [] if style else self.compose(f, warmth, rugged, roll))
 
     def bank(self, _f: Frame, _warmth: float, rugged: float, _draw: float, /) -> Style | None:
-        return Style("single_skerries", 1.0 - rugged, "ridge_orogen")
+        return Style(SINGLE_SKERRIES, 1.0 - rugged, RIDGE_OROGEN)
 
     def compose(self, f: Frame, _warmth: float, _rugged: float, _roll: Field, /) -> list[Primitive]:
         return [Primitive(f)]
@@ -95,8 +102,8 @@ class Continental(Island):
     @override
     def bank(self, f: Frame, warmth: float, rugged: float, draw: float) -> Style:
         # More drowned and fractured margins favour strait cuts through the whole bank.
-        cut = "strait_cluster" if draw < rugged else "single_skerries"
-        return Style(cut, 1.0 - rugged, "ridge_orogen")
+        cut = STRAIT_CLUSTER if draw < rugged else SINGLE_SKERRIES
+        return Style(cut, 1.0 - rugged, RIDGE_OROGEN)
 
     @override
     def weight(self, g: Setting) -> float:
@@ -119,7 +126,13 @@ class Parallel(Island):
         return max(radii[1] * 1.18, detail * 1.8)
 
 
+@dataclass(frozen=True)
 class Foreland(Parallel):
+    """A long foreland, sometimes notched between two spits."""
+
+    notch_ruggedness: float = 0.58
+    notch_chance: float = 0.72
+
     @override
     def weight(self, g: Setting) -> float:
         near = unit(1 - g.offshore_share * 1.15)
@@ -133,16 +146,126 @@ class Foreland(Parallel):
 
     @override
     def compose(self, f: Frame, warmth: float, rugged: float, roll: Field) -> list[Primitive]:
-        notch = (
-            0.34 + 0.2 * roll.item(1)
-            if rugged < NOTCH_RUGGEDNESS and roll.item(0) < NOTCH_CHANCE
-            else 0.0
+        notched = rugged < self.notch_ruggedness and roll.item(0) < self.notch_chance
+        notch = 0.34 + 0.2 * roll.item(1) if notched else 0.0
+        bend = (0.14 + 0.2 * roll.item(2)) * side(roll.item(3))
+        return [Primitive(f, "bowed", (bend, side(roll.item(4)), notch))]
+
+
+@dataclass(frozen=True)
+class KeyArc:
+    """The bowed line keys stand on, with the draws which lay each one out."""
+
+    frame: Frame
+    bow: float
+    count: int
+    roll: Field
+
+    def course(self, u: float) -> float:
+        """Distance off the long axis at a station from -1 to 1 along it."""
+        return self.bow * (1 - u * u)
+
+    def slope(self, u: float) -> float:
+        return atan2(-2 * self.bow * u, self.frame.radii[0])
+
+    def spacing(self) -> float:
+        return self.frame.radii[0] / self.count
+
+    def draws(self, k: int) -> tuple[float, float, float]:
+        return self.roll.item(3 + 3 * k), self.roll.item(4 + 3 * k), self.roll.item(5 + 3 * k)
+
+    def turn(self, k: int) -> float:
+        return 2 * self.roll.item(33 + k) - 1
+
+    def key(self, along: float, off: float, radii: XY, turn: float) -> Primitive:
+        f = self.frame
+        x = along * f.radii[0]
+        centre = (
+            f.centre[0] + x * cos(f.bearing) - off * sin(f.bearing),
+            f.centre[1] + x * sin(f.bearing) + off * cos(f.bearing),
         )
-        bend = (0.14 + 0.2 * roll.item(2)) * (1 if roll.item(3) < SIDE_SPLIT else -1)
-        return [Primitive(f, "bowed", (bend, 1.0 if roll.item(4) < SIDE_SPLIT else -1.0, notch))]
+        return Primitive(replace(f, centre=centre, radii=radii, bearing=f.bearing + turn))
 
 
+@dataclass(frozen=True)
+class KeyHabit(ABC):
+    """What one kind of chain is built from, and how its members sit along the arc."""
+
+    fewest: int
+    extra: int
+    lead: float
+    reach: float
+
+    def lay(self, frame: Frame, bow: float, roll: Field) -> list[Primitive]:
+        arc = KeyArc(frame, bow, self.fewest + int(roll.item(2) * self.extra), roll)
+        return [self.member(arc, k, (k + self.lead) / arc.count) for k in range(arc.count)]
+
+    def station(self, share: float) -> float:
+        return (2 * share - 1) * self.reach
+
+    @abstractmethod
+    def member(self, arc: KeyArc, k: int, share: float, /) -> Primitive: ...
+
+
+@dataclass(frozen=True)
+class Bars(KeyHabit):
+    """Warm, smooth seas build long ribbons, then bars across the far end of the arc."""
+
+    crossing: float = 0.62
+
+    @override
+    def member(self, arc: KeyArc, k: int, share: float, /) -> Primitive:
+        a, b, c = arc.draws(k)
+        u, (_, ry), step = self.station(share), arc.frame.radii, arc.frame.step
+        wide = max(ry * (0.16 + 0.12 * c), step * 1.4)
+        if share > self.crossing:
+            long = max(ry * (0.42 + 0.3 * b), step * 2)
+            turn = arc.slope(u) + pi / 2 + (2 * a - 1) * 0.16
+        else:
+            long = max(arc.spacing() * (0.72 + 0.4 * b), step * 2.4)
+            turn = arc.slope(u) + (2 * a - 1) * 0.08
+        return arc.key(u, arc.course(u), (long, wide), turn)
+
+
+@dataclass(frozen=True)
+class Shoals(KeyHabit):
+    """Low moraine shoals, scattered off the line and largest at its end."""
+
+    @override
+    def member(self, arc: KeyArc, k: int, share: float, /) -> Primitive:
+        a, b, c = arc.draws(k)
+        u, (_, ry), step = self.station(share), arc.frame.radii, arc.frame.step
+        size = ry * (1.15 if k + 2 >= arc.count else 0.55)
+        radii = max(size * (0.75 + 0.6 * b), step * 2.2), max(size * (0.45 + 0.37 * c), step * 1.6)
+        off = arc.course(u) + (2 * a - 1) * 0.35 * ry
+        return arc.key(u, off, radii, arc.turn(k) * 0.45)
+
+
+@dataclass(frozen=True)
+class Peaks(KeyHabit):
+    """Drowned summits of a ridge which sinks along the arc."""
+
+    @override
+    def member(self, arc: KeyArc, k: int, share: float, /) -> Primitive:
+        a, b, c = arc.draws(k)
+        u, (_, ry), step = self.station(share), arc.frame.radii, arc.frame.step
+        taper = 1.12 - 0.52 * share
+        long = max(arc.spacing() * taper * (0.62 + 0.43 * b), step * 2)
+        wide = max(ry * 0.48 * taper * (0.65 + 0.45 * c), step * 1.6)
+        return arc.key(u, arc.course(u), (long, wide), (2 * a - 1) * 0.25)
+
+
+BARS = Bars(6, 5, lead=0.45, reach=0.92)
+SHOALS = Shoals(3, 3, lead=0.4, reach=0.85)
+PEAKS = Peaks(4, 4, lead=0.4, reach=0.88)
+
+
+@dataclass(frozen=True)
 class Keys(Parallel):
+    bar_warmth: float = 0.52
+    bar_ruggedness: float = 0.62
+    shoal_ruggedness: float = 0.52
+
     @override
     def weight(self, g: Setting) -> float:
         cape = unit((g.cape_curvature - 0.18) / 0.82)
@@ -159,63 +282,19 @@ class Keys(Parallel):
 
     @override
     def compose(self, f: Frame, warmth: float, rugged: float, roll: Field) -> list[Primitive]:
-        rx, ry = f.radii
-        step = f.step
-        bow = rx * (0.22 + 0.2 * roll.item(0)) * (1 if roll.item(1) < SIDE_SPLIT else -1)
-        bars = warmth > BAR_WARMTH and rugged < BAR_RUGGEDNESS
-        shoals = rugged < SHOAL_RUGGEDNESS
-        n = (
-            6 + int(roll.item(2) * 5)
-            if bars
-            else 3 + int(roll.item(2) * 3)
-            if shoals
-            else 4 + int(roll.item(2) * 4)
-        )
-        result: list[Primitive] = []
-        for k in range(n):
-            a, b, c = (roll.item(3 + 3 * k + i) for i in range(3))
-            s = (k + (0.45 if bars else 0.4)) / n
-            u = (2 * s - 1) * (0.92 if bars else 0.85 if shoals else 0.88)
-            y = bow * (1 - u * u)
-            if bars:
-                # Long ribbons turn into transverse bars at the far end of the arc.
-                cross = s > CROSS_FRACTION
-                angle = (
-                    f.bearing
-                    + atan2(-2 * bow * u, rx)
-                    + (pi / 2 if cross else 0)
-                    + (2 * a - 1) * (0.16 if cross else 0.08)
-                )
-                long = (
-                    max(ry * (0.42 + 0.3 * b), step * 2)
-                    if cross
-                    else max(rx / n * (0.72 + 0.4 * b), step * 2.4)
-                )
-                wide = max(ry * (0.16 + 0.12 * c), step * 1.4)
-            elif shoals:
-                y += (2 * a - 1) * 0.35 * ry
-                size = ry * (1.15 if k + 2 >= n else 0.55)
-                long = max(size * (0.75 + 0.6 * b), step * 2.2)
-                wide = max(size * (0.45 + 0.37 * c), step * 1.6)
-                angle = f.bearing + (2 * roll.item(33 + k) - 1) * 0.45
-            else:
-                taper = 1.12 - 0.52 * s
-                long = max(rx / n * taper * (0.62 + 0.43 * b), step * 2)
-                wide = max(ry * 0.48 * taper * (0.65 + 0.45 * c), step * 1.6)
-                angle = f.bearing + (2 * a - 1) * 0.25
-            x = u * rx
-            centre = (
-                f.centre[0] + x * cos(f.bearing) - y * sin(f.bearing),
-                f.centre[1] + x * sin(f.bearing) + y * cos(f.bearing),
-            )
-            result.append(Primitive(replace(f, centre=centre, radii=(long, wide), bearing=angle)))
-        return result
+        bow = f.radii[0] * (0.22 + 0.2 * roll.item(0)) * side(roll.item(1))
+        return self.habit(warmth, rugged).lay(f, bow, roll)
+
+    def habit(self, warmth: float, rugged: float) -> KeyHabit:
+        if warmth > self.bar_warmth and rugged < self.bar_ruggedness:
+            return BARS
+        return SHOALS if rugged < self.shoal_ruggedness else PEAKS
 
 
 class Volcanic(Island):
     @override
     def bank(self, f: Frame, warmth: float, rugged: float, draw: float) -> Style:
-        return Style("stepping_arc", warmth * (1 - rugged), "volcanic_cone")
+        return Style(STEPPING_ARC, warmth * (1 - rugged), VOLCANIC_CONE)
 
     @override
     def weight(self, g: Setting) -> float:
@@ -228,7 +307,7 @@ class Atoll(Island):
         # Below two samples across the narrowest motu, retain V2's breached arcs.
         if 0.16 * f.radii[1] < 2 * f.step:
             return None
-        return Style("single_skerries", max(0.5, warmth), "mesa_atoll")
+        return Style(SINGLE_SKERRIES, max(0.5, warmth), MESA_ATOLL)
 
     @override
     def weight(self, g: Setting) -> float:

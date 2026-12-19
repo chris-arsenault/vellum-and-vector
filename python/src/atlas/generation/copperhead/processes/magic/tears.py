@@ -13,13 +13,14 @@ from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.magic import veil
 from atlas.generation.copperhead.catalogues.magic.medium import Influence
 from atlas.generation.copperhead.displacement import Displacement, flow
-from atlas.generation.copperhead.families.magic import Occurrence, Source, compose
+from atlas.generation.copperhead.families.magic import Host, Occurrence, Source, compose
 from atlas.generation.copperhead.families.resolution import (
     Articulation,
     Family,
     Radii,
     Realization,
     Subject,
+    View,
     resolve,
 )
 from atlas.generation.copperhead.grid import Grid
@@ -136,18 +137,18 @@ def tears(seed: int, scale: Scale, data: Contacts, parent: VeilLayer | None) -> 
                 continue
             causes = tuple(dict.fromkeys((*site.domain.causes, *(a.source for a in inputs))))
             domain = replace(site.domain, causes=causes)
-            item = compose(replace(site, domain=domain), grid, inputs, prior, footprint=active)
+            item = compose(
+                replace(site, domain=domain), Host(grid, footprint=active), inputs, prior
+            )
             if item.pattern.paths or (prior and item.pattern.fields["distortion"].any()):
                 results.append(Articulation(item.subject, item))
         return results
 
     known = tuple(site for site, _, _ in windows.values() if site.body is None)
     _, made = resolve(
-        scale,
-        scale.frame,
+        View(scale, scale.frame, period),
         existing,
         known=known,
-        period=period,
         realization=Realization(articulate=articulate),
     )
     made.extend(r.ground for r in articulate([s for s in held.subjects if s.id in windows]))

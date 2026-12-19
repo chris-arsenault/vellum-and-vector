@@ -1,9 +1,11 @@
 """Ordered suites and tectonic relief of the crust within each province."""
 
+from abc import abstractmethod
+from collections.abc import Mapping
 from enum import StrEnum
 from itertools import accumulate
 from math import isclose
-from typing import Self
+from typing import Final, Self, override
 
 from pydantic import Field, model_validator
 
@@ -39,9 +41,17 @@ class BandSpacing(Contract):
 class Bodies(Contract):
     bodies: BodyScale
 
+    @classmethod
+    def sized(cls, scale_m: float) -> Self:
+        return cls(bodies=BodyScale(scale_m=scale_m))
+
 
 class Bands(Contract):
     bands: BandSpacing
+
+    @classmethod
+    def every(cls, repeat_m: float) -> Self:
+        return cls(bands=BandSpacing(repeat_m=repeat_m))
 
 
 type Arrangement = Bodies | Bands
@@ -50,6 +60,11 @@ type Arrangement = Bodies | Bands
 class Share(Contract):
     key: Rock
     share: float = Field(gt=0, le=1)
+
+    @classmethod
+    def suite(cls, shares: Mapping[Rock, float]) -> tuple[Self, ...]:
+        """Each rock's share of a province, in order of occurrence."""
+        return tuple(cls(key=rock, share=share) for rock, share in shares.items())
 
 
 class SettingRelief(Contract):
@@ -70,7 +85,6 @@ class CrustFacts(MaterialFacts[Crust]):
     )
     relief: SettingRelief
     grain: float = Field(gt=0, description="Strength and breadth of ribbing along strike.")
-    escarpment_scale: float = Field(ge=0, exclude=True)
 
     @model_validator(mode="after")
     def complete_suite(self) -> Self:
@@ -85,123 +99,124 @@ class CrustFacts(MaterialFacts[Crust]):
         return tuple((end, part.key) for end, part in zip(ends, self.suite, strict=True))
 
     @property
-    def exposure(self) -> float | None:
-        if self.marine:
-            return None
+    @abstractmethod
+    def escarpment_exposure(self) -> float:
+        """How readily this crust breaks into escarpments."""
+
+
+class LandCrust(CrustFacts):
+    """Crust that stands above the sea, where its rocks weather and crop out."""
+
+    marine: bool = False
+    escarpment_scale: float = Field(ge=0, exclude=True)
+
+    @property
+    def exposure(self) -> float:
+        """How readily weathering lays this crust bare."""
         return sum(part.share * ROCKS[part.key].exposure for part in self.suite)
 
     @property
+    @override
     def escarpment_exposure(self) -> float:
-        return (self.exposure or 0.0) * self.escarpment_scale
+        return self.exposure * self.escarpment_scale
 
 
-SEA_FLOOR = SettingRelief(base_m=90.0, swells_m=40.0, hills_m=20.0, ridged=0.1)
-CRUSTS = {
+class SeaFloor(CrustFacts):
+    """Crust under the sea: one low relief, and no outcrop."""
+
+    marine: bool = True
+    relief: SettingRelief = SettingRelief(base_m=90.0, swells_m=40.0, hills_m=20.0, ridged=0.1)
+
+    @property
+    @override
+    def escarpment_exposure(self) -> float:
+        return 0.0
+
+
+CRUSTS: Final[dict[Crust, CrustFacts]] = {
     row.key: row
     for row in (
-        CrustFacts(
+        LandCrust(
             key=Crust.SHIELD,
             name="Shield",
             about="Old crystalline basement worn flat.",
-            marine=False,
-            arrangement=Bodies(bodies=BodyScale(scale_m=120000.0)),
-            suite=(
-                Share(key=Rock.GNEISS, share=0.42),
-                Share(key=Rock.SCHIST, share=0.14),
-                Share(key=Rock.SANDSTONE, share=0.08),
-                Share(key=Rock.QUARTZITE, share=0.08),
-                Share(key=Rock.GRANITE, share=0.28),
+            arrangement=Bodies.sized(120000.0),
+            suite=Share.suite(
+                {
+                    Rock.GNEISS: 0.42,
+                    Rock.SCHIST: 0.14,
+                    Rock.SANDSTONE: 0.08,
+                    Rock.QUARTZITE: 0.08,
+                    Rock.GRANITE: 0.28,
+                }
             ),
             relief=SettingRelief(base_m=290.0, hills_m=110.0, ridged=0.35, swells_m=180.0),
             grain=8.0,
             escarpment_scale=0.95,
         ),
-        CrustFacts(
+        LandCrust(
             key=Crust.SEDIMENTARY,
             name="Sedimentary platform",
             about="A basin or platform of layered rock.",
-            marine=False,
-            arrangement=Bodies(bodies=BodyScale(scale_m=150000.0)),
-            suite=(
-                Share(key=Rock.SANDSTONE, share=0.25),
-                Share(key=Rock.LIMESTONE, share=0.25),
-                Share(key=Rock.SHALE, share=0.3),
-                Share(key=Rock.STRATA, share=0.2),
+            arrangement=Bodies.sized(150000.0),
+            suite=Share.suite(
+                {Rock.SANDSTONE: 0.25, Rock.LIMESTONE: 0.25, Rock.SHALE: 0.3, Rock.STRATA: 0.2}
             ),
             relief=SettingRelief(base_m=130.0, hills_m=55.0, ridged=0.15, swells_m=90.0),
             grain=3.0,
             escarpment_scale=1.15,
         ),
-        CrustFacts(
+        LandCrust(
             key=Crust.VOLCANIC,
             name="Volcanic field",
             about="Ash beds between basalt flows, the flows the larger part.",
-            marine=False,
-            arrangement=Bodies(bodies=BodyScale(scale_m=60000.0)),
-            suite=(
-                Share(key=Rock.TUFF, share=0.3),
-                Share(key=Rock.BASALT, share=0.7),
-            ),
+            arrangement=Bodies.sized(60000.0),
+            suite=Share.suite({Rock.TUFF: 0.3, Rock.BASALT: 0.7}),
             relief=SettingRelief(base_m=380.0, hills_m=150.0, ridged=0.45, swells_m=220.0),
             grain=11.0,
             escarpment_scale=0.2,
         ),
-        CrustFacts(
+        LandCrust(
             key=Crust.METAMORPHIC,
             name="Metamorphic belt",
             about="A belt of rock remade by mountain building.",
-            marine=False,
-            arrangement=Bands(bands=BandSpacing(repeat_m=90000.0)),
-            suite=(
-                Share(key=Rock.SLATE, share=0.24),
-                Share(key=Rock.SCHIST, share=0.28),
-                Share(key=Rock.MARBLE, share=0.12),
-                Share(key=Rock.QUARTZITE, share=0.14),
-                Share(key=Rock.GNEISS, share=0.22),
+            arrangement=Bands.every(90000.0),
+            suite=Share.suite(
+                {
+                    Rock.SLATE: 0.24,
+                    Rock.SCHIST: 0.28,
+                    Rock.MARBLE: 0.12,
+                    Rock.QUARTZITE: 0.14,
+                    Rock.GNEISS: 0.22,
+                }
             ),
             relief=SettingRelief(base_m=340.0, hills_m=230.0, ridged=0.75, swells_m=300.0),
             grain=6.0,
             escarpment_scale=0.45,
         ),
-        CrustFacts(
+        SeaFloor(
             key=Crust.SHELF_SEDIMENT,
             name="Shelf sediment",
             about="The layered floor of a continental shelf under shallow sea.",
-            marine=True,
-            arrangement=Bodies(bodies=BodyScale(scale_m=150000.0)),
-            suite=(
-                Share(key=Rock.SANDSTONE, share=0.3),
-                Share(key=Rock.SHALE, share=0.4),
-                Share(key=Rock.LIMESTONE, share=0.3),
-            ),
-            relief=SEA_FLOOR,
+            arrangement=Bodies.sized(150000.0),
+            suite=Share.suite({Rock.SANDSTONE: 0.3, Rock.SHALE: 0.4, Rock.LIMESTONE: 0.3}),
             grain=2.0,
-            escarpment_scale=0.5,
         ),
-        CrustFacts(
+        SeaFloor(
             key=Crust.OCEAN_BASALT,
             name="Ocean basalt",
             about="The basalt floor of the deep ocean.",
-            marine=True,
-            arrangement=Bodies(bodies=BodyScale(scale_m=60000.0)),
-            suite=(Share(key=Rock.BASALT, share=1.0),),
-            relief=SEA_FLOOR,
+            arrangement=Bodies.sized(60000.0),
+            suite=Share.suite({Rock.BASALT: 1.0}),
             grain=6.0,
-            escarpment_scale=0.5,
         ),
-        CrustFacts(
+        SeaFloor(
             key=Crust.MARINE_SEDIMENT,
             name="Marine sediment",
             about="Muds and limes settled on the sea floor.",
-            marine=True,
-            arrangement=Bodies(bodies=BodyScale(scale_m=150000.0)),
-            suite=(
-                Share(key=Rock.SHALE, share=0.5),
-                Share(key=Rock.LIMESTONE, share=0.5),
-            ),
-            relief=SEA_FLOOR,
+            arrangement=Bodies.sized(150000.0),
+            suite=Share.suite({Rock.SHALE: 0.5, Rock.LIMESTONE: 0.5}),
             grain=2.0,
-            escarpment_scale=0.5,
         ),
     )
 }

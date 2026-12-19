@@ -1,7 +1,8 @@
 """One physical definition per formation. Embedded parts share their host's relief."""
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from dataclasses import dataclass
 from enum import StrEnum
 from math import atan2, ceil, cos, hypot, pi, sin
 from typing import Protocol, Self, override
@@ -12,9 +13,9 @@ from shapely import LineString
 
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
-from atlas.generation.copperhead.catalogues.landforms.mountains import Crests, MountainStyle
+from atlas.generation.copperhead.catalogues.landforms.mountains import MountainStyle
 from atlas.generation.copperhead.catalogues.landforms.plateaus import PlateauStyle
-from atlas.generation.copperhead.catalogues.landforms.profiles import Profile
+from atlas.generation.copperhead.catalogues.landforms.profiles import Profile, Situation
 from atlas.generation.copperhead.catalogues.landforms.volcanics import VolcanicStyle
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import Spectrum, fractal2d, smoothstep
@@ -33,52 +34,118 @@ class Group(StrEnum):
     STRUCTURE = "structural"
 
 
-type Sites = tuple[float, list[tuple[float, float, float]]]
-type Placement = Callable[[Formation, LineString, Stream], Sites]
+@dataclass(frozen=True)
+class Site:
+    x: float
+    y: float
+    bearing: float
 
 
-def terminal(_f: "Formation", _line: LineString, _rng: Stream) -> Sites:
-    return 0.0, []
+@dataclass(frozen=True)
+class Flanks(ABC):
+    """Subordinate relief around a host.
+
+    Spacing is in half widths of the host. The limit is a share of its relief.
+    """
+
+    spacing: float
+    wall: float
+    limit: float
+
+    @property
+    @abstractmethod
+    def form(self) -> "ReliefForm": ...
+
+    @abstractmethod
+    def sites(self, f: "Formation", line: LineString, rng: Stream, /) -> list[Site]: ...
+
+    @abstractmethod
+    def dimensions(self, width: float, rng: Stream) -> tuple[float, float]:
+        """Length and width of a part on a host this wide."""
 
 
-def axial(f: "Formation", line: LineString, rng: Stream) -> Sites:
-    hw = f.width / 2
-    mountain = f.group == Group.OROGEN
-    spacing = (0.72 if mountain else 1.55) * hw
-    places: list[tuple[float, float, float]] = []
+def stretches(line: LineString, spacing: float) -> Iterator[Site]:
+    """The middle and direction of each equal stretch of a line."""
     count = ceil(line.length / spacing)
     for i in range(count):
         start = line.interpolate(i / count, normalized=True)
         end = line.interpolate((i + 1) / count, normalized=True)
         mid = line.interpolate((i + 0.5) / count, normalized=True)
-        along = atan2(end.y - start.y, end.x - start.x)
-        for side in (-1, 1) if mountain else (1,):
-            angle = along + side * (rng.uniform(1.05, 1.48) if mountain else pi / 2)
-            r = hw * (rng.uniform(0.55, 1.85) if mountain else rng.uniform(0.95, 1.4))
-            places.append(
-                (mid.x + r * cos(angle), mid.y + r * sin(angle), angle if mountain else along)
-            )
-    return spacing, places
+        yield Site(mid.x, mid.y, atan2(end.y - start.y, end.x - start.x))
 
 
-def sector(f: "Formation", _line: LineString, rng: Stream) -> Sites:
-    hw = f.width / 2
-    places: list[tuple[float, float, float]] = []
-    face = f.bearing + pi / 2 + rng.uniform(-0.75, 0.75)
-    sweep = rng.uniform(0.95, 1.75)
-    for i in range(5):
-        angle = face + (i / 4 - 0.5) * sweep
-        theta = angle - f.bearing
-        r = rng.uniform(1.18, 1.54) / hypot(2 * cos(theta) / f.length, sin(theta) / hw)
-        places.append((r * cos(angle), r * sin(angle), f.bearing))
+@dataclass(frozen=True)
+class Spurs(Flanks):
+    """Foothills running out from both sides of a range."""
 
-    return 1.55 * hw, places
+    @property
+    @override
+    def form(self) -> "ReliefForm":
+        return ReliefForm.SPUR
+
+    @override
+    def sites(self, f: "Formation", line: LineString, rng: Stream) -> list[Site]:
+        hw = f.width / 2
+        found: list[Site] = []
+        for at in stretches(line, self.spacing * hw):
+            for side in (-1, 1):
+                angle = at.bearing + side * rng.uniform(1.05, 1.48)
+                r = hw * rng.uniform(0.55, 1.85)
+                found.append(Site(at.x + r * cos(angle), at.y + r * sin(angle), angle))
+        return found
+
+    @override
+    def dimensions(self, width: float, rng: Stream) -> tuple[float, float]:
+        across = width * rng.uniform(0.22, 0.36)
+        return max(width * rng.uniform(0.42, 0.78), 1.4 * across), across
 
 
-def natural(f: "Formation", line: LineString, rng: Stream) -> Sites:
-    """Default for authored forms that supply geometry without a specific recipe."""
-    place = axial if isinstance(f.model, MountainStyle) else sector
-    return place(f, line, rng)
+@dataclass(frozen=True)
+class Buttes(Flanks):
+    """Outliers left as one sector of a plateau's edge retreats."""
+
+    @property
+    @override
+    def form(self) -> "ReliefForm":
+        return ReliefForm.BUTTE
+
+    @override
+    def sites(self, f: "Formation", _line: LineString, rng: Stream) -> list[Site]:
+        hw = f.width / 2
+        found: list[Site] = []
+        face = f.bearing + pi / 2 + rng.uniform(-0.75, 0.75)
+        sweep = rng.uniform(0.95, 1.75)
+        for i in range(5):
+            angle = face + (i / 4 - 0.5) * sweep
+            theta = angle - f.bearing
+            r = rng.uniform(1.18, 1.54) / hypot(2 * cos(theta) / f.length, sin(theta) / hw)
+            found.append(Site(r * cos(angle), r * sin(angle), f.bearing))
+        return found
+
+    @override
+    def dimensions(self, width: float, rng: Stream) -> tuple[float, float]:
+        across = width * rng.uniform(0.20, 0.34)
+        return across * 1.5, across
+
+
+@dataclass(frozen=True)
+class ScarpButtes(Buttes):
+    """Outliers in front of a long scarp, which faces one way."""
+
+    @override
+    def sites(self, f: "Formation", line: LineString, rng: Stream) -> list[Site]:
+        hw = f.width / 2
+        found: list[Site] = []
+        for at in stretches(line, self.spacing * hw):
+            angle = at.bearing + pi / 2
+            r = hw * rng.uniform(0.95, 1.4)
+            found.append(Site(at.x + r * cos(angle), at.y + r * sin(angle), at.bearing))
+        return found
+
+
+SPURS = Spurs(0.72, 0.58, 0.68)
+BUTTES = Buttes(1.55, 0.84, 0.82)
+SCARP_BUTTES = ScarpButtes(1.55, 0.84, 0.82)
 
 
 class Section(Model, StrEnum):
@@ -115,36 +182,39 @@ class Section(Model, StrEnum):
 
 
 class ReliefForm(StrEnum):
-    """Select placement and margin together. The stored display label never drives refinement."""
+    """Select flanks and margin together. The stored display label never drives refinement."""
 
-    place: Placement
-
-    margin: str
+    flanks: Flanks | None
+    margin: Situation
     section: Section | None
 
     def __new__(
-        cls, label: str, place: Placement, margin: str = "plateau", section: Section | None = None
+        cls,
+        label: str,
+        flanks: Flanks | None = None,
+        margin: Situation = Situation.PLATEAU,
+        section: Section | None = None,
     ) -> Self:
         entry = str.__new__(cls, label)
         entry._value_ = label
-        entry.place = place
+        entry.flanks = flanks
         entry.margin = margin
         entry.section = section
         return entry
 
-    CORDILLERA = "cordillera", axial
-    FOLD_BELT = "fold belt", axial
-    FAULT_BLOCK = "fault block", axial
-    UPLAND_DOME = "upland dome", terminal
-    SPUR = "foothill spur", terminal
-    BASIN = "basin", terminal, "basin", Section.BASIN
-    TABLELAND = "tableland", sector
-    RIM_SCARP = "rim scarp", axial
-    MESA = "mesa", sector
-    OUTCROP = "outcrop", terminal
-    CUESTA = "cuesta", axial
-    LAVA_PLATEAU = "lava plateau", sector, "lava_plateau"
-    BUTTE = "butte", sector
+    CORDILLERA = "cordillera", SPURS
+    FOLD_BELT = "fold belt", SPURS
+    FAULT_BLOCK = "fault block", SPURS
+    UPLAND_DOME = "upland dome"
+    SPUR = "foothill spur"
+    BASIN = "basin", None, Situation.BASIN, Section.BASIN
+    TABLELAND = "tableland", BUTTES
+    RIM_SCARP = "rim scarp", SCARP_BUTTES
+    MESA = "mesa", BUTTES
+    OUTCROP = "outcrop"
+    CUESTA = "cuesta", SCARP_BUTTES
+    LAVA_PLATEAU = "lava plateau", BUTTES, Situation.LAVA_PLATEAU
+    BUTTE = "butte", BUTTES
 
 
 type Construction = MountainStyle | PlateauStyle | VolcanicStyle | ImpactStyle | Section
@@ -170,8 +240,12 @@ class Formation:
     heat_reach: float = 0.0
     embedded: bool = False
     half_widths: tuple[float, ...] = ()
-    crests: Crests = field(default_factory=Crests, compare=False, repr=False)
-    placement: Placement = natural
+    flanks: Flanks | None = None
+
+    def retraces(self, other: "Formation") -> bool:
+        """Whether crests grown on another formation still lie along this one."""
+        mine = (self.model, self.axis, self.bearing, self.length, self.width)
+        return mine == (other.model, other.axis, other.bearing, other.length, other.width)
 
 
 def section(f: Formation, frame: Frame) -> Field:

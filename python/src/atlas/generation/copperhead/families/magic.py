@@ -40,27 +40,42 @@ from .resolution import (
     Search,
     Site,
     Subject,
+    View,
     resolve,
 )
 
 
+@dataclass(frozen=True)
+class Host:
+    """Where an occurrence is drawn: its own grid, the rock beneath and where sources meet."""
+
+    grid: Grid
+    bedrock: Bedrock | None = None
+    footprint: Field | None = None
+
+    def rock_under(self, subject: Subject[Source]) -> Bedrock | None:
+        """The rock with a source's own trunk laid through it."""
+        trunk = subject.domain.trunk
+        if self.bedrock is None or trunk is None:
+            return self.bedrock
+        site = subject.centre
+        line = translate(trunk.geometry, xoff=site.x, yoff=site.y)
+        laid = replace(trunk, body=line, centre=Point(line.coords[0]))
+        return replace(self.bedrock, trunk=laid)
+
+
 def compose(
     subject: Subject[Source],
-    grid: Grid,
-    inputs: tuple[Influence, ...],
-    parent: Occurrence | None,
-    bedrock: Bedrock | None = None,
-    footprint: Field | None = None,
+    host: Host,
+    inputs: tuple[Influence, ...] = (),
+    parent: Occurrence | None = None,
 ) -> Occurrence:
+    grid = host.grid
     source = subject.domain
     site = subject.centre
     carried = parent.source.causes if parent else ()
     if tuple(dict.fromkeys((*carried, *(i.source for i in inputs)))) != source.causes:
         raise ValueError("The contributing occurrences must follow the tear into the child")
-    if bedrock is not None and source.trunk is not None:
-        line = translate(source.trunk.geometry, xoff=site.x, yoff=site.y)
-        trunk = replace(source.trunk, body=line, centre=Point(line.coords[0]))
-        bedrock = replace(bedrock, trunk=trunk)
     frame = Frame(
         subject.id,
         source.seed,
@@ -71,8 +86,8 @@ def compose(
         subject.radii.extent_m,
         (parent.grid, parent.pattern) if parent else None,
         inputs,
-        bedrock,
-        footprint,
+        host.rock_under(subject),
+        host.footprint,
     )
     model = source.model
     pattern = model.develop(frame)
@@ -87,30 +102,28 @@ def compose(
 
 @dataclass(frozen=True)
 class Origin:
+    """A source supplied by hand."""
+
     uid: UUID
     seed: int
     point: XY
+    model: Model
+    style: Style
 
 
 def establish(
-    model: Model,
-    origin: Origin,
-    style: Style,
-    scale: Scale,
-    grid: Grid,
-    inputs: tuple[Influence, ...] = (),
+    origin: Origin, scale: Scale, grid: Grid, inputs: tuple[Influence, ...] = ()
 ) -> Occurrence:
     """Lab sites are supplied, so the normal resolver needn't discover a population."""
-    source = Source(model, origin.seed, style, tuple(i.source for i in inputs))
+    source = Source(origin.model, origin.seed, origin.style, tuple(i.source for i in inputs))
     known = Subject(origin.uid, Point(origin.point), Radii(scale.width, scale.detail), source)
 
     def articulate(sites: list[Subject[Source]]) -> list[Articulation[Source, Occurrence]]:
-        products = [compose(s, grid, inputs, None) for s in sites]
+        products = [compose(s, Host(grid), inputs) for s in sites]
         return [Articulation(p.subject, p) for p in products]
 
     _, made = resolve(
-        scale,
-        scale.frame,
+        View(scale, scale.frame),
         Family[Source](),
         known=(known,),
         realization=Realization(articulate=articulate),
@@ -125,7 +138,7 @@ def refine(
     held = Family(subjects=(parent.subject,)).within(scale.frame)
     if not held.resolved:
         return None
-    return compose(held.resolved[0], grid, inputs, parent)
+    return compose(held.resolved[0], Host(grid), inputs, parent)
 
 
 @dataclass(frozen=True)

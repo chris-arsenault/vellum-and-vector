@@ -14,16 +14,24 @@ from atlas.generation.materials.rock import ROCKS, Rock
 
 from . import profiles
 from .definition import Formation, Group, ReliefForm
-from .impacts import ImpactStyle
+from .impacts import INFILLED, ImpactStyle
 from .mountains import MountainStyle
-from .plateaus import PlateauStyle
-from .profiles import Profile
-from .volcanics import VolcanicStyle
+from .plans import Folds, Massif, Spine
+from .plateaus import FRIABLE, MASSIVE, STEPPED, Cuesta, Hogback, PlateauStyle, Tableland
+from .profiles import Profile, Situation
+from .volcanics import (
+    CALDERA,
+    INTACT,
+    SHIELD,
+    STRATOCONE,
+    Build,
+    Collapse,
+    VolcanicStyle,
+)
 
 FRIABLE_COMPETENCE = 0.3
 STEPPED_BEDDING = 0.55
 INFILL_PRESERVATION = 0.4
-INFILLED_RIM = 2
 HOLOCENE_YEARS = 11_700
 RECENT_YEARS = 100_000
 
@@ -81,8 +89,10 @@ def pick[T](rng: Stream, options: list[tuple[T, float]]) -> T:
     return options[-1][0]
 
 
-def margin[P: Profile](rng: Stream, options: tuple[P, ...], setting: str, **values: float) -> P:
-    return pick(rng, [(p, p.weight(setting, **values)) for p in options])
+def margin[P: Profile](
+    rng: Stream, options: tuple[P, ...], situation: Situation, **values: float
+) -> P:
+    return pick(rng, [(p, p.weight(situation, **values)) for p in options])
 
 
 def world_relief_scale(span: float) -> float:
@@ -104,68 +114,67 @@ def orogen(g: Ground, c: Controls, rng: Stream) -> Formation:
             (
                 (
                     ReliefForm.CORDILLERA,
-                    "spine",
+                    Spine.branching(c.branching),
                     5.2,
                     0.78,
                     1.18,
-                    ("cordilleran-dissected", "alpine-glaciated"),
+                    (profiles.ALPINE, profiles.CORDILLERAN),
                 ),
                 great * (0.35 + 1.25 * a) * (1.15 - 0.55 * b),
             ),
             (
                 (
                     ReliefForm.FOLD_BELT,
-                    "folds",
+                    Folds(),
                     4.6,
                     0.68,
                     0.92,
-                    ("fold-thrust-belt", "alpine-glaciated"),
+                    (profiles.ALPINE, profiles.FOLD_THRUST),
                 ),
                 great * (0.20 + 1.15 * a) * (0.35 + 1.10 * b),
             ),
             (
                 (
                     ReliefForm.FAULT_BLOCK,
-                    "spine",
+                    Spine.branching(c.branching),
                     4.4,
                     0.82,
                     0.98,
-                    ("fault-block-front", "alpine-glaciated"),
+                    (profiles.ALPINE, profiles.FAULT_BLOCK),
                 ),
                 great * (0.20 + 1.35 * d) * (1.05 - 0.3 * a),
             ),
             (
                 (
                     ReliefForm.UPLAND_DOME,
-                    "massif",
+                    Massif(),
                     1.28,
                     0.48,
                     0.58,
-                    ("worn-massif", "alpine-glaciated"),
+                    (profiles.ALPINE, profiles.WORN),
                 ),
                 great * (1 - 0.65 * a) * (1 - 0.65 * d) * (1.1 - 0.7 * b),
             ),
             (
                 (
                     ReliefForm.SPUR,
-                    "spine",
+                    Spine.branching(c.branching),
                     2.2,
                     0.58,
                     0.72,
-                    ("worn-massif", "cordilleran-dissected"),
+                    (profiles.CORDILLERAN, profiles.WORN),
                 ),
                 (1 - great) * (0.65 + 0.55 * (a + d)),
             ),
         ],
     )
-    variation = rng.unit()
-    ratio *= 0.85 + 0.35 * variation if plan == "massif" else 0.48 + 1.45 * variation**2
+    ratio *= plan.elongation(rng.unit())
     length, width = g.dimensions(1 + (ratio - 1) * 0.64 / (0.32 + c.width))
     relief = uplift(width, wall, c) * gain
     profile = margin(
         rng,
-        tuple(p for p in profiles.MOUNTAINS if p.key in possible),
-        "terrestrial_range",
+        possible,
+        Situation.RANGE,
         relief=relief,
         compression=a,
         extension=d,
@@ -176,7 +185,6 @@ def orogen(g: Ground, c: Controls, rng: Stream) -> Formation:
         unit(c.asymmetry * (0.4 + d)),
         unit(1 - wall + 0.24 * (1 - ROCKS[g.bed.rock].hardness)),
         plan,
-        c.branching,
     )
     return Formation(
         Group.OROGEN,
@@ -189,7 +197,7 @@ def orogen(g: Ground, c: Controls, rng: Stream) -> Formation:
         relief,
         style,
         profile,
-        placement=kind.place,
+        flanks=kind.flanks,
     )
 
 
@@ -197,35 +205,35 @@ def platform(g: Ground, c: Controls, rng: Stream) -> Formation:
     rock = ROCKS[g.bed.rock]
     great = unit((log(g.area / 1e6) + 9.5) / 12.7)
     b, f = g.bed.bedding, g.tectonics.extension
-    kind, dip, retreat, ratio, wall, gain = pick(
+    kind, attitude, retreat, ratio, wall, gain = pick(
         rng,
         [
             (
-                (ReliefForm.TABLELAND, 0.04, 0.15, 1.45, 0.78, 0.86),
+                (ReliefForm.TABLELAND, Tableland(0.04), 0.15, 1.45, 0.78, 0.86),
                 great**3 * (0.35 + 1.15 * b) * (1 - 0.35 * f),
             ),
             (
-                (ReliefForm.RIM_SCARP, 0.75, 0.42, 3.1, 0.88, 0.96),
+                (ReliefForm.RIM_SCARP, Hogback(0.75), 0.42, 3.1, 0.88, 0.96),
                 great**2 * (0.25 + 1.25 * g.bed.contact + 1.15 * f + 0.45 * b),
             ),
             (
-                (ReliefForm.MESA, 0.08, 0.88, 1.45, 0.88, 0.92),
+                (ReliefForm.MESA, Tableland(0.08), 0.88, 1.45, 0.88, 0.92),
                 max(0.0, great - 0.14)
                 * 4.2
                 * (1 - 0.65 * great)
                 * (0.4 + 0.95 * b + 0.55 * rock.competence),
             ),
             (
-                (ReliefForm.OUTCROP, 0.6, 0.96, 1.75, 0.84, 0.78),
+                (ReliefForm.OUTCROP, Hogback(0.6), 0.96, 1.75, 0.84, 0.78),
                 max(0.0, 1 - 5.4 * great) * 2.2 * (0.45 + 0.95 * rock.competence),
             ),
-            ((ReliefForm.CUESTA, 0.35, 0.3, 3.1, 0.88, 0.96), great * b * (1 - f)),
+            ((ReliefForm.CUESTA, Cuesta(0.35), 0.3, 3.1, 0.88, 0.96), great * b * (1 - f)),
             (
-                (ReliefForm.BASIN, 0.0, 0.0, 1.6, 0.45, 0.55),
+                (ReliefForm.BASIN, Tableland(0.0), 0.0, 1.6, 0.45, 0.55),
                 great**3 * {Crust.SEDIMENTARY: 0.4, Crust.SHIELD: 0.15}.get(g.bed.crust, 0.0),
             ),
             (
-                (ReliefForm.LAVA_PLATEAU, 0.0, 0.18, 1.9, 0.78, 0.86),
+                (ReliefForm.LAVA_PLATEAU, Tableland(0.0), 0.18, 1.9, 0.78, 0.86),
                 great**3 * (0.58 if g.bed.crust == Crust.VOLCANIC else 0.0),
             ),
         ],
@@ -234,13 +242,13 @@ def platform(g: Ground, c: Controls, rng: Stream) -> Formation:
     relief = uplift(width, wall, c) * gain
     profile = margin(rng, profiles.RIMS, kind.margin, relief=relief)
     beds = (
-        "friable"
+        FRIABLE
         if rock.competence < FRIABLE_COMPETENCE
-        else "stepped"
+        else STEPPED
         if b > STEPPED_BEDDING
-        else "massive"
+        else MASSIVE
     )
-    style = PlateauStyle(dip, unit(retreat + 0.15 * rock.jointing), beds)
+    style = PlateauStyle(attitude, unit(retreat + 0.15 * rock.jointing), beds)
     return Formation(
         Group.PLATFORM,
         kind.value,
@@ -252,40 +260,44 @@ def platform(g: Ground, c: Controls, rng: Stream) -> Formation:
         -relief if kind.section else relief,
         kind.section or style,
         profile,
-        placement=kind.place,
+        flanks=kind.flanks,
     )
 
 
+@dataclass(frozen=True)
+class Survival:
+    """How many craters a crust keeps for its area, and how fresh they stay."""
+
+    abundance: float
+    least: float
+    most: float
+
+
 SURVIVAL = {
-    Crust.SHIELD: (1.55, 0.35, 0.96),
-    Crust.SEDIMENTARY: (0.58, 0.4, 0.88),
-    Crust.METAMORPHIC: (0.44, 0.24, 0.72),
-    Crust.SHELF_SEDIMENT: (0.22, 0.22, 0.65),
-    Crust.VOLCANIC: (0.12, 0.55, 0.95),
+    Crust.SHIELD: Survival(1.55, 0.35, 0.96),
+    Crust.SEDIMENTARY: Survival(0.58, 0.4, 0.88),
+    Crust.METAMORPHIC: Survival(0.44, 0.24, 0.72),
+    Crust.SHELF_SEDIMENT: Survival(0.22, 0.22, 0.65),
+    Crust.VOLCANIC: Survival(0.12, 0.55, 0.95),
 }
 
 
 def impact(g: Ground, c: Controls, rng: Stream) -> Formation:
-    _, lo, hi = SURVIVAL[g.bed.crust]
-    preservation = g.tectonics.preservation(rng.uniform(lo, hi))
+    kept = SURVIVAL[g.bed.crust]
+    preservation = g.tectonics.preservation(rng.uniform(kept.least, kept.most))
     diameter = sqrt(4 * g.area / pi)
     profile = margin(
         rng,
         profiles.CRATERS,
-        "marine_weight" if g.bed.marine else "dry_weight",
+        Situation.WET if g.bed.marine else Situation.DRY,
         diameter=diameter,
         preservation=preservation,
     )
-    form, complex_form = profile.cavity(diameter)
-    rim = (
-        INFILLED_RIM
-        if g.bed.marine or preservation < INFILL_PRESERVATION
-        else 1
-        if complex_form
-        else 0
-    )
+    form = profile.cavity(diameter)
+    buried = g.bed.marine or preservation < INFILL_PRESERVATION
+    rim = INFILLED if buried else form.rim
     style = ImpactStyle(rim, 1 - preservation, form)
-    length, width = g.dimensions(rng.uniform(1.0, 1.26 if rim == INFILLED_RIM else 1.16))
+    length, width = g.dimensions(rng.uniform(1.0, rim.elongation))
     depth = (
         18.5
         * power(diameter / 2, 0.38)
@@ -295,7 +307,7 @@ def impact(g: Ground, c: Controls, rng: Stream) -> Formation:
     )
     return Formation(
         Group.IMPACT,
-        form,
+        form.key,
         g.source,
         g.bed.rock,
         rng.uniform(0, pi),
@@ -310,6 +322,12 @@ def impact(g: Ground, c: Controls, rng: Stream) -> Formation:
 
 @dataclass(frozen=True)
 class Edifice:
+    """One kind of volcano. The vent names the setting its foot was calibrated in."""
+
+    key: str
+    vent: Situation
+    build: Build
+    collapse: Collapse
     elongation: float
     relief: float
     ages: tuple[float, float]
@@ -317,13 +335,19 @@ class Edifice:
     reach: float
 
 
-EDIFICES = {
-    "stratocone": Edifice(1.15, 1.15, (200.0, 4000.0), 0.85, 2.4),
-    "shield": Edifice(1.3, 0.6, (200.0, 6000.0), 0.78, 2.4),
-    "caldera": Edifice(1.12, 0.7, (300.0, 12000.0), 1.0, 2.8),
-    "scoria_cone": Edifice(1.38, 0.85, (500.0, 9000.0), 0.55, 1.8),
-    "seamount": Edifice(1.15, 0.95, (800.0, 50000.0), 0.45, 1.6),
-}
+CONE = Edifice(
+    "stratocone", Situation.STRATOCONE, STRATOCONE, INTACT, 1.15, 1.15, (200.0, 4000.0), 0.85, 2.4
+)
+DOME = Edifice("shield", Situation.SHIELD, SHIELD, INTACT, 1.3, 0.6, (200.0, 6000.0), 0.78, 2.4)
+RING = Edifice(
+    "caldera", Situation.CALDERA, STRATOCONE, CALDERA, 1.12, 0.7, (300.0, 12000.0), 1.0, 2.8
+)
+SCORIA = Edifice(
+    "scoria_cone", Situation.SCORIA_CONE, STRATOCONE, INTACT, 1.38, 0.85, (500.0, 9000.0), 0.55, 1.8
+)
+SEAMOUNT = Edifice(
+    "seamount", Situation.SHIELD, SHIELD, INTACT, 1.15, 0.95, (800.0, 50000.0), 0.45, 1.6
+)
 
 
 def waning(years: float) -> tuple[float, float]:
@@ -339,34 +363,25 @@ def volcano(g: Ground, c: Controls, rng: Stream) -> Formation:
     great = unit(g.area / (g.area + 12e6) + 0.18 * (c.rarity - 0.35))
     arc = float(g.tectonics.role == Role.ARC)
     j = g.tectonics.junction
-    vent = (
-        "shield"
+    edifice = (
+        SEAMOUNT
         if g.bed.marine
         else pick(
             rng,
             [
-                ("stratocone", great * (0.4 + 1.2 * j + 0.8 * arc)),
-                ("shield", great * (0.9 - 0.6 * arc) * (1 - 0.5 * j)),
-                ("caldera", great**2 * (0.15 + 0.5 * j)),
-                ("scoria_cone", (1 - great) * (1.3 - 0.7 * j)),
+                (CONE, great * (0.4 + 1.2 * j + 0.8 * arc)),
+                (DOME, great * (0.9 - 0.6 * arc) * (1 - 0.5 * j)),
+                (RING, great**2 * (0.15 + 0.5 * j)),
+                (SCORIA, (1 - great) * (1.3 - 0.7 * j)),
             ],
         )
     )
     age = g.tectonics.age(rng)
-    kind = "seamount" if g.bed.marine else vent
-    edifice = EDIFICES[kind]
     lo, hi = edifice.ages
     years = lo + (hi - lo) * age
     ratio = rng.uniform(1.6, 3.2) if g.tectonics.role == Role.RIFT else edifice.elongation
-    profile = margin(rng, profiles.EDIFICES, vent, age=years, elongation=ratio)
-    build = (
-        "fissure"
-        if profile.key == "fissure-row"
-        else "shield"
-        if vent == "shield"
-        else "stratocone"
-    )
-    collapse = 1.0 if vent == "caldera" else 0.5 if profile.key == "collapse-scalloped" else 0.0
+    profile = margin(rng, profiles.EDIFICES, edifice.vent, age=years, elongation=ratio)
+    build, collapse = profile.explain(edifice.build, edifice.collapse)
     style = VolcanicStyle(collapse, age, build)
     _, diameter = g.dimensions(ratio, 0.68 + c.width)
     width = diameter / (1 + diameter / 68000)
@@ -375,7 +390,7 @@ def volcano(g: Ground, c: Controls, rng: Stream) -> Formation:
     power, reach = waning(years)
     return Formation(
         Group.VOLCANO,
-        kind,
+        edifice.key,
         g.source,
         g.bed.rock,
         g.bearing,

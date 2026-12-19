@@ -54,6 +54,7 @@ def metrics(g):
 def examples():
     from atlas.generation.copperhead.arrays import identity
     from atlas.generation.copperhead.catalogues.magic.pressure import (
+        Seabed,
         excavate,
         propagate,
     )
@@ -93,8 +94,9 @@ def examples():
         )
         shore = land.distance(np.column_stack((x.ravel(), y.ravel()))).reshape(x.shape)
         surface = Surface(grid, np.where(shore > 0, 120.0, -220.0))
-        layer = propagate(land, surface, rock, sites, None)
-        change, _ = excavate(layer, surface, rock, shore)
+        bed = Seabed(land, surface, rock, shore)
+        layer = propagate(bed, sites, None)
+        change, _ = excavate(layer, bed)
         yield name, layer, shore, change
 
 

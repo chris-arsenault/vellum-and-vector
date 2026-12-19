@@ -9,31 +9,51 @@ from shapely import LineString, MultiPolygon, Point, Polygon, box, maximum_inscr
 from worlds import relief
 
 from atlas.generation.copperhead.arrays import Field, identity, key
-from atlas.generation.copperhead.catalogues.landforms import settings, volcanics
+from atlas.generation.copperhead.catalogues.geography import PathSystem, Strand
+from atlas.generation.copperhead.catalogues.landforms import settings
 from atlas.generation.copperhead.catalogues.landforms.constituents import constituents
-from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
+from atlas.generation.copperhead.catalogues.landforms.crests import UNGROWN
+from atlas.generation.copperhead.catalogues.landforms.definition import BUTTES, SPURS
+from atlas.generation.copperhead.catalogues.landforms.impacts import (
+    PEAK_RING,
+    SCALLOPED,
+    ImpactStyle,
+)
 from atlas.generation.copperhead.catalogues.landforms.mountains import MountainStyle
-from atlas.generation.copperhead.catalogues.landforms.plateaus import PlateauStyle
-from atlas.generation.copperhead.catalogues.landforms.volcanics import VolcanicStyle
+from atlas.generation.copperhead.catalogues.landforms.plans import Spine
+from atlas.generation.copperhead.catalogues.landforms.plateaus import (
+    MASSIVE,
+    PlateauStyle,
+    Tableland,
+)
+from atlas.generation.copperhead.catalogues.landforms.volcanics import (
+    CALDERA,
+    FISSURE,
+    INTACT,
+    SHIELD,
+    Edifice,
+    Plumbing,
+    VolcanicStyle,
+)
 from atlas.generation.copperhead.catalogues.magic import fire, greenwood
 from atlas.generation.copperhead.catalogues.magic.medium import bedrock
 from atlas.generation.copperhead.catalogues.tectonics import FAULTING, SPREADING, SUBDUCTION, Role
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.families.landforms import Population, feature
+from atlas.generation.copperhead.families.magic import Host, compose
 from atlas.generation.copperhead.families.magic import Population as MagicPopulation
-from atlas.generation.copperhead.families.magic import compose
 from atlas.generation.copperhead.families.population import Distribution, members
-from atlas.generation.copperhead.families.provinces import province
+from atlas.generation.copperhead.families.provinces import Suite, province
 from atlas.generation.copperhead.families.resolution import (
     Family,
     Localization,
     Occupied,
     Radii,
     Subject,
+    View,
     open_distributions,
     resolve,
 )
-from atlas.generation.copperhead.families.systems import PathSystem, route
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes import landforms, magic
 from atlas.generation.copperhead.products.continents import Continents, Landmass
@@ -59,28 +79,31 @@ EMPTY = landforms.Controls(density=0.0)
 
 def plain(scale: Scale, crust: Crust = Crust.SHIELD) -> tuple[Continents, Structure]:
     land = Continents(1, scale, (Landmass(HOST, scale.frame),))
-    block = province(HOST, HOST, scale.frame, crust, pi / 3)
+    block = province(HOST, HOST, scale.frame, Suite(crust, pi / 3))
     return land, Structure(1, scale, WORLD, Family(subjects=(block,)), Family())
+
+
+def formed(
+    seed: int,
+    land: Continents,
+    st: Structure,
+    controls: landforms.Controls = landforms.DEFAULT,
+    pins: tuple[Feature, ...] = (),
+) -> Landforms:
+    return landforms.place(landforms.unplaced(seed, land.scale, controls), land, st, pins)
 
 
 def test_marine_sections_use_established_axes_and_excavate_the_trench() -> None:
     land = Continents(1, WORLD, (Landmass(HOST, box(0, 0, 1e6, 190000)),))
-    rock = province(HOST, HOST, WORLD.frame, Crust.OCEAN_BASALT, 0.0)
-    trench = route(
-        PathSystem(HOST, HOST, SUBDUCTION),
-        LineString([(200000.0, 200000.0), (800000.0, 200000.0)]),
-        50000,
-        "trench",
-        role=Role.TRENCH,
+    rock = province(HOST, HOST, WORLD.frame, Suite(Crust.OCEAN_BASALT, 0.0))
+    trench = Strand(PathSystem(HOST, HOST, SUBDUCTION), Role.TRENCH, 50000, "trench").along(
+        LineString([(200000.0, 200000.0), (800000.0, 200000.0)])
     )
-    ridge = route(
-        PathSystem(HOST, HOST, SPREADING),
-        LineString([(200000.0, 600000.0), (800000.0, 600000.0)]),
-        50000,
-        "ridge",
+    ridge = Strand.primary(PathSystem(HOST, HOST, SPREADING), 50000, "ridge").along(
+        LineString([(200000.0, 600000.0), (800000.0, 600000.0)])
     )
     st = Structure(1, WORLD, WORLD, Family(subjects=(rock,)), Family(subjects=(trench, ridge)))
-    w = landforms.world(1, land, st, EMPTY)
+    w = formed(1, land, st, EMPTY)
     assert len(w.families) == 4
     t, r = w.sections
     assert t.domain.source == trench.id
@@ -99,10 +122,10 @@ def test_population_refines_existing_support_and_keeps_the_largest_platform() ->
     # Keep the whole tract visible. Only the resolution changes.
     coarse = Scale(bounds=(0, 0, 4e6, 4e6), latitudes=None, cylindrical=False)
     st = replace(st, chart=coarse)
-    w = landforms.world(7, replace(land, scale=coarse), replace(st, scale=coarse))
+    w = formed(7, replace(land, scale=coarse), replace(st, scale=coarse))
     old = w.families[Group.PLATFORM]
     main = max(old.resolved, key=lambda s: s.geometry.area)
-    local = landforms.region(w, land, st)
+    local = landforms.place(w, land, st)
     new = local.families[Group.PLATFORM]
     assert new.distributions[0].id == old.distributions[0].id
     assert any(s.id == main.id and s.domain == main.domain for s in new.resolved)
@@ -120,19 +143,19 @@ def test_offscreen_vent_retains_heat_and_resolves_flanks_only_at_finer_scale() -
         40000,
         40000,
         2100,
-        VolcanicStyle(0.0, 0.15, "shield"),
+        VolcanicStyle(INTACT, 0.15, SHIELD),
         None,
         heat=0.7,
         heat_reach=55000,
     )
     s = feature(identity(HOST, "vent"), Point(5e5, 5e5), f, 0.1)
-    w = landforms.world(7, *plain(WORLD), EMPTY, pins=(s,))
+    w = formed(7, *plain(WORLD), EMPTY, (s,))
     assert not w.parts
     child = Scale(bounds=(503000, 494000, 515000, 506000), latitudes=None, cylindrical=False)
-    local = landforms.region(w, *plain(child))
+    local = landforms.place(w, *plain(child))
     assert any(p.domain.kind == "flank vent" and p.parent == s.id for p in local.parts)
     outside = Scale(bounds=(525000, 494000, 535000, 506000), latitudes=None, cylindrical=False)
-    edge = landforms.region(w, *plain(outside))
+    edge = landforms.place(w, *plain(outside))
     (carried,) = edge.formations
     assert carried.id == s.id
     assert carried.pinned
@@ -171,11 +194,11 @@ def test_peak_ring_is_part_of_one_signed_impact() -> None:
         40000,
         40000,
         1700,
-        ImpactStyle(1, 0.12, "peak_ring"),
+        ImpactStyle(SCALLOPED, 0.12, PEAK_RING),
         None,
     )
     s = feature(identity(HOST, "impact"), Point(50000, 50000), f, 0.24)
-    w = landforms.world(5, land, st, EMPTY, pins=(s,))
+    w = formed(5, land, st, EMPTY, (s,))
     (impact,) = w.formations
     (ring,) = w.parts
     assert ring.parent == impact.id
@@ -218,7 +241,7 @@ def test_established_range_reserves_its_strike_and_ground() -> None:
         80000.0,
         10000.0,
         1600.0,
-        MountainStyle(0.0, 0.5, "spine"),
+        MountainStyle(0.0, 0.5, Spine()),
         None,
     )
     s = feature(HOST, Point(50000, 50000), f)
@@ -249,24 +272,25 @@ def test_child_uses_developed_parent_crests_without_a_sampler_or_patch() -> None
         90000.0,
         40000.0,
         1600.0,
-        MountainStyle(0.0, 0.5, "spine"),
+        MountainStyle(0.0, 0.5, Spine()),
         None,
     )
     s = feature(identity(HOST, "ridge"), Point(5e5, 5e5), f)
-    w = landforms.world(7, *plain(WORLD), EMPTY, pins=(s,))
+    w = formed(7, *plain(WORLD), EMPTY, (s,))
     (range_,) = w.formations
     grid = Grid.cover((496000, 496000, 504000, 504000), 100.0)
-    assert Relief(range_).sample(grid).relief_m.max() > 100
-    parent_windows = range_.domain.crests.windows
-    assert len(parent_windows) == 2
-    first = max(parent_windows.values(), key=lambda n: n.zoom)
+    patch, grown = Relief(range_).develop(grid, UNGROWN)
+    assert patch.relief_m.max() > 100
+    assert len(grown.networks) == 2
+    first = max(grown.networks, key=lambda n: n.zoom)
     assert first.bands[0].radius > first.bands[1].radius
     crop = Scale(bounds=(499000, 499000, 501000, 501000), latitudes=None, cylindrical=False)
-    local = landforms.region(w, *plain(crop))
+    local = landforms.place(w, *plain(crop))
     (child,) = local.formations
-    assert Relief(child).sample(Grid.cover(crop.bounds, 25.0)).relief_m.max() > 100
-    last = max(child.domain.crests.windows.values(), key=lambda n: n.zoom)
-    assert len(parent_windows) == 2
+    patch, refined = Relief(child).develop(Grid.cover(crop.bounds, 25.0), grown)
+    assert patch.relief_m.max() > 100
+    last = max(refined.networks, key=lambda n: n.zoom)
+    assert len(grown.networks) == 2
     assert len(last.bands) == 3
     assert last.bands[1].radius > last.bands[2].radius
     assert len(last.bands[-1].segments) > 0
@@ -274,7 +298,7 @@ def test_child_uses_developed_parent_crests_without_a_sampler_or_patch() -> None
 
 def test_fissure_collapse_and_geographic_floor_follow_the_middle_vent() -> None:
 
-    model = VolcanicStyle(1.0, 0.1, "fissure")
+    model = VolcanicStyle(CALDERA, 0.1, FISSURE)
     f = Formation(
         Group.VOLCANO,
         "caldera",
@@ -290,17 +314,18 @@ def test_fissure_collapse_and_geographic_floor_follow_the_middle_vent() -> None:
     )
     site = feature(identity(HOST, "fissure"), Point(5e5, 5e5), f, 0.1)
     crop = Scale(bounds=(480000, 480000, 520000, 520000), latitudes=None, cylindrical=False)
-    local = landforms.world(7, *plain(crop), EMPTY, pins=(site,))
+    local = formed(7, *plain(crop), EMPTY, (site,))
     (floor,) = [p for p in local.parts if p.domain.kind == "caldera floor"]
     assert floor.geometry.contains(site.centre)
     assert not floor.geometry.covers(Point(492200, 500000))
     seed = key(site.id, "physical")
-    base = volcanics.make_base(seed, model)
-    _, _, mask = volcanics.apply_collapse(base.B, base, seed)
+    edifice = Edifice.raised(FISSURE, seed, 512)
+    plumbing = Plumbing.lay_out(FISSURE, seed)
+    lost = CALDERA.fail(edifice.heights, edifice, plumbing, model.age).lost
 
     def roof(i: int) -> float:
-        x, y, _, _ = base.vents[i]
-        return float(mask.ravel().item(np.argmin(np.hypot(base.Xw - x, base.Yw - y))))
+        vent = plumbing.vents[i]
+        return float(lost.ravel().item(np.argmin(edifice.warp.distance(vent.x, vent.y))))
 
     assert roof(3) > 0.8
     assert roof(0) < 0.2
@@ -317,11 +342,12 @@ def test_retreat_leaves_physical_buttes_on_one_exposed_face() -> None:
         90000.0,
         40000.0,
         1300.0,
-        PlateauStyle(0.0, 0.4, "massive"),
+        PlateauStyle(Tableland(0.0), 0.4, MASSIVE),
         None,
+        flanks=BUTTES,
     )
     s = feature(identity(HOST, "table"), Point(5e5, 5e5), f, 0.2)
-    w = landforms.world(7, *plain(WORLD), EMPTY, pins=(s,))
+    w = formed(7, *plain(WORLD), EMPTY, (s,))
     assert w.parts
     for part in w.parts:
         assert part.parent == s.id
@@ -341,8 +367,9 @@ def fold_belt(centre: Point) -> Feature:
         170000,
         100000,
         1800,
-        MountainStyle(0.35, 0.5, "spine"),
+        MountainStyle(0.35, 0.5, Spine()),
         None,
+        flanks=SPURS,
     )
     return feature(identity(HOST, "mountain"), centre, form)
 
@@ -410,15 +437,12 @@ def test_fire_finishes_inside_its_work_grid() -> None:
 
 
 def test_connected_fire_crosses_provinces_and_retains_its_lineage_in_a_crop() -> None:
-    west = province(HOST, HOST, box(0, 0, 5e5, 1e6), Crust.SHIELD, 0.0)
-    east = province(identity(HOST, "east"), HOST, box(5e5, 0, 1e6, 1e6), Crust.VOLCANIC, 0.0)
+    west = province(HOST, HOST, box(0, 0, 5e5, 1e6), Suite(Crust.SHIELD, 0.0))
+    east = province(identity(HOST, "east"), HOST, box(5e5, 0, 1e6, 1e6), Suite(Crust.VOLCANIC, 0.0))
     fault = identity(57, "fault")
     traces = tuple(
-        route(
-            PathSystem(fault, HOST, FAULTING),
-            LineString([(x, 500000.0), (x + 400000.0, 500000.0)]),
-            110000,
-            str(x),
+        Strand.primary(PathSystem(fault, HOST, FAULTING), 110000, str(x)).along(
+            LineString([(x, 500000.0), (x + 400000.0, 500000.0)])
         )
         for x in (1e5, 5e5)
     )
@@ -463,18 +487,20 @@ def test_greenwood_needs_living_exchange_and_soluble_ground_to_lower_terrain() -
     assert not np.any(fields["dissolution_m"][fields["connections"] == 0])
     rock = bedrock(st, colony.grid, colony.subject.domain.bearing)
     sealed = replace(rock, solubility=np.zeros_like(rock.solubility))
-    other = compose(colony.subject, colony.grid, (), None, sealed)
+    other = compose(colony.subject, Host(colony.grid, sealed))
     assert other.pattern.fields["vitality"].max() > 0.5
     assert not np.any(other.pattern.fields["dissolution_m"])
 
     ids = colonies.keys()
-    lowered = ground.raised(magic.displacement(colonies, ids, ground, ground.heights).metres)
+    lowered = ground.raised(
+        magic.displacement(colonies, ids, magic.Shoreland(ground, ground.heights)).metres
+    )
     assert (ground.heights - lowered.heights).max() > 5
     # The parent grade already includes this cut. With no finer resolution
     # there is no new material to remove.
-    held = magic.displacement(colonies, ids, lowered, ground.heights, ground.step)
+    held = magic.displacement(colonies, ids, magic.Shoreland(lowered, ground.heights), ground.step)
     assert np.max(np.abs(held.metres)) < 1
-    ocean = magic.displacement(colonies, ids, ground, -ground.heights)
+    ocean = magic.displacement(colonies, ids, magic.Shoreland(ground, -ground.heights))
     assert not np.any(ocean.metres)
 
 
@@ -529,7 +555,7 @@ def test_parent_neighbourhood_biases_new_sources_on_the_same_ground() -> None:
             for seed in range(32):
                 model = MagicPopulation(replace(st, seed=seed), forms, habitat)
                 family = resolve(
-                    child, child.frame, prior, localization=Localization(population=model)
+                    View(child, child.frame), prior, localization=Localization(population=model)
                 )[0]
                 totals.append(len(family.subjects))
             counts.append(totals)
@@ -566,14 +592,18 @@ def test_only_confined_solid_salt_expands_the_grade_once() -> None:
     assert fields["dissolved"][below_capacity].max() > 0.01
     assert not np.any(fields["expansion_m"][below_capacity])
     broken = replace(bed, jointing=np.ones_like(bed.jointing))
-    vented = compose(site, deposit.grid, (), None, broken)
+    vented = compose(site, Host(deposit.grid, broken))
     assert vented.pattern.fields["deposit"].max() > 0.5
     assert not np.any(vented.pattern.fields["expansion_m"])
 
     ids = deposits.keys()
-    raised = ground.raised(magic.displacement(deposits, ids, ground, ground.heights).metres)
+    raised = ground.raised(
+        magic.displacement(deposits, ids, magic.Shoreland(ground, ground.heights)).metres
+    )
     assert (raised.heights - ground.heights).max() > 10
-    inherited = magic.displacement(deposits, ids, raised, ground.heights, ground.step)
+    inherited = magic.displacement(
+        deposits, ids, magic.Shoreland(raised, ground.heights), ground.step
+    )
     assert np.max(np.abs(inherited.metres)) < 1
 
 
@@ -608,7 +638,9 @@ def test_sanctuary_redirects_only_new_tectonic_load_into_exposed_flanks() -> Non
 
     land, st = plain(WORLD)
     ground = flat_ground(WORLD, 500)
-    wards = magic.hallowed_layer(st, Landforms(1, WORLD, EMPTY, {}), ground, ground.heights)
+    wards = magic.hallowed_layer(
+        st, Landforms(1, WORLD, EMPTY, {}), magic.Shoreland(ground, ground.heights)
+    )
     strength, _ = wards.shell.whole
     k = int(strength.argmax())
     assert strength.item(k) > 0.6
@@ -616,19 +648,19 @@ def test_sanctuary_redirects_only_new_tectonic_load_into_exposed_flanks() -> Non
     x, y = ground.grid.points()
     ridge = fold_belt(Point(x.item(k), y.item(k)))
     # Supply the position, then allow tectonic deformation as for a generated range.
-    pinned = landforms.world(7, land, st, EMPTY, pins=(ridge,)).formations[0]
+    pinned = formed(7, land, st, EMPTY, (ridge,)).formations[0]
     authored = relief(ground, None, (pinned,), wards)
     assert not np.any(authored.elevation.change("hallowed"))
     sites = (replace(pinned, pinned=False),)
-    formed = relief(ground, None, sites, wards)
-    uplift = formed.elevation.change("relief")
-    rim = formed.elevation.change("hallowed")
+    made = relief(ground, None, sites, wards)
+    uplift = made.elevation.change("relief")
+    rim = made.elevation.change("hallowed")
     assert uplift.item(k) > 100
-    assert (formed.terrain.heights - ground.heights).item(k) < 0.5 * uplift.item(k)
+    assert (made.terrain.heights - ground.heights).item(k) < 0.5 * uplift.item(k)
     assert 50 < rim[strength < 0.1].max() < uplift.max()
     # At unchanged resolution the inherited grade already contains this response.
     held = replace(wards, inherited=frozenset(wards.keys()))
-    again = relief(formed.terrain, ground.heights, sites, held, parent=formed)
+    again = relief(made.terrain, ground.heights, sites, held, parent=made)
     assert not np.any(again.elevation.change("hallowed"))
 
 

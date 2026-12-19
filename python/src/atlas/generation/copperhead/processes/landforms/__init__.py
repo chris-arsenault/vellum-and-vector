@@ -23,6 +23,7 @@ from atlas.generation.copperhead.families.resolution import (
     Family,
     Localization,
     Realization,
+    View,
     resolve,
 )
 from atlas.generation.copperhead.products.continents import Continents
@@ -33,23 +34,24 @@ from atlas.generation.copperhead.products.landforms import (
     Landforms,
 )
 from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Structure
+from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import parts
 
 from .outline import shape
-from .terrain import Batch, InheritedRelief, Proposal, ReliefInputs, batches, propose
+from .terrain import FRESH, Batch, InheritedRelief, Proposal, ReliefInputs, batches, propose
 
 __all__ = [
     "DEFAULT",
+    "FRESH",
     "Batch",
     "InheritedRelief",
     "Proposal",
     "ReliefInputs",
     "batches",
-    "build",
+    "place",
     "propose",
-    "region",
     "structural",
-    "world",
+    "unplaced",
 ]
 
 DEFAULT = Controls()
@@ -103,17 +105,20 @@ def structural(
     return result
 
 
-def build(
-    seed: int,
-    land: Continents,
-    st: Structure,
-    controls: Controls,
-    pins: tuple[Feature, ...],
-    parent: Landforms | None,
+def unplaced(seed: int, scale: Scale, controls: Controls = DEFAULT, roll: int = 0) -> Landforms:
+    """A whole world before anything stands on it."""
+    source = atlas_native.process_seeds(seed, b"", [("landforms", roll)])[0]
+    return Landforms(source, scale, controls, {})
+
+
+def place(
+    prior: Landforms, land: Continents, st: Structure, pins: tuple[Feature, ...] = ()
 ) -> Landforms:
+    """Refine what already stands on this ground and discover what the finer map can show."""
     if land.scale != st.scale:
         raise ValueError("Land and structure must cover the same chart")
-    period = parent.scale.width if parent and parent.scale.cylindrical else None
+    seed, controls, chart = prior.seed, prior.controls, prior.scale
+    view = View(land.scale, land.domain, chart.width if chart.cylindrical else None)
     families: dict[Group, Family[Formation]] = {}
 
     def articulate(batch: list[Feature]) -> list[Articulation[Formation, None]]:
@@ -121,22 +126,13 @@ def build(
 
     for model in populations(seed, st, controls):
         group = model.law.group
-        prior = parent.families[group] if parent else Family[Formation]()
-        inherited: list[Feature] = []
-        if parent:
-            carried = prior.within(land.domain, period)
-            revised = shape(seed, land, list(carried.resolved), parent.scale.detail)
-            for site in revised:
-                graph = site.domain.crests
-                domain = replace(site.domain, crests=replace(graph, windows=graph.windows.copy()))
-                inherited.append(replace(site, domain=domain))
+        before = prior.families.get(group, Family[Formation]())
+        carried = before.within(view.frame, view.period).resolved
         known = [replace(p, pinned=True) for p in pins if p.domain.group == group]
         family, _ = resolve(
-            land.scale,
-            land.domain,
-            prior,
-            known=(*inherited, *known),
-            period=period,
+            view,
+            before,
+            known=(*shape(seed, land, list(carried), chart.detail), *known),
             localization=Localization(population=model, claim=model.claim),
             realization=Realization(
                 articulate=articulate,
@@ -150,15 +146,16 @@ def build(
             subjects=tuple(s for s in family.subjects if s.body is None or not s.body.is_empty),
         )
     # These are signed sections through an existing axis, with no population or rank.
-    held = Family(subjects=parent.sections).within(land.domain, period).resolved if parent else ()
-    sections = {
-        s.id: s for s in shape(seed, land, list(held), parent.scale.detail if parent else None)
-    }
+    held = Family(subjects=prior.sections).within(view.frame, view.period).resolved
     fresh = structural(st, controls, frozenset(s.domain.source for s in held))
-    sections.update((s.id, s) for s in shape(seed, land, fresh))
-    sections.update(
-        (p.id, replace(p, pinned=True)) for p in pins if p.domain.group == Group.STRUCTURE
-    )
+    sections = {
+        s.id: s
+        for s in (
+            *shape(seed, land, list(held), chart.detail),
+            *shape(seed, land, fresh),
+            *(replace(p, pinned=True) for p in pins if p.domain.group == Group.STRUCTURE),
+        )
+    }
     return Landforms(
         seed,
         land.scale,
@@ -166,22 +163,3 @@ def build(
         families,
         tuple(s for s in sections.values() if not s.geometry.is_empty),
     )
-
-
-def world(
-    seed: int,
-    land: Continents,
-    structure: Structure,
-    controls: Controls = DEFAULT,
-    *,
-    pins: tuple[Feature, ...] = (),
-    roll: int = 0,
-) -> Landforms:
-    source = atlas_native.process_seeds(seed, b"", [("landforms", roll)])[0]
-    return build(source, land, structure, controls, pins, None)
-
-
-def region(
-    parent: Landforms, land: Continents, structure: Structure, *, pins: tuple[Feature, ...] = ()
-) -> Landforms:
-    return build(parent.seed, land, structure, parent.controls, pins, parent)

@@ -4,17 +4,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import ceil, cos, sin
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.grid import Spectrum, fractal2d, incise, smoothstep
+from atlas.generation.copperhead.grid import Incision, Spectrum, fractal2d, smoothstep
 from atlas.generation.copperhead.scale import Bounds
 from atlas.generation.copperhead.spatial import path_frame
 from atlas.generation.materials.rock import ROCKS
+
+from .crests import UNGROWN, Crests
+from .solver import Footprint
 
 DETAIL_SPAN = 0.5
 MIN_STRENGTH_SAMPLES = 2
@@ -100,6 +103,8 @@ class Frame:
     signed: Field
     step: float
     hardening: Field | None = None
+    # Networks grown in broader views of the same formation.
+    crests: Crests = UNGROWN
 
     @property
     def width(self) -> float:
@@ -127,7 +132,7 @@ class Frame:
                 a, b, self.seed, Spectrum(wavelength=4 / len(heights)), pixel_span=step
             )
             z = z + fine * (1 - hard) * ROCKS[f.rock].jointing / len(heights)
-            z, _ = incise(z, hard, kappa=0.6 * step, diffusion=0.01, iters=3)
+            z, _ = Incision(0.6 * step, 0.01, steps=3).cut(z, hard)
         return z, hard
 
 
@@ -142,9 +147,21 @@ class Model:
     def coastal_run(_f: Formation, /) -> float:
         return 0.0
 
+    def footprints(self, _seed: int, _spacing: float, /) -> tuple[Footprint, ...]:
+        """Parts of the body that can be addressed on their own."""
+        return ()
+
+    def offshoot(self, _branching: int, /) -> Self:
+        """The construction of subordinate relief on its flanks."""
+        return self
+
     @staticmethod
     def coverage(frame: Frame) -> Field:
         return frame.coverage()
+
+    def crests(self, frame: Frame) -> Crests:
+        """Crests held after this view. Only ranges grow them, before they are sampled."""
+        return frame.crests
 
     @staticmethod
     def thermal(frame: Frame) -> Field:

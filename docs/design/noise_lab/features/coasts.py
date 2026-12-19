@@ -2,24 +2,35 @@
 
 from __future__ import annotations
 from pathlib import Path
-from typing import get_args
 import numpy as np
 from atlas.generation.copperhead.catalogues.coastal_margins import (
+    BIOGENIC_REEF,
+    DENDRITIC,
+    DROWNED,
+    EMERGENT,
+    EQUILIBRIUM,
+    ESTUARINE,
+    GLACIAL_STRANDFLAT,
+    HILLY,
+    KARST_FRACTURED,
+    LONGSHORE_DRIFT,
+    MACROTIDAL,
+    MOUNTAINOUS,
+    PLAIN,
+    PLUNGING_FOLDS,
+    TABLELAND,
+    WAVE_SCOUR,
     CoastStyle4D,
-    Relief,
-    Submergence,
-    Fabric,
-    Marine,
 )
 from atlas.generation.copperhead.catalogues.margins import VMIN, Margin
 from . import coastal_gallery
 from .. import sheets
 
 N = 512
-RELIEF = get_args(Relief)
-SUBMERGENCE = get_args(Submergence)
-FABRIC = get_args(Fabric)
-MARINE = get_args(Marine)
+RELIEF = (MOUNTAINOUS, TABLELAND, HILLY, PLAIN)
+SUBMERGENCE = (DROWNED, ESTUARINE, EQUILIBRIUM, EMERGENT)
+FABRIC = (DENDRITIC, GLACIAL_STRANDFLAT, PLUNGING_FOLDS, KARST_FRACTURED)
+MARINE = (WAVE_SCOUR, LONGSHORE_DRIFT, MACROTIDAL, BIOGENIC_REEF)
 RELIEF_NAMES = (
     "mountainous collision",
     "stepped cliff tableland",
@@ -117,13 +128,13 @@ def sections(
 def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
     exemplars = [
         CoastStyle4D(
-            "mountainous", "drowned", "glacial_strandflat", "wave_scour"
+            MOUNTAINOUS, DROWNED, GLACIAL_STRANDFLAT, WAVE_SCOUR
         ),  # Norwegian drowned fjord + Lofoten strandflat skerryguard & cliffs
         CoastStyle4D(
-            "hilly", "drowned", "plunging_folds", "longshore_drift"
+            HILLY, DROWNED, PLUNGING_FOLDS, LONGSHORE_DRIFT
         ),  # Drowned plunging-fold Dalmatian islands + tombolos & baymouth spits
         CoastStyle4D(
-            "plain", "estuarine", "dendritic", "macrotidal"
+            PLAIN, ESTUARINE, DENDRITIC, MACROTIDAL
         ),  # Lowland drowned estuary + macrotidal funnel sandbars & salt-marsh creeks
     ]
     rows_data = []

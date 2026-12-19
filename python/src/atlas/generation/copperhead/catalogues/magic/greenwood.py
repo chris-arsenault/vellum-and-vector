@@ -11,7 +11,7 @@ from atlas.generation.copperhead.catalogues.geography import Structure
 from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import gaussian, smoothstep
-from atlas.generation.copperhead.skeletons import dla_skeleton, rasterize_segments
+from atlas.generation.copperhead.skeletons import Accretion, rasterize_segments
 from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
@@ -208,15 +208,8 @@ def filaments(f: Frame, substrate: Field, start: Field, open_ground: Field) -> F
     count = max(4, round(n * f.step / max(spacing, f.step)))
     bed = substrate if count == n else ndi.zoom(substrate, count / n, order=1)
     roots = start if count == n else ndi.zoom(start, count / n, order=1)
-    segs, _ = dla_skeleton(
-        bed,
-        bed + 0.03,
-        roots,
-        key(f.source, "roots"),
-        nc=count,
-        particles=round(count * count * 0.095),
-        stick_exp=1.45,
-    )
+    scaffold = Accretion(count, round(count * count * 0.095), selectivity=1.45)
+    segs, _ = scaffold.grow(bed, bed + 0.03, roots, key(f.source, "roots"))
     skeleton = rasterize_segments(segs, count)
     if count != n:
         skeleton = ndi.zoom(skeleton, n / count, order=1)

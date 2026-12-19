@@ -22,6 +22,11 @@ ZERO: Curve = ((1.0, 0.0),)
 ONE: Curve = ((1.0, 1.0),)
 
 
+def level(value: float) -> Curve:
+    """The same value at every size."""
+    return ((1.0, value),)
+
+
 def scale(c: Curve, strength: float) -> Curve:
     return tuple((x, y * strength) for x, y in c)
 
@@ -76,8 +81,8 @@ class Bodies:
     offset: Curve
     spread: Curve
     elongation: Curve
-    parallel: Curve
-    grain: Curve
+    parallel: Curve = ZERO
+    grain: Curve = ZERO
 
     def to_packed(self, strength: float) -> tuple[Curve, ...]:
         return (

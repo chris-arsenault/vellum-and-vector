@@ -35,7 +35,7 @@ def _formation(seed):
 
 def _erode(h, controls):
     strength, diffusion, incision = controls
-    return native.incise(h, np.full_like(h, strength), incision, diffusion)
+    return native.Incision(incision, diffusion).cut(h, np.full_like(h, strength))
 
 
 def _metrics(h, z, area):

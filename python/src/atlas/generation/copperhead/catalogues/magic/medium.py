@@ -28,6 +28,7 @@ from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
 
 MIN_PATH_POINTS = 2
+BED_DEPTH_SHARE = 0.0018
 
 type Style = tuple[int, int, int]
 type Axis = tuple[str, str, str]
@@ -116,6 +117,15 @@ class Bedrock:
     bearing: float
     grade_m: Field | None = None
     trunk: Path | None = None
+
+    def heave(self, crystal: Field) -> Field:
+        """Uplift by crystals, per metre of extent.
+
+        Empty pores take the first crystals. A broken roof vents the pressure.
+        """
+        excess = np.maximum(0, crystal - self.porosity)
+        confinement = self.bedding * (1 - self.jointing) * (1 - self.faults) * self.land
+        return BED_DEPTH_SHARE * confinement * np.tanh(excess)
 
 
 @dataclass(frozen=True)

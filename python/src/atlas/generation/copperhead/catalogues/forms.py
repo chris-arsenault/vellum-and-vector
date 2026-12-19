@@ -7,11 +7,11 @@ import numpy as np
 from shapely import LineString
 
 from atlas.generation.copperhead.arrays import XY, Field, buffer, unpack
-from atlas.generation.copperhead.forms import shape
+from atlas.generation.copperhead.forms import Batch, Outline
 
 from .chains import CHAINS, ChainForm
 from .coasts import BY_KEY as COAST_BY_KEY
-from .coasts import COASTS, Causes, Coast, Margin
+from .coasts import COASTS, Causes
 from .plans import PLANS, Ground, Plan
 from .selection import choose
 
@@ -41,7 +41,7 @@ def body(
     area: float,
     mesh: GrowthMesh,
 ) -> Body:
-    plan = choose(seed, "continent.plan", PLANS, [Ground(*causes)], lambda _: seed, Plan.weight)[0]
+    plan = choose(seed, "continent.plan", PLANS, [Ground(seed, *causes)], Plan.weight)[0]
     if plan is None:
         raise ValueError("No eligible body plan")
     scores, reach, limbs = native.grow_skeleton(
@@ -57,7 +57,7 @@ def body(
 def coasts(seed: int, causes: list[Causes]) -> list[str | None]:
     return [
         item.key if item else None
-        for item in choose(seed, "coast.reach", COASTS, causes, lambda c: c.key, Coast.weight)
+        for item in choose(seed, "coast.reach", COASTS, causes, lambda item, c: item.weight(c))
     ]
 
 
@@ -92,24 +92,19 @@ def shores(
         COAST_BY_KEY[form].character.to_packed(strength, detached=detached)
         for form, detached in variants
     ]
-    return shape(
-        seed,
-        ("coast.reach.character", "coast.regional.field"),
-        profiles,
-        bands,
-        [
-            (
-                c.points,
-                c.closed,
-                [
-                    (r.start, r.end, index[r.form, c.detached], r.causes.key, r.causes.grain)
-                    for r in c.runs
-                ],
-            )
-            for c in courses
-        ],
-        fences,
-    )
+    outlines: list[Outline] = [
+        (
+            c.points,
+            c.closed,
+            [
+                (r.start, r.end, index[r.form, c.detached], r.causes.key, r.causes.grain)
+                for r in c.runs
+            ],
+        )
+        for c in courses
+    ]
+    batch = Batch(outlines, profiles, bands, fences)
+    return batch.draw(seed, ("coast.reach.character", "coast.regional.field"))
 
 
 @dataclass(frozen=True)
@@ -177,7 +172,6 @@ __all__ = [
     "Course",
     "CoursePlan",
     "GrowthMesh",
-    "Margin",
     "Placement",
     "Reach",
     "body",

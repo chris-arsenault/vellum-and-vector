@@ -7,27 +7,41 @@ from shapely import Point
 
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues import forms
-from atlas.generation.copperhead.catalogues.island_bank import Node, Style, develop
-from atlas.generation.copperhead.catalogues.islands import BY_KEY
+from atlas.generation.copperhead.catalogues.island_bank import (
+    SINGLE_SKERRIES,
+    STEPPING_ARC,
+    STRAIT_CLUSTER,
+    Node,
+    Style,
+    develop,
+)
+from atlas.generation.copperhead.catalogues.island_relief import (
+    MESA_ATOLL,
+    RIDGE_OROGEN,
+    VOLCANIC_CONE,
+)
 from atlas.generation.copperhead.families.islands import occurrence
 from atlas.generation.copperhead.families.resolution import Family
-from atlas.generation.copperhead.grid import Grid, IncisionLaw, incise
-from atlas.generation.copperhead.processes.continents import Controls, breakup, region, resolve
-from atlas.generation.copperhead.products.continents import Continents, Origin
+from atlas.generation.copperhead.grid import Grid, Incision, IncisionLaw
+from atlas.generation.copperhead.processes.continents import Controls, region, resolve
+from atlas.generation.copperhead.processes.continents.breakup import HotSpot, OpenWater
+from atlas.generation.copperhead.products.continents import Continents, IslandDomain
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import union
 
 
 def test_strait_cuts_cross_a_shared_bank_and_reef_passes_leave_a_lagoon() -> None:
     grid = Grid.cover((-0.4, -0.3, 0.4, 0.3), 0.005)
-    nodes: list[Node] = [(0, 0, 0.23, 0.145, 0, 1)]
-    style = Style("single_skerries", 0, "ridge_orogen")
+    nodes = [Node(0, 0, 0.23, 0.145, 0, 1)]
+    style = Style(SINGLE_SKERRIES, 0, RIDGE_OROGEN)
     ridge = develop(style, nodes, grid, 7)
-    cut = develop(replace(style, cut_mode="strait_cluster"), nodes, grid, 7)
-    assert ridge.ridge.max() > 0.5
-    assert np.count_nonzero(cut.channels > 0.5) > 2 * np.count_nonzero(ridge.channels > 0.5)
+    cut = develop(replace(style, cut_mode=STRAIT_CLUSTER), nodes, grid, 7)
+    assert ridge.spine.structure.max() > 0.5
+    assert np.count_nonzero(cut.land.channels > 0.5) > 2 * np.count_nonzero(
+        ridge.land.channels > 0.5
+    )
     assert grid.above(cut.shore).area < 0.9 * grid.above(ridge.shore).area
-    atoll = develop(Style("single_skerries", 1, "mesa_atoll"), nodes, grid, 7)
+    atoll = develop(Style(SINGLE_SKERRIES, 1, MESA_ATOLL), nodes, grid, 7)
     rim = grid.above(atoll.shore)
     assert rim.distance(Point(0, 0)) > 0.08
     assert rim.area > 0.01
@@ -41,33 +55,26 @@ def test_neighbouring_chain_slots_share_a_bank_without_losing_the_smaller_island
     rings = [np.array(Point(p).buffer(4000).exterior.coords) for p in centres]
     chain = forms.Chain("hotspot-track", points, np.column_stack((points, layout)), rings)
     uid = identity(7, "track")
-    pieces = breakup.lay(chain, uid, Origin("oceanic"), union([]), scale, 0.55)
-    (small, a), (large, b) = pieces
+    pieces = HotSpot(uid, 8000.0).members(chain, OpenWater(scale, union([])), 0.55)
+    (small, large), (a, b) = [m.land for m in pieces], [m.isle for m in pieces]
     assert a.id == identity(uid, "member/0")
     assert b.id == identity(uid, "member/1")
     assert a.domain.bank is not None
     assert a.domain.bank == b.domain.bank
-    assert a.domain.bank.cut_mode == "stepping_arc"
+    assert a.domain.bank.cut_mode == STEPPING_ARC
     assert small.geometry.area < large.geometry.area
     assert small.geometry.disjoint(large.geometry)
 
 
 def test_offscreen_bank_keeps_its_physical_character_and_the_visible_shore() -> None:
     scale = Scale(bounds=(0, 0, 80000, 40000), cylindrical=False, latitudes=(-5.0, 5.0))
-    isle = occurrence(
-        identity(6, "isle"),
-        None,
-        Point(40000, 20000),
-        BY_KEY["volcanicIsle"],
-        (6000, 3500),
-        0.0,
-        0.55,
-    )
+    domain = IslandDomain(None, "volcanicIsle", (6000, 3500), 0.0, 0.55)
+    isle = occurrence(identity(6, "isle"), Point(40000, 20000), domain)
     parent = resolve(Continents(13, scale, (), Family(subjects=(isle,))), Controls())
     subject = next(p for p in parent.islands.resolved if p.id == isle.id)
     assert subject.domain.bank is not None
-    assert subject.domain.bank.crown == "volcanic_cone"
-    child = region(parent, (42500, 15000, 48000, 25000))
+    assert subject.domain.bank.crown == VOLCANIC_CONE
+    child = region(parent, parent.scale.window((42500, 15000, 48000, 25000)))
     held = next(p for p in child.islands.resolved if p.id == isle.id)
     assert not child.domain.covers(held.centre)
     assert held.domain.site is not None
@@ -75,7 +82,7 @@ def test_offscreen_bank_keeps_its_physical_character_and_the_visible_shore() -> 
     # Changing only the stored bank stream must change detail in the crop.
     altered = replace(held.domain.site, seed=13)
     other = replace(subject, domain=replace(subject.domain, site=altered))
-    second = region(replace(parent, islands=Family(subjects=(other,))), child.scale.bounds)
+    second = region(replace(parent, islands=Family(subjects=(other,))), child.scale)
     alternate = next(m.geometry for m in second.land if m.id == isle.id)
     assert alternate.intersection(held.geometry).area > 0.8 * held.geometry.area
     assert alternate.symmetric_difference(held.geometry).area > 10 * child.scale.detail**2
@@ -88,8 +95,8 @@ def test_python_controls_rock_resistance_in_the_shared_solver() -> None:
     x, y = Grid.cover((-16.5, -12.5, 16.5, 12.5), 1).points()
     h = (1 - np.abs(x) / 16) * (1 - y**2 / 144)
     rock = np.ones_like(h)
-    soft, _ = incise(h, rock, 0.04, 0, 3, law=IncisionLaw(resistance=0.0))
-    hard, _ = incise(h, rock, 0.04, 0, 3, law=IncisionLaw(resistance=0.8))
+    soft, _ = Incision(0.04, 0, 3, IncisionLaw(resistance=0.0)).cut(h, rock)
+    hard, _ = Incision(0.04, 0, 3, IncisionLaw(resistance=0.8)).cut(h, rock)
     assert np.mean(h - soft) > 2 * np.mean(h - hard) > 0
 
 

@@ -15,6 +15,7 @@ from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.climate import Passage
 from atlas.generation.copperhead.products.magic import Occurrence
+from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.spatial import Geometry, copies
 from atlas.gis.database import Record
 
@@ -80,16 +81,16 @@ def coastlines(w: World) -> Iterator[Mark]:
     chains: dict[UUID, list[Geometry]] = defaultdict(list)
     for m in w.land.land:
         o = m.origin
-        attrs: Record = {"origin": o.kind, "form": o.form}
-        if o.chain_id:
-            chains[o.chain_id].append(m.geometry)
-            attrs["chain"] = str(o.chain_id)
-        if o.mainland:
+        attrs: Record = {"origin": o.margin, "form": o.form}
+        if isinstance(o, Island) and o.chain:
+            chains[o.chain].append(m.geometry)
+            attrs["chain"] = str(o.chain)
+        if isinstance(o, Island) and o.mainland:
             attrs["mainland"] = str(o.mainland)
         yield Mark(
             m.id,
             "landmasses",
-            "landmass" if o.kind == "continental" else "island",
+            "island" if isinstance(o, Island) else "landmass",
             "Land",
             m.geometry,
             attrs,

@@ -8,6 +8,7 @@ from uuid import UUID
 
 import atlas_native
 
+from atlas.generation.copperhead.catalogues.magic.pressure import Seabed
 from atlas.generation.copperhead.catalogues.magic.veil import coastal
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
@@ -58,22 +59,14 @@ def make_continents(w: World, parent: World | None) -> World:
     heights = tuple(
         (a.point, a.height) for a in run.constraints.anchors if scale.frame.covers(a.point)
     )
-    instructions = replace(run.edits.coasts, heights=heights)
     roll = run.edits.rolls[0]
+    instructions = replace(run.edits.coasts, heights=heights, roll=roll)
     if parent is None:
-        return w.adding(continents.world(run.seed, scale, controls, instructions, roll=roll))
+        return w.adding(continents.world(run.seed, scale, controls, instructions))
     seed = rerolled(run, parent.land.seed, "landmass-topology", roll)
+    context = continents.CoastContext(grain_at=parent.structure.grain, domain=run.edits.footprint)
     return w.adding(
-        continents.region(
-            replace(parent.land, seed=seed),
-            scale.bounds,
-            controls,
-            instructions,
-            sampling=scale,
-            context=continents.CoastContext(
-                grain_at=parent.structure.grain, domain=run.edits.footprint
-            ),
-        )
+        continents.region(replace(parent.land, seed=seed), scale, controls, instructions, context)
     )
 
 
@@ -113,46 +106,48 @@ def make_landforms(w: World, parent: World | None) -> World:
     run = w.run
     roll, pins, controls = run.edits.rolls[2], run.edits.formations, run.controls.landforms
     if parent is None:
-        return w.adding(
-            landforms.world(run.seed, w.land, w.structure, controls, pins=pins, roll=roll)
-        )
-    seed = rerolled(run, parent.placed.seed, "landforms", roll)
-    prior = replace(parent.placed, seed=seed, controls=controls)
-    return w.adding(landforms.region(prior, w.land, w.structure, pins=pins))
+        prior = landforms.unplaced(run.seed, w.scale, controls, roll)
+    else:
+        seed = rerolled(run, parent.placed.seed, "landforms", roll)
+        prior = replace(parent.placed, seed=seed, controls=controls)
+    return w.adding(landforms.place(prior, w.land, w.structure, pins))
 
 
 def make_fire(w: World, parent: World | None) -> World:
     return w.adding(magic.fire_layer(w.structure, w.placed, parent.fire if parent else None))
 
 
+def shoreland(w: World) -> magic.Shoreland:
+    return magic.Shoreland(w.terrain, w.coast.distance)
+
+
 def make_hallowed(w: World, parent: World | None) -> World:
     prior = parent.hallowed if parent else None
-    return w.adding(magic.hallowed_layer(w.structure, w.placed, w.terrain, w.coast.distance, prior))
+    return w.adding(magic.hallowed_layer(w.structure, w.placed, shoreland(w), prior))
 
 
 def make_relief(w: World, parent: World | None) -> World:
-    inherited = None
+    inherited = landforms.FRESH
     if parent:
-        known = frozenset(s.id for s in parent.placed.formations)
-        inherited = landforms.InheritedRelief(known, parent.terrain.step)
+        inherited = landforms.InheritedRelief.carried(
+            w.placed.formations, parent.placed, parent.raised, parent.terrain.step
+        )
     inputs = landforms.ReliefInputs(
         w.coast.distance,
         w.period,
         w.fire.sample(w.terrain.grid, "hardening"),
         inherited,
     )
-    raised = Raised({})
+    raised = Raised({}, inherited.crests)
     for batch in landforms.batches(w.placed.formations):
         proposal = landforms.propose(inputs, w.terrain, batch)
-        for change in (proposal.refinement, proposal.uplift):
-            rise = change(w.terrain)
-            if rise is None:
-                continue
+        for change in proposal.changes:
+            rise = change.on(w.terrain)
             if batch.pinned:
                 w = w.settle("relief", w.terrain.raised(rise.metres))
             else:
                 w = w.deform("relief", rise)
-        raised = raised.including(proposal.cells)
+        raised = raised.including(proposal.raised)
     return w.adding(raised)
 
 
@@ -160,9 +155,8 @@ def make_aurora(w: World, parent: World | None) -> World:
     layer, change = magic.crystallize(
         w.seed,
         w.chart,
+        shoreland(w),
         w.substrate.samples,
-        w.terrain,
-        w.coast.distance,
         parent.aurora if parent else None,
     )
     return w.adding(layer).deform("aurora", change)
@@ -185,20 +179,17 @@ def displace(
 ) -> World:
     """New deposits act in full. Inherited ones act again only in finer detail."""
     held = layer.keys() & parent.read(type(layer)).keys() if parent else set[UUID]()
-    shore = w.coast.distance
     if fresh := layer.keys() - held:
-        w = w.deform(stage, magic.displacement(layer, fresh, w.terrain, shore))
+        w = w.deform(stage, magic.displacement(layer, fresh, shoreland(w)))
     if held and parent:
-        change = magic.displacement(layer, held, w.terrain, shore, parent.terrain.step)
+        change = magic.displacement(layer, held, shoreland(w), parent.terrain.step)
         w = w.deform(stage, change)
     return w
 
 
 def make_pressure(w: World, parent: World | None) -> World:
-    terrain = w.terrain
-    rock = w.substrate.rock
-    prior = parent.pressure if parent else None
-    layer, change = magic.crush(w.land, w.chart, rock, terrain, w.coast.distance, prior)
+    bed = Seabed(w.land, w.terrain, w.substrate.rock, w.coast.distance)
+    layer, change = magic.crush(bed, w.chart, parent.pressure if parent else None)
     return w.adding(layer).deform("pressure", change)
 
 
@@ -216,18 +207,13 @@ def make_veil(w: World, parent: World | None) -> World:
 
 
 def make_coherence(w: World, parent: World | None) -> World:
-    edge, weight = None, 1.0
+    collar = None
     if parent:
-        edge = parent.terrain.heights_on(w.terrain.grid, wraps=parent.wraps)
-        weight = w.coast.retention(parent.coast, wraps=parent.wraps)
-    finished = coherence.finish(
-        w.terrain,
-        w.coast.distance,
-        w.run.constraints,
-        parent=edge,
-        parent_weight=weight,
-        period=w.period,
-    )
+        collar = coherence.Collar(
+            parent.terrain.heights_on(w.terrain.grid, wraps=parent.wraps),
+            w.coast.retention(parent.coast, wraps=parent.wraps),
+        )
+    finished = coherence.finish(w.terrain, w.coast.distance, w.run.constraints, collar, w.period)
     raised = coherence.moved(w.raised.cells, w.dislocation.movement)
     summits = coherence.measure(finished, wraps=w.wraps, raised=raised)
     return w.settle("coherence", finished).adding(summits)
@@ -392,6 +378,4 @@ def region(
     timings: dict[str, float] | None = None,
 ) -> World:
     """Refine part of a map with the author's choices unchanged."""
-    scale = parent.scale.model_copy(update={"bounds": bounds, "cylindrical": False})
-    run = replace(parent.run, scale=scale, edits=replace(parent.run.edits, footprint=None))
-    return generate(run, parent, through=through, timings=timings)
+    return generate(parent.run.within(bounds), parent, through=through, timings=timings)

@@ -9,7 +9,7 @@ from atlas.generation.copperhead.arrays import Field, key
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS, Samples
 from atlas.generation.copperhead.catalogues.magic.fields import Aurora
 from atlas.generation.copperhead.catalogues.substrate import Spectra
-from atlas.generation.copperhead.chance import draws
+from atlas.generation.copperhead.chance import Spectrum, draws
 from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.shapes import CRYSTAL_CLEAVAGE
@@ -42,11 +42,11 @@ def sky(fields: Spectra) -> tuple[Field, Field]:
         lon
     )
     # The residence belt is much broader than an individual fold of light.
-    bend = fields.field(1, chart.span * 0.32, 5, 0.8)
+    bend = fields.field(1, Spectrum(chart.span * 0.32, 5, hurst=0.8))
     latitude = np.arcsin(np.clip(magnetic, -1, 1))
     offset = np.abs(latitude + 0.22 * bend) - 0.99
     exposure = np.exp(-0.5 * (offset / 0.24) ** 2)
-    folds = fields.field(2, chart.span * 0.14, 5, 0.72)
+    folds = fields.field(2, Spectrum(chart.span * 0.14, 5, hurst=0.72))
     drift = offset + 0.24 * np.sin(3 * lon + phase) + 0.13 * folds
     # Individual sheets split and converge along the oval. Each has its
     # own active longitudes, so the whole belt need not be lit at once.
@@ -102,7 +102,7 @@ def deposit(seed: int, chart: Scale, grid: Grid, samples: Samples, parent: Auror
         incident, exposure = sky(fields)
     else:
         # A local anomaly can concentrate a curtain, never create a second sky.
-        anomaly = fields.field(3, 8 * parent.grid.step, 5, 0.7)
+        anomaly = fields.field(3, Spectrum(8 * parent.grid.step, 5, hurst=0.7))
         incident = inherit(parent.incident) * (1 + 0.65 * np.tanh(2 * anomaly))
         exposure = inherit(parent.exposure)
     kept, drained = capture(incident, hold)

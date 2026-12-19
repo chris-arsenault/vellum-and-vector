@@ -107,7 +107,7 @@ IMPACTS = Law(
     clustering=0.12,
     constituent=0.24,
     routes=(),
-    fertility=lambda k: rules.SURVIVAL.get(k, (0.0, 0.0, 0.0))[0],
+    fertility=lambda k: rules.SURVIVAL[k].abundance if k in rules.SURVIVAL else 0.0,
 )
 
 
@@ -289,9 +289,8 @@ class Population:
             rock = ROCK_KEYS[samples.rock.item(i)]
             block = st.blocks[samples.province.item(i)].domain
             belt = neighbours[i]
-            settings = [(w, t.domain.setting) for w, t in belt]
-            compression = max((w * rule.compression for w, rule in settings), default=0.0)
-            extension = max((w * rule.extension for w, rule in settings), default=0.0)
+            compression = max((w * t.domain.compression for w, t in belt), default=0.0)
+            extension = max((w * t.domain.extension for w, t in belt), default=0.0)
             a, b = (ROCKS[ROCK_KEYS[samples.rock.item(i + j * len(choices))]] for j in (1, 2))
             air = st.scale.glacial_air(p.y)
             g = rules.Ground(

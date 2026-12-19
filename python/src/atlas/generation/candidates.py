@@ -166,19 +166,11 @@ def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> Cop
     edits = Instructions(footprint=shape)
     if ref:
         saved = restore(store, ref)
-        prior = saved.world.run
-        scale = prior.scale.model_copy(
-            update={
-                "bounds": scale.bounds,
-                "cylindrical": False,
-                "quality": scale.quality,
-                "adaptive": scale.adaptive,
-            }
-        )
-        controls = source.controls or prior.controls
-        run = replace(prior, scale=scale, edits=edits, controls=controls)
+        above = saved.world
+        run = above.run.within(scale.bounds, sampling=scale)
+        run = replace(run, edits=edits, controls=source.controls or run.controls)
         place = replace(saved.place, level=level, parent=ref)
-        return CopperDraft(place, World(run), saved.world)
+        return CopperDraft(place, World(run), above)
     if geography := source.geography:
         scale = Scale.model_validate(
             {

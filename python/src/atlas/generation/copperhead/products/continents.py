@@ -8,30 +8,13 @@ from shapely.affinity import translate
 
 from atlas.generation.copperhead.arrays import XY, Field, identity
 from atlas.generation.copperhead.catalogues.coasts import Construction
-from atlas.generation.copperhead.catalogues.forms import Margin, Reach
+from atlas.generation.copperhead.catalogues.forms import Reach
 from atlas.generation.copperhead.catalogues.island_bank import Site, Style
 from atlas.generation.copperhead.catalogues.margins import Margin as CoastalTerrain
 from atlas.generation.copperhead.families.resolution import Family
+from atlas.generation.copperhead.products.origins import Mainland, Origin
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, GroundIndex, copies, polygons
-
-CONTINENTAL_MARGINS: frozenset[Margin] = frozenset(("continental", "rifted"))
-
-
-@dataclass(frozen=True)
-class Origin:
-    kind: Margin = "continental"
-    mainland: UUID | None = None
-    axis: Geometry | None = None
-    half_opening: float = 0.0
-    track: Geometry | None = None
-    radius: float = 0.0
-    form: str | None = None
-    chain_id: UUID | None = None
-
-    @property
-    def continental(self) -> bool:
-        return self.kind in CONTINENTAL_MARGINS
 
 
 @dataclass(frozen=True)
@@ -51,7 +34,7 @@ class CoastalReach:
 class Landmass:
     id: UUID
     geometry: Geometry
-    origin: Origin = Origin()
+    origin: Origin = field(default_factory=Mainland)
     pinned: bool = False
     reaches: tuple[Reach, ...] = ()
     # The shaper can refine these components but they cannot shed more bodies.

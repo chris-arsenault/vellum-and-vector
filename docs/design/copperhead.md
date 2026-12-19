@@ -272,8 +272,9 @@ signed distance on the actual land and water. The [margin model](../../python/sr
 uses that field to build relief, carve drainage, drown valleys and rework
 the shore. The [coupled systems](../../python/src/atlas/generation/copperhead/catalogues/coastal_systems.py)
 develop an inlet and its basin, an island and its sound, or a cape and
-its offshore chain together. Each construction blends back into the
-surrounding coast. New land must clear other landmasses and protected
+its offshore chain together, from the mainland, bay, sound and island
+forms of their [setting](../../python/src/atlas/generation/copperhead/catalogues/coastal_settings.py).
+Each construction blends back into the surrounding coast. New land must clear other landmasses and protected
 channels. Detached pieces stay with their source landmass.
 
 Each established reach retains a local terrain grid, orientation and
@@ -367,7 +368,7 @@ from atlas.generation.copperhead.processes import continents, provinces
 land = continents.world(7)
 structure = provinces.world(7, land)
 context = continents.CoastContext(grain_at=structure.grain)
-crop = continents.region(land, (1e6, 1e6, 2e6, 1.6e6), context=context)
+crop = continents.region(land, land.scale.window((1e6, 1e6, 2e6, 1.6e6)), context=context)
 child = provinces.region(structure, crop)
 ```
 
@@ -410,8 +411,9 @@ dimensions and construction. Each member of `parts` refers to its parent.
 A flank spur or outlying butte develops its own relief and also appears in
 `formations`. Vent, collapse and rebound geometry is embedded in the host.
 Sample each member of `formations` once to include both kinds of relief.
-The selected relief form supplies its placement function when the family
-creates the feature. Refinement reads that function from the checkpoint.
+The selected relief form supplies the flanks of a feature when the family
+creates it: spurs on both sides of a range, or buttes before a retreating
+edge. Refinement reads the flanks from the checkpoint.
 Changing a display label leaves the placement of spurs and buttes unchanged.
 
 ```python
@@ -419,8 +421,8 @@ from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes import landforms
 from atlas.generation.copperhead.products.relief import Relief
 
-world_forms = landforms.world(7, land, structure)
-local_forms = landforms.region(world_forms, crop, child)
+world_forms = landforms.place(landforms.unplaced(7, land.scale), land, structure)
+local_forms = landforms.place(world_forms, crop, child)
 site = max(local_forms.formations, key=lambda s: s.geometry.intersection(crop.domain).area)
 grid = Grid.cover(crop.scale.bounds, crop.scale.width / 512)
 patch = Relief(site).sample(grid)

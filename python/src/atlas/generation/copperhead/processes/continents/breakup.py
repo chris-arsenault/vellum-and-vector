@@ -1,7 +1,9 @@
 """Open embayments and rifts, then raise island chains on shelves and plume tracks."""
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
 from math import atan2, ceil, cos, hypot, sin, sqrt, tau
+from typing import override
 from uuid import UUID
 
 import numpy as np
@@ -13,10 +15,17 @@ from shapely.geometry.polygon import orient
 from atlas.generation.copperhead.arrays import XY, Field, identity, key
 from atlas.generation.copperhead.catalogues import chains, forms, island_bank
 from atlas.generation.copperhead.catalogues.bays import BASINS, Gate
-from atlas.generation.copperhead.catalogues.islands import BY_KEY
+from atlas.generation.copperhead.catalogues.tectonics import Margin
 from atlas.generation.copperhead.chance import draws, fields, keyed
 from atlas.generation.copperhead.families.islands import Isle, occurrence
-from atlas.generation.copperhead.products.continents import Landmass, Origin
+from atlas.generation.copperhead.products.continents import IslandDomain, Landmass
+from atlas.generation.copperhead.products.origins import (
+    Island,
+    Mainland,
+    OceanicIsland,
+    Rifted,
+    ShelfIsland,
+)
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.shapes import Frame, lobes
 from atlas.generation.copperhead.spatial import (
@@ -228,7 +237,7 @@ def rift(
             break
     if not fragments:
         return mass
-    origin = Origin("rifted", axis=union(guides), half_opening=half, form=mass.origin.form)
+    origin = Rifted(form=mass.origin.form, axis=union(guides), half_opening=half)
     return replace(mass, geometry=union([g, *fragments]), origin=origin)
 
 
@@ -249,188 +258,248 @@ def offshore(line: LineString, start: float, length: float, spacing: float) -> F
     return np.column_stack((p, unit[:, 1], -unit[:, 0]))
 
 
-def lay(
-    chain: forms.Chain, uid: UUID, origin: Origin, obstacle: Geometry, s: Scale, roughness: float
-) -> list[tuple[Landmass, Isle]]:
-    """Keep each original course slot, including its parent and physical axes."""
-    item = BY_KEY[chains.BY_KEY[chain.form].member_form]
-    origin = replace(
-        origin, chain_id=uid, form=chain.form, track=origin.track or LineString(chain.track)
-    )
-    pieces: list[tuple[Landmass, Isle]] = []
-    for i in range(len(chain.bodies)):
-        row = chain.bodies[i, :]
-        poly = Polygon(chain.outlines[i])
-        if s.margin(row.item(0), row.item(1)) <= row.item(2):
-            continue
-        if not s.cylindrical and not s.frame.contains(poly):
-            continue
-        if not obstacle.is_empty and poly.distance(obstacle) <= row.item(3) / 2:
-            continue
-        # Layout separates ideal axes. The realized rims can still cross,
-        # which gives the coast solver two incompatible starting courses.
-        if any(poly.intersects(m.geometry) for m, _ in pieces):
-            continue
-        part = occurrence(
-            identity(uid, f"member/{i}"),
-            origin.mainland,
-            Point(row.item(0), row.item(1)),
-            item,
-            (row.item(2) / 2, row.item(3) / 2),
-            row.item(4),
-            roughness,
+@dataclass(frozen=True)
+class OpenWater:
+    """Sea where islands may still rise."""
+
+    scale: Scale
+    occupied: Geometry
+
+    def shows(self, body: Geometry) -> bool:
+        return self.scale.cylindrical or bool(self.scale.frame.contains(body))
+
+    def clear(self, body: Geometry, gap: float) -> bool:
+        return bool(self.occupied.is_empty or body.distance(self.occupied) > gap)
+
+    def room(self, p: Point, heads: list[Point]) -> float:
+        """Distance to land, the edge of the map and every plume already placed."""
+        s = self.scale
+        return min(
+            p.distance(self.occupied), s.margin(p.x, p.y), *(self.apart(p, h) for h in heads)
         )
-        pieces.append((Landmass(part.id, poly, origin), replace(part, parent=uid, body=poly)))
-    style = chains.BY_KEY[chain.form].bank
-    if style is None or not pieces:
-        return pieces
-    sites = [
-        (
-            key(p.id, "bank"),
-            Frame(
-                (p.centre.x, p.centre.y),
-                p.domain.radii,
-                p.domain.bearing,
-                min(p.domain.radii[1] / 4, s.detail / 2),
-            ),
-        )
-        for _, p in pieces
-    ]
-    bodies = island_bank.outlines(sites, style)
-    developed: list[tuple[Landmass, Isle]] = []
-    for (m, part), (body, site) in zip(pieces, bodies, strict=True):
-        if body.is_empty or body.intersects(obstacle):
-            continue
-        if not s.cylindrical and not s.frame.contains(body):
-            continue
-        domain = replace(part.domain, site=site)
-        developed.append((replace(m, geometry=body), replace(part, domain=domain, body=body)))
-    return developed
+
+    def apart(self, a: Point, b: Point) -> float:
+        if not self.scale.cylindrical:
+            return a.distance(b)
+        across = abs(a.x - b.x)
+        return hypot(min(across, self.scale.width - across), a.y - b.y)
+
+    def without(self, bodies: Geometry) -> "OpenWater":
+        return replace(self, occupied=union([self.occupied, *copies(bodies, self.scale)]))
 
 
-def archipelagos(
-    seed: int, s: Scale, c: Controls, land: list[Landmass], occupied: Geometry
-) -> list[tuple[Landmass, Isle]]:
-    if c.land_fraction == 0:
-        return []
-    specs, guides, origins = chain_sites(seed, s, c, land, occupied)
-    plans: list[forms.CoursePlan] = []
-    chosen: list[tuple[UUID, Origin]] = []
-    for (uid, original), (guide, start), site, item in zip(
-        origins, guides, specs, chains.select(seed, s.detail, specs), strict=True
-    ):
-        if item is None:
-            continue
-        origin = original
-        length = site.length
-        if isinstance(guide, Point):
-            points = np.array([guide.x, guide.y, start])
-            if item.closed:
-                end = (guide.x + site.size * cos(start), guide.y + site.size * sin(start))
-                origin = replace(origin, track=LineString([(guide.x, guide.y), end]))
-        else:
-            length *= item.reach
-            offshore_points = shelf_route(guide, start, length, site.size, occupied)
-            if offshore_points is None:
+@dataclass(frozen=True)
+class Member:
+    """One island of a chain, as land and as the subject later maps refine."""
+
+    land: Landmass
+    isle: Isle
+
+    def on_bank(self, body: Geometry, site: island_bank.Site | None) -> "Member":
+        domain = replace(self.isle.domain, site=site)
+        return Member(
+            replace(self.land, geometry=body), replace(self.isle, domain=domain, body=body)
+        )
+
+    def footing(self, detail: float) -> tuple[int, Frame]:
+        centre, domain = self.isle.centre, self.isle.domain
+        step = min(domain.radii[1] / 4, detail / 2)
+        frame = Frame((centre.x, centre.y), domain.radii, domain.bearing, step)
+        return key(self.isle.id, "bank"), frame
+
+
+@dataclass(frozen=True)
+class Founding(ABC):
+    """The identity and cause of one chain, before its islands are laid out."""
+
+    id: UUID
+
+    @abstractmethod
+    def origin(self, chain: forms.Chain) -> Island:
+        """The cause every island of the chain shares."""
+
+    def members(self, chain: forms.Chain, water: OpenWater, roughness: float) -> list[Member]:
+        """Keep each original course slot, including its parent and physical axes."""
+        form = chains.BY_KEY[chain.form]
+        origin = self.origin(chain)
+        found: list[Member] = []
+        for i, outline in enumerate(chain.outlines):
+            x, y, length, width, bearing = (chain.bodies.item(i, j) for j in range(5))
+            body = Polygon(outline)
+            if water.scale.margin(x, y) <= length or not water.shows(body):
                 continue
-            points = offshore_points
-        plans.append(forms.CoursePlan(item, site.key, site.size, length, points))
-        chosen.append((uid, origin))
-    groups: list[tuple[Landmass, Isle]] = []
-    for (uid, origin), chain in zip(
-        chosen, forms.chains(seed, c.roughness / 0.55, s.detail, plans), strict=True
-    ):
-        if chain is None:
-            continue
-        pieces = lay(chain, uid, origin, occupied, s, c.roughness)
-        if pieces:
-            groups.extend(pieces)
-            shape = union(m.geometry for m, _ in pieces)
-            occupied = union([occupied, *copies(shape, s)])
-    return groups
-
-
-def chain_sites(
-    seed: int, s: Scale, c: Controls, land: list[Landmass], occupied: Geometry
-) -> tuple[
-    list[chains.Site],
-    list[tuple[LineString, float] | tuple[Point, float]],
-    list[tuple[UUID, Origin]],
-]:
-    specs: list[chains.Site] = []
-    guides: list[tuple[LineString, float] | tuple[Point, float]] = []
-    origins: list[tuple[UUID, Origin]] = []
-    span = min(s.width, s.height)
-    draws_by_mass = keyed(seed, "shelf chains", [key(m.id, "shelf") for m in land], 3)
-    for i, m in enumerate(land):
-        draw = draws_by_mass[i, :]
-        if draw.item(0) >= c.fragmentation * 1.65:
-            continue
-        edge = orient(max(polygons(m.geometry), key=lambda p: p.exterior.length)).exterior
-        spacing = min(sqrt(m.geometry.area) * 0.053, span * 0.033)
-        length = (5 + int(draw.item(1) * 9)) * spacing * 1.8
-        start = edge.length * draw.item(2)
-        mid = edge.interpolate((start + 0.5 * length) % edge.length)
-        uid = identity(m.id, "shelf fragments")
-        setting = "rifted" if m.origin.kind == "rifted" else "continental"
-        specs.append(
-            chains.Site(
-                key(uid, "chain"),
-                setting,
-                s.planet.glacial_air(s.latitude(mid.y)),
-                2 * spacing,
-                length,
+            if not water.clear(body, width / 2):
+                continue
+            # Layout separates ideal axes. The realized rims can still cross,
+            # which gives the coast solver two incompatible starting courses.
+            if any(body.intersects(other.land.geometry) for other in found):
+                continue
+            domain = IslandDomain(
+                origin.mainland, form.member_form, (length / 2, width / 2), bearing, roughness
             )
-        )
-        guides.append((edge, start))
-        origins.append((uid, Origin("shelf", mainland=m.id)))
+            isle = occurrence(identity(self.id, f"member/{i}"), Point(x, y), domain)
+            found.append(
+                Member(Landmass(isle.id, body, origin), replace(isle, parent=self.id, body=body))
+            )
+        return found if form.bank is None else raised(found, form.bank, water)
+
+
+@dataclass(frozen=True)
+class Fragments(Founding):
+    """Pieces of a mainland left standing on its shelf."""
+
+    mainland: UUID
+
+    @override
+    def origin(self, chain: forms.Chain) -> Island:
+        return ShelfIsland(form=chain.form, chain=self.id, mainland=self.mainland)
+
+
+@dataclass(frozen=True)
+class HotSpot(Founding):
+    """Volcanoes over one deep source. A ring of them keeps the track of the plate instead."""
+
+    radius: float
+    track: LineString | None = None
+
+    @override
+    def origin(self, chain: forms.Chain) -> Island:
+        track = self.track or LineString(chain.track)
+        return OceanicIsland(form=chain.form, chain=self.id, track=track, radius=self.radius)
+
+
+def raised(members: list[Member], style: island_bank.Style, water: OpenWater) -> list[Member]:
+    """Let a chain which shares a bank take its shores from that bank."""
+    if not members:
+        return []
+    footings = [m.footing(water.scale.detail) for m in members]
+    shores = island_bank.outlines(footings, style)
+    return [
+        member.on_bank(body, site)
+        for member, (body, site) in zip(members, shores, strict=True)
+        if not body.is_empty and not body.intersects(water.occupied) and water.shows(body)
+    ]
+
+
+@dataclass(frozen=True)
+class Planned:
+    founding: Founding
+    course: forms.CoursePlan
+
+
+@dataclass(frozen=True)
+class Opportunity(ABC):
+    """A place where a chain of islands could stand, and the ground that would carry it."""
+
+    founding: Founding
+    site: chains.Site
+
+    @abstractmethod
+    def plan(self, form: chains.ChainForm, water: OpenWater) -> Planned | None:
+        """Where a chain of this form would run from here, if there is room."""
+
+
+@dataclass(frozen=True)
+class ShelfEdge(Opportunity):
+    """Fragments along the shelf of a mainland."""
+
+    edge: LineString
+    start: float
+
+    @classmethod
+    def off(cls, m: Landmass, rolls: Field, s: Scale) -> "ShelfEdge":
+        edge = orient(max(polygons(m.geometry), key=lambda p: p.exterior.length)).exterior
+        spacing = min(sqrt(m.geometry.area) * 0.053, min(s.width, s.height) * 0.033)
+        length = (5 + int(rolls.item(1) * 9)) * spacing * 1.8
+        start = edge.length * rolls.item(2)
+        middle = edge.interpolate((start + 0.5 * length) % edge.length)
+        uid = identity(m.id, "shelf fragments")
+        margin = m.origin.margin if isinstance(m.origin, Mainland) else Margin.CONTINENTAL
+        site = chains.Site(key(uid, "chain"), margin, s.glacial_air(middle.y), 2 * spacing, length)
+        return cls(Fragments(uid, m.id), site, edge, start)
+
+    @override
+    def plan(self, form: chains.ChainForm, water: OpenWater) -> Planned | None:
+        size, length = self.site.size, self.site.length * form.track.reach
+        points = offshore(self.edge, self.start, length, min(size / 4, length / 32))
+        middle = len(points) // 2
+        centre = points[middle : middle + 1, :2]
+        outward = points[middle : middle + 1, 2:] * size / 2
+        if water.occupied.covers(Point(centre + outward)):
+            if water.occupied.covers(Point(centre - outward)):
+                return None
+            points[:, 2:] *= -1
+        return Planned(self.founding, forms.CoursePlan(form, self.site.key, size, length, points))
+
+
+@dataclass(frozen=True)
+class Plume(Opportunity):
+    """Volcanoes left behind as the sea floor passes over a hot spot."""
+
+    founding: HotSpot
+    head: Point
+    heading: float
+
+    @override
+    def plan(self, form: chains.ChainForm, water: OpenWater) -> Planned | None:
+        site, head = self.site, self.head
+        founding = self.founding
+        if form.closed:
+            end = (head.x + site.size * cos(self.heading), head.y + site.size * sin(self.heading))
+            track = LineString([(head.x, head.y), end])
+            founding = replace(founding, track=track)
+        points = np.array([head.x, head.y, self.heading])
+        return Planned(founding, forms.CoursePlan(form, site.key, site.size, site.length, points))
+
+
+def shelf_edges(seed: int, s: Scale, c: Controls, land: list[Landmass]) -> list[Opportunity]:
+    rolls = keyed(seed, "shelf chains", [key(m.id, "shelf") for m in land], 3)
+    return [
+        ShelfEdge.off(m, rolls[i, :], s)
+        for i, m in enumerate(land)
+        if rolls.item(i, 0) < c.fragmentation * 1.65
+    ]
+
+
+def plumes(seed: int, c: Controls, water: OpenWater) -> list[Opportunity]:
+    s = water.scale
+    found: list[Opportunity] = []
     heads: list[Point] = []
-    plumes = draws(seed, "plume count", 1)
-    for i in range(1 + int(plumes.item(0) * 4)):
+    for i in range(1 + int(draws(seed, "plume count", 1).item(0) * 4)):
         uid = identity(seed, f"plume/{i}")
         roll = key(uid, "track")
         params = draws(roll, "plume radius and direction", 2)
-        radius = span * (0.009 + 0.018 * params.item(0)) * sqrt(c.land_fraction)
-        candidates = draws(roll, "head", 32, 2) * [s.width, s.height] + s.bounds[:2]
-        best: tuple[float, Point] | None = None
-        for j in range(len(candidates)):
-            point = Point(candidates[j, :])
-            room = min(
-                point.distance(occupied),
-                s.margin(point.x, point.y),
-                *(
-                    hypot(min(abs(point.x - h.x), s.width - abs(point.x - h.x)), point.y - h.y)
-                    if s.cylindrical
-                    else point.distance(h)
-                    for h in heads
-                ),
-            )
-            if room > 6 * radius and (not best or room > best[0]):
-                best = room, point
-        if best:
-            head = best[1]
-            heads.append(head)
-            specs.append(
-                chains.Site(
-                    roll,
-                    "oceanic",
-                    s.planet.glacial_air(s.latitude(head.y)),
-                    2 * radius,
-                    8 * 2.8 * radius,
-                )
-            )
-            guides.append((head, params.item(1) * tau))
-            origins.append((uid, Origin("oceanic", radius=radius)))
-    return specs, guides, origins
+        radius = min(s.width, s.height) * (0.009 + 0.018 * params.item(0)) * sqrt(c.land_fraction)
+        tries = draws(roll, "head", 32, 2) * [s.width, s.height] + s.bounds[:2]
+        candidates = [Point(tries[j, :]) for j in range(len(tries))]
+        head = max(candidates, key=lambda p: water.room(p, heads))
+        if water.room(head, heads) <= 6 * radius:
+            continue
+        heads.append(head)
+        site = chains.Site(
+            roll, Margin.OCEANIC, s.glacial_air(head.y), 2 * radius, 8 * 2.8 * radius
+        )
+        found.append(Plume(HotSpot(uid, radius), site, head, params.item(1) * tau))
+    return found
 
 
-def shelf_route(
-    guide: LineString, start: float, length: float, size: float, occupied: Geometry
-) -> Field | None:
-    points = offshore(guide, start, length, min(size / 4, length / 32))
-    mid = points[len(points) // 2, :]
-    if occupied.covers(Point(mid[:2] + mid[2:] * size / 2)):
-        if occupied.covers(Point(mid[:2] - mid[2:] * size / 2)):
-            return None
-        points[:, 2:] *= -1
-    return points
+def archipelagos(seed: int, c: Controls, land: list[Landmass], water: OpenWater) -> list[Member]:
+    """Raise chains in turn, each in the water the ones before it left open."""
+    if c.land_fraction == 0:
+        return []
+    detail = water.scale.detail
+    places = [*shelf_edges(seed, water.scale, c, land), *plumes(seed, c, water)]
+    chosen = chains.select(seed, detail, [place.site for place in places])
+    planned = [
+        plan
+        for place, form in zip(places, chosen, strict=True)
+        if form is not None and (plan := place.plan(form, water)) is not None
+    ]
+    laid = forms.chains(seed, c.roughness / 0.55, detail, [p.course for p in planned])
+    found: list[Member] = []
+    for plan, chain in zip(planned, laid, strict=True):
+        members = plan.founding.members(chain, water, c.roughness) if chain is not None else []
+        if members:
+            found.extend(members)
+            water = water.without(union(m.land.geometry for m in members))
+    return found

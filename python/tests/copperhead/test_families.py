@@ -8,6 +8,7 @@ from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.coasts import BY_KEY as COASTS
 from atlas.generation.copperhead.catalogues.coasts import Causes
 from atlas.generation.copperhead.catalogues.islands import BY_KEY, OUTLINE_DRAWS, Setting
+from atlas.generation.copperhead.catalogues.tectonics import Margin
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.families import resolution
 from atlas.generation.copperhead.families.islands import Islands, Isle, Shelf, occurrence
@@ -22,7 +23,7 @@ from atlas.generation.copperhead.processes.continents import (
     region,
     resolve,
 )
-from atlas.generation.copperhead.products.continents import Continents, Landmass
+from atlas.generation.copperhead.products.continents import Continents, IslandDomain, Landmass
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.shapes import Frame, realize
 from atlas.generation.copperhead.spatial import Geometry, GroundIndex, union
@@ -47,12 +48,12 @@ def test_shelf_population_survives_direct_and_nested_refinement() -> None:
     assert len(sequence) > len(root.islands.subjects)
     assert not d.placed
     crop = (130000.0, 300000.0, 220000.0, 1200000.0)
-    direct = region(root, crop)
-    quiet = region(resolve(world, Controls()), crop)
+    direct = region(root, root.scale.window(crop))
+    quiet = region(resolve(world, Controls()), world.scale.window(crop))
     assert len(direct.islands.resolved) > 5 + len(quiet.islands.resolved)
-    intermediate = region(root, (90000, 120000, 240000, 1450000))
+    intermediate = region(root, root.scale.window((90000, 120000, 240000, 1450000)))
     assert not root.islands.within(intermediate.domain).subjects
-    nested = region(intermediate, crop)
+    nested = region(intermediate, intermediate.scale.window(crop))
     for parent, child in ((root, direct), (root, intermediate), (intermediate, nested)):
         prior = parent.islands.distributions[0]
         current = child.islands.distributions[0]
@@ -78,12 +79,8 @@ def test_shelf_population_survives_direct_and_nested_refinement() -> None:
 def test_detail_does_not_spend_satellites_until_constituents_can_be_placed() -> None:
     isle = occurrence(
         identity(6, "isle"),
-        MAIN,
         Point(400000, 200000),
-        BY_KEY["continentalIsle"],
-        (27000.0, 9000.0),
-        0.0,
-        0.55,
+        IslandDomain(MAIN, "continentalIsle", (27000.0, 9000.0), 0.0, 0.55),
     )
     root = resolve(Continents(13, PLAIN, (), Family(subjects=(isle,))), Controls())
     whole = root.islands.resolved[0]
@@ -91,7 +88,7 @@ def test_detail_does_not_spend_satellites_until_constituents_can_be_placed() -> 
     assert size
     assert root.scale.detail < size < root.scale.resolve_m
     assert not whole.decomposed
-    child = region(root, (300000, 120000, 500000, 280000))
+    child = region(root, root.scale.window((300000, 120000, 500000, 280000)))
     assert any(s.id == whole.id and s.decomposed for s in child.islands.resolved)
     parts = [s for s in child.islands.resolved if s.parent == whole.id]
     assert parts
@@ -104,12 +101,8 @@ def test_detail_does_not_spend_satellites_until_constituents_can_be_placed() -> 
 def test_established_sites_resettle_but_locked_positions_and_claims_survive() -> None:
     subject = occurrence(
         identity(9, "isle"),
-        MAIN,
         Point(249500, 200000),
-        BY_KEY["outerIslet"],
-        (600.0, 400.0),
-        0.0,
-        0.55,
+        IslandDomain(MAIN, "outerIslet", (600.0, 400.0), 0.0, 0.55),
     )
     uncertain = replace(subject, uncertainty_m=24000.0)
     world = Continents(7, PLAIN, (PIN,), Family(subjects=(uncertain,)))
@@ -128,7 +121,7 @@ def test_established_sites_resettle_but_locked_positions_and_claims_survive() ->
 
 
 def test_effect_can_reach_inside_a_crop_from_an_external_subject() -> None:
-    s = occurrence(MAIN, MAIN, Point(100, 100), BY_KEY["outerIslet"], (20.0, 10.0), 0.0, 0.55)
+    s = occurrence(MAIN, Point(100, 100), IslandDomain(MAIN, "outerIslet", (20.0, 10.0), 0.0, 0.55))
     crop = box(500, 0, 900, 200)
     assert not Family(subjects=(s,)).within(crop).subjects
     held = replace(s, effects=(Effect(600.0, "test"),))
@@ -137,12 +130,12 @@ def test_effect_can_reach_inside_a_crop_from_an_external_subject() -> None:
 
 def test_planet_controls_feed_catalogue_rules_before_terrain_exists() -> None:
     fjord = COASTS["fjord"]
-    normal = Causes(1, Planet().glacial_air(35.0), "continental", relief=900.0)
+    normal = Causes(1, Planet().glacial_air(35.0), Margin.CONTINENTAL, relief=900.0)
     ice = replace(normal, cold=Planet(glaciation=0.8).glacial_air(35.0))
     assert fjord.weight(ice) > 0.5
     assert fjord.weight(normal) == 0.0
     assert Planet().glacial_air(None) is None
-    unknown = Causes(1, None, "shelf")
+    unknown = Causes(1, None, Margin.SHELF)
     skerry = COASTS["skerry-strandflat"]
     assert fjord.weight(unknown) == skerry.weight(unknown) == 0.0
     assert skerry.weight(replace(unknown, cold=ice.cold)) > 0.5
@@ -221,12 +214,8 @@ def test_longer_shelf_supports_more_peers_at_the_same_physical_spacing() -> None
 def test_no_open_water_within_uncertainty_keeps_the_established_site_pending() -> None:
     s = occurrence(
         identity(6, "isle"),
-        MAIN,
         Point(244000, 200000),
-        BY_KEY["outerIslet"],
-        (600.0, 400.0),
-        0.0,
-        0.55,
+        IslandDomain(MAIN, "outerIslet", (600.0, 400.0), 0.0, 0.55),
     )
     s = replace(s, uncertainty_m=1000.0)
     parent = Continents(13, PLAIN, (PIN,), Family(subjects=(s,)))
@@ -238,15 +227,15 @@ def test_no_open_water_within_uncertainty_keeps_the_established_site_pending() -
 def test_unbuilt_whole_cannot_spawn_an_orphan_satellite_group() -> None:
     s = occurrence(
         identity(6, "isle"),
-        MAIN,
         Point(256000, 200000),
-        BY_KEY["continentalIsle"],
-        (27000.0, 9000.0),
-        0.0,
-        0.55,
+        IslandDomain(MAIN, "continentalIsle", (27000.0, 9000.0), 0.0, 0.55),
     )
     parent = Continents(13, PLAIN, (PIN,), Family(subjects=(s,)))
-    child = region(parent, (210000, 120000, 340000, 280000), Controls(roughness=0, fragmentation=0))
+    child = region(
+        parent,
+        parent.scale.window((210000, 120000, 340000, 280000)),
+        Controls(roughness=0, fragmentation=0),
+    )
     assert child.islands.pending == (s,)
     assert not child.islands.resolved
 
@@ -254,12 +243,8 @@ def test_unbuilt_whole_cannot_spawn_an_orphan_satellite_group() -> None:
 def narrow_island() -> Isle:
     return occurrence(
         identity(7, "sound"),
-        MAIN,
         Point(400000, 200000),
-        BY_KEY["soundForelandIsle"],
-        (2100.0, 370.0),
-        0.0,
-        0.55,
+        IslandDomain(MAIN, "soundForelandIsle", (2100.0, 370.0), 0.0, 0.55),
     )
 
 
@@ -269,7 +254,7 @@ def test_established_narrow_island_gets_banks_when_detail_allows() -> None:
     assert s.radii.extent_m < PLAIN.detail
     root = resolve(Continents(13, PLAIN, (), Family(subjects=(s,))), Controls())
     assert root.islands.pending == (s,)
-    child = region(root, (350000, 150000, 450000, 250000))
+    child = region(root, root.scale.window((350000, 150000, 450000, 250000)))
     assert child.islands.resolved[0].id == s.id
     assert child.land[0].id == s.id
 
@@ -279,7 +264,7 @@ def test_child_draws_the_visible_end_of_an_established_offscreen_island() -> Non
     parent = resolve(Continents(13, PLAIN, (), Family(subjects=(island,))), Controls())
     assert parent.islands.pending == (island,)
     assert not parent.land
-    child = region(parent, (400100, 197000, 405100, 203000))
+    child = region(parent, parent.scale.window((400100, 197000, 405100, 203000)))
     assert not child.domain.covers(island.centre)
     visible = next(s for s in child.islands.resolved if s.id == island.id)
     assert visible.centre == island.centre
@@ -305,8 +290,7 @@ def test_effect_can_be_resolved_without_population_or_body_work() -> None:
         raise AssertionError("Only the effect reaches this crop")
 
     family, ground = resolution.resolve(
-        scale,
-        scale.frame,
+        resolution.View(scale, scale.frame),
         Family(subjects=(emitter,)),
         realization=resolution.Realization(articulate=articulate, footprint=footprint),
     )

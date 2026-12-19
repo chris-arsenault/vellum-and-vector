@@ -10,23 +10,50 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
-from atlas.generation.copperhead.catalogues.landforms.mountains import (
-    MountainStyle,
-    to_pixel,
-    Refinement,
-    refine_window,
-    N,
-    PLANS,
-    SMOOTH_LEVELS,
-    ASYM_LEVELS,
-    SMOOTH_NAMES,
-    ASYM_NAMES,
-)
-from atlas.generation.copperhead.catalogues.landforms.mountains import run as _run
+from atlas.generation.copperhead.catalogues.landforms.belts import N, Belt
+from atlas.generation.copperhead.catalogues.landforms.mountains import MountainStyle
+from atlas.generation.copperhead.catalogues.landforms.plans import Folds, Massif, Spine
+from atlas.generation.copperhead.catalogues.landforms.sampling import ROOT
+
+PLANS = (Spine(), Massif(), Folds())
+SMOOTH_LEVELS = (0.0, 0.5, 1.0)
+ASYM_LEVELS = (0.0, 0.35, 0.7)
+SMOOTH_NAMES = ("peaked", "worn", "rounded")
+ASYM_NAMES = ("symmetric", "tilted", "escarpment")
 
 
-def run(st, seed):
-    return vars(_run(st, seed, n=N))
+def label(st: MountainStyle) -> str:
+    smooth = int(np.argmin([abs(st.smooth - v) for v in SMOOTH_LEVELS]))
+    asym = int(np.argmin([abs(st.asym - v) for v in ASYM_LEVELS]))
+    return f"{SMOOTH_NAMES[smooth]} · {ASYM_NAMES[asym]} · {st.plan.name}"
+
+
+def stages(st, uplift, network, surface) -> dict:
+    return dict(
+        st=st,
+        uplift=uplift,
+        network=network,
+        B=uplift.height,
+        R=surface.hardness,
+        h1=surface.weathered,
+        h2=surface.height,
+        A=surface.drainage,
+    )
+
+
+def run(st: MountainStyle, seed: int) -> dict:
+    uplift = st.uplift(Belt.cover(ROOT, N), seed)
+    ridgeline = st.ridgeline(uplift, seed)
+    network = st.root(seed, N)
+    result = stages(st, uplift, network, st.whole(network, N, seed))
+    return result | dict(skw=ridgeline.crest, peaks=ridgeline.peaks)
+
+
+def zoom(st: MountainStyle, parent, centre: tuple[float, float], step: float, seed: int) -> dict:
+    half = 0.5 / (parent.zoom * step)
+    (x, y) = centre
+    network = st.refine(parent, (x - half, y - half, x + half, y + half), seed)
+    return dict(network=network, h2=st.closer(network, N, seed).height)
 
 
 def latin_square() -> list[list[MountainStyle]]:
@@ -42,11 +69,10 @@ def latin_square() -> list[list[MountainStyle]]:
 def sections(
     r: dict, us: tuple[float, ...] = (-0.24, -0.12, 0.0, 0.12, 0.24), n_pts: int = 300
 ):
-    v_div = r["base"].P.v_div
     da = np.linspace(-0.42, 0.42, n_pts)
     out = []
     for u in us:
-        pts = np.array([to_pixel(u, d, v_div) for d in da])
+        pts = np.array([r["uplift"].pixel(u, d) for d in da])
         out.append(
             ndi.map_coordinates(
                 r["h2"], [pts[:, 1], pts[:, 0]], order=1, mode="nearest"
@@ -58,9 +84,9 @@ def sections(
 def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
     """Render 3x3 Multi-Scale Refinement Sheet: 1x World -> 5x Country -> 25x Province across 3 mountain habits."""
     exemplars = [
-        MountainStyle(0.0, 0.0, "spine"),  # Peaked symmetric cordillera
-        MountainStyle(0.7, 0.0, "folds"),  # Peaked escarpment fold-and-thrust belt
-        MountainStyle(0.35, 0.5, "massif"),  # Worn tilted dendritic massif
+        MountainStyle(0.0, 0.0, Spine()),  # Peaked symmetric cordillera
+        MountainStyle(0.7, 0.0, Folds()),  # Peaked escarpment fold-and-thrust belt
+        MountainStyle(0.35, 0.5, Massif()),  # Worn tilted dendritic massif
     ]
     rows_data = []
     hmax = 0.0
@@ -71,11 +97,11 @@ def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
         score = np.zeros_like(r1["h2"])
         score[150:362, 150:362] = sheets.flank_score(r1["h2"])[150:362, 150:362]
         iy, ix = np.unravel_index(int(np.argmax(score)), r1["h2"].shape)
-        w0 = r1["base"].window
+        w0 = r1["network"].window
         cx = w0[0] + (ix + 0.5) / N * (w0[2] - w0[0])
         cy = w0[1] + (iy + 0.5) / N * (w0[3] - w0[1])
-        r5 = vars(refine_window(st, r1["network"], Refinement((cx, cy), 5.0), seed=seed))
-        r25 = vars(refine_window(st, r5["network"], Refinement((cx, cy), 5.0), seed=seed))
+        r5 = zoom(st, r1["network"], (cx, cy), 5.0, seed)
+        r25 = zoom(st, r5["network"], (cx, cy), 5.0, seed)
         hmax = max(hmax, float(np.percentile(r1["h2"], 99.95)))
         rows_data.append((st, r1, r5, r25, (cx, cy)))
 
@@ -89,7 +115,7 @@ def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
         for j, (r, zoom_total) in enumerate([(r1, 1.0), (r5, 5.0), (r25, 25.0)]):
             ax = axs[i, j]
             ax.imshow(sheets.shade_abs(r["h2"], hmax, vx=140.0, dx=1.0 / zoom_total))
-            win = r["base"].window
+            win = r["network"].window
             span = win[2] - win[0]
             if j < 2:
                 # Draw child 1/5 zoom box
@@ -114,7 +140,7 @@ def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
         axs[i, 0].text(
             -0.03,
             0.5,
-            st.label(),
+            label(st),
             color="#ccc",
             fontsize=11,
             rotation=90,
@@ -156,7 +182,7 @@ def render_all(
         written.append(
             sheets.save_stage_sheet(
                 r,
-                sq[ri][rj].label(),
+                label(sq[ri][rj]),
                 out_dir / f"mountains_stages_r{ri}c{rj}_s{seed}.png",
             )
         )
@@ -164,7 +190,7 @@ def render_all(
 
     res = [[run(sq[i][j], seed) for j in range(3)] for i in range(3)]
     hmax = max(float(np.percentile(r["h2"], 99.95)) for row in res for r in row)
-    cell_titles = [[sq[i][j].plan for j in range(3)] for i in range(3)]
+    cell_titles = [[sq[i][j].plan.name for j in range(3)] for i in range(3)]
     row_labels = [f"{SMOOTH_NAMES[i]}  (smooth {SMOOTH_LEVELS[i]})" for i in range(3)]
     col_labels = [f"{ASYM_NAMES[j]}  (asym {ASYM_LEVELS[j]})" for j in range(3)]
     title = f"9 mountain types (Latin square: rows = age, cols = cross-section, plan form rotates)  ·  seed {seed}"
@@ -205,7 +231,7 @@ def render_all(
     )
     written.append(
         sheets.save_stage_sheet(
-            res[0][0], sq[0][0].label(), out_dir / f"mountains_stages_r0c0_s{seed}.png"
+            res[0][0], label(sq[0][0]), out_dir / f"mountains_stages_r0c0_s{seed}.png"
         )
     )
 
@@ -213,7 +239,7 @@ def render_all(
     np.savez_compressed(
         archive,
         **{
-            f"r{i}c{j}_{result['st'].plan}": result["h2"]
+            f"r{i}c{j}_{result['st'].plan.name}": result["h2"]
             for i, row in enumerate(res)
             for j, result in enumerate(row)
         },
@@ -233,7 +259,7 @@ def render_all(
                 for i in range(3)
             ]
             rc = [[run(styles[i][j], seed) for j in range(3)] for i in range(3)]
-            ct = [[plan for _ in range(3)] for _ in range(3)]
+            ct = [[plan.name for _ in range(3)] for _ in range(3)]
             written.append(
                 sheets.save_latin_plan(
                     rc,
@@ -241,8 +267,8 @@ def render_all(
                     row_labels,
                     col_labels,
                     hmax,
-                    out_dir / f"mountains_cube_{plan}_s{seed}.png",
-                    f"plan form: {plan}  ·  rows = age, cols = cross-section  ·  seed {seed}",
+                    out_dir / f"mountains_cube_{plan.name}_s{seed}.png",
+                    f"plan form: {plan.name}  ·  rows = age, cols = cross-section  ·  seed {seed}",
                 )
             )
     return written

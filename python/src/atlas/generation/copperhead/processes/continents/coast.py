@@ -1,7 +1,9 @@
-"""Select causes and reach lengths here. The form library shapes all courses together."""
+"""Draw coastlines. Causes and reach lengths are chosen here and the form library shapes them."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
+from functools import cached_property
+from itertools import islice
 from math import atan2, cos, exp, sin
 
 import numpy as np
@@ -48,12 +50,7 @@ def warp(seed: int, s: Scale, c: Controls, land: list[Landmass]) -> list[Landmas
 
         return p + cap[:, None] * np.column_stack((bend("east"), bend("north")))
 
-    dense = [
-        geo.segmentize(g, step)
-        for m in land
-        for g in (m.geometry, m.origin.axis, m.origin.track)
-        if g is not None
-    ]
+    dense = [geo.segmentize(g, step) for m in land for g in (m.geometry, *m.origin.guides)]
     rows = [coords(g) for g in dense]
     displaced = displace(np.vstack(rows))
     cuts_at = np.cumsum([len(row) for row in rows[:-1]], dtype=np.int64)
@@ -64,11 +61,7 @@ def warp(seed: int, s: Scale, c: Controls, land: list[Landmass]) -> list[Landmas
     result: list[Landmass] = []
     for m in land:
         g = area(next(images))
-        origin = replace(
-            m.origin,
-            axis=next(images) if m.origin.axis is not None else None,
-            track=next(images) if m.origin.track is not None else None,
-        )
+        origin = m.origin.bent(images)
         unchanged = [len(p.interiors) for p in polygons(g)] == [
             len(p.interiors) for p in polygons(m.geometry)
         ]
@@ -76,43 +69,40 @@ def warp(seed: int, s: Scale, c: Controls, land: list[Landmass]) -> list[Landmas
     return result
 
 
+# Wavelength of the regional variation in offshore rock exposure, in metres.
+EXPOSURE_M = 8000.0
+
+
 @dataclass(frozen=True)
-class Arc:
+class Stretch:
+    """Part of one rim, seen from its middle at the width of the coastal band."""
+
+    ring: LineString
     start: float
     end: float
-    centre: XY
-    causes: forms.Causes
+    band: float
 
+    def at(self, distance: float) -> Point:
+        return self.ring.interpolate(distance)
 
-def sample(line: LineString, d: float) -> Point:
-    return line.interpolate(d)
+    @property
+    def middle(self) -> float:
+        return (self.start + self.end) / 2
 
+    @cached_property
+    def centre(self) -> Point:
+        return self.at(self.middle)
 
-def cuts(lengths: list[tuple[int, float, float]]) -> list[list[float]]:
-    """Draw successive lognormal reaches. Absorb a short tail into its neighbour."""
-    ends: list[list[float]] = [[] for _ in lengths]
-    todo = list(range(len(lengths)))
-    chunk = 0
-    while todo:
-        normals = keyed(0, f"reach lengths/{chunk}", [lengths[i][0] for i in todo], 32, normal=True)
-        more: list[int] = []
-        for row, i in enumerate(todo):
-            _, total, mean = lengths[i]
-            start = ends[i][-1] if ends[i] else 0.0
-            for j in range(len(normals[row, :])):
-                end = start + mean * exp(0.4 * normals.item(row, j))
-                if end >= total:
-                    if ends[i] and total - start < mean / 2:
-                        ends[i].pop()
-                    ends[i].append(total)
-                    break
-                ends[i].append(end)
-                start = end
-            else:
-                more.append(i)
-        todo = more
-        chunk += 1
-    return ends
+    @cached_property
+    def heading(self) -> float:
+        before = self.at(max(self.start, self.middle - self.band))
+        after = self.at(min(self.end, self.middle + self.band))
+        return atan2(after.y - before.y, after.x - before.x)
+
+    def inland(self, bands: float) -> Point:
+        away = bands * self.band
+        p = self.centre
+        return Point(p.x - away * sin(self.heading), p.y + away * cos(self.heading))
 
 
 @dataclass(frozen=True)
@@ -123,109 +113,238 @@ class CoastContext:
     conditions: tuple[Conditions, ...] = ()
     grain_at: Callable[[Field], Field] | None = None
 
+    def nearest(self, point: Point) -> Conditions:
+        return min(self.conditions, key=lambda seen: seen.point.distance(point))
+
+    def beside(self, stretch: Stretch) -> Conditions:
+        """What was seen along a stretch and inland of it."""
+        if not self.conditions:
+            return Conditions(stretch.centre)
+        reliefs = [self.nearest(stretch.inland(bands)).relief for bands in (1, 2, 4)]
+        wonders = [
+            self.nearest(p).wonders
+            for p in (stretch.at(stretch.start), stretch.centre, stretch.at(stretch.end))
+        ]
+        steam, breach, crystal = zip(*wonders, strict=True)
+        return Conditions(
+            stretch.centre,
+            max((h for h in reliefs if h is not None), default=None),
+            self.nearest(stretch.inland(1)).grain,
+            (max(steam), max(breach), max(crystal)),
+        )
+
+    def along(self, stretches: list[Stretch]) -> list[Conditions]:
+        seen = [self.beside(stretch) for stretch in stretches]
+        if self.grain_at is None or not stretches:
+            return seen
+        grain = self.grain_at(np.array([(p.x, p.y) for p in (s.inland(1) for s in stretches)]))
+        return [replace(c, grain=grain.item(i)) for i, c in enumerate(seen)]
+
 
 DEFAULT_CONTEXT = CoastContext()
+OPEN_SEA = Polygon()
 
 
-def reaches(
-    m: Landmass,
-    j: int,
-    line: LineString,
-    s: Scale,
-    ends: list[float],
-    band: float,
-    context: CoastContext,
-) -> list[Arc]:
-    conditions, grain_at = context.conditions, context.grain_at
-    start = 0.0
-    result: list[Arc] = []
-    probes: list[tuple[float, float]] = []
-    angles: list[float] = []
-    for k, end in enumerate(ends):
-        mid = (start + end) / 2
-        p = sample(line, mid)
-        uid = key(m.id, f"coast/{band}/{j}/{k}")
-        a, b = sample(line, start), sample(line, end)
+@dataclass(frozen=True)
+class Arc:
+    start: float
+    end: float
+    centre: XY
+    causes: forms.Causes
 
-        def nearest(point: Point) -> Conditions:
-            return min(conditions, key=lambda observation: observation.point.distance(point))
+    def within(self, offset: float, length: float) -> "Arc | None":
+        """The part of this arc on a run starting at an offset along the same rim."""
+        start, end = max(0.0, self.start - offset), min(length, self.end - offset)
+        return replace(self, start=start, end=end) if start < end else None
 
-        relief = grain = concordance = None
-        wonders: tuple[float, float, float] = (0.0, 0.0, 0.0)
-        angle = 0.0
-        if conditions or grain_at is not None:
-            before, after = sample(line, max(start, mid - band)), sample(line, min(end, mid + band))
-            angle = atan2(after.y - before.y, after.x - before.x)
 
-            if grain_at is not None:
-                probes.append((p.x - band * sin(angle), p.y + band * cos(angle)))
-                angles.append(angle)
-        if conditions:
+@dataclass(frozen=True)
+class Rim:
+    """One whole shore of a landmass, and the runs of it being drawn."""
 
-            def inland(factor: float, p: Point = p, angle: float = angle) -> Conditions:
-                return nearest(
-                    Point(p.x - factor * band * sin(angle), p.y + factor * band * cos(angle))
-                )
+    mass: Landmass
+    number: int
+    ring: LineString
+    runs: tuple[LineString, ...]
+    detached: bool
 
-            grain = inland(1).grain
-            if grain is not None:
-                concordance = cos(grain - angle) ** 2
-            relief = max(
-                (h for f in (1, 2, 4) if (h := inland(f).relief) is not None), default=None
+    def arcs(self, ends: list[float], band: float, s: Scale, context: CoastContext) -> list[Arc]:
+        starts = [0.0, *ends[:-1]]
+        stretches = [
+            Stretch(self.ring, start, end, band) for start, end in zip(starts, ends, strict=True)
+        ]
+        arcs: list[Arc] = []
+        for k, (stretch, seen) in enumerate(zip(stretches, context.along(stretches), strict=True)):
+            p = stretch.centre
+            parent = min(self.mass.reaches, key=lambda r: p.distance(r.line), default=None)
+            grain = seen.grain
+            causes = forms.Causes(
+                key(self.mass.id, f"coast/{band}/{self.number}/{k}"),
+                s.planet.glacial_air(s.latitude(p.y)),
+                self.mass.origin.margin,
+                parent.form if parent else None,
+                seen.relief,
+                None if grain is None else cos(grain - stretch.heading) ** 2,
+                grain,
+                seen.wonders,
             )
-            values = [nearest(pt).wonders for pt in (a, p, b)]
-            wonders = (
-                max(v[0] for v in values),
-                max(v[1] for v in values),
-                max(v[2] for v in values),
-            )
-        parent = min(m.reaches, key=lambda r: p.distance(r.line), default=None)
-        cause = forms.Causes(
-            uid,
-            s.planet.glacial_air(s.latitude(p.y)),
-            m.origin.kind,
-            parent.form if parent else None,
-            relief,
-            concordance,
-            grain,
-            wonders,
+            arcs.append(Arc(stretch.start, stretch.end, (p.x, p.y), causes))
+        return arcs
+
+    def on(self, run: LineString, arcs: list[Arc]) -> list[Arc]:
+        """Measure from the parent ring's origin, including a run across its closing point."""
+        if run is self.ring:
+            return arcs
+        offset = self.ring.project(run.interpolate(0.0))
+        shifted = (
+            arc.within(offset - lap, run.length) for lap in (0.0, self.ring.length) for arc in arcs
         )
-        result.append(Arc(start, end, (p.x, p.y), cause))
-        start = end
-    if grain_at is not None and probes:
-        strikes = grain_at(np.asarray(probes))
-        for i, arc in enumerate(result):
-            strike = strikes.item(i)
-            result[i] = replace(
-                arc,
-                causes=replace(arc.causes, grain=strike, concordance=cos(strike - angles[i]) ** 2),
+        return [arc for arc in shifted if arc is not None]
+
+
+@dataclass(frozen=True)
+class Drawn:
+    """One run of shore as it came in and as the form library redrew it."""
+
+    course: forms.Course
+    points: Field
+
+    @property
+    def resolved(self) -> bool:
+        return len(self.points) >= RING_POINTS
+
+    @property
+    def outline(self) -> Field:
+        return self.points if self.resolved else self.course.points
+
+    def change(self) -> Geometry:
+        """Ground which changed sides. The two crossings of an open run stay fixed."""
+        before = self.course.points
+        if self.course.closed:
+            return Polygon(before).symmetric_difference(area(Polygon(self.points)))
+        path = np.vstack((before[0:1], self.points[1:-1], before[-1:], before[::-1]))
+        return area(Polygon(path))
+
+
+@dataclass(frozen=True)
+class Shores:
+    """The rims of a landmass, polygon by polygon with each exterior first."""
+
+    mass: Landmass
+    polygons: tuple[tuple[Rim, ...], ...]
+
+    @classmethod
+    def of(cls, mass: Landmass, domain: Geometry | None) -> "Shores":
+        number = 0
+        found: list[tuple[Rim, ...]] = []
+        for polygon, detached in mass.components():
+            whole = orient(polygon)
+            rings = (whole.exterior, *whole.interiors)
+            rims = (
+                Rim(mass, number + i, ring, visible(ring, domain), detached)
+                for i, ring in enumerate(rings)
             )
-    return result
+            found.append(tuple(rim for rim in rims if rim.runs))
+            number += len(rings)
+        return cls(mass, tuple(found))
+
+    @property
+    def rims(self) -> Iterator[Rim]:
+        return (rim for polygon in self.polygons for rim in polygon)
+
+    @property
+    def count(self) -> int:
+        return sum(len(rim.runs) for rim in self.rims)
+
+    def own_band(self, detail: float) -> tuple[float, float]:
+        """The narrowest cay sets the largest inlet its island group can carry."""
+        rims = [p.exterior for p in polygons(self.mass.geometry)]
+        width = min(1.75 * Polygon(r).area / r.length for r in rims)
+        finest = max(detail, width / 28, sum(r.length for r in rims) / 240)
+        return finest, max(finest, width)
+
+    def whole(self, drawn: list[Drawn]) -> Geometry:
+        """Rebuild complete rings directly, keeping each polygon's own holes."""
+        outlines = iter([d.outline for d in drawn])
+        rings = [list(islice(outlines, len(polygon))) for polygon in self.polygons]
+        return union(area(Polygon(outer, holes)) for outer, *holes in rings)
+
+    def cropped(self, drawn: list[Drawn], domain: Geometry) -> Geometry:
+        """Replace only the coast in view, leaving the rest of the parent's outline."""
+        before = area(self.mass.geometry.intersection(domain))
+        changes = [d.change() for d in drawn if d.resolved]
+        return area(before.symmetric_difference(union(changes))) if changes else before
+
+    def redrawn(
+        self, drawn: list[Drawn], rocks: list[Geometry], domain: Geometry | None
+    ) -> Landmass | None:
+        body = self.whole(drawn) if domain is None else self.cropped(drawn, domain)
+        # Track the new outlines of known islets, even when a crop splits one.
+        islets = list(rocks)
+        if self.mass.detached is not None:
+            components = geo.get_parts(body)
+            islets.extend(parts(components[geo.intersects(self.mass.detached, components)]))
+        if rocks:
+            body = area(geo.disjoint_subset_union_all([body, *rocks]))
+        if body.is_empty:
+            return None
+        reaches = {r.causes.key: r for d in drawn if d.resolved for r in d.course.runs}
+        return replace(
+            self.mass,
+            geometry=body,
+            detached=geo.disjoint_subset_union_all(islets) if islets else None,
+            reaches=tuple(reaches.values()) or self.mass.reaches,
+        )
 
 
-def clipped_arcs(ring: LineString, line: LineString, arcs: list[Arc]) -> list[Arc]:
-    """Measure from the parent ring's origin, including a run across its closing point."""
-    offset = ring.project(line.interpolate(0.0))
-    local: list[Arc] = []
-    for shift in (0.0, ring.length):
-        for arc in arcs:
-            start = max(0.0, arc.start + shift - offset)
-            end = min(line.length, arc.end + shift - offset)
-            if start < end:
-                local.append(replace(arc, start=start, end=end))
-    return local
+def visible(ring: LineString, domain: Geometry | None) -> tuple[LineString, ...]:
+    """The runs of a ring inside a crop, without the cuts along its border."""
+    if domain is None:
+        return (ring,)
+    if not domain.intersects(ring):
+        return ()
+    pieces = geo.get_parts(ring.intersection(domain).difference(domain.boundary))
+    return tuple(p for p in parts(pieces) if isinstance(p, LineString) and p.length > 0)
 
 
-def island_band(m: Landmass, detail: float) -> tuple[float, float]:
-    """The narrowest cay sets the largest inlet its island group can carry."""
-    rims = [p.exterior for p in polygons(m.geometry)]
-    width = min(1.75 * Polygon(r).area / r.length for r in rims)
-    finest = max(detail, width / 28, sum(r.length for r in rims) / 240)
-    return finest, max(finest, width)
+@dataclass(frozen=True)
+class Division:
+    """A rim to divide into successive lognormal reaches."""
+
+    key: int
+    length: float
+    mean: float
+
+    def extend(self, ends: list[float], normals: Field) -> list[float]:
+        """Continue from earlier ends. Absorb a short tail into its neighbour."""
+        ends = ends.copy()
+        for j in range(len(normals)):
+            start = ends[-1] if ends else 0.0
+            end = start + self.mean * exp(0.4 * normals.item(j))
+            if end < self.length:
+                ends.append(end)
+                continue
+            if ends and self.length - start < self.mean / 2:
+                ends.pop()
+            return [*ends, self.length]
+        return ends
+
+    def complete(self, ends: list[float]) -> bool:
+        return bool(ends) and ends[-1] >= self.length
 
 
-# Wavelength of the regional variation in offshore rock exposure, in metres.
-EXPOSURE_M = 8000.0
+def divide(rims: list[Division]) -> list[list[float]]:
+    """Draw in chunks, as a long rim can need any number of reaches."""
+    ends: list[list[float]] = [[] for _ in rims]
+    todo = list(range(len(rims)))
+    chunk = 0
+    while todo:
+        normals = keyed(0, f"reach lengths/{chunk}", [rims[i].key for i in todo], 32, normal=True)
+        for row, i in enumerate(todo):
+            ends[i] = rims[i].extend(ends[i], normals[row, :])
+        todo = [i for i in todo if not rims[i].complete(ends[i])]
+        chunk += 1
+    return ends
 
 
 def exposed(seed: int, scale: Scale, bodies: list[tuple[int, Field]]) -> list[tuple[int, Field]]:
@@ -243,178 +362,96 @@ def exposed(seed: int, scale: Scale, bodies: list[tuple[int, Field]]) -> list[tu
     return [body for i, body in enumerate(bodies) if peaks.item(i) > 0]
 
 
-type Ring = tuple[int, LineString, bool]
-type Request = tuple[Landmass, int, LineString, float, list[LineString]]
-type Bands = list[tuple[int, float, float]]
+def fences(fixed: Geometry) -> list[Field]:
+    """Shores of established land, which nothing drawn here may cross."""
+    return [coords(r) for p in polygons(fixed) for r in (p.exterior, *p.interiors)]
 
 
-def ring_layout(
-    land: list[Landmass], s: Scale, coarsest: float | None, domain: Geometry | None
-) -> tuple[list[Ring], list[list[list[int]]], list[Request], Bands]:
-    rings: list[Ring] = []
-    # For complete rings we can rebuild the polygon directly, preserving holes.
-    layouts: list[list[list[int]]] = [[] for _ in land]
-    requests: list[Request] = []
-    bands: Bands = []
-    for i, m in enumerate(land):
-        j = 0
-        start = len(rings)
-        fine, broad = island_band(m, s.detail) if coarsest is None else (s.detail, coarsest)
-        for polygon, islet in m.components():
-            poly = orient(polygon)
-            layout: list[int] = []
-            layouts[i].append(layout)
-            for ring in (poly.exterior, *poly.interiors):
-                j += 1
-                if domain is not None and not domain.intersects(ring):
-                    continue
-                runs = (
-                    [ring]
-                    if domain is None
-                    else parts(geo.get_parts(ring.intersection(domain).difference(domain.boundary)))
-                )
-                if not runs:
-                    continue
-                lines: list[LineString] = []
-                requests.append((m, j - 1, ring, broad, lines))
-                for line in runs:
-                    if not isinstance(line, LineString) or line.length <= 0:
-                        continue
-                    layout.append(len(rings))
-                    rings.append((i, line, islet))
-                    lines.append(line)
-        if coarsest is None and len(rings) > start:
-            bands.append((len(rings) - start, fine, broad))
-    return rings, layouts, requests, bands
+@dataclass(frozen=True)
+class Draughtsman:
+    """Draws coasts on one chart, around established land and within what is known there."""
 
+    seed: int
+    scale: Scale
+    roughness: float
+    fixed: Geometry = OPEN_SEA
+    context: CoastContext = DEFAULT_CONTEXT
 
-def shape(
-    seed: int,
-    s: Scale,
-    c: Controls,
-    land: list[Landmass],
-    coarsest: float | None,
-    fixed: Geometry,
-    context: CoastContext = DEFAULT_CONTEXT,
-) -> list[Landmass]:
-    domain = context.domain
-    rings, layouts, requests, bands = ring_layout(land, s, coarsest, domain)
-    fences = shore_fences(fixed)
-    if not rings:
-        return land
-    endings = cuts(
-        [(key(m.id, f"ring/{j}"), ring.length, 24 * band) for m, j, ring, band, _ in requests]
-    )
-    arcs: list[list[Arc]] = []
-    for (m, j, ring, band, lines), ends in zip(requests, endings, strict=True):
-        parent_arcs = reaches(m, j, ring, s, ends, band, context)
-        arcs.extend(
-            parent_arcs if domain is None else clipped_arcs(ring, line, parent_arcs)
-            for line in lines
-        )
-    courses = select_courses(seed, rings, arcs)
-    if coarsest is not None:
+    def islands(self, land: list[Landmass]) -> list[Landmass]:
+        """Shape new islands at every wavelength each one is wide enough to carry."""
+        shores = self.survey(land)
+        own = [s.own_band(self.scale.detail) for s in shores]
+        bands = [(s.count, *band) for s, band in zip(shores, own, strict=True) if s.count]
+        return self.draw(shores, [broad for _, broad in own], bands)
+
+    def refine(self, land: list[Landmass], coarsest: float) -> list[Landmass]:
+        """Add the wavelengths between what is already drawn and this chart's detail."""
+        shores = self.survey(land)
         # The parent sampled at half its detail. Its shortest wavelength spans
         # four samples. Keep reach selection at the inherited physical detail.
-        upper = 2 * coarsest if domain is not None else coarsest
-        bands = [(len(rings), s.detail, max(upper, s.detail))]
-    shaped, detached = forms.shores(seed, c.roughness / 0.55, bands, courses, fences)
-    revised = [
-        m.geometry if domain is None else area(m.geometry.intersection(domain)) for m in land
-    ]
-    additions: list[list[Geometry]] = [[] for _ in land]
-    changes, records = record_changes(len(land), rings, courses, shaped, domain)
-    for index, ring_points in exposed(seed, s, detached):
-        if len(ring_points) >= RING_POINTS:
-            additions[rings[index][0]].append(area(Polygon(ring_points)))
-    result: list[Landmass] = []
-    for i, m in enumerate(land):
-        if domain is None:
-            revised[i] = rebuild(layouts[i], shaped, courses)
-        elif changes[i]:
-            revised[i] = area(revised[i].symmetric_difference(union(changes[i])))
-        updated = update_islets(m, revised[i], additions[i], records[i])
-        if updated is not None:
-            result.append(updated)
-    return result
+        upper = coarsest if self.context.domain is None else 2 * coarsest
+        detail = self.scale.detail
+        bands = [(sum(s.count for s in shores), detail, max(upper, detail))]
+        return self.draw(shores, [coarsest for _ in shores], bands)
 
+    def survey(self, land: list[Landmass]) -> list[Shores]:
+        return [Shores.of(m, self.context.domain) for m in land]
 
-def select_courses(seed: int, rings: list[Ring], arcs: list[list[Arc]]) -> list[forms.Course]:
-    choices = iter(forms.coasts(seed, [a.causes for row in arcs for a in row]))
-    courses: list[forms.Course] = []
-    for (_, line, islet), row in zip(rings, arcs, strict=True):
-
-        def trace(a: Arc, line: LineString = line) -> LineString:
-            segment = substring(line, a.start, a.end)
-            return segment if isinstance(segment, LineString) else line
-
-        stretches = tuple(
-            forms.Reach(a.start, a.end, form, a.causes, a.centre, trace(a))
-            for a in row
-            if (form := next(choices)) is not None
+    def draw(
+        self, shores: list[Shores], widths: list[float], bands: list[tuple[int, float, float]]
+    ) -> list[Landmass]:
+        if not any(s.count for s in shores):
+            return [s.mass for s in shores]
+        courses = self.courses(
+            [(rim, width) for s, width in zip(shores, widths, strict=True) for rim in s.rims]
         )
-        courses.append(forms.Course(coords(line), line.is_closed, stretches, islet))
-    return courses
+        shaped, bodies = forms.shores(
+            self.seed, self.roughness / 0.55, bands, courses, fences(self.fixed)
+        )
+        rocks: dict[int, list[Geometry]] = {}
+        for course, ring in exposed(self.seed, self.scale, bodies):
+            if len(ring) >= RING_POINTS:
+                rocks.setdefault(course, []).append(area(Polygon(ring)))
+        drawn = enumerate(map(Drawn, courses, shaped))
+        result: list[Landmass] = []
+        for s in shores:
+            own = list(islice(drawn, s.count))
+            nearby = [rock for i, _ in own for rock in rocks.get(i, ())]
+            mass = s.redrawn([d for _, d in own], nearby, self.context.domain)
+            if mass is not None:
+                result.append(mass)
+        return result
 
-
-def record_changes(
-    count: int,
-    rings: list[Ring],
-    courses: list[forms.Course],
-    shaped: list[Field],
-    domain: Geometry | None,
-) -> tuple[list[list[Geometry]], list[list[forms.Reach]]]:
-    changes: list[list[Geometry]] = [[] for _ in range(count)]
-    records: list[list[forms.Reach]] = [[] for _ in range(count)]
-    for (i, line, _), course, points in zip(rings, courses, shaped, strict=True):
-        if len(points) < RING_POINTS:
-            continue
-        records[i].extend(course.runs)
-        if domain is None:
-            continue
-        if line.is_closed:
-            changes[i].append(Polygon(line).symmetric_difference(area(Polygon(points))))
-        else:
-            # Only replace actual coast. The two parent crossings stay fixed.
-            path = np.vstack(
-                (course.points[0:1], points[1:-1], course.points[-1:], course.points[::-1])
+    def courses(self, rims: list[tuple[Rim, float]]) -> list[forms.Course]:
+        """Choose a form for each reach of each run. Reaches belong to the whole rim."""
+        endings = divide(
+            [
+                Division(key(rim.mass.id, f"ring/{rim.number}"), rim.ring.length, 24 * band)
+                for rim, band in rims
+            ]
+        )
+        runs: list[tuple[Rim, LineString, list[Arc]]] = []
+        for (rim, band), ends in zip(rims, endings, strict=True):
+            arcs = rim.arcs(ends, band, self.scale, self.context)
+            runs.extend((rim, run, rim.on(run, arcs)) for run in rim.runs)
+        chosen = iter(forms.coasts(self.seed, [a.causes for _, _, arcs in runs for a in arcs]))
+        return [
+            forms.Course(
+                coords(run),
+                run.is_closed,
+                reaches(run, zip(arcs, chosen, strict=False)),
+                rim.detached,
             )
-            changes[i].append(area(Polygon(path)))
-    return changes, records
-
-
-def rebuild(layouts: list[list[int]], shaped: list[Field], courses: list[forms.Course]) -> Geometry:
-    rebuilt: list[Geometry] = []
-    for layout in layouts:
-        outlines = [
-            shaped[k] if len(shaped[k]) >= RING_POINTS else courses[k].points for k in layout
+            for rim, run, arcs in runs
         ]
-        rebuilt.append(area(Polygon(outlines[0], outlines[1:])))
-    return union(rebuilt)
 
 
-def update_islets(
-    m: Landmass, body: Geometry, additions: list[Geometry], records: list[forms.Reach]
-) -> Landmass | None:
-    # Track the new outlines of known islets, even when a crop splits one.
-    islets = list(additions)
-    if m.detached is not None:
-        components = geo.get_parts(body)
-        islets.extend(parts(components[geo.intersects(m.detached, components)]))
-    if additions:
-        body = area(geo.disjoint_subset_union_all([body, *additions]))
-    if body.is_empty:
-        return None
-    return replace(
-        m,
-        geometry=body,
-        detached=geo.disjoint_subset_union_all(islets) if islets else None,
-        reaches=tuple({r.causes.key: r for r in records}.values()) or m.reaches,
-    )
-
-
-def shore_fences(fixed: Geometry) -> list[Field]:
-    fences: list[Field] = []
-    for polygon in polygons(fixed):
-        fences.extend(coords(r) for r in (polygon.exterior, *polygon.interiors))
-    return fences
+def reaches(run: LineString, chosen: Iterable[tuple[Arc, str | None]]) -> tuple[forms.Reach, ...]:
+    found: list[forms.Reach] = []
+    for arc, form in chosen:
+        if form is None:
+            continue
+        piece = substring(run, arc.start, arc.end)
+        line = piece if isinstance(piece, LineString) else run
+        found.append(forms.Reach(arc.start, arc.end, form, arc.causes, arc.centre, line))
+    return tuple(found)

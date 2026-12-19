@@ -7,7 +7,7 @@ import shapely as geo
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.substrate import Spectra
+from atlas.generation.copperhead.catalogues.substrate import Spectra, Uplands
 from atlas.generation.copperhead.catalogues.tectonics import Role
 from atlas.generation.copperhead.grid import smoothstep
 from atlas.generation.copperhead.processes.continents import Coast
@@ -73,14 +73,13 @@ def develop(coast: Coast, st: Structure, seed: int, roughness: float) -> Substra
         fine += values * soften(
             np.equal(samples.crust, CRUST_KEYS.index(crust)).astype(float).reshape(shape)
         )
-    land = fields.land(
+    uplands = Uplands(
         blend([r.base_m for r in facts]),
         blend([r.swells_m for r in facts]),
         blend([r.hills_m for r in facts]),
         ridged,
-        fine * (0.6 + 0.8 * hardness),
-        roughness,
     )
+    land = uplands.rise(fields, fine * (0.6 + 0.8 * hardness), roughness)
 
     def mask(crust: Crust) -> Field:
         return np.equal(samples.crust, CRUST_KEYS.index(crust)).astype(float).reshape(shape)

@@ -10,18 +10,17 @@ from shapely.affinity import translate
 from shapely.ops import nearest_points
 
 from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.catalogues.geography import PathSystem, Strand
 from atlas.generation.copperhead.catalogues.tectonics import (
-    OCEANIC,
-    RIFTING,
     SPREADING,
     SUBDUCTION,
     Role,
 )
 from atlas.generation.copperhead.chance import draws, fields
 from atlas.generation.copperhead.contacts import band, carve
-from atlas.generation.copperhead.families.provinces import province
-from atlas.generation.copperhead.families.systems import PathSystem, route
+from atlas.generation.copperhead.families.provinces import Suite, province
 from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.provinces import Block, Trace
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import (
@@ -29,7 +28,6 @@ from atlas.generation.copperhead.spatial import (
     coords,
     copies,
     crop,
-    parts,
     polygons,
     union,
 )
@@ -53,20 +51,6 @@ def chart(shape: Geometry, s: Scale) -> Geometry:
     )
 
 
-def clipped(
-    paths: list[Trace],
-    system: PathSystem,
-    role: Role,
-    axis: Geometry,
-    width: float,
-    mask: Geometry,
-    slot: str,
-) -> None:
-    for j, line in enumerate(parts(geo.get_parts(axis.intersection(mask)))):
-        if isinstance(line, LineString) and line.length > 0:
-            paths.append(route(system, line, width, f"{slot}/{j}", role=role))
-
-
 def shelves(land: Continents, paths: list[Trace], water: Geometry) -> Geometry:
     banks: list[Geometry] = []
     s = land.scale
@@ -78,34 +62,16 @@ def shelves(land: Continents, paths: list[Trace], water: Geometry) -> Geometry:
         width = min(sqrt(g.area) * 0.072, 190000.0, min(s.width, s.height) * 0.08)
         seed = key(m.id, "shelf")
         banks.append(band(g.boundary, width, 1.0, seed))
-        if origin.mainland is not None and origin.mainland in shapes:
-            images = copies(shapes[origin.mainland], s)
+        host = origin.mainland if isinstance(origin, Island) else None
+        if host is not None and host in shapes:
+            images = copies(shapes[host], s)
             for p in polygons(g):
                 a, b = nearest_points(p, min(images, key=p.distance))
                 if not a.equals(b):
                     banks.append(band(LineString([a, b]), width * 0.4, 1.0, seed))
-        if origin.kind == "oceanic" and origin.track is not None:
-            system = origin.chain_id or m.id
-            if system not in tracks:
-                paths.append(
-                    route(
-                        PathSystem(system, m.id, OCEANIC),
-                        origin.track,
-                        origin.radius * 3.4,
-                        "track",
-                    )
-                )
-                tracks.add(system)
-        if origin.kind == "rifted" and origin.axis is not None:
-            clipped(
-                paths,
-                PathSystem(m.id, m.id, RIFTING),
-                RIFTING.paired,
-                origin.axis,
-                origin.half_opening,
-                water,
-                "opening",
-            )
+        courses = [t for t in origin.seafloor(m.id, water) if t.domain.system not in tracks]
+        paths.extend(courses)
+        tracks.update(t.domain.system for t in courses)
     return crop(union(banks), s)
 
 
@@ -131,18 +97,12 @@ def trench(land: Continents, arc: Trace, water: Geometry, paths: list[Trace]) ->
     # Hold the seaward side along this arc, even across small islands.
     offshore, depth = (left, dl) if np.median(dl) < np.median(dr) else (right, dr)
     wet = depth < 0
+    system = PathSystem(d.system, d.host, SUBDUCTION)
     for run in np.split(np.arange(len(a)), np.flatnonzero(~wet) + 1):
         keep = run[wet[run]]
         if len(keep) > 1:
-            clipped(
-                paths,
-                PathSystem(d.system, d.host, SUBDUCTION),
-                SUBDUCTION.paired,
-                LineString(offshore[keep]),
-                width,
-                water,
-                str(keep.item(0)),
-            )
+            strand = Strand(system, SUBDUCTION.paired, width, str(keep.item(0)))
+            paths.extend(strand.within(LineString(offshore[keep]), water))
 
 
 def heading(g: Geometry, bearing: float) -> float:
@@ -159,6 +119,15 @@ def heading(g: Geometry, bearing: float) -> float:
         2 * cov.item(0, 1) + grain * sin(2 * bearing),
         cov.item(0, 0) - cov.item(1, 1) + grain * cos(2 * bearing),
     )
+
+
+def spreading_room(land: Continents, basin: Geometry, at: Field) -> Field:
+    """Distance from each point to land and to the edge of its basin, in chart metres."""
+    x, y, e, n = basin.bounds
+    edge = np.minimum(at[:, 1] - y, n - at[:, 1])
+    if not land.scale.cylindrical or e - x < land.scale.width:
+        edge = np.minimum(edge, np.minimum(at[:, 0] - x, e - at[:, 0]))
+    return np.minimum(-land.distance(at), edge)
 
 
 def spreading(land: Continents, p: Block, seed: int, paths: list[Trace]) -> None:
@@ -178,31 +147,20 @@ def spreading(land: Continents, p: Block, seed: int, paths: list[Trace]) -> None
     base = np.array([(x + e) * 0.5, (y + n) * 0.5]) + (u[:, None] - 0.5) * along
     stations = base[:, None, :] + (v[:, :, None] - 0.5) * across
     q = stations.reshape(-1, 2)
-    edge = np.minimum(q[:, 1] - y, n - q[:, 1])
-    if not land.scale.cylindrical or w < land.scale.width:
-        edge = np.minimum(edge, np.minimum(q[:, 0] - x, e - q[:, 0]))
-    clearance = np.minimum(-land.distance(q), edge)
     uv = np.column_stack((np.repeat(u, 35), v.ravel()))
-    score = clearance / span + 0.06 * fields("route", [seed], uv, 0.38, 2).ravel()
+    score = spreading_room(land, g, q) / span + 0.06 * fields("route", [seed], uv, 0.38, 2).ravel()
     score[~geo.contains_xy(g, q[:, 0], q[:, 1])] = -np.inf
     scores = score.reshape(v.shape)
     previous = 0.3 + 0.4 * roll.item(0, 1)
     offset = 0.0
     shift = 3 + int(6 * roll.item(0, 2))
-    system = identity(p.id, "spreading")
+    system = PathSystem(identity(p.id, "spreading"), p.id, SPREADING)
     guide: list[Field] = []
 
     def emit(i: int) -> None:
         if len(guide) > 1:
-            clipped(
-                paths,
-                PathSystem(system, p.id, SPREADING),
-                SPREADING.primary,
-                LineString(np.asarray(guide)),
-                width,
-                g,
-                str(i),
-            )
+            ridge = Strand.primary(system, width, str(i))
+            paths.extend(ridge.within(LineString(np.asarray(guide)), g))
         guide.clear()
 
     for i in range(len(u)):
@@ -218,15 +176,9 @@ def spreading(land: Continents, p: Block, seed: int, paths: list[Trace]) -> None
             guide.append(end)
             emit(i)
             offset = (0.032 + 0.041 * roll.item(i, 2)) * (-1 if offset > 0 else 1)
-            clipped(
-                paths,
-                PathSystem(system, p.id, SPREADING),
-                SPREADING.paired,
-                LineString([end, station + offset * across]),
-                width * SPREADING.companion_width,
-                g,
-                str(i),
-            )
+            breadth = width * SPREADING.companion_width
+            transform = Strand(system, SPREADING.paired, breadth, str(i))
+            paths.extend(transform.within(LineString([end, station + offset * across]), g))
         guide.append(station + offset * across)
     emit(len(u))
 
@@ -251,9 +203,8 @@ def compose(
                 uid = identity(body.id, f"{crust}/{i}")
                 local = key(uid, str(seed))
                 r = draws(local, "basin", 2)
-                p = province(
-                    uid, body.id, crop(g, land.scale), crust, c.orientation + tau * r.item(0)
-                )
+                suite = Suite(crust, c.orientation + tau * r.item(0))
+                p = province(uid, body.id, crop(g, land.scale), suite)
                 blocks.append(p)
                 if (
                     crust == SPREADING.crust

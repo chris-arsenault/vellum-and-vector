@@ -1,6 +1,7 @@
 """Planar GEOS operations shared by topology consumers and generation."""
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from math import ceil, hypot
 
 import numpy as np
@@ -48,6 +49,36 @@ def crop(g: Geometry, scale: Scale) -> Geometry:
     return area(
         union(c.intersection(scale.frame) for c in copies(g, scale) if scale.frame.intersects(c))
     )
+
+
+@dataclass(frozen=True)
+class Refinement:
+    """Ground inside a parent map that a child is drawing again, more finely."""
+
+    domain: Geometry
+    chart: Scale
+    parent: Scale
+
+    @property
+    def detail(self) -> float:
+        return self.chart.detail
+
+    @property
+    def previous(self) -> float:
+        return self.parent.detail
+
+    @property
+    def sharper(self) -> bool:
+        return self.detail < self.previous
+
+    @property
+    def period(self) -> float | None:
+        return self.parent.width if self.parent.cylindrical else None
+
+    @property
+    def offsets(self) -> tuple[float, ...]:
+        """How far to carry something of the parent's to find each of its images."""
+        return (0.0,) if self.period is None else (0.0, -self.period, self.period)
 
 
 def coords(g: Geometry) -> Field:

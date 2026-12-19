@@ -7,7 +7,7 @@ import numpy as np
 
 from atlas.generation.copperhead.catalogues.magic.aurora import cleave, deposit
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes.magic import crystallize
+from atlas.generation.copperhead.processes.magic import Shoreland, crystallize
 from atlas.generation.copperhead.products.magic import Aurora
 from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Samples
 from atlas.generation.copperhead.products.terrain import Surface
@@ -83,7 +83,7 @@ def test_refinement_keeps_the_plane_and_does_not_reapply_broad_relief() -> None:
     z[:, :50] = -300
     shore = x - 108500
     child, change = crystallize(
-        12, WORLD, bed(grid), Surface(grid, z), shore, replace(parent, axis=axis)
+        12, WORLD, Shoreland(Surface(grid, z), shore), bed(grid), replace(parent, axis=axis)
     )
     surface = Surface(grid, z).raised(change.metres)
     assert np.cos(2 * child.axis).min() > 0.95

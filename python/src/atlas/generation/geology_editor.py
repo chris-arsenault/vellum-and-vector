@@ -14,7 +14,6 @@ from shapely.affinity import translate
 
 from atlas.contracts import MapRef
 from atlas.generation.controls import Moisture, OceanCirculation, Temperature, Wind, WorldPast
-from atlas.generation.copperhead.catalogues.landforms.mountains import Crests
 from atlas.generation.copperhead.families.landforms import feature, outline
 from atlas.generation.copperhead.families.resolution import Subject
 from atlas.generation.copperhead.planet import Planet
@@ -29,6 +28,7 @@ from atlas.generation.copperhead.products.climate import (
 )
 from atlas.generation.copperhead.products.continents import Landmass
 from atlas.generation.copperhead.products.landforms import Feature
+from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.provinces import Province
 from atlas.generation.geology_features import clipped, kind
 from atlas.generation.geology_rasters import coverage
@@ -73,7 +73,7 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
         add(
             m,
             0,
-            "landmass" if m.origin.kind == "continental" else "island",
+            "island" if isinstance(m.origin, Island) else "landmass",
         )
     for b in w.structure.blocks:
         add(b, 1, b.domain.crust)
@@ -180,7 +180,6 @@ def reshape(original: Feature, change: ShapeEdit) -> Feature:
             bearing=atan2(b[1] - a[1], b[0] - a[0]),
             axis=axis,
             half_widths=(),
-            crests=Crests(),
         )
     if not change.points and f.width == original.domain.width:
         return replace(original, domain=f, pinned=True)

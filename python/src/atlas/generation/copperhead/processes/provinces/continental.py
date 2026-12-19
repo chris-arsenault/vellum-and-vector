@@ -7,18 +7,19 @@ from shapely import LineString
 
 from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues import tectonics as settings
+from atlas.generation.copperhead.catalogues.geography import PathSystem, Strand
 from atlas.generation.copperhead.chance import draws, fields
-from atlas.generation.copperhead.contacts import band, carve, site, trace
-from atlas.generation.copperhead.families.provinces import province
-from atlas.generation.copperhead.families.systems import PathSystem, route
+from atlas.generation.copperhead.contacts import Root, Walk, band, carve, site
+from atlas.generation.copperhead.families.provinces import Suite, province
 from atlas.generation.copperhead.products.continents import Landmass
+from atlas.generation.copperhead.products.origins import Mainland
 from atlas.generation.copperhead.products.provinces import Block, Trace
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry, polygons
 from atlas.generation.materials.crust import Crust
 
 from .controls import Controls
-from .terranes import partition
+from .terranes import Fabric, partition
 
 
 def compose(m: Landmass, seed: int, s: Scale, c: Controls) -> tuple[list[Block], list[Trace]]:
@@ -28,9 +29,9 @@ def compose(m: Landmass, seed: int, s: Scale, c: Controls) -> tuple[list[Block],
     roll = draws(source, "setting", 3, 5)
     bearing = c.orientation + (roll.item(0, 0) - 0.5) * pi
     span = sqrt(m.geometry.area)
-    if not m.origin.continental:
-        crust = settings.OCEANIC.crust if m.origin.kind == "oceanic" else Crust.SHIELD
-        blocks.append(province(identity(m.id, "island"), m.id, m.geometry, crust, bearing))
+    if not isinstance(m.origin, Mainland):
+        suite = Suite(m.origin.crust, bearing)
+        blocks.append(province(identity(m.id, "island"), m.id, m.geometry, suite))
         return blocks, paths
     width = span * (0.028 + 0.062 * roll.item(0, 1))
     detail = 0.0 if s.adaptive == 1 else s.detail
@@ -50,7 +51,7 @@ def compose(m: Landmass, seed: int, s: Scale, c: Controls) -> tuple[list[Block],
         setting = settings.deform(strain)
         axis = bearing + 1.8 * strain
         reach = span * sqrt(c.spacing) * (0.038 + 0.034 * r.item(1))
-        arms = trace(rest, start, axis, reach, setting.steps, local)
+        arms = Walk(reach, setting.steps, local).system(rest, Root(start, axis))
         if not arms:
             continue
         breadth = setting.width(reach, r.item(2))
@@ -58,25 +59,19 @@ def compose(m: Landmass, seed: int, s: Scale, c: Controls) -> tuple[list[Block],
         if shape.is_empty:
             continue
         crust = setting.crust if r.item(3) < c.diversity else Crust.SHIELD
-        blocks.append(province(uid, m.id, shape, crust, axis, setting))
+        blocks.append(province(uid, m.id, shape, Suite(crust, axis, setting)))
         if setting.active(c.activity, r.item(4)):
+            system = PathSystem(identity(uid, "structure"), uid, setting, breadth_seed=local)
             paths.extend(
-                route(
-                    PathSystem(identity(uid, "structure"), uid, setting),
-                    line,
-                    breadth,
-                    str(j),
-                    breadth_seed=local,
-                )
-                for j, line in enumerate(arms)
+                Strand.primary(system, breadth, str(j)).along(line) for j, line in enumerate(arms)
             )
     if rest.is_empty:
         return blocks, paths
-    blocks_left = partition(rest, source, bearing, span, 3 + round(4 / c.spacing), s)
+    blocks_left = partition(rest, Fabric(source, bearing, span), 3 + round(4 / c.spacing), s)
     history = draws(source, "history", len(blocks_left), 2)
     for i, (shape, share, strike) in enumerate(blocks_left):
         crust = settings.block(share, c.diversity, history.item(i, 0), history.item(i, 1))
-        blocks.append(province(identity(m.id, f"block/{i}"), m.id, shape, crust, strike))
+        blocks.append(province(identity(m.id, f"block/{i}"), m.id, shape, Suite(crust, strike)))
 
     return blocks, paths
 
@@ -119,19 +114,14 @@ class Continent:
                     continue
                 active = setting.active(c.activity, roll.item(i + 1, 2), 0.58 * i)
                 crust = setting.crust if active else Crust.SEDIMENTARY
-                p = province(uid, m.id, shape, crust, bearing, setting if active else None)
+                p = province(uid, m.id, shape, Suite(crust, bearing, setting if active else None))
                 blocks.append(p)
                 if active:
-                    paths.append(
-                        route(
-                            PathSystem(identity(uid, "margin"), uid, setting),
-                            arc,
-                            p.domain.length * 0.23 / setting.companion_width,
-                            "arc",
-                        )
-                    )
+                    system = PathSystem(identity(uid, "margin"), uid, setting)
+                    breadth = p.domain.length * 0.23 / setting.companion_width
+                    paths.append(Strand.primary(system, breadth, "arc").along(arc))
         if not margin.is_empty:
             blocks.append(
-                province(identity(m.id, "margin"), m.id, margin, Crust.SEDIMENTARY, bearing)
+                province(identity(m.id, "margin"), m.id, margin, Suite(Crust.SEDIMENTARY, bearing))
             )
         return rest

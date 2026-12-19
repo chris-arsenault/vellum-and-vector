@@ -19,19 +19,20 @@ from atlas.generation.copperhead.processes.continents import (
     Instructions,
     Trace,
     adopt,
-    breakup,
-    growth,
     region,
     resolve,
     world,
 )
-from atlas.generation.copperhead.processes.continents.breakup import rift
+from atlas.generation.copperhead.processes.continents.breakup import HotSpot, OpenWater, rift
+from atlas.generation.copperhead.processes.continents.growth import FREE, PINNED, WET, Territory
+from atlas.generation.copperhead.processes.continents.mesh import Mesh
+from atlas.generation.copperhead.processes.continents.passages import passages
 from atlas.generation.copperhead.products.continents import (
     Continents,
     IslandDomain,
     Landmass,
-    Origin,
 )
+from atlas.generation.copperhead.products.origins import OceanicIsland, Rifted, ShelfIsland
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.shapes import ZERO, Motif, Roughness
 from atlas.generation.copperhead.spatial import coords, polygons, union
@@ -53,7 +54,7 @@ def test_land_budget_drives_the_complete_process() -> None:
     assert any(m.reaches for m in high.land)
     assert high.islands.distributions
     assert high.islands.resolved
-    assert all(m.origin.track is not None for m in high.land if m.origin.kind == "oceanic")
+    assert any(isinstance(m.origin, OceanicIsland) for m in high.land)
     assert all(
         a.geometry.intersection(b.geometry).area == 0
         for i, a in enumerate(high.land)
@@ -75,7 +76,7 @@ def test_pin_survives_growth_and_a_declaration_needs_free_water() -> None:
     assert declared.body is not None
     assert declared.pinned
     assert declared.domain.form is None
-    child = region(adopted, (600000, 150000, 700000, 250000))
+    child = region(adopted, adopted.scale.window((600000, 150000, 700000, 250000)))
     assert [s.id for s in child.islands.subjects] == [island.id]
     assert child.islands.resolved[0].domain == declared.domain
     assert child.islands.resolved[0].body == child.land[0].geometry
@@ -87,7 +88,7 @@ def test_refinement_obeys_causes_and_preserves_parent_crossings() -> None:
     parent = Continents(6, PLAIN, (PIN,))
     child = region(
         parent,
-        (210000, 180000, 290000, 220000),
+        parent.scale.window((210000, 180000, 290000, 220000)),
         context=CoastContext(
             conditions=(Conditions(Point(245000, 200000), 350, 0.0, (1.0, 0.0, 0.0)),)
         ),
@@ -118,7 +119,7 @@ def test_child_shapes_wavelengths_just_below_parent_resolution(
     parent = Continents(6, Scale(), (Landmass(MAIN, box(1e6, 1e6, 3e6, 2e6)),))
     child = region(
         parent,
-        (2800000.0, 1300000.0, 3200000.0, 1700000.0),
+        parent.scale.window((2800000.0, 1300000.0, 3200000.0, 1700000.0)),
         context=CoastContext(
             conditions=(Conditions(Point(2900000.0, 1500000.0), 350, 0.0, (1.0, 0.0, 0.0)),)
         ),
@@ -139,7 +140,7 @@ def test_finer_child_resolves_existing_subject_in_place() -> None:
     parent = Continents(9, PLAIN, (PIN,), family)
     assert subject.radii.extent_m < PLAIN.detail
     assert family.pending
-    child = region(parent, (240000, 180000, 320000, 220000))
+    child = region(parent, parent.scale.window((240000, 180000, 320000, 220000)))
     assert any(m.id == subject.id and m.geometry.covers(subject.centre) for m in child.land)
     assert any(s.id == subject.id for s in child.islands.resolved)
 
@@ -153,33 +154,25 @@ def test_longitude_seam_is_neither_a_coast_nor_a_second_ocean() -> None:
     distance = product.distance(np.array([[100.0, 200000.0], [400000.0, 200000.0]]))
     assert distance.item(0) < -150000
     assert distance.item(1) > 150000
-    child = region(product, (760000, 100000, 840000, 200000))
+    child = region(product, product.scale.window((760000, 100000, 840000, 200000)))
     assert not child.land
 
 
 def test_passages_open_inland_seas_without_crossing_protected_land() -> None:
-    mesh = growth.mesh(1, PLAIN, Controls(), union([]))
-    for i in range(len(mesh.sites)):
-        x, y = mesh.sites.item(i, 0), mesh.sites.item(i, 1)
-        r = (x - 400000) ** 2 + (y - 200000) ** 2
-        mesh.owners[i] = 0 if 60000**2 < r < 140000**2 else growth.FREE
-    assert not growth.passages(mesh, 2).is_empty
-    assert len(growth.components(mesh, water=True)) == 1
-    mesh.owners = [
-        growth.PIN
-        if 60000**2
-        < (mesh.sites.item(i, 0) - 400000) ** 2 + (mesh.sites.item(i, 1) - 200000) ** 2
-        < 140000**2
-        else growth.FREE
-        for i in range(len(mesh.sites))
-    ]
-    assert growth.passages(mesh, 2).is_empty
+    mesh = Mesh.cast(1, PLAIN, Controls())
+    distance = mesh.distances(mesh.lattice.owners(np.array([400000.0, 200000.0])).item())
+    ring = (distance > 60000) & (distance < 140000)
+    broken = Territory(mesh, [0 if ring.item(i) else FREE for i in range(ring.size)])
+    assert not passages(broken, 2).is_empty
+    assert len(broken.basins(WET)) == 1
+    protected = Territory(mesh, [PINNED if ring.item(i) else FREE for i in range(ring.size)])
+    assert passages(protected, 2).is_empty
 
 
 def test_child_coast_uses_the_parent_landmass_and_reach_forms() -> None:
     root = Continents(6, PLAIN, (PIN,))
-    parent = region(root, (210000, 140000, 290000, 210000))
-    child = region(parent, (238000, 160000, 262000, 190000))
+    parent = region(root, root.scale.window((210000, 140000, 290000, 210000)))
+    child = region(parent, parent.scale.window((238000, 160000, 262000, 190000)))
     coast = next(m for m in parent.land if m.id == MAIN)
     refined = next(m for m in child.land if m.id == coast.id)
     forms = {r.form for r in coast.reaches}
@@ -191,9 +184,9 @@ def test_skerries_form_patches_and_refine_without_shedding_more_islets() -> None
     # A circular coast gives every bearing the same opportunity for skerries.
     centre = Point(400000, 200000)
     scale = PLAIN.model_copy(update={"latitudes": (60.0, 70.0)})
-    island = Landmass(MAIN, centre.buffer(6000), Origin("shelf"))
+    island = Landmass(MAIN, centre.buffer(6000), ShelfIsland())
     parent = Continents(13, scale, (island,))
-    child = region(parent, (360000, 160000, 440000, 240000))
+    child = region(parent, parent.scale.window((360000, 160000, 440000, 240000)))
     rocks = child.land[0].detached
     assert rocks is not None
     pieces = polygons(rocks)
@@ -207,7 +200,9 @@ def test_skerries_form_patches_and_refine_without_shedding_more_islets() -> None
     x, y = rock.centroid.x, rock.centroid.y
     for radius in (1600, 800):
         parent = child
-        child = region(parent, (x - radius, y - radius, x + radius, y + radius))
+        child = region(
+            parent, parent.scale.window((x - radius, y - radius, x + radius, y + radius))
+        )
         assert child.land[0].detached is not None
         assert child.surface.intersection(rock).area > rock.area / 2
         assert all(p.intersects(parent.surface) for p in polygons(child.surface))
@@ -220,12 +215,12 @@ def test_rift_moves_intact_blocks_only_where_they_have_room() -> None:
 
     m = Landmass(MAIN, box(150000, 120000, 650000, 280000))
     split = rift(m, union([]), 1.0, 1000.0, PLAIN)
-    assert split.origin.axis
+    assert isinstance(split.origin, Rifted)
     assert split.origin.axis.length > 0
     assert split.geometry.difference(m.geometry).area > 0.01 * m.geometry.area
     assert split.geometry.geom_type == "MultiPolygon"
     blocked = rift(m, PLAIN.frame, 1.0, 1000.0, PLAIN)
-    assert blocked.origin.kind == "continental"
+    assert blocked.origin == m.origin
     assert blocked.geometry.equals(m.geometry)
 
 
@@ -241,21 +236,23 @@ def test_atoll_members_keep_their_course_identity_across_crops() -> None:
             for x in (320000.0, 390000.0, 460000.0)
         ],
     )
-    origin = Origin("oceanic")
-    all_members = breakup.lay(chain, MAIN, origin, union([]), PLAIN, 0.55)
+    founding = HotSpot(MAIN, 8000.0)
+    sea = OpenWater(PLAIN, union([]))
+    all_members = founding.members(chain, sea, 0.55)
     crossed = replace(chain, outlines=[chain.outlines[i] for i in (0, 0, 2)])
-    clear = breakup.lay(crossed, MAIN, origin, union([]), PLAIN, 0.55)
-    assert [s.id for _, s in clear] == [all_members[i][1].id for i in (0, 2)]
-    visible = breakup.lay(chain, MAIN, origin, box(300000, 190000, 340000, 210000), PLAIN, 0.55)
+    clear = founding.members(crossed, sea, 0.55)
+    assert [m.isle.id for m in clear] == [all_members[i].isle.id for i in (0, 2)]
+    blocked = OpenWater(PLAIN, box(300000, 190000, 340000, 210000))
+    visible = founding.members(chain, blocked, 0.55)
     assert len(visible) == 2
-    assert [s.id for _, s in visible] == [s.id for _, s in all_members[1:]]
+    assert [m.isle.id for m in visible] == [m.isle.id for m in all_members[1:]]
     world = resolve(
-        Continents(1, PLAIN, tuple(m for m, _ in all_members)),
+        Continents(1, PLAIN, tuple(m.land for m in all_members)),
         Controls(),
-        chains=tuple(s for _, s in all_members),
+        chains=tuple(m.isle for m in all_members),
     )
-    child = region(world, (370000, 160000, 500000, 240000))
+    child = region(world, world.scale.window((370000, 160000, 500000, 240000)))
     assert len(child.land) == 2
     assert {s.id for s in child.islands.resolved} == {m.id for m in child.land}
-    assert all(m.origin.form == "atoll-ring" and m.origin.chain_id == MAIN for m in child.land)
+    assert all(m.origin == all_members[0].land.origin for m in child.land)
     assert all(s.parent == MAIN and s.domain.form == "outerIslet" for s in child.islands.resolved)

@@ -1,6 +1,7 @@
 """Physical frame, geographic projection and independent solver and feature scales."""
 
 from collections.abc import Callable
+from enum import StrEnum
 from math import asin, degrees, radians, sin, sqrt
 from typing import Literal, Self
 
@@ -18,10 +19,28 @@ NORTH_POLE = 90
 type Bounds = tuple[float, float, float, float]
 
 
+class Quality(StrEnum):
+    """How much work a map is worth: its coarseness, and climate stations on its short side."""
+
+    coarse: float
+    stations: int
+
+    DRAFT = "draft", 2.0, 28
+    STANDARD = "standard", 1.0, 48
+    FINE = "fine", 0.5, 76
+
+    def __new__(cls, key: str, coarse: float, stations: int) -> Self:
+        entry = str.__new__(cls, key)
+        entry._value_ = key
+        entry.coarse = coarse
+        entry.stations = stations
+        return entry
+
+
 class Scale(BaseModel):
     model_config = ConfigDict(frozen=True, allow_inf_nan=False, extra="forbid")
     bounds: Bounds = (0.0, 0.0, 6e6, 3e6)
-    quality: Literal["draft", "standard", "fine"] = "draft"
+    quality: Quality = Quality.DRAFT
     adaptive: Literal[1, 2, 4, 8, 16, 32] | None = None
     latitudes: tuple[float, float] | None = (-70.0, 70.0)
     equal_area: bool = True
@@ -57,11 +76,11 @@ class Scale(BaseModel):
     @property
     def stations_across(self) -> int:
         """Climate stations along the short side of the frame."""
-        return {"draft": 28, "standard": 48, "fine": 76}[self.quality]
+        return self.quality.stations
 
     @property
     def coarse(self) -> float:
-        return {"draft": 2.0, "standard": 1.0, "fine": 0.5}[self.quality]
+        return self.quality.coarse
 
     @property
     def resolve_m(self) -> float:
@@ -107,6 +126,26 @@ class Scale(BaseModel):
         a, b = map(self.ordinate, self.latitudes)
         t = max(-1.0, min(1.0, a + (b - a) * (y - self.bounds[1]) / self.height))
         return degrees(asin(t)) if self.equal_area else t * 90
+
+    def window(self, bounds: Bounds, sampling: Self | None = None) -> Self:
+        """The chart of a map inside this one, at its own level of detail if it has one."""
+        west, south, east, north = bounds
+        inside = self.bounds[1] <= south and north <= self.bounds[3] and east - west <= self.width
+        if not self.cylindrical:
+            inside = inside and self.bounds[0] <= west and east <= self.bounds[2]
+        if not inside:
+            raise ValueError("Region lies outside parent")
+        lo, hi = self.latitude(south), self.latitude(north)
+        detail = sampling or self
+        return type(self)(
+            bounds=bounds,
+            quality=detail.quality,
+            planet=self.planet,
+            adaptive=detail.adaptive,
+            latitudes=(lo, hi) if lo is not None and hi is not None else None,
+            equal_area=self.equal_area,
+            cylindrical=False,
+        )
 
     def globe(self) -> Self:
         if not self.latitudes:

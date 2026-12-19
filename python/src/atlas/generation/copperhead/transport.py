@@ -82,24 +82,25 @@ class Arrivals:
         return np.vstack(launches)
 
 
-def transport(
-    grid: Grid,
-    medium: Field,
-    edges: Field,
-    launches: Field,
-    tolerance: float,
-    *,
-    wraps: bool,
-) -> Arrivals:
-    """Use cell coordinates and integrated flux across the sampled lane width."""
-    if not len(launches):
-        return Arrivals(grid, wraps, np.empty((0, 7)))
-    data = atlas_native.transport(
-        (len(grid.y), len(grid.x)),
-        buffer(medium),
-        buffer(edges) if len(edges) else None,
-        buffer(launches),
-        wraps,
-        tolerance,
-    )
-    return Arrivals(grid, wraps, unpack(data, 7))
+@dataclass(frozen=True)
+class Medium:
+    """What beams travel through: how each cell bends and weakens them, and reflecting edges."""
+
+    grid: Grid
+    rates: Field
+    edges: Field
+    wraps: bool
+
+    def carry(self, launches: Field, tolerance: float) -> Arrivals:
+        """Use cell coordinates and integrated flux across the sampled lane width."""
+        if not len(launches):
+            return Arrivals(self.grid, self.wraps, np.empty((0, 7)))
+        data = atlas_native.transport(
+            (len(self.grid.y), len(self.grid.x)),
+            buffer(self.rates),
+            buffer(self.edges) if len(self.edges) else None,
+            buffer(launches),
+            self.wraps,
+            tolerance,
+        )
+        return Arrivals(self.grid, self.wraps, unpack(data, 7))

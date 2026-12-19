@@ -115,6 +115,10 @@ class MoistureInputs:
         near, broad = self.wind.surface, self.wind.circulation.background
         return unit(near.east + ALOFT * broad.east, near.north + ALOFT * broad.north)
 
+    def monsoon(self) -> Field:
+        """Rain from winds that turn round with the season, before the planet's wetness."""
+        return 190 * self.wind.circulation.seasonal_reversal
+
     def journey(self, parent: Moisture | None) -> Journey:
         """Walk every station's air back to the sea, or to the edge of the map."""
         s = self.stations
@@ -269,8 +273,7 @@ def moisture(
     arrival = air.arrival(air.journey(parent), controls)
     yielded = arrival.vapour * air.ascent() * arrival.lift(controls.orographic_contrast)
     storms = 480 * air.storms * controls.storm_contribution
-    monsoon = 190 * air.wind.circulation.seasonal_reversal
-    rain = controls.wetness * (95 + 1500 * yielded + storms + monsoon)
+    rain = controls.wetness * (95 + 1500 * yielded + storms + air.monsoon())
     hollow = s.hollows(air.exterior)
     fog = air.fog(hollow, rain)
     rain += controls.wetness * 140 * fog

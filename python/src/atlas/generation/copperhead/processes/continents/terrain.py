@@ -7,7 +7,7 @@ from math import pow as power
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues import island_bank, island_relief
+from atlas.generation.copperhead.catalogues import island_bank
 from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.terrain import Edit, Surface, Window
@@ -100,7 +100,7 @@ def ground(land: Continents, grid: Grid, wavelength: float) -> Coast:
             if win is None or min(len(win.grid.x), len(win.grid.y)) < MIN_WINDOW_CELLS:
                 continue
             local = Grid((win.grid.x - ox) / unit, (win.grid.y - oy) / unit, grid.step / unit)
-            bank = island_bank.develop(site.style, list(site.nodes), local, site.seed)
-            z = island_relief.relief(bank).heights
+            bank = island_bank.develop(site.style, site.nodes, local, site.seed)
+            z = bank.relief().heights
             apply(win, z * power(unit, 0.58), bank.potential)
     return Coast(surface.apply(edits), distance, coverage)

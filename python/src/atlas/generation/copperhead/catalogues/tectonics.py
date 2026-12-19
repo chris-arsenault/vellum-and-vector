@@ -13,6 +13,15 @@ SHIELD_SHARE = 0.2
 SEDIMENTARY_HISTORY = 0.55
 
 
+class Margin(StrEnum):
+    """What stands behind a shore."""
+
+    CONTINENTAL = "continental"
+    RIFTED = "rifted"
+    SHELF = "shelf"
+    OCEANIC = "oceanic"
+
+
 class Role(StrEnum):
     FAULT = "fault"
     SUTURE = "suture"

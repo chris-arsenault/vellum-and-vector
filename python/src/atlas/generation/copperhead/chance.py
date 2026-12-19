@@ -18,13 +18,6 @@ def draws(seed: int, purpose: str, rows: int, count: int = 1) -> Field:
     return unpack(native.unit_draws(signed(seed), purpose, [str(seed)], 0, rows * count), count)
 
 
-def noise(
-    seed: int, purpose: str, points: Field, wavelength: float, spacing: float, *, octaves: int = 6
-) -> Field:
-    spectrum = Spectrum(wavelength, octaves, hurst=0.5, ridge_offset=0.0, ridge_gain=0.0)
-    return spectrum.sample(key(seed, purpose), buffer(points), spacing)
-
-
 @dataclass(frozen=True)
 class Spectrum:
     """Fractal shape parameters, independent of seed and sampling resolution."""
@@ -47,6 +40,15 @@ class Spectrum:
             pixel_span,
         )
         return np.frombuffer(raw, dtype=np.float64)
+
+
+def smooth(wavelength: float, octaves: int = 6) -> Spectrum:
+    """Even noise without ridges."""
+    return Spectrum(wavelength, octaves, hurst=0.5, ridge_offset=0.0, ridge_gain=0.0)
+
+
+def noise(seed: int, purpose: str, points: Field, spectrum: Spectrum, spacing: float) -> Field:
+    return spectrum.sample(key(seed, purpose), buffer(points), spacing)
 
 
 def keyed(

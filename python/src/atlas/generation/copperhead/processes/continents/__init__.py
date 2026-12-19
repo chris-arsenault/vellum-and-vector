@@ -1,5 +1,6 @@
 """Produce landmass topology independently of the world scheduler or GIS."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from time import perf_counter
 from uuid import UUID
@@ -14,14 +15,23 @@ from atlas.generation.copperhead.products.continents import (
     Continents,
     IslandDomain,
     Landmass,
-    Origin,
 )
-from atlas.generation.copperhead.scale import Bounds, Scale
-from atlas.generation.copperhead.spatial import Geometry, area, copies, crop, union
+from atlas.generation.copperhead.products.origins import OceanicIsland
+from atlas.generation.copperhead.scale import Scale
+from atlas.generation.copperhead.spatial import (
+    Geometry,
+    Refinement,
+    area,
+    copies,
+    crop,
+    union,
+)
 
-from . import breakup, coast, growth
-from .coast import CoastContext
+from . import breakup, growth
+from .coast import DEFAULT_CONTEXT, CoastContext, Draughtsman, warp
 from .controls import Conditions, Controls
+from .mesh import Mesh
+from .passages import passages
 from .terrain import Coast, ground
 
 __all__ = [
@@ -52,19 +62,70 @@ DEFAULT_CONTROLS = Controls()
 
 @dataclass(frozen=True)
 class Declaration:
+    """An island an author asks for by place and size, leaving its geology open."""
+
     id: UUID
     centre: Point
     radius: float
 
+    @property
+    def patch(self) -> Geometry:
+        return self.centre.buffer(self.radius)
+
+    def check(self, world: Continents) -> None:
+        if self.radius <= 0:
+            raise ValueError("An island needs a positive radius")
+        taken = {m.id for m in world.land} | {s.id for s in world.islands.subjects}
+        if self.id in taken:
+            raise ValueError("An island declaration needs a unique identity")
+
+    def afloat(self, world: Continents) -> bool:
+        """Whether the island stands in open water with room around it."""
+        return (
+            world.domain.covers(self.patch)
+            and shore_distance(world, self.centre) < -1.6 * self.radius
+        )
+
+    def settle(self, world: Continents) -> Continents:
+        x, y = self.centre.x, self.centre.y
+        track = LineString([(x - self.radius, y), (x + self.radius, y)])
+        origin = OceanicIsland(track=track, radius=self.radius)
+        # The declaration fixes the body and centre. It makes no claim about
+        # the island's geological habit or the existence of a satellite chain.
+        declared = resolution.Subject(
+            self.id,
+            self.centre,
+            resolution.Radii(2 * self.radius, 2 * self.radius),
+            IslandDomain(None, None, (self.radius, self.radius), 0.0, 0.0),
+            body=self.patch,
+            pinned=True,
+        )
+        return replace(
+            world,
+            land=(*world.land, Landmass(self.id, self.patch, origin, pinned=True)),
+            islands=replace(world.islands, subjects=(*world.islands.subjects, declared)),
+        )
+
 
 @dataclass(frozen=True)
 class Instructions:
+    """What an author has fixed about the land, and how often they asked for another world."""
+
     pins: tuple[Landmass, ...] = ()
     heights: tuple[tuple[Point, float], ...] = ()
     # Admissible signed shore distances for pinned landforms, in metres.
     landforms: tuple[tuple[Point, float, float], ...] = ()
     protected_marine: tuple[Geometry, ...] = ()
     declarations: tuple[Declaration, ...] = ()
+    roll: int = 0
+
+    def keeps_wet(self, patch: Geometry) -> bool:
+        """Whether an author has asked for sea anywhere in this patch."""
+        return (
+            any(water.intersects(patch) for water in self.protected_marine)
+            or any(height <= 0 and patch.covers(p) for p, height in self.heights)
+            or any(high <= 0 and patch.covers(p) for p, _, high in self.landforms)
+        )
 
 
 @dataclass
@@ -113,59 +174,29 @@ def settle(masses: list[Landmass], domain: Geometry, obstacles: Geometry) -> lis
     return result
 
 
-def finish(world: Continents, instructions: Instructions) -> Continents:
-    def offshore(point: Point) -> float:
-        return world.distance(np.array([[point.x, point.y]])).item(0)
+def shore_distance(world: Continents, p: Point) -> float:
+    return world.distance(np.array([[p.x, p.y]])).item(0)
 
-    for p, h in instructions.heights:
-        if np.sign(offshore(p)) != np.sign(h):
+
+def finish(world: Continents, instructions: Instructions) -> Continents:
+    for p, height in instructions.heights:
+        if np.sign(shore_distance(world, p)) != np.sign(height):
             raise ValueError("Coastline conflicts with a pinned height")
     for p, low, high in instructions.landforms:
-        if not low <= offshore(p) <= high:
+        if not low <= shore_distance(world, p) <= high:
             raise ValueError("Coastline conflicts with a pinned landform")
     return world
 
 
 def declare(world: Continents, instructions: Instructions) -> Continents:
-    # Reserve accepted declarations before the shelf population competes for water.
-    for d in instructions.declarations:
-        if d.radius <= 0:
-            raise ValueError("An island needs a positive radius")
-        if any(m.id == d.id for m in world.land) or any(
-            s.id == d.id for s in world.islands.subjects
-        ):
-            raise ValueError("An island declaration needs a unique identity")
-        patch = d.centre.buffer(d.radius)
-        if (
-            not world.domain.covers(patch)
-            or world.distance(np.array([[d.centre.x, d.centre.y]])).item(0) >= -1.6 * d.radius
-            or any(p.intersects(patch) for p in instructions.protected_marine)
-            or any(h <= 0 and patch.covers(p) for p, h in instructions.heights)
-            or any(high <= 0 and patch.covers(p) for p, _, high in instructions.landforms)
-        ):
-            world = replace(
-                world, notices=(*world.notices, f"Island {d.id} needs clear open water")
-            )
-            continue
-        x, y = d.centre.x, d.centre.y
-        origin = Origin(
-            "oceanic", track=LineString([(x - d.radius, y), (x + d.radius, y)]), radius=d.radius
-        )
-        # The declaration fixes the body and centre. It makes no claim about
-        # the island's geological habit or the existence of a satellite chain.
-        declared = resolution.Subject(
-            d.id,
-            d.centre,
-            resolution.Radii(2 * d.radius, 2 * d.radius),
-            IslandDomain(None, None, (d.radius, d.radius), 0.0, 0.0),
-            body=patch,
-            pinned=True,
-        )
-        world = replace(
-            world,
-            land=(*world.land, Landmass(d.id, patch, origin, pinned=True)),
-            islands=replace(world.islands, subjects=(*world.islands.subjects, declared)),
-        )
+    """Reserve accepted declarations before the shelf population competes for water."""
+    for island in instructions.declarations:
+        island.check(world)
+        if island.afloat(world) and not instructions.keeps_wet(island.patch):
+            world = island.settle(world)
+        else:
+            notice = f"Island {island.id} needs clear open water"
+            world = replace(world, notices=(*world.notices, notice))
     return world
 
 
@@ -176,12 +207,10 @@ def resolve(
     conditions: tuple[Conditions, ...] = (),
     chains: tuple[islands.Isle, ...] = (),
 ) -> Continents:
-    def shape(masses: list[Landmass]) -> list[Landmass]:
-        return coast.shape(
-            world.seed, world.scale, c, masses, None, union([]), CoastContext(conditions=conditions)
-        )
-
-    model = islands.Islands(world, c.roughness, c.fragmentation, shape)
+    shores = Draughtsman(
+        world.seed, world.scale, c.roughness, context=CoastContext(conditions=conditions)
+    )
+    model = islands.Islands(world, c.roughness, c.fragmentation, shores.islands)
     # Warp and coast refinement can change a known body's outline. The producer
     # already supplied its identity, physical dimensions and relationships.
     land = {m.id: m for m in world.land}
@@ -199,10 +228,8 @@ def resolve(
         if (m := land.get(s.id)) is not None
     )
     family, ground = resolution.resolve(
-        world.scale,
-        world.domain,
+        resolution.View(world.scale, world.domain, period),
         world.islands,
-        period=period,
         known=known,
         localization=resolution.Localization(population=model, settlement=model),
         realization=resolution.Realization(articulate=model.articulate, decompose=model.decompose),
@@ -217,51 +244,58 @@ def resolve(
 
 
 def split_masses(
-    land: list[Landmass], s: Scale, controls: Controls, cell: float, fixed: Geometry
-) -> None:
-    for i, mass in enumerate(land):
-        excluded = union(
-            [
-                fixed,
-                *(
-                    image
-                    for other in land
-                    if other.id != mass.id
-                    for image in copies(other.geometry, s)
-                ),
-            ]
+    land: list[Landmass], s: Scale, fragmentation: float, cell: float, fixed: Geometry
+) -> list[Landmass]:
+    """Rift each continent in turn, clear of where its neighbours stand by then."""
+    result = land.copy()
+    for i, mass in enumerate(result):
+        others = (
+            image for other in result if other.id != mass.id for image in copies(other.geometry, s)
         )
-        land[i] = breakup.split(mass, excluded, controls.fragmentation, cell, s)
+        result[i] = breakup.split(mass, union([fixed, *others]), fragmentation, cell, s)
+    return result
 
 
 def warp_masses(
     seed: int, s: Scale, controls: Controls, land: list[Landmass], fixed: Geometry
-) -> None:
-    for i, warped in enumerate(coast.warp(seed, s, controls, land)):
-        if fixed.intersects(warped.geometry):
-            continue
-        if not any(
-            other.id != warped.id and image.intersects(other.geometry)
-            for image in copies(warped.geometry, s)
-            for other in land
-        ):
-            land[i] = warped
+) -> list[Landmass]:
+    """Bend the coasts together, leaving alone any that would run into another."""
+    result = land.copy()
+    for i, warped in enumerate(warp(seed, s, controls, land)):
+        images = copies(warped.geometry, s)
+        others = [other.geometry for other in result if other.id != warped.id]
+        clear = not any(image.intersects(other) for image in images for other in others)
+        if clear and not fixed.intersects(warped.geometry):
+            result[i] = warped
+    return result
 
 
-def outlines(
-    m: growth.Mesh, fronts: list[growth.Front], protected: Geometry, seed: int, trace: Trace | None
-) -> tuple[list[Landmass], Geometry]:
-    if trace:
-        trace.mark("competition")
-        for f in fronts:
-            trace.skeletons[f.id] = f.body.limbs[:, :4].reshape(-1, 2, 2) + m.sites[f.core, :]
-    channels = growth.passages(m, seed)
-    fixed = union([protected, *copies(channels, m.scale)])
-    land = growth.outlines(m, fronts)
-    if trace:
-        trace.passages = channels
-        trace.mark("growth", land)
-    return land, fixed
+@dataclass(frozen=True)
+class Grown:
+    """Continents as they stand once their inland seas have found an outlet."""
+
+    land: list[Landmass]
+    fixed: Geometry
+    cell: float
+
+
+def grow(
+    seed: int, s: Scale, controls: Controls, pins: tuple[Landmass, ...], trace: Trace
+) -> Grown:
+    protected = union(g for p in pins for g in copies(p.geometry, s))
+    area_m2 = controls.land_fraction * s.frame.area - sum(p.geometry.area for p in pins)
+    mesh = Mesh.cast(seed, s, controls)
+    territory = growth.Territory.survey(mesh, protected)
+    trace.mark("mesh")
+    fronts = growth.plan(seed, territory, controls, area_m2, {p.id for p in pins})
+    growth.Contest.between(territory, fronts).flood()
+    trace.mark("competition")
+    for f in fronts:
+        trace.skeletons[f.id] = f.body.limbs[:, :4].reshape(-1, 2, 2) + mesh.sites[f.core, :]
+    trace.passages = passages(territory, seed)
+    land = territory.outlines(fronts)
+    trace.mark("growth", land)
+    return Grown(land, union([protected, *copies(trace.passages, s)]), mesh.cell)
 
 
 def world(
@@ -269,61 +303,47 @@ def world(
     scale: Scale = DEFAULT_SCALE,
     controls: Controls = DEFAULT_CONTROLS,
     instructions: Instructions = Instructions(),
-    *,
-    roll: int = 0,
     trace: Trace | None = None,
 ) -> Continents:
-    seed = process_seed(seed, roll)
-    s = scale.globe()
+    """Grow continents over the whole globe, then keep what the requested map shows."""
+    trace = trace or Trace()
+    seed = process_seed(seed, instructions.roll)
     pins = pinned(instructions.pins, scale)
-    protected = union(g for p in pins for g in copies(p.geometry, s))
-    budget = controls.land_fraction * s.frame.area - sum(p.geometry.area for p in pins)
-    if budget <= 0:
-        return finish(
-            resolve(declare(Continents(seed, scale, pins), instructions), controls), instructions
-        )
-    m = growth.mesh(seed, s, controls, protected)
-    if trace:
-        trace.mark("mesh")
-    fronts = growth.plan(seed, m, controls, budget / m.cell**2, pins)
-    growth.flood(m, fronts)
-    land, fixed = outlines(m, fronts, protected, seed, trace)
-    split_masses(land, s, controls, m.cell, fixed)
-    if trace:
+    land: list[Landmass] = []
+    chains: list[breakup.Member] = []
+    s = scale.globe()
+    if controls.land_fraction * s.frame.area > sum(p.geometry.area for p in pins):
+        grown = grow(seed, s, controls, pins, trace)
+        fixed = grown.fixed
+        land = split_masses(grown.land, s, controls.fragmentation, grown.cell, fixed)
         trace.mark("rift", land)
-    chains: list[tuple[Landmass, islands.Isle]] = []
-    if land:
-        occupied = union([fixed, *(g for a in [*land, *pins] for g in copies(a.geometry, s))])
-        chains = breakup.archipelagos(seed, s, controls, [*land, *pins], occupied)
-        land.extend(m for m, _ in chains)
-    if trace:
+        if land:
+            standing = [*land, *pins]
+            occupied = union([fixed, *(g for a in standing for g in copies(a.geometry, s))])
+            water = breakup.OpenWater(s, occupied)
+            chains = breakup.archipelagos(seed, controls, standing, water)
+            land.extend(member.land for member in chains)
         trace.mark("chains", land)
-    warp_masses(seed, s, controls, land, fixed)
-    # The mesh covers the full globe, but children inherit the requested map's detail.
-    land = coast.shape(seed, scale, controls, land, 2 * m.cell, fixed)
-    if trace:
+        land = warp_masses(seed, s, controls, land, fixed)
+        # The mesh covers the full globe, but children inherit the requested map's detail.
+        shores = Draughtsman(seed, scale, controls.roughness, fixed)
+        land = shores.refine(land, 2 * grown.cell)
         trace.mark("profiles", land)
-    land = coasts.form(land, scale, controls.fragmentation, fixed)
-    clipped = [
-        replace(
-            a,
-            geometry=crop(a.geometry, scale),
-            detached=crop(a.detached, scale) if a.detached is not None else None,
-        )
-        for a in land
-    ]
-    land = settle(clipped, scale.frame, fixed)
-    if trace:
+        land = coasts.form(land, scale, controls.fragmentation, fixed)
+        land = settle([framed(m, scale) for m in land], scale.frame, fixed)
         trace.mark("coasts", land)
     result = resolve(
         declare(Continents(seed, scale, (*pins, *land)), instructions),
         controls,
-        chains=tuple(s for _, s in chains),
+        chains=tuple(member.isle for member in chains),
     )
-    result = finish(result, instructions)
-    if trace:
-        trace.mark("islands", list(result.land))
-    return result
+    trace.mark("islands", list(result.land))
+    return finish(result, instructions)
+
+
+def framed(m: Landmass, scale: Scale) -> Landmass:
+    detached = crop(m.detached, scale) if m.detached is not None else None
+    return replace(m, geometry=crop(m.geometry, scale), detached=detached)
 
 
 def adopt(seed: int, scale: Scale, instructions: Instructions) -> Continents:
@@ -331,119 +351,75 @@ def adopt(seed: int, scale: Scale, instructions: Instructions) -> Continents:
     return finish(declare(base, instructions), instructions)
 
 
-def child_scale(s: Scale, bounds: Bounds, sampling: Scale | None) -> Scale:
-    left, bottom, right, top = bounds
-    if (
-        bottom < s.bounds[1]
-        or top > s.bounds[3]
-        or right - left > s.width
-        or (not s.cylindrical and (left < s.bounds[0] or right > s.bounds[2]))
-    ):
-        raise ValueError("Region lies outside parent")
-    lo, hi = s.latitude(bottom), s.latitude(top)
-    latitudes = (lo, hi) if lo is not None and hi is not None else None
-    return Scale(
-        bounds=bounds,
-        quality=(sampling or s).quality,
-        planet=s.planet,
-        adaptive=(sampling or s).adaptive,
-        latitudes=latitudes,
-        equal_area=s.equal_area,
-        cylindrical=False,
-    )
-
-
 def region(
     parent: Continents,
-    bounds: Bounds,
+    chart: Scale,
     controls: Controls = DEFAULT_CONTROLS,
     instructions: Instructions = Instructions(),
-    *,
-    context: CoastContext = coast.DEFAULT_CONTEXT,
-    parent_detail: float | None = None,
-    sampling: Scale | None = None,
+    context: CoastContext = DEFAULT_CONTEXT,
 ) -> Continents:
     """Inherit physical identities and resolve the finer band within a parent footprint."""
-    s = parent.scale
-    child = child_scale(s, bounds, sampling)
-    footprint = context.domain
-    domain = child.frame if footprint is None else area(child.frame.intersection(footprint))
-    if parent.footprint is not None:
-        domain = area(domain.intersection(parent.footprint))
-    if domain.is_empty:
-        raise ValueError("Empty region")
-    if parent_detail is not None and parent_detail <= 0:
-        raise ValueError("Parent detail must be positive")
+    crop = Refinement(visible_domain(parent, chart, context.domain), chart, parent.scale)
     pins = pinned(
         tuple(
-            replace(m, geometry=area(m.geometry.intersection(domain)))
+            replace(m, geometry=area(m.geometry.intersection(crop.domain)))
             for m in instructions.pins
-            if m.geometry.intersection(domain).area > 0
+            if m.geometry.intersection(crop.domain).area > 0
         ),
-        child,
+        chart,
     )
-    sites = {
-        i.id: i for i in parent.islands.within(domain, s.width if s.cylindrical else None).resolved
-    }
-    inherited: list[Landmass] = []
-    for m in parent.land:
-        if any(p.id == m.id for p in pins):
-            continue
-        images = [g for g in copies(m.geometry, s) if domain.intersects(g)]
-        if not images:
-            continue
-        # Cut the full parent course into reaches before clipping to this child.
-        shape = union(images) if len(images) > 1 else images[0]
-        if m.pinned:
-            shape = area(shape.intersection(domain))
-        if not shape.is_empty:
-            detached = m.detached
-            if detached is not None and s.cylindrical:
-                detached = union(g for g in copies(detached, s) if domain.intersects(g))
-            inherited.append(replace(m, geometry=shape, detached=detached))
-    locks = pinned((*pins, *(m for m in inherited if m.pinned)), child)
+    replaced = {p.id for p in pins}
+    inherited = [m for m in carried(parent, crop) if m.id not in replaced]
+    locks = pinned((*pins, *(m for m in inherited if m.pinned)), chart)
     fixed = union(p.geometry for p in locks)
+    sites = {i.id: i for i in parent.islands.within(crop.domain, crop.period).resolved}
     free = [
-        islands.refine(sites[m.id], m, domain, child.detail, parent_detail or s.detail)
-        if m.id in sites
-        else coasts.refine(
-            m, domain, child.detail, parent_detail or s.detail, s.width if s.cylindrical else None
-        )
+        islands.refine(sites[m.id], m, crop) if m.id in sites else coasts.refine(m, crop)
         for m in inherited
         if not m.pinned
     ]
-    shaped = coast.shape(
-        parent.seed,
-        child,
-        controls,
-        free,
-        parent_detail or s.detail,
-        fixed,
-        replace(context, domain=domain),
+    shores = Draughtsman(
+        parent.seed, chart, controls.roughness, fixed, replace(context, domain=crop.domain)
     )
-    shaped = coasts.form(
-        shaped,
-        child,
-        controls.fragmentation,
-        fixed,
-        domain=domain,
-        previous=parent_detail or s.detail,
+    land = coasts.form(
+        shores.refine(free, crop.previous), chart, controls.fragmentation, fixed, crop
     )
-    land = settle(shaped, domain, fixed)
     result = Continents(
         parent.seed,
-        child,
-        (*locks, *land),
+        chart,
+        (*locks, *settle(land, crop.domain, fixed)),
         parent.islands,
-        footprint=domain,
-        exterior_coast=parent.ground.exterior(domain),
+        footprint=crop.domain,
+        exterior_coast=parent.ground.exterior(crop.domain),
     )
-    return finish(
-        resolve(
-            declare(result, instructions),
-            controls,
-            s.width if s.cylindrical else None,
-            context.conditions,
-        ),
-        instructions,
-    )
+    resolved = resolve(declare(result, instructions), controls, crop.period, context.conditions)
+    return finish(resolved, instructions)
+
+
+def visible_domain(parent: Continents, chart: Scale, footprint: Geometry | None) -> Geometry:
+    domain: Geometry = chart.frame
+    for limit in (footprint, parent.footprint):
+        if limit is not None:
+            domain = area(domain.intersection(limit))
+    if domain.is_empty:
+        raise ValueError("Empty region")
+    return domain
+
+
+def carried(parent: Continents, crop: Refinement) -> Iterator[Landmass]:
+    """The parent's land in view. Whole courses are kept, as their reaches are cut before clipping."""
+
+    def seen(g: Geometry) -> Geometry:
+        images = [image for image in copies(g, crop.parent) if crop.domain.intersects(image)]
+        return images[0] if len(images) == 1 else union(images)
+
+    for m in parent.land:
+        shape = seen(m.geometry)
+        if m.pinned:
+            shape = area(shape.intersection(crop.domain))
+        if shape.is_empty:
+            continue
+        detached = m.detached
+        if detached is not None and crop.parent.cylindrical:
+            detached = seen(detached)
+        yield replace(m, geometry=shape, detached=detached)

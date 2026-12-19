@@ -17,8 +17,8 @@ from atlas.generation.copperhead.catalogues.geography import (
     Structure,
 )
 from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Group, Landforms
-from atlas.generation.copperhead.chance import Stream, noise
-from atlas.generation.copperhead.contacts import trace
+from atlas.generation.copperhead.chance import Stream, noise, smooth
+from atlas.generation.copperhead.contacts import Root, Walk
 from atlas.generation.copperhead.grid import gaussian, smoothstep
 from atlas.generation.copperhead.spatial import Geometry, coords, parts
 from atlas.generation.copperhead.subjects import Distribution
@@ -79,15 +79,8 @@ def splays(
                 continue
             q = line.interpolate(float(d) + length * 0.1)
             heading = atan2(q.y - p.y, q.x - p.x) + rng.choice([-1, 1]) * rng.uniform(0.35, 1.25)
-            for branch in trace(
-                boundary,
-                Point(p.x, p.y),
-                float(heading),
-                length / 9,
-                (4, 8),
-                key(parent.id, f"splay/{rank}/{i}"),
-                splay=True,
-            ):
+            splays = Walk(length / 9, (4, 8), key(parent.id, f"splay/{rank}/{i}"))
+            for branch in splays.splay(boundary, Root(Point(p.x, p.y), float(heading))):
                 points = steer(f, coords(branch), worth)
                 if len(points) > 1:
                     children.append(
@@ -136,15 +129,8 @@ def feed(f: Frame, origin: int, worth: Field) -> tuple[Field, tuple[Path, ...]]:
         arms = (8, 5, 2)[origin] if i == 0 else rng.integers(1, 4)
         for j in range(arms):
             heading = bearing + (j + rng.uniform(-0.25, 0.25)) * tau / arms
-            for line in trace(
-                boundary,
-                Point(px, py),
-                heading,
-                640 * unit * force,
-                (11, 14),
-                key(f.source, f"arm/{i}/{j}"),
-                splay=True,
-            ):
+            arm = Walk(640 * unit * force, (11, 14), key(f.source, f"arm/{i}/{j}"))
+            for line in arm.splay(boundary, Root(Point(px, py), heading)):
                 points = steer(f, coords(line), worth)
                 routes.append(path(f.source, f"vein/{i}/{j}", points, 300 * unit * force, force))
     return cores, tuple(routes)
@@ -370,7 +356,7 @@ def systems(st: Structure) -> Iterator[FireSystem]:
             tangent = np.gradient(xy, axis=0)
             direction = np.column_stack((-tangent[:, 1], tangent[:, 0]))
             direction /= np.maximum(np.linalg.norm(direction, axis=1, keepdims=True), 1e-9)
-            offset = noise(key(group, "fire"), "fissure", xy, width, spacing)
+            offset = noise(key(group, "fire"), "fissure", xy, smooth(width), spacing)
             trunk = LineString(xy + direction * offset[:, None] * width * 0.24)
             yield FireSystem(identity(group, "fire"), group, trunk, width)
 

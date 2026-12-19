@@ -27,10 +27,15 @@ from atlas.generation.copperhead.products.continents import (
     Continents,
     IslandDomain,
     Landmass,
+)
+from atlas.generation.copperhead.products.origins import (
+    Mainland,
+    OceanicIsland,
     Origin,
+    ShelfIsland,
 )
 from atlas.generation.copperhead.shapes import Frame, Primitive, realize
-from atlas.generation.copperhead.spatial import Geometry, area, union
+from atlas.generation.copperhead.spatial import Geometry, Refinement, area, union
 
 from .population import Distribution, Member, members
 from .resolution import Articulation, Radii, Search, Site, Subject
@@ -58,35 +63,30 @@ def habit(domain: IslandDomain) -> Island:
     return BY_KEY[domain.form]
 
 
-def refine(
-    subject: Isle, mass: Landmass, domain: Geometry, detail: float, previous: float
-) -> Landmass:
+def cause(domain: IslandDomain, centre: Point) -> Origin:
+    """A volcano on its own source, or a piece of its mainland standing on the shelf."""
+    if not habit(domain).oceanic_margin:
+        return ShelfIsland(form=domain.form, mainland=domain.mainland)
+    middle = np.array([centre.x, centre.y])
+    reach = np.array([cos(domain.bearing), sin(domain.bearing)]) * domain.radii[0]
+    track = LineString([middle - reach, middle + reach])
+    return OceanicIsland(form=domain.form, track=track, radius=max(domain.radii))
+
+
+def refine(subject: Isle, mass: Landmass, crop: Refinement) -> Landmass:
     site = subject.domain.site
     if site is None or subject.pinned:
         return mass
-    shape = site.refine(
-        (subject.centre.x, subject.centre.y), mass.geometry, domain, detail, previous
-    )
-    return replace(mass, geometry=shape)
+    centre = subject.centre.x, subject.centre.y
+    return replace(mass, geometry=site.refine(centre, mass.geometry, crop))
 
 
-def occurrence(
-    uid: UUID,
-    mainland: UUID | None,
-    centre: Point,
-    item: Island,
-    radii: XY,
-    bearing: float,
-    roughness: float,
-) -> Isle:
+def occurrence(uid: UUID, centre: Point, domain: IslandDomain) -> Isle:
+    """Place an island of a catalogue form on its shelf or course."""
     # A narrow island can establish a sound before its banks can be drawn.
-    size = Radii(2 * radii[1], 2 * radii[0], item.constituent_span(radii))
-    return Subject(
-        uid,
-        centre,
-        size,
-        IslandDomain(mainland, item.key, radii, bearing, roughness),
-    )
+    long, wide = domain.radii
+    size = Radii(2 * wide, 2 * long, habit(domain).constituent_span(domain.radii))
+    return Subject(uid, centre, size, domain)
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ class Shelf:
 
 
 def shelf(m: Landmass, world: Continents) -> Shelf | None:
-    if not m.origin.continental:
+    if not isinstance(m.origin, Mainland):
         return None
     pieces = [p for p, detached in m.components() if not detached]
     span = sqrt(sum(p.area for p in pieces))
@@ -292,7 +292,6 @@ class Islands:
             "island.form",
             ISLANDS,
             settings,
-            lambda g: g.key,
             lambda item, g: item.weight(g),
         )
         rolls = keyed(self.world.seed, "island.occurrence", [g.key for g in settings], 2)
@@ -301,9 +300,8 @@ class Islands:
             item = selected or BY_KEY["outerIslet"]
             radii = axes(m.magnitude, item.aspect(rolls.item(i, 0)))
             strike = site.bearing + item.jitter * (2 * rolls.item(i, 1) - 1)
-            result.append(
-                occurrence(m.id, m.source.carrier, site.point, item, radii, strike, self.roughness)
-            )
+            domain = IslandDomain(m.source.carrier, item.key, radii, strike, self.roughness)
+            result.append(occurrence(m.id, site.point, domain))
         return result
 
     def search(self, s: Isle) -> Search:
@@ -352,16 +350,7 @@ class Islands:
             if body.is_empty:
                 continue
             oriented[s.id] = replace(s, domain=replace(d, site=site))
-            origin = Origin("shelf", mainland=d.mainland, form=d.form)
-            if habit(d).oceanic_margin:
-                direction = np.array([cos(d.bearing), sin(d.bearing)]) * d.radii[0]
-                centre = np.array([s.centre.x, s.centre.y])
-                origin = Origin(
-                    "oceanic",
-                    track=LineString([centre - direction, centre + direction]),
-                    radius=max(d.radii),
-                    form=d.form,
-                )
+            origin = cause(d, s.centre)
             raw.append(Landmass(s.id, body, origin, s.pinned))
         result: list[Articulation[IslandDomain, Landmass]] = []
         for mass in self.shape(raw):
@@ -450,14 +439,9 @@ class Islands:
                 if not self.clear(Point(x, y), max(max(axes_m) * 1.45, self.scale.detail * 1.8)):
                     continue
                 strike = group.item(j, 4) + outer.jitter * (2 * jitter.item(n, j) - 1)
-                part = occurrence(
-                    identity(s.id, f"satellite/{j}"),
-                    s.domain.mainland,
-                    Point(x, y),
-                    outer,
-                    axes_m,
-                    strike,
-                    s.domain.roughness,
+                domain = IslandDomain(
+                    s.domain.mainland, outer.key, axes_m, strike, s.domain.roughness
                 )
-                result[i].append(part)
+                uid = identity(s.id, f"satellite/{j}")
+                result[i].append(occurrence(uid, Point(x, y), domain))
         return result

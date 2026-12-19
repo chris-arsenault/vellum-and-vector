@@ -11,6 +11,7 @@ from atlas.generation.copperhead.catalogues.magic.greenwood import colonize
 from atlas.generation.copperhead.catalogues.magic.hallowed import Parting, enclosure
 from atlas.generation.copperhead.catalogues.magic.medium import Influence, Style
 from atlas.generation.copperhead.families.magic import (
+    Host,
     Occurrence,
     Origin,
     compose,
@@ -30,7 +31,7 @@ X, Y = GRID.points()
 
 def site(name: str, style: Style = (1, 1, 1), inputs: tuple[Influence, ...] = ()) -> Occurrence:
     return establish(
-        magic.MODELS[name], Origin(identity(7, name), 7, (0, 0)), style, REGION, GRID, inputs
+        Origin(identity(7, name), 7, (0, 0), magic.MODELS[name], style), REGION, GRID, inputs
     )
 
 
@@ -220,7 +221,7 @@ def test_partial_sanctuary_keeps_the_inside_of_an_offscreen_circuit() -> None:
 def test_extra_padding_does_not_move_the_brine_front() -> None:
 
     pool = site("salt", (0, 1, 1))
-    padded = compose(pool.subject, square(0, 0, 192, GRID.step), (), None)
+    padded = compose(pool.subject, Host(square(0, 0, 192, GRID.step)))
 
     # Doubling the work area along each axis must not double the seepage range.
     def reach(o: Occurrence) -> float:

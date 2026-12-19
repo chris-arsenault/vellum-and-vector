@@ -13,36 +13,50 @@ Constructive outcome anatomy (evaluated in continuous world coordinates for gene
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import time
 
 import numpy as np
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.catalogues.island_bank import Bank, Style, VMIN, develop, refine
+from atlas.generation.copperhead.catalogues.island_bank import (
+    SINGLE_SKERRIES,
+    STEPPING_ARC,
+    STRAIT_CLUSTER,
+    VMIN,
+    Bank,
+    Node,
+    Style,
+    develop,
+)
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.catalogues.island_relief import relief
+from atlas.generation.copperhead.catalogues.island_relief import MESA_ATOLL, RIDGE_OROGEN, VOLCANIC_CONE
 from .. import sheets
 
 N = 512
 
 
-CUT_MODES = ("single_skerries", "strait_cluster", "stepping_arc")
+CUT_MODES = (SINGLE_SKERRIES, STRAIT_CLUSTER, STEPPING_ARC)
 CUT_NAMES = ("dominant isle + skerries", "strait-sliced cluster", "stepping-stone arc")
-CROWNS = ("ridge_orogen", "volcanic_cone", "mesa_atoll")
+CROWNS = (RIDGE_OROGEN, VOLCANIC_CONE, MESA_ATOLL)
 COLLAR_LEVELS = (0.0, 0.5, 1.0)
 COLLAR_NAMES = ("cliffed drop-off", "headlands & coves", "broad shoal & reef")
 
 
 def crown_title(st: Style) -> str:
-    if st.crown == "mesa_atoll":
+    if st.crown == MESA_ATOLL:
         return "cliffed table mesa" if st.collar < 0.25 else "lagoon-ring atoll"
-    return "ridge-spine orogen" if st.crown == "ridge_orogen" else "volcanic cone & bay"
+    return "ridge-spine orogen" if st.crown == RIDGE_OROGEN else "volcanic cone & bay"
+
+
+def cut_name(st: Style) -> str:
+    return CUT_NAMES[CUT_MODES.index(st.cut_mode)]
 
 
 def label(st: Style) -> str:
     ci = int(np.argmin([abs(st.collar - v) for v in COLLAR_LEVELS]))
-    return f"{COLLAR_NAMES[ci]} · {CUT_NAMES[CUT_MODES.index(st.cut_mode)]} · {crown_title(st)}"
+    return f"{COLLAR_NAMES[ci]} · {cut_name(st)} · {crown_title(st)}"
 
 
 def latin_square() -> list[list[Style]]:
@@ -52,11 +66,11 @@ def latin_square() -> list[list[Style]]:
     ]
 
 
-def _island_nodes(st: Style, seed: int) -> list[tuple[float, float, float, float, float, float]]:
-    """Deterministic world-coordinate island body centers: (cx, cy, rx, ry, angle_rad, height_budget)."""
+def _island_nodes(st: Style, seed: int) -> list[Node]:
+    """Deterministic world-coordinate island bodies."""
     rng = np.random.default_rng(seed + 101)
     nodes = []
-    if st.cut_mode == "single_skerries":
+    if st.cut_mode == SINGLE_SKERRIES:
         nodes.append((-0.02, 0.01, 0.23, 0.145, 0.38, 1.0))
         for k in range(7):
             ang = 2.0 * np.pi * k / 7.0 + rng.uniform(-0.25, 0.25)
@@ -70,7 +84,7 @@ def _island_nodes(st: Style, seed: int) -> list[tuple[float, float, float, float
                 ang + 0.5 * np.pi,
                 rng.uniform(0.18, 0.42),
             ))
-    elif st.cut_mode == "strait_cluster":
+    elif st.cut_mode == STRAIT_CLUSTER:
         # One broad composite bank later sliced into fitting puzzle islands by strait channels
         centers = [
             (-0.08, 0.05, 0.19, 0.14, 0.42, 0.96),
@@ -95,7 +109,7 @@ def _island_nodes(st: Style, seed: int) -> list[tuple[float, float, float, float
             ry = rx * rng.uniform(0.62, 0.82)
             tangent = 1.15 + 0.35 * t
             nodes.append((cx, cy, rx, ry, tangent, w_b))
-    return nodes
+    return [Node(*node) for node in nodes]
 
 
 def run(st: Style, seed: int = 7,
@@ -106,8 +120,10 @@ def run(st: Style, seed: int = 7,
     if parent is None:
         bank = develop(st, _island_nodes(st, seed), grid, seed)
     else:
-        bank = refine(parent, grid, parent.grid.above(parent.shore), parent.grid.step)
-    heights = relief(bank)
+        bank = develop(parent.style, parent.foundation.nodes, grid, seed)
+        shore = grid.refine_shore(bank.shore, parent.grid.above(parent.shore), parent.grid.step)
+        bank = replace(bank, edge=replace(bank.edge, shore=shore))
+    heights = bank.relief()
     print(f"  {label(st):54s} {time.time() - t0:.2f}s")
     return dict(
         st=st, window=window, vmin=VMIN, bank=bank,
@@ -133,9 +149,9 @@ def sections(r: dict, offsets: tuple[float, ...] = (-0.12, -0.06, 0.0, 0.06, 0.1
 
 def render_multiscale_sheet(out_dir: Path, seed: int = 7) -> Path:
     exemplars = [
-        Style("strait_cluster", 0.0, "ridge_orogen"),   # Cliffed strait-sliced mountainous archipelago
-        Style("stepping_arc", 0.5, "volcanic_cone"),  # Volcanic island arc with breached crater bay & coves
-        Style("single_skerries", 1.0, "mesa_atoll"),     # Lagoon-ring coral atoll with motu cays & tidal passes
+        Style(STRAIT_CLUSTER, 0.0, RIDGE_OROGEN),   # Cliffed strait-sliced mountainous archipelago
+        Style(STEPPING_ARC, 0.5, VOLCANIC_CONE),  # Volcanic island arc with breached crater bay & coves
+        Style(SINGLE_SKERRIES, 1.0, MESA_ATOLL),     # Lagoon-ring coral atoll with motu cays & tidal passes
     ]
     rows_data = []
     hmax = 0.0

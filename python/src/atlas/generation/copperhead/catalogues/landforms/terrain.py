@@ -25,11 +25,11 @@ class Stage(IntEnum):
 @dataclass(frozen=True)
 class Treatment:
     stage: Stage
-    change: Callable[[Window, Field, Patch], Edit | tuple[Edit, Edit]]
+    change: Callable[[Window, Field, Patch], tuple[Edit, ...]]
     apron: float = 0.0
 
 
-def fault(w: Window, base: Field, p: Patch) -> tuple[Edit, Edit]:
+def fault(w: Window, base: Field, p: Patch) -> tuple[Edit, ...]:
     # Evaluate both halves so flexural shoulders survive outside the cuts.
     target = base + accommodate(base, p.relief_m)
     return (
@@ -38,48 +38,52 @@ def fault(w: Window, base: Field, p: Patch) -> tuple[Edit, Edit]:
     )
 
 
-def uplift(w: Window, base: Field, p: Patch) -> Edit:
+def uplift(w: Window, base: Field, p: Patch) -> tuple[Edit, ...]:
     # Overlapping branches of a range rise from a common foundation.
-    return w.edit("raise", base + p.relief_m)
+    return (w.edit("raise", base + p.relief_m),)
 
 
 def datum(base: Field, p: Patch) -> float:
     return float(np.average(base, weights=p.coverage))
 
 
-def platform(w: Window, base: Field, p: Patch) -> Edit:
-    return w.edit("raise", base + (datum(base, p) - base) * p.coverage + p.relief_m)
+def platform(w: Window, base: Field, p: Patch) -> tuple[Edit, ...]:
+    return (w.edit("raise", base + (datum(base, p) - base) * p.coverage + p.relief_m),)
 
 
-def basin(w: Window, base: Field, p: Patch) -> Edit:
+def basin(w: Window, base: Field, p: Patch) -> tuple[Edit, ...]:
     # Cut through raised beds. Infill towards the tilted floor at the centre.
     depth = -p.relief_m
     floor = datum(base, p)
     core = depth / max(float(depth.max()), np.finfo(float).eps)
-    return w.edit(
-        "blend",
-        base + accommodate(base, p.relief_m + core * (floor - base)),
-        np.where(p.coverage > 0.0, 1.0, 0.0),
+    return (
+        w.edit(
+            "blend",
+            base + accommodate(base, p.relief_m + core * (floor - base)),
+            np.where(p.coverage > 0.0, 1.0, 0.0),
+        ),
     )
 
 
-def edifice(w: Window, base: Field, p: Patch) -> Edit:
+def edifice(w: Window, base: Field, p: Patch) -> tuple[Edit, ...]:
     # The model already removed the collapsed roof from the constructed cone.
     # Grade the covered ground to its foundation so an old peak cannot refill it.
-    return w.edit(
-        "blend",
-        datum(base, p)
-        + np.divide(p.relief_m, p.coverage, out=np.zeros_like(base), where=p.coverage > 0.0),
-        p.coverage,
+    return (
+        w.edit(
+            "blend",
+            datum(base, p)
+            + np.divide(p.relief_m, p.coverage, out=np.zeros_like(base), where=p.coverage > 0.0),
+            p.coverage,
+        ),
     )
 
 
-def impact(w: Window, base: Field, p: Patch) -> Edit:
+def impact(w: Window, base: Field, p: Patch) -> tuple[Edit, ...]:
     # Excavate existing terrain. Lose pre-impact relief inside the bowl,
     # retaining the existing slopes beneath the ejecta.
     cut: Field = np.maximum(0.0, -p.relief_m)
     loss = np.minimum(0.55 * p.coverage, cut / max(cut.max().item(), np.finfo(float).eps))
-    return w.edit("add", accommodate(base, p.relief_m + loss * (datum(base, p) - base)))
+    return (w.edit("add", accommodate(base, p.relief_m + loss * (datum(base, p) - base))),)
 
 
 FAULT = Treatment(Stage.FAULT, fault)

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from atlas.generation.copperhead.arrays import Indices
+from atlas.generation.copperhead.catalogues.landforms.crests import Crests
 from atlas.generation.copperhead.catalogues.landforms.definition import (
     Feature,
     Formation,
@@ -40,9 +41,11 @@ class Landforms:
 
 @dataclass(frozen=True)
 class Raised:
-    """The terrain cells each landform lifted, so a summit can be traced to its host."""
+    """What raising each landform left behind: the cells it lifted, so a summit can be
+    traced to its host, and the crests grown for it, which closer maps refine."""
 
     cells: dict[UUID, Indices]
+    crests: dict[UUID, Crests]
 
-    def including(self, cells: dict[UUID, Indices]) -> "Raised":
-        return Raised(self.cells | cells)
+    def including(self, later: "Raised") -> "Raised":
+        return Raised(self.cells | later.cells, self.crests | later.crests)

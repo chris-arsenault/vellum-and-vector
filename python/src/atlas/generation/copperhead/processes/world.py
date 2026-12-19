@@ -7,6 +7,7 @@ temperature and pressure are questions, answered from the products present now.
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+from typing import Self
 from uuid import UUID
 
 import numpy as np
@@ -53,7 +54,7 @@ from atlas.generation.copperhead.products.magic import (
 )
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
-from atlas.generation.copperhead.scale import Scale
+from atlas.generation.copperhead.scale import Bounds, Scale
 from atlas.generation.copperhead.spatial import Geometry
 
 from . import continents, provinces
@@ -84,6 +85,11 @@ class Run:
     currents: CurrentControls = field(default_factory=CurrentControls)
     thermal: ThermalControls = field(default_factory=ThermalControls)
     moisture: MoistureControls = field(default_factory=MoistureControls)
+
+    def within(self, bounds: Bounds, sampling: Scale | None = None) -> Self:
+        """The same choices for a map inside this one, drawn to its own limits."""
+        scale = self.scale.window(bounds, sampling)
+        return replace(self, scale=scale, edits=replace(self.edits, footprint=None))
 
     def throw(self, process: str, i: int) -> UUID:
         """Which throw of a geological process the author settled on."""

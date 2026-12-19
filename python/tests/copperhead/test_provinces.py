@@ -8,10 +8,10 @@ import pytest
 from shapely import LineString, box
 
 from atlas.generation.copperhead.arrays import identity
+from atlas.generation.copperhead.catalogues.geography import PathSystem, Strand
 from atlas.generation.copperhead.catalogues.tectonics import FAULTING, SUBDUCTION, Role
-from atlas.generation.copperhead.families.provinces import province
+from atlas.generation.copperhead.families.provinces import Suite, province
 from atlas.generation.copperhead.families.resolution import Family
-from atlas.generation.copperhead.families.systems import PathSystem, route
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes.continents.terrain import Coast
 from atlas.generation.copperhead.processes.provinces import (
@@ -22,8 +22,9 @@ from atlas.generation.copperhead.processes.provinces import (
     world,
 )
 from atlas.generation.copperhead.processes.provinces.terrain import develop
-from atlas.generation.copperhead.processes.provinces.terranes import partition
-from atlas.generation.copperhead.products.continents import Continents, Landmass, Origin
+from atlas.generation.copperhead.processes.provinces.terranes import Fabric, partition
+from atlas.generation.copperhead.products.continents import Continents, Landmass
+from atlas.generation.copperhead.products.origins import OceanicIsland, Rifted, ShelfIsland
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, Structure
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
@@ -98,15 +99,15 @@ def test_contact_growth_turns_with_grain_and_retains_the_broad_blocks() -> None:
     host = box(0, 0, 1e6, 1e6)
 
     def grow(angle: float, s: Scale) -> float:
-        blocks = partition(host, 9, angle, 1e6, 12, s)
+        blocks = partition(host, Fabric(9, angle, 1e6), 12, s)
         assert len(blocks) > 6
         width = sum((g.bounds[2] - g.bounds[0]) * g.area for g, _, _ in blocks)
         height = sum((g.bounds[3] - g.bounds[1]) * g.area for g, _, _ in blocks)
         return width / height
 
     assert grow(0.0, PLAIN) > 1.3 * grow(pi / 2, PLAIN)
-    coarse = partition(host, 9, 0.0, 1e6, 12, PLAIN.model_copy(update={"adaptive": 1}))
-    fine = partition(host, 9, 0.0, 1e6, 12, PLAIN)
+    coarse = partition(host, Fabric(9, 0.0, 1e6), 12, PLAIN.model_copy(update={"adaptive": 1}))
+    fine = partition(host, Fabric(9, 0.0, 1e6), 12, PLAIN)
     shared = sum(max(a.intersection(b).area for b, _, _ in fine) for a, _, _ in coarse)
     assert shared > 0.8 * host.area
 
@@ -116,16 +117,16 @@ def test_shelf_link_enclosed_water_and_origin_tracks() -> None:
     mainland = replace(
         MAIN,
         geometry=MAIN.geometry.difference(lake),
-        origin=Origin("rifted", axis=LineString([(1.1e6, 1e5), (1.1e6, 8e5)]), half_opening=1e4),
+        origin=Rifted(axis=LineString([(1.1e6, 1e5), (1.1e6, 8e5)]), half_opening=1e4),
     )
     island = Landmass(
-        identity(2, "islet"), box(1.25e6, 4e5, 1.3e6, 5e5), Origin("shelf", mainland=MAIN.id)
+        identity(2, "islet"), box(1.25e6, 4e5, 1.3e6, 5e5), ShelfIsland(mainland=MAIN.id)
     )
     track = LineString([(1.4e6, 3e5), (1.6e6, 7e5)])
     oceanic = Landmass(
         identity(3, "islet"),
         box(1.45e6, 4e5, 1.5e6, 5e5),
-        Origin("oceanic", track=track, radius=4e4),
+        OceanicIsland(track=track, radius=4e4),
     )
     p = world(1, Continents(1, PLAIN, (mainland, island, oceanic)), ACTIVE)
     sample = p.sample(np.array([[5e5, 5e5], [1.15e6, 5e5], [1.46e6, 4.1e5]]))
@@ -139,8 +140,12 @@ def test_shelf_link_enclosed_water_and_origin_tracks() -> None:
 
 def test_material_bodies_folded_bands_and_wrapped_positions() -> None:
     s = Scale(bounds=PLAIN.bounds)
-    basin = province(identity(1, "basin"), MAIN.id, box(0, 0, 1e6, 1e6), Crust.SEDIMENTARY, 0.0)
-    belt = province(identity(1, "belt"), MAIN.id, box(1e6, 0, 2e6, 1e6), Crust.METAMORPHIC, 0.0)
+    basin = province(
+        identity(1, "basin"), MAIN.id, box(0, 0, 1e6, 1e6), Suite(Crust.SEDIMENTARY, 0.0)
+    )
+    belt = province(
+        identity(1, "belt"), MAIN.id, box(1e6, 0, 2e6, 1e6), Suite(Crust.METAMORPHIC, 0.0)
+    )
     p = Structure(5, s, s, Family(subjects=(basin, belt)), Family())
     y = np.arange(0.0, 1e6, 2000.0)
     points = np.column_stack((y * 0 + 5e5, y))
@@ -153,7 +158,7 @@ def test_material_bodies_folded_bands_and_wrapped_positions() -> None:
 
 
 def test_regional_subdivisions_use_the_interior_of_the_host() -> None:
-    host = province(identity(1, "host"), MAIN.id, PLAIN.frame, Crust.SHIELD, 0.0)
+    host = province(identity(1, "host"), MAIN.id, PLAIN.frame, Suite(Crust.SHIELD, 0.0))
     parent = Structure(1, PLAIN, PLAIN, Family(subjects=(host,)), Family())
     s = Scale(bounds=(1e5, 1e5, 5e5, 5e5), cylindrical=False, latitudes=None)
     land = Continents(1, s, (Landmass(MAIN.id, s.frame),))
@@ -164,19 +169,13 @@ def test_regional_subdivisions_use_the_interior_of_the_host() -> None:
 
 
 def test_crossing_grows_connected_branch_and_retains_offscreen_influence() -> None:
-    b = province(identity(1, "p"), MAIN.id, PLAIN.frame, Crust.SHIELD, 0.0)
-    fault = route(
-        PathSystem(identity(1, "f"), b.id, FAULTING),
-        LineString([(10000.0, 500000.0), (1990000.0, 500000.0)]),
-        100000.0,
-        "main",
+    b = province(identity(1, "p"), MAIN.id, PLAIN.frame, Suite(Crust.SHIELD, 0.0))
+    fault = Strand.primary(PathSystem(identity(1, "f"), b.id, FAULTING), 100000.0, "main").along(
+        LineString([(10000.0, 500000.0), (1990000.0, 500000.0)])
     )
-    outside = route(
-        PathSystem(identity(1, "arc"), b.id, SUBDUCTION),
-        LineString([(10000.0, 620000.0), (1990000.0, 620000.0)]),
-        50000.0,
-        "outside",
-    )
+    outside = Strand.primary(
+        PathSystem(identity(1, "arc"), b.id, SUBDUCTION), 50000.0, "outside"
+    ).along(LineString([(10000.0, 620000.0), (1990000.0, 620000.0)]))
     parent = Structure(1, PLAIN, PLAIN, Family(subjects=(b,)), Family(subjects=(fault, outside)))
     s = Scale(bounds=(1e5, 4e5, 4e5, 6e5), cylindrical=False, latitudes=None)
     land = Continents(1, s, (Landmass(MAIN.id, s.frame),))
@@ -216,14 +215,19 @@ def test_declared_area_and_guided_course_survive_refinement() -> None:
 
 
 def test_changed_shore_preserves_bedding_and_assigns_both_sides() -> None:
-    ground = province(identity(1, "ground"), MAIN.id, box(0, 0, 1e6, 1e6), Crust.SEDIMENTARY, 0.7)
-    basin = province(identity(1, "ocean"), MAIN.id, box(1e6, 0, 2e6, 1e6), Crust.OCEAN_BASALT, 0.0)
+    ground = province(
+        identity(1, "ground"), MAIN.id, box(0, 0, 1e6, 1e6), Suite(Crust.SEDIMENTARY, 0.7)
+    )
+    basin = province(
+        identity(1, "ocean"), MAIN.id, box(1e6, 0, 2e6, 1e6), Suite(Crust.OCEAN_BASALT, 0.0)
+    )
     parent = Structure(2, PLAIN, PLAIN, Family(subjects=(ground, basin)), Family())
     frame = Scale(bounds=(8e5, 1e5, 1.2e6, 8e5), cylindrical=False, latitudes=None)
     shifted = replace(
         MAIN, geometry=box(8e5, 1e5, 1.1e6, 8e5).difference(box(9e5, 4e5, 1.1e6, 6e5))
     )
-    island = Landmass(identity(2, "emerged"), box(1.13e6, 2e5, 1.17e6, 3e5), Origin("oceanic"))
+    volcano = OceanicIsland(track=LineString([(1.13e6, 2.5e5), (1.17e6, 2.5e5)]), radius=2e4)
+    island = Landmass(identity(2, "emerged"), box(1.13e6, 2e5, 1.17e6, 3e5), volcano)
     child = region(parent, Continents(1, frame, (shifted, island)), Controls(diversity=0.0))
     sites = np.array([[1.05e6, 2e5], [9.5e5, 5e5], [1.15e6, 2.5e5]])
     sample = child.sample(sites)
@@ -234,7 +238,7 @@ def test_changed_shore_preserves_bedding_and_assigns_both_sides() -> None:
 
 def test_wrapping_basin_is_one_host_on_both_sides_of_the_cut() -> None:
     s = Scale(bounds=PLAIN.bounds)
-    land = Continents(1, s, (Landmass(MAIN.id, box(8e5, 0, 1.2e6, 1e6), Origin("shelf")),))
+    land = Continents(1, s, (Landmass(MAIN.id, box(8e5, 0, 1.2e6, 1e6), ShelfIsland()),))
     p = world(2, land, ACTIVE)
     ids = p.locate(np.array([[100.0, 5e5], [s.width - 100.0, 5e5]]))
     assert ids.item(0) == ids.item(1)
@@ -248,9 +252,11 @@ def test_wrapping_basin_is_one_host_on_both_sides_of_the_cut() -> None:
 def test_seafloor_inherits_a_shelf_break_beyond_two_crops() -> None:
 
     shelf = province(
-        identity(4, "shelf"), MAIN.id, box(1e5, 0, 2e5, 1e6), Crust.SHELF_SEDIMENT, 0.0
+        identity(4, "shelf"), MAIN.id, box(1e5, 0, 2e5, 1e6), Suite(Crust.SHELF_SEDIMENT, 0.0)
     )
-    ocean = province(identity(4, "ocean"), MAIN.id, box(2e5, 0, 2e6, 1e6), Crust.OCEAN_BASALT, 0.0)
+    ocean = province(
+        identity(4, "ocean"), MAIN.id, box(2e5, 0, 2e6, 1e6), Suite(Crust.OCEAN_BASALT, 0.0)
+    )
     parent = Structure(4, PLAIN, PLAIN, Family(subjects=(shelf, ocean)), Family())
 
     def crop(source: Structure, left: float, right: float) -> Structure:

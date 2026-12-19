@@ -8,9 +8,8 @@ import atlas_native
 import numpy as np
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.grid import norm01, smoothstep
+from atlas.generation.copperhead.grid import Walkers, norm01, smoothstep
 
-from . import grid as native
 from .arrays import Field, buffer
 from .chance import Stream
 
@@ -48,32 +47,36 @@ def rasterize_segments(
     return np.frombuffer(atlas_native.raster_segments((n, n), packed)).reshape(n, n)
 
 
-def dla_skeleton(
-    base_field: Field,
-    envelope: Field,
-    root_mask: Field,
-    seed: int,
-    nc: int = 128,
-    particles: int = 1900,
-    stick_exp: float = 2.2,
-) -> tuple[list[Segment], Field]:
-    """DLA on a coarse grid draped preferentially onto high base_field values."""
-    n = len(base_field)
-    sc = n // nc
-    coarse_base = base_field.reshape(nc, sc, nc, sc).mean((1, 3))
-    coarse_envelope = envelope.reshape(nc, sc, nc, sc).mean((1, 3))
-    coarse_root = root_mask.reshape(nc, sc, nc, sc).mean((1, 3)) > ROOT_COVERAGE
-    stickp = 0.04 + 0.96 * np.clip(coarse_base, 0.0, 1.0) ** stick_exp
-    spawn = np.clip(coarse_envelope, 0.0, None) ** 1.5
-    root = int(np.argmax(np.where(coarse_root, coarse_base, -1.0)))
-    edges, nodes = native.branches(stickp, spawn, root, particles, 40000, seed)
-    # Tree coordinates are normalized. The gallery uses zero-based cell centers.
-    segs = np.column_stack((edges[:, :4] * n - 0.5, edges[:, 4:]))
-    junctions = np.column_stack((nodes[:, :2] * n - 0.5, nodes[:, 2]))
-    return [
-        (row.item(0), row.item(1), row.item(2), row.item(3), row.item(4), row.item(5))
-        for row in (segs[i, :] for i in range(len(segs)))
-    ], junctions
+@dataclass(frozen=True)
+class Accretion:
+    """A ridge tree which builds up where its base is high, on a grid coarser than the map."""
+
+    cells: int = 128
+    particles: int = 1900
+    selectivity: float = 2.2
+
+    def coarse(self, field: Field) -> Field:
+        span = len(field) // self.cells
+        return field.reshape(self.cells, span, self.cells, span).mean((1, 3))
+
+    def grow(
+        self, base: Field, envelope: Field, root_mask: Field, seed: int
+    ) -> tuple[list[Segment], Field]:
+        """Weighted segments and junctions, in the cells of the full grid."""
+        n = len(base)
+        ground = self.coarse(base)
+        stick = 0.04 + 0.96 * np.clip(ground, 0.0, 1.0) ** self.selectivity
+        spawn = np.clip(self.coarse(envelope), 0.0, None) ** 1.5
+        rooted = self.coarse(root_mask) > ROOT_COVERAGE
+        root = int(np.argmax(np.where(rooted, ground, -1.0)))
+        edges, nodes = Walkers(self.particles).branch(stick, spawn, root, seed)
+        # Tree coordinates are normalized. The gallery uses zero-based cell centers.
+        segs = np.column_stack((edges[:, :4] * n - 0.5, edges[:, 4:]))
+        junctions = np.column_stack((nodes[:, :2] * n - 0.5, nodes[:, 2]))
+        return [
+            (row.item(0), row.item(1), row.item(2), row.item(3), row.item(4), row.item(5))
+            for row in (segs[i, :] for i in range(len(segs)))
+        ], junctions
 
 
 @dataclass(frozen=True)

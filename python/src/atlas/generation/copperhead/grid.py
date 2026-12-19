@@ -180,32 +180,39 @@ class RidgeProfile:
     asymmetry: float
 
 
-def vector_ridge_hardness(
-    shape: tuple[int, int],
-    window: tuple[float, float, float, float],
-    segs_world: Field,
-    peaks_world: Field,
-    nx: Field,
-    ny: Field,
-    profile: RidgeProfile,
-) -> tuple[Field, Field]:
-    """Exact continuous vector-segment & summit cross-profile S and rock hardness Rh in world coordinates."""
-    if (
-        shape != nx.shape
-        or ny.shape != shape
-        or segs_world.shape[1:] != (6,)
-        or peaks_world.shape[1:] != (3,)
-    ):
-        raise ValueError("Invalid normal, segment or peak dimensions")
-    ridge, rock = atlas_native.ridge(
-        shape,
-        window,
-        buffer(segs_world),
-        buffer(peaks_world),
-        (buffer(nx), buffer(ny)),
-        (profile.radius, profile.peak_radius, profile.decay, profile.smooth_age, profile.asymmetry),
-    )
-    return np.frombuffer(ridge).reshape(shape), np.frombuffer(rock).reshape(shape)
+@dataclass(frozen=True)
+class Ridges:
+    """Weighted crest lines, six numbers each, and the summits along them."""
+
+    segments: Field
+    peaks: Field
+
+    def __post_init__(self) -> None:
+        if self.segments.shape[1:] != (6,) or self.peaks.shape[1:] != (3,):
+            raise ValueError("Invalid segment or peak dimensions")
+
+    def raise_across(
+        self, window: Bounds, facing: tuple[Field, Field], profile: RidgeProfile
+    ) -> tuple[Field, Field]:
+        """Height and rock hardness of the flanks. Their steep side follows the facing."""
+        nx, ny = facing
+        if nx.shape != ny.shape:
+            raise ValueError("Both parts of the facing must cover the same grid")
+        ridge, rock = atlas_native.ridge(
+            (len(nx), np.size(nx, 1)),
+            window,
+            buffer(self.segments),
+            buffer(self.peaks),
+            (buffer(nx), buffer(ny)),
+            (
+                profile.radius,
+                profile.peak_radius,
+                profile.decay,
+                profile.smooth_age,
+                profile.asymmetry,
+            ),
+        )
+        return np.frombuffer(ridge).reshape(nx.shape), np.frombuffer(rock).reshape(nx.shape)
 
 
 DEFAULT_SPECTRUM = Spectrum()
@@ -218,27 +225,22 @@ def fractal2d(
 
 
 @dataclass(frozen=True)
-class GaborKernel:
+class Stripes:
+    """Oriented waves in patches of the given breadth, from Gabor noise."""
+
     sigma: float
+    bearing: Field | float
+    wavelength: Field | float
     impulses_per_kernel: float = 6.0
 
-
-def gabor2d(
-    shape: tuple[int, int],
-    bounds: Bounds,
-    seed: int,
-    kernel: GaborKernel,
-    bearing: Field | float,
-    wavelength: Field | float,
-    amplitude: Field | float = 1.0,
-) -> Field:
-    controls = np.stack(
-        [np.broadcast_to(v, shape) for v in (bearing, wavelength, amplitude)], axis=-1
-    )
-    data = atlas_native.gabor(
-        signed(seed), shape, bounds, kernel.sigma, kernel.impulses_per_kernel, buffer(controls)
-    )
-    return np.frombuffer(data).reshape(shape)
+    def draw(self, seed: int, shape: tuple[int, int], bounds: Bounds) -> Field:
+        controls = np.stack(
+            [np.broadcast_to(v, shape) for v in (self.bearing, self.wavelength, 1.0)], axis=-1
+        )
+        data = atlas_native.gabor(
+            signed(seed), shape, bounds, self.sigma, self.impulses_per_kernel, buffer(controls)
+        )
+        return np.frombuffer(data).reshape(shape)
 
 
 def worley2d(x: Field, y: Field, seed: int, spacing: float = 1.0) -> tuple[Field, Field]:
@@ -271,61 +273,67 @@ class IncisionLaw:
 DEFAULT_INCISION = IncisionLaw()
 
 
-def incise(
-    h: Field,
-    hardness: Field,
-    kappa: float,
-    diffusion: float,
-    iters: int = 8,
-    *,
-    law: IncisionLaw = DEFAULT_INCISION,
-) -> tuple[Field, Field]:
-    """Return heights and drainage area at the end of the last incision step."""
-    controls = (
-        kappa,
-        diffusion,
-        law.area_exponent,
-        law.quantile,
-        law.limit,
-        law.resistance,
-        law.diffusion_sigma,
-        law.erosion_sigma,
-        law.spread,
-    )
-    z, a = atlas_native.incise(*_grids(h, hardness), controls, iters)
-    return np.frombuffer(z).reshape(h.shape), np.frombuffer(a).reshape(h.shape)
+@dataclass(frozen=True)
+class Incision:
+    """Streams cutting down against the rock."""
+
+    kappa: float
+    diffusion: float
+    steps: int = 8
+    law: IncisionLaw = DEFAULT_INCISION
+
+    def cut(self, heights: Field, hardness: Field) -> tuple[Field, Field]:
+        """Return heights and drainage area at the end of the last incision step."""
+        law = self.law
+        controls = (
+            self.kappa,
+            self.diffusion,
+            law.area_exponent,
+            law.quantile,
+            law.limit,
+            law.resistance,
+            law.diffusion_sigma,
+            law.erosion_sigma,
+            law.spread,
+        )
+        z, a = atlas_native.incise(*_grids(heights, hardness), controls, self.steps)
+        return np.frombuffer(z).reshape(heights.shape), np.frombuffer(a).reshape(heights.shape)
 
 
-def talus(
-    h: Field,
-    hardness: Field,
-    base_talus: float,
-    hard_boost: float = 2.5,
-    rate: float = 0.35,
-    iters: int = 12,
-) -> Field:
-    z = atlas_native.talus(*_grids(h, hardness), (base_talus, hard_boost, rate), iters)
-    return np.frombuffer(z).reshape(h.shape)
+@dataclass(frozen=True)
+class Repose:
+    """Slopes failing to the angle their rock can hold."""
+
+    angle: float
+    hard_boost: float = 2.5
+    rate: float = 0.35
+    steps: int = 12
+
+    def settle(self, heights: Field, hardness: Field) -> Field:
+        controls = self.angle, self.hard_boost, self.rate
+        z = atlas_native.talus(*_grids(heights, hardness), controls, self.steps)
+        return np.frombuffer(z).reshape(heights.shape)
 
 
-def branches(
-    stick: Field,
-    spawn: Field,
-    root: int,
-    particles: int,
-    steps: int,
-    seed: int,
-) -> tuple[Field, Field]:
-    if (
-        stick.shape != spawn.shape
-        or stick.ndim != GRID_DIMENSIONS
-        or stick.shape[0] != stick.shape[1]
-    ):
-        raise ValueError("Expected square stick and spawn fields of equal shape")
-    seg, junc = atlas_native.branches(
-        signed(seed), len(stick), buffer(stick), buffer(spawn), root, (particles, steps)
-    )
-    return np.frombuffer(seg).reshape(-1, 6), np.frombuffer(junc).reshape(-1, 3)
+@dataclass(frozen=True)
+class Walkers:
+    """Particles which wander until they stick to a growing tree."""
+
+    count: int
+    steps: int = 40000
+
+    def branch(self, stick: Field, spawn: Field, root: int, seed: int) -> tuple[Field, Field]:
+        """Edges and junctions of the tree which grows from one root cell."""
+        if (
+            stick.shape != spawn.shape
+            or stick.ndim != GRID_DIMENSIONS
+            or stick.shape[0] != stick.shape[1]
+        ):
+            raise ValueError("Expected square stick and spawn fields of equal shape")
+        seg, junc = atlas_native.branches(
+            signed(seed), len(stick), buffer(stick), buffer(spawn), root, (self.count, self.steps)
+        )
+        return np.frombuffer(seg).reshape(-1, 6), np.frombuffer(junc).reshape(-1, 3)
 
 
 def gradient(field: Field) -> tuple[Field, Field]:

@@ -7,11 +7,11 @@ import atlas_native
 from shapely import LineString
 
 from atlas.generation.copperhead.arrays import identity, key
+from atlas.generation.copperhead.catalogues.geography import PathSystem, Strand
 from atlas.generation.copperhead.catalogues.tectonics import SUBDUCTION
 from atlas.generation.copperhead.contacts import band
-from atlas.generation.copperhead.families.provinces import province
+from atlas.generation.copperhead.families.provinces import Suite, province
 from atlas.generation.copperhead.families.resolution import Family
-from atlas.generation.copperhead.families.systems import PathSystem, route
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.provinces import Block, Structure, Trace
 from atlas.generation.copperhead.spatial import area, crop, union
@@ -50,21 +50,14 @@ def declarations(
                 raise ValueError("Course outside accepted land")
             a, b = g.coords[0], g.coords[-1]
             strike = atan2(b[1] - a[1], b[0] - a[0])
-            courses.append(
-                route(
-                    PathSystem(identity(d.id, "guided"), d.id, SUBDUCTION),
-                    g,
-                    d.width,
-                    "guide",
-                    pinned=True,
-                )
-            )
+            system = PathSystem(identity(d.id, "guided"), d.id, SUBDUCTION)
+            courses.append(Strand.primary(system, d.width, "guide").along(g))
             g = area(
                 band(g, d.width, 0.55, key(d.id, str(seed)), land.scale.detail).intersection(
                     land.surface
                 )
             )
-        pins.append(province(d.id, d.id, g, d.crust, strike, pinned=True))
+        pins.append(province(d.id, d.id, g, Suite(d.crust, strike)))
     return pins, courses
 
 

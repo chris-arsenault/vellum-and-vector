@@ -1,14 +1,14 @@
 """Develop physical occurrences after source terrain is known, before it weathers."""
 
 from collections.abc import Set as AbstractSet
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from math import ceil
 from uuid import UUID
 
 import numpy as np
 import shapely as geo
 
-from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.arrays import Field, Mask
 from atlas.generation.copperhead.catalogues.magic import aurora, pressure
 from atlas.generation.copperhead.catalogues.magic.fire import DEPOSITS, systems
 from atlas.generation.copperhead.catalogues.magic.greenwood import AQUIFERS
@@ -16,6 +16,7 @@ from atlas.generation.copperhead.catalogues.magic.hallowed import SANCTUARIES
 from atlas.generation.copperhead.catalogues.magic.medium import Habitat, bedrock
 from atlas.generation.copperhead.catalogues.magic.salt import BASINS
 from atlas.generation.copperhead.families.magic import (
+    Host,
     Occurrence,
     Population,
     Source,
@@ -29,11 +30,11 @@ from atlas.generation.copperhead.families.resolution import (
     Localization,
     Realization,
     Subject,
+    View,
     resolve,
 )
 from atlas.generation.copperhead.grid import Grid, accommodate, finer
 from atlas.generation.copperhead.patches import Deformation
-from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import Landforms
 from atlas.generation.copperhead.products.magic import (
     Aurora,
@@ -44,7 +45,7 @@ from atlas.generation.copperhead.products.magic import (
     SaltLayer,
     Sanctuaries,
 )
-from atlas.generation.copperhead.products.provinces import Indices, Samples, Structure
+from atlas.generation.copperhead.products.provinces import Samples, Structure
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 
@@ -123,7 +124,7 @@ def layer(
         grid = window(site, scale, prior, habitat)
         while True:
             rock = bedrock(st, grid, site.domain.bearing, population.ground)
-            result = compose(site, grid, (), prior, rock)
+            result = compose(site, Host(grid, rock), parent=prior)
             # Outlying cores and long forks can exceed the ordinary margin.
             # Grow an artificial boundary, never the user's map selection.
             if not needs_room(result, scale if prior else None, habitat):
@@ -135,11 +136,9 @@ def layer(
         return [Articulation(item.subject, item) for item in map(realize, sites)]
 
     family, made = resolve(
-        scale,
-        scale.frame,
+        View(scale, scale.frame, parent.period if parent is not None else None),
         held,
         known=known,
-        period=parent.period if parent is not None else None,
         localization=Localization(population=population),
         realization=Realization(articulate=articulate),
     )
@@ -184,59 +183,69 @@ def salt_layer(
     return SaltLayer(made.family, made.occurrences, made.period)
 
 
+@dataclass(frozen=True)
+class Shoreland:
+    """The ground a layer works on, and how far each part of it stands from the sea."""
+
+    surface: Surface
+    shore: Field
+
+    @property
+    def ashore(self) -> Mask:
+        return np.greater(self.shore, 0)
+
+
 def hallowed_layer(
-    st: Structure, forms: Landforms, ground: Surface, shore: Field, parent: Layer | None = None
+    st: Structure, forms: Landforms, ground: Shoreland, parent: Layer | None = None
 ) -> Sanctuaries:
-    made = layer(Population(st, forms, SANCTUARIES, ground), parent)
+    made = layer(Population(st, forms, SANCTUARIES, ground.surface), parent)
     held = frozenset(parent.keys()) if parent is not None else frozenset[UUID]()
     return Sanctuaries(
-        made.family, made.occurrences, made.period, ground.grid, np.greater(shore, 0), held
+        made.family, made.occurrences, made.period, ground.surface.grid, ground.ashore, held
     )
 
 
 def crystallize(
-    seed: int, chart: Scale, samples: Samples, surface: Surface, shore: Field, parent: Aurora | None
+    seed: int, chart: Scale, ground: Shoreland, samples: Samples, parent: Aurora | None
 ) -> tuple[Aurora, Deformation]:
+    surface = ground.surface
     layer = aurora.deposit(seed, chart, surface.grid, samples, parent)
-    change, coverage = aurora.cleave(layer, surface.heights, shore)
-    return layer, deformation(surface, change, coverage, parent.grid.step if parent else None)
+    change, coverage = aurora.cleave(layer, surface.heights, ground.shore)
+    return layer, deformation(
+        surface.heights, surface.step, change, coverage, parent.grid.step if parent else None
+    )
 
 
 def crush(
-    land: Continents,
-    chart: Scale,
-    rock: Indices,
-    surface: Surface,
-    shore: Field,
-    parent: Pressure | None,
+    bed: pressure.Seabed, chart: Scale, parent: Pressure | None
 ) -> tuple[Pressure, Deformation]:
-    sites = parent.sources if parent else pressure.sources(land, surface, shore, members)
+    sites = parent.sources if parent else pressure.sources(bed, members)
     period = chart.width if chart.cylindrical else None
-    layer = pressure.propagate(land, surface, rock, sites, period, parent)
-    change, coverage = pressure.excavate(layer, surface, rock, shore)
-    step = parent.arrivals.grid.step if parent else None
-    return layer, deformation(surface, change, coverage, step)
+    layer = pressure.propagate(bed, sites, period, parent)
+    change, coverage = pressure.excavate(layer, bed)
+    step = parent.arrivals.step if parent else None
+    surface = bed.surface
+    return layer, deformation(surface.heights, surface.grid.step, change, coverage, step)
 
 
 def deformation(
-    surface: Surface, change: Field, coverage: Field, parent_step: float | None
+    grade: Field, step: float, change: Field, coverage: Field, parent_step: float | None
 ) -> Deformation:
     """Add a whole change to new ground, or only its finer part to inherited ground."""
     if parent_step is None:
-        return Deformation(accommodate(surface.heights, change))
-    finest = finer(change, surface.grid.step, parent_step, coverage)
-    return Deformation(accommodate(surface.heights, finest), change, parent_step)
+        return Deformation(accommodate(grade, change))
+    finest = finer(change, step, parent_step, coverage)
+    return Deformation(accommodate(grade, finest), change, parent_step)
 
 
 def displacement(
     sources: GreenwoodLayer | SaltLayer,
     ids: AbstractSet[UUID],
-    surface: Surface,
-    shore: Field,
+    ground: Shoreland,
     parent_step: float | None = None,
 ) -> Deformation:
     """Metres some occurrences add ashore. Inherited ones add only finer detail."""
-    ashore = shore > 0
+    surface, ashore = ground.surface, ground.ashore
     change = np.where(ashore, sources.displacement(surface.grid, ids), 0.0)
     if parent_step is None:
         return Deformation(accommodate(surface.heights, change))

@@ -9,6 +9,8 @@ from time import perf_counter
 import numpy as np
 from shapely.geometry import mapping
 
+from atlas.generation.copperhead.products.origins import OceanicIsland, Rifted, ShelfIsland
+
 from .continents import panel
 
 
@@ -26,11 +28,11 @@ def register(sub, out):
 def body(m):
     origin = m.origin
     kind = "Continental"
-    if origin.kind == "shelf" and origin.mainland:
+    if isinstance(origin, ShelfIsland) and origin.mainland:
         kind = {"ShelfChain": {"mainland": str(origin.mainland)}}
-    elif origin.kind == "oceanic" and origin.track is not None:
+    elif isinstance(origin, OceanicIsland):
         kind = {"OceanicIsland": {"track": list(origin.track.coords), "radius": origin.radius}}
-    elif origin.kind == "rifted" and origin.axis is not None:
+    elif isinstance(origin, Rifted):
         kind = {"Rifted": {"axis": mapping(origin.axis), "half_opening": origin.half_opening}}
     return dict(id=str(m.id), geometry=mapping(m.geometry), origin=kind)
 
@@ -257,7 +259,7 @@ def run(args):
     for level in ("region", "nested"):
         parent = products[-1]
         child = continents.region(
-            maps[-1], focus(parent), context=continents.CoastContext(grain_at=parent.grain)
+            maps[-1], maps[-1].scale.window(focus(parent)), context=continents.CoastContext(grain_at=parent.grain)
         )
         start = perf_counter()
         product = provinces.region(parent, child, controls)

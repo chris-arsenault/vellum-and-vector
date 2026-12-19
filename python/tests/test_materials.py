@@ -1,6 +1,6 @@
 """Behavior of the physical libraries shared with native generation."""
 
-from atlas.generation.materials.crust import CRUSTS, Crust
+from atlas.generation.materials.crust import CRUSTS, Crust, LandCrust
 from atlas.generation.materials.rock import ROCKS, Craft, Rock
 
 
@@ -44,9 +44,9 @@ def test_bed_order_controls_waterfall_contacts() -> None:
 def test_crust_exposure_and_suite_order() -> None:
     shield = CRUSTS[Crust.SHIELD]
     basin = CRUSTS[Crust.SEDIMENTARY]
-    assert shield.exposure is not None and basin.exposure is not None
+    assert isinstance(shield, LandCrust) and isinstance(basin, LandCrust)
     assert shield.exposure > basin.exposure + 0.25
-    assert CRUSTS[Crust.OCEAN_BASALT].exposure is None
+    assert CRUSTS[Crust.OCEAN_BASALT].escarpment_exposure == 0 < basin.escarpment_exposure
     assert basin.intervals[0][1] == Rock.SANDSTONE
     assert basin.intervals[-1][1] == Rock.STRATA
     assert shield.intervals[-1][1] == Rock.GRANITE
