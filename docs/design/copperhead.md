@@ -785,11 +785,12 @@ file, and World calls them by name.
 | `deform` | Hallowed turns the change aside onto its rim |
 | `carry(field)` | Hallowed piles heat and cold up on its rim |
 | `parting(parent)` | Wind and currents split around Hallowed ground and leave a calm lee |
-| `air_temperature`, `air_changes` | Fire warms, incident Aurora cools, Salt reflects sunlight |
-| `sea_temperature`, `sea_changes` | Pressure warms, Salt brine changes heat exchange |
+| `air_temperature`, `air_changes` | Fire warms, Aurora cools by its light and by the charge left in the ground, Salt reflects sunlight and widens the seasons, brine narrows them |
+| `sea_temperature`, `sea_changes` | Pressure leaves a warm wake over the deep, Salt brine cools |
 | `pressure_changes` | Fire lowers air pressure, Aurora raises it |
-| `marine_force` | Pressure drives currents and storms |
-| `wind_mobility`, `canopy` | Pressure resists wind, Greenwood adds drag |
+| `marine_force` | Pressure drives currents and lifts cold water onto shelves |
+| `storm_ground`, `storminess` | Storms rise under cold air, grow over Fire, are pinned by Aurora and spare Hallowed ground |
+| `wind_mobility`, `canopy` | Pressure and Aurora hold wind back, Salt flats let it run, Greenwood adds drag |
 | `doors` | Veil joins two distant places |
 
 Stored temperatures are natural. The magical change is added when the World
@@ -840,7 +841,9 @@ child read the parent's dry elevations. The strongest upwind obstruction
 sets shelter. The child applies land drag, steering, forward blockage and
 crest and pass acceleration once to the inherited background. Greenwood
 slows wind through the canopy and downwind over adjacent water. Pressure
-resists motion. Fire and Aurora change local convergence.
+resists motion, Aurora stills the air under its curtains and Salt flats let
+it run. Fire and Aurora draw and push air through planetary pressure on the
+world map. A child adds only the pressure detail its parent could not resolve.
 Surface flow parts around Hallowed ground, so storms that follow the wind
 bend around it too. Local
 bearing anchors are evaluated at the new stations in world coordinates.
@@ -871,8 +874,11 @@ must also stay in connected water. A travelling Pressure source drives a
 current with its source ID. At a crossing, each emitter gets its own share
 of the launch cell's power. The weights use the same smoothing width and
 shore separation as the wave field. The combined field drives stronger
-upwelling on shelves. Storms start at Pressure current ends and follow
-the wind inland until blocked by high ground.
+upwelling on shelves and leaves a warm wake over the deep water behind it.
+A wake under much colder air brews storms. Each source raises one storm where
+its own waters brew most. The storm follows the wind, fades slowly at sea and
+faster on land, loses power to each climb, grows over Fire and is pinned under
+Aurora curtains.
 
 The child inherits basin flow and transported temperature before local
 adjustments. It fits inherited passages to the finer seabed, discovers
@@ -900,8 +906,10 @@ and enclosed basins amplify continental extremes.
 The product keeps this background separate from elevation cooling, slope
 aspect, cold-air pooling and lee warming. It holds no magical change.
 World adds that when the temperature is read. Geothermal Fire warms with a
-quadratic contribution in strong cores and veins, incident Aurora cools and
-Salt reflects sunlight. Hallowed turns each of them towards the perimeter.
+quadratic contribution in strong cores and veins. Aurora cools where its light
+falls and, less, where the ground still holds its charge. Salt crust reflects
+sunlight and widens the seasonal range. Standing brine narrows it. Hallowed
+turns the warmth and cold towards its perimeter.
 
 A child inherits the background, replaces the marine anomaly where water
 is resolved and recomputes the local contribution on its own terrain. It seeds land edges with the parent's realized

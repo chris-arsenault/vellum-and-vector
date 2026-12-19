@@ -123,7 +123,9 @@ def test_narrow_source_survives_and_incident_aurora_cools() -> None:
     incident[25, 65] = 1
     # Strong cores overcome a kilometre of elevation cooling. Faint veins do not.
     natural = model(GRID, np.full_like(energy, 1000.0), water_c=15).solve(7)
-    change = natural.adjustment_c + fire.warming_c(energy) - aurora.cooling_c(incident)
+    change = (
+        natural.adjustment_c + fire.warming_c(energy) - aurora.cooling_c(incident, incident * 0)
+    )
     assert change.item(25, 60) > 3
     assert change.item(25, 61) < -4
     assert change.item(25, 65) < -8
@@ -141,11 +143,14 @@ def test_an_authored_temperature_holds_over_magic_heat_on_every_scale() -> None:
     child = replace(model(grid, ground), controls=controls).solve(7, old, m.wind)
     heat = np.full_like(x, 4.0), np.full_like(ground, 4.0)
     px, py = np.array([center[0] + 40000]), np.array([center[1]])
-    before, after = old.sample(px, py, heat[0]), child.sample(px, py, heat[1])
+    before, after = (
+        old.sample(px, py, heat[0], x * 0 + 1),
+        child.sample(px, py, heat[1], ground * 0 + 1),
+    )
     assert abs(after.mean_c.item() - before.mean_c.item()) < 1
-    assert child.sample(px, py, ground * 0).mean_c.item() < after.mean_c.item() - 1
+    assert child.sample(px, py, ground * 0, ground * 0 + 1).mean_c.item() < after.mean_c.item() - 1
     px, py = np.array([center[0]]), np.array([center[1]])
-    assert abs(child.sample(px, py, heat[1]).mean_c.item() - 30) < 0.5
+    assert abs(child.sample(px, py, heat[1], ground * 0 + 1).mean_c.item() - 30) < 0.5
 
 
 def test_offshore_depth_cannot_warm_a_mixed_shore_station() -> None:

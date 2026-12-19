@@ -1,11 +1,12 @@
 """Atmospheric and ocean circulation on finished terrain."""
 
+from atlas.generation.copperhead.catalogues.fields import StormGround
 from atlas.generation.copperhead.products.climate import Atmosphere, Wind, WindControls
 
 from .exposure import AirInputs, Stations
 from .lines import streamlines
 from .maritime import Links
-from .ocean import SeaInputs, ocean
+from .ocean import SeaInputs, ocean, upwelling_c
 from .planetary import PlanetaryGrid, Pressure, history
 from .thermal import ThermalModel
 
@@ -15,11 +16,13 @@ __all__ = [
     "PlanetaryGrid",
     "SeaInputs",
     "Stations",
+    "StormGround",
     "ThermalModel",
     "atmosphere",
     "history",
     "ocean",
     "streamlines",
+    "upwelling_c",
     "world_wind",
 ]
 

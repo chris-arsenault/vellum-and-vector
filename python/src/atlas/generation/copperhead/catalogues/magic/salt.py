@@ -260,6 +260,16 @@ def albedo_c(deposit: Field) -> Field:
     return -2.5 * np.tanh(deposit)
 
 
+def smoothness(deposit: Field) -> Field:
+    """Nothing on a glass flat slows the wind."""
+    return 1 + 0.25 * np.tanh(deposit)
+
+
+def seasonal_swing(deposit: Field, dissolved: Field) -> Field:
+    """Dry crust heats and cools fast. Standing brine evens out the year."""
+    return 1 + 0.35 * (np.tanh(deposit) - np.tanh(dissolved))
+
+
 def brine_c(dissolved: Field) -> Field:
     """Dense brine entrains cold subsurface water."""
     return -2.0 * np.tanh(dissolved)

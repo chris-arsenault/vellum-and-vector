@@ -10,6 +10,7 @@ from worlds import calm
 
 from atlas.generation import checkpoint
 from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.catalogues.fields import WAKE_C, MarineForce
 from atlas.generation.copperhead.catalogues.magic.fields import Locus, Pressure
 from atlas.generation.copperhead.catalogues.magic.pressure import marine_force
 from atlas.generation.copperhead.grid import Grid
@@ -33,12 +34,12 @@ SOURCE = UUID(int=73)
 
 def circulate(
     land: Continents,
-    chart: Scale,
     shore: continents.Coast,
     wind: Wind,
     layer: Pressure,
     controls: CurrentControls = DEFAULT_CURRENT,
     parent: Ocean | None = None,
+    sky: climate.StormGround | None = None,
 ) -> Ocean:
     grid = shore.surface.grid
     s = climate.Stations(
@@ -49,7 +50,11 @@ def circulate(
         period=None,
     )
     force = marine_force(layer, grid, shore.distance, s.grid, s.coast)
-    sea = climate.SeaInputs(land, chart, grid, shore.distance, s, wind, force, lambda flow, _: flow)
+    still = np.zeros_like(s.coast)
+    sky = sky or climate.StormGround(still, still, still)
+    sea = climate.SeaInputs(
+        land, PLANET, grid, shore.distance, s, wind, force, lambda flow, _: flow, sky
+    )
     return climate.ocean(sea, controls, parent)
 
 
@@ -90,11 +95,11 @@ def test_western_boundary_current_transports_heat_and_eastern_coast_upwells() ->
     north = -np.sin(3 * angle) * np.exp(-(((x - 4.5e6) / 4e5) ** 2))
     w = replace(w, surface=replace(w.surface, east=east, north=north, speed=np.hypot(east, north)))
     shore = continents.Coast(Surface(grid, w.height_m), coast, (coast > 0.0).astype(float))
-    ocean = circulate(land, PLANET, shore, w, pressure(grid, x * 0))
+    ocean = circulate(land, shore, w, pressure(grid, x * 0))
     # Keep wind (including its cached ground) fixed. Shoaling the actual bed
     # leaves less cold water for offshore winds to bring to the surface.
     shallow = replace(shore, surface=Surface(grid, np.maximum(w.height_m, -10.0)))
-    shelf = circulate(land, PLANET, shallow, w, pressure(grid, x * 0))
+    shelf = circulate(land, shallow, w, pressure(grid, x * 0))
     lat = climate.PlanetaryGrid(PLANET, grid, coast).latitudes()[:, 0]
     for sign in (1, -1):
         band = (sign * lat > 24) & (sign * lat < 34)
@@ -131,7 +136,7 @@ def test_narrow_exchange_needs_connected_water() -> None:
         distance = land.distance(np.column_stack((px.ravel(), py.ravel()))).reshape(px.shape)
         shore = continents.Coast(Surface(fine, distance), distance, px * 0)
         layer = pressure(fine, px * 0)
-        ocean = circulate(land, PLANET, shore, wind, layer)
+        ocean = circulate(land, shore, wind, layer)
         if opened:
             assert any(
                 p.path.crosses(gate) and not p.path.intersects(shape) for p in ocean.passages
@@ -139,7 +144,7 @@ def test_narrow_exchange_needs_connected_water() -> None:
         else:
             assert not ocean.passages
             with pytest.raises(ValueError, match="connected water"):
-                circulate(land, PLANET, shore, wind, layer, controls)
+                circulate(land, shore, wind, layer, controls)
 
 
 def test_pressure_storm_enters_child_and_leaves_no_heat_in_the_natural_sea() -> None:
@@ -152,14 +157,14 @@ def test_pressure_storm_enters_child_and_leaves_no_heat_in_the_natural_sea() -> 
     shore = continents.Coast(Surface(grid, wind.height_m), coast, x * 0)
     energy = np.exp(-((x - 1.05e6) ** 2 + (y - 1.55e6) ** 2) / 1e10)
     land = Continents(3, PLANET, ())
-    ocean = circulate(land, PLANET, shore, wind, pressure(grid, energy))
+    ocean = circulate(land, shore, wind, pressure(grid, energy))
     assert ocean.temperature_c[15, 10] < ocean.carried_c[15, 10]
     assert ocean.storms
     assert ocean.storms[0].source == SOURCE
     parent = checkpoint.decode(checkpoint.encode(ocean))
     assert isinstance(parent, Ocean)
     no_sources = replace(pressure(grid, energy), sources=())
-    control = circulate(land, PLANET, shore, wind, no_sources)
+    control = circulate(land, shore, wind, no_sources)
     for centre in (1.05e6, 1.85e6, 2.85e6):
         frame = PLANET.model_copy(update={"bounds": (centre - 2e5, 1.35e6, centre + 2e5, 1.75e6)})
         child = replace(land, scale=frame)
@@ -176,18 +181,54 @@ def test_pressure_storm_enters_child_and_leaves_no_heat_in_the_natural_sea() -> 
             ),
         )
         cropped = continents.Coast(Surface(fine, local.height_m), sea, a * 0)
-        region = circulate(child, PLANET, cropped, local, layer, parent=parent)
+        region = circulate(child, cropped, local, layer, parent=parent)
         if frame.frame.contains(geo.Point(1.05e6, 1.55e6)):
             assert (region.temperature_c - region.carried_c).max() < 0.01
         elif frame.frame.intersects(parent.passages[0].path):
             # The source lies outside this crop. Remove it at the parent,
             # keeping the child's local field and the parent flux unchanged.
-            without = circulate(child, PLANET, cropped, local, layer, parent=control)
+            without = circulate(child, cropped, local, layer, parent=control)
             delta = region.surface.east - without.surface.east
             assert np.count_nonzero(delta > 0.1) > delta.size / 4
         else:
-            assert region.storminess.max() > 0.8
+            assert region.storminess.max() > 0.4
             assert region.storms[0].source == SOURCE
+
+
+def test_a_storm_needs_cold_air_grows_over_fire_and_is_pinned_by_aurora() -> None:
+    grid = Grid.cover(PLANET.bounds, 100000)
+    x, y = grid.points()
+    # A deep sea in the west under a steady west wind, with low land from 2000 km on.
+    coast = x - 2e6
+    wind = air(grid, coast)
+    flow = replace(wind.surface, east=np.ones_like(x), north=x * 0, speed=np.ones_like(x))
+    wind = replace(wind, surface=flow)
+    shore = continents.Coast(Surface(grid, wind.height_m), coast, (coast > 0).astype(float))
+    energy = np.exp(-((x - 1.05e6) ** 2 + (y - 1.55e6) ** 2) / 1e10)
+    land = Continents(3, PLANET, (Landmass(UUID(int=1), geo.box(2e6, 0, 6e6, 3e6)),))
+    zero, inland = x * 0, np.where(np.abs(x - 2.7e6) < 4e5, 1.0, 0.0)
+
+    def strength(air_c: float, heat: Field, curtains: Field) -> Field:
+        sky = climate.StormGround(zero + air_c, heat, curtains)
+        layer = pressure(grid, energy)
+        row: Field = circulate(land, shore, wind, layer, sky=sky).storminess[15, :]
+        return row
+
+    plain = strength(5, zero, zero)
+    beyond = 31
+    assert plain[21] > plain[beyond] > 0.1
+    assert strength(30, zero, zero)[21] < 0.1 < plain[21]
+    assert strength(5, 3 * inland, zero)[beyond] > plain[beyond] + 0.2
+    assert strength(5, zero, inland)[beyond] < 0.1
+
+
+def test_a_front_chills_the_shelf_and_leaves_a_warm_wake_in_the_deep() -> None:
+    calm = np.zeros(2)
+    force = MarineForce((), np.ones(2), calm, calm)
+    depth = np.array([-60.0, -4500.0])
+    change = WAKE_C * force.wake(depth) + climate.upwelling_c(0.65 * force.lift(depth))
+    assert change[0] < -2
+    assert change[1] > 3
 
 
 def test_flux_peak_keeps_both_components_from_the_same_wave() -> None:

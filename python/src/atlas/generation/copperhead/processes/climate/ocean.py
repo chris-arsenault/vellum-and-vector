@@ -5,19 +5,19 @@ from dataclasses import dataclass
 import numpy as np
 import shapely as geo
 
-from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.fields import MarineForce, Part
+from atlas.generation.copperhead.arrays import Field, key
+from atlas.generation.copperhead.catalogues.fields import WAKE_C, MarineForce, Part, StormGround
+from atlas.generation.copperhead.chance import draws
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import (
     CurrentControls,
     Drift,
     Ocean,
-    Passage,
     Wind,
 )
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import BoundaryIndex, Geometry, copies
+from atlas.generation.copperhead.spatial import Geometry
 
 from .exposure import Stations
 from .gyres import Basin
@@ -26,6 +26,7 @@ from .planetary import PlanetaryGrid, gradient, smooth, unit
 
 DEFAULT_CURRENT = CurrentControls()
 MIXED_LAYER_M = 80.0
+STORM_CONTRAST_C = 10.0
 
 
 def background(basin: Basin, controls: CurrentControls, parent: Ocean | None) -> Drift:
@@ -61,22 +62,9 @@ def exposure(basin: Basin, flow: Drift, lift: Field, controls: CurrentControls) 
     return np.where(d.coast <= 0, np.clip(value, 0.0, 1.0), 0.0)
 
 
-def storm_field(
-    chart: MarineChart, storms: tuple[Passage, ...], power: Field, forcing: Field, frequency: float
-) -> Field:
-    # Inland tracks retain their original physical width as stations get finer.
-    track = np.zeros_like(power)
-    if storms:
-        index = BoundaryIndex(part for storm in storms for part in copies(storm.path, chart.scale))
-        wind = chart.wind
-        x, y = wind.grid.points()
-        distance = index.distances(np.column_stack((x.ravel(), y.ravel()))).reshape(x.shape)
-        track = np.exp(-distance / storms[0].width_m)
-    return np.clip(
-        np.maximum(track + frequency * forcing, 0.8 * power * frequency),
-        0.0,
-        1.0,
-    )
+def brewing(wake: Field, water_c: Field, air_c: Field) -> Field:
+    """Warm still water under much colder air raises storms."""
+    return wake * smooth((water_c + WAKE_C * wake - air_c) / STORM_CONTRAST_C)
 
 
 @dataclass(frozen=True)
@@ -91,6 +79,7 @@ class SeaInputs:
     wind: Wind
     force: MarineForce
     part: Part
+    storms: StormGround
 
     @property
     def domain(self) -> Geometry:
@@ -139,14 +128,6 @@ def ocean(
     base = background(basin, controls, parent)
     chart = sea.marine_chart()
     routes = chart.routes(controls, force.origins, parent, sea.chart)
-    if parent is None:
-        storms = tuple(
-            s for p in routes if p.source and (s := chart.storm(p, controls.storm_frequency))
-        )
-    else:
-        storms = (
-            local_routes(parent.storms, sea.chart, land.scale) if parent.wraps else parent.storms
-        )
     flow = sea.along_shore(chart.apply(force.push(basin.drift(base, controls)), routes))
     # Carry heat on the realized current, after routes, Pressure and shores.
     if parent is None:
@@ -154,6 +135,19 @@ def ocean(
     else:
         inherited = parent.grid.linear(parent.carried_c, *grid.points(), wraps=parent.wraps)
         carried = basin.advect(flow, inherited)
+    brew = brewing(force.wake(height), carried, sea.storms.air_c)
+    if parent is None:
+        frequency = controls.storm_frequency
+        storms = tuple(
+            storm
+            for origin, birth in chart.births(force.origins, brew)
+            if draws(key(origin.id, "storm"), "climate.pressure.storms", 1).item() <= frequency
+            and (storm := chart.storm(origin, birth, brew, sea.storms))
+        )
+    else:
+        storms = (
+            local_routes(parent.storms, sea.chart, land.scale) if parent.wraps else parent.storms
+        )
     lift = force.lift(height)
     poleward = smooth(flow.north * np.sign(world.latitudes()) / 0.9)
     # Wind cannot draw much colder deep water from a shallow, well-mixed shelf.
@@ -168,7 +162,7 @@ def ocean(
         carried + upwelling_c(rising),
         exposure(basin, flow, lift, controls),
         rising,
-        storm_field(chart, storms, force.power, force.storms(height), controls.storm_frequency),
+        np.maximum(chart.storminess(storms), brew * min(1.0, controls.storm_frequency)),
         routes,
         storms,
     )

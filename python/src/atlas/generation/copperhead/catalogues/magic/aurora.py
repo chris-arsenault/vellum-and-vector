@@ -171,11 +171,16 @@ def cleave(layer: Aurora, heights: Field, shore: Field) -> tuple[Field, Field]:
     ), strength
 
 
-def cooling_c(incident: Field) -> Field:
-    """Incoming light favours cold air. Stored memories remain in the substrate."""
-    return 3 * np.clip(incident, 0.0, 1.0)
+def cooling_c(incident: Field, retained: Field) -> Field:
+    """Incoming light favours cold air. Charged ground keeps it cold after the light has moved."""
+    return 3 * np.clip(incident, 0.0, 1.0) + 2 * np.clip(retained, 0.0, 1.0)
 
 
 def pressure_change(incident: Field) -> Field:
     """Cold air sinks beneath a bright sky and builds a local high."""
     return 2 * incident
+
+
+def stillness(incident: Field) -> Field:
+    """The share of the wind that still blows under a curtain."""
+    return 1 - 0.45 * np.clip(incident, 0.0, 1.0)

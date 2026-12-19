@@ -235,10 +235,16 @@ def make_coherence(w: World, parent: World | None) -> World:
 
 
 def air(w: World, parent: World | None) -> AirInputs:
+    pressure = total(w.pressure_changes())
+    settled = pressure
+    if parent:
+        grid, broad = parent.stations.grid, total(parent.pressure_changes())
+        settled = grid.linear(broad, *w.stations.grid.points(), wraps=parent.wraps)
     return AirInputs(
         w.stations,
         w.chart,
-        total(w.pressure_changes()),
+        pressure,
+        settled,
         w.canopy,
         w.wind_mobility,
         w.parting(parent),
@@ -260,6 +266,7 @@ def sea(w: World, parent: World | None) -> SeaInputs:
         w.atmosphere.wind,
         w.marine_force,
         w.parting(parent),
+        w.storm_ground,
     )
 
 

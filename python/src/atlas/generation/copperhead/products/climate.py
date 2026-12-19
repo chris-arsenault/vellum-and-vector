@@ -137,6 +137,13 @@ class Passage:
 
 
 @dataclass(frozen=True)
+class Storm(Passage):
+    """A storm raised over a warm wake, with its power at each point of its path."""
+
+    powers: tuple[float, ...] = ()
+
+
+@dataclass(frozen=True)
 class Ocean:
     """Natural sea temperature. The world adds magic heat and the freezing limit."""
 
@@ -150,7 +157,7 @@ class Ocean:
     upwelling: Field
     storminess: Field
     passages: tuple[Passage, ...]
-    storms: tuple[Passage, ...]
+    storms: tuple[Storm, ...]
 
     def read(self, data: Field, x: Field, y: Field) -> Field:
         return self.grid.linear(data, x, y, wraps=self.wraps)
@@ -188,8 +195,8 @@ class Thermal:
     anchors: tuple[Bearing, ...]
     marine_c: Field
 
-    def sample(self, x: Field, y: Field, change_c: Field) -> Temperature:
-        """Add the world's magic change on these stations, then any authored temperature."""
+    def sample(self, x: Field, y: Field, change_c: Field, swing: Field) -> Temperature:
+        """Apply the world's magic on these stations, then any authored temperature."""
 
         def read(values: Field) -> Field:
             return self.grid.linear(values, x, y, wraps=self.wraps)
@@ -197,4 +204,4 @@ class Thermal:
         mean = read(self.background_c + self.adjustment_c + change_c)
         for anchor in self.anchors:
             mean += anchor.weight(x, y, self.period) * (anchor.value - mean)
-        return Temperature(mean, read(self.seasonal_range_c))
+        return Temperature(mean, read(self.seasonal_range_c * swing))

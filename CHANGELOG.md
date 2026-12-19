@@ -7,7 +7,10 @@ All notable user-visible changes are recorded here.
 - In new Copperhead worlds, sanctuaries turn aside eruptions, impacts and the ground changes
   of every other magic as well as mountain building. Heat and cold pile up at their edges the
   same way. Wind and currents part around them, speeding along their sides and leaving a
-  calm lee. Paired Veil doors carry sea air between the places they join. Copperhead maps made
+  calm lee. Pressure fronts chill the shelves they climb, leave warm water behind them and
+  raise storms where that water lies under cold air. Storms grow over Fire and stall under
+  Aurora. Aurora stills the wind, charged ground stays cold, and Salt flats are windy with
+  hard seasons. Paired Veil doors carry sea air between the places they join. Copperhead maps made
   before this change stay viewable but cannot be refined or rerun, so generate a new world.
   [Copperhead](docs/design/copperhead.md#world-state-and-interactions)
 

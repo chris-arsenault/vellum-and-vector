@@ -145,13 +145,15 @@ class AirInputs:
     stations: Stations
     chart: Scale
     pressure: Field
+    # What the broader circulation already answers to.
+    settled: Field
     canopy: Field
     mobility: Field
     part: Part
 
     def surface_wind(self, wind: Wind, strength: float) -> Wind:
-        """Apply local surface influences once, after inheriting the background."""
-        dx, dy = gradient(self.pressure, wraps=wind.wraps)
+        """Apply local surface influences once, after the background has had its share."""
+        dx, dy = gradient(self.pressure - self.settled, wraps=wind.wraps)
         # Drag persists in the wake downwind, including over a nearby sea.
         grid = wind.grid
         x, y = grid.points()

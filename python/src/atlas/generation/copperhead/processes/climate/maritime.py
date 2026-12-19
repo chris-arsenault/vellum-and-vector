@@ -11,7 +11,6 @@ from scipy.sparse.csgraph import dijkstra
 from atlas.generation.copperhead.arrays import XY, Field, Indices
 from atlas.generation.copperhead.catalogues.fields import Door
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.planet import Planet
 from atlas.generation.copperhead.products.climate import Thermal, Wind
 
 from .exposure import Stations
@@ -132,7 +131,7 @@ def marine_air(world: PlanetaryGrid, wind: Wind, water_c: Field, reach: float) -
     """Trace upwind to the sea, falling back to a wet-weighted neighbourhood."""
     grid = world.grid
     wet = world.coast <= 0
-    delta = water_c - SEA_AIR_OFFSET_C - Planet().sea_level_air(world.latitudes())
+    delta = water_c - SEA_AIR_OFFSET_C - world.chart.planet.sea_level_air(world.latitudes())
     sigma = max(1.0, min(max(len(grid.x), len(grid.y)), reach * 0.5 / grid.step))
     mode = ("nearest", "wrap" if wind.wraps else "nearest")
     mask = ndi.gaussian_filter(wet.astype(float), sigma, mode=mode)

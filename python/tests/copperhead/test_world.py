@@ -9,7 +9,7 @@ from worlds import chart, sanctuaries, stand
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues import magic
 from atlas.generation.copperhead.catalogues.fields import Door, Drift
-from atlas.generation.copperhead.catalogues.magic import veil
+from atlas.generation.copperhead.catalogues.magic import aurora, salt, veil
 from atlas.generation.copperhead.families.magic import Occurrence, Origin, establish
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.grid import Grid
@@ -79,6 +79,16 @@ def test_a_sanctuary_off_the_map_still_turns_the_wind() -> None:
     turned = child.parting(w)(wind, wind.east)
     assert turned.speed.min() < 0.7
     assert np.abs(turned.north).max() > 0.2
+
+
+def test_magic_changes_how_freely_the_wind_blows_and_how_far_the_seasons_swing() -> None:
+    bare, full = np.zeros(1), np.ones(1)
+    assert aurora.stillness(full) < 0.7 < aurora.stillness(bare)
+    assert salt.smoothness(full) > 1.1
+    assert salt.seasonal_swing(full, bare) > 1.2
+    assert salt.seasonal_swing(bare, full) < 0.8
+    # Charged ground stays cold once the light has moved on.
+    assert aurora.cooling_c(bare, full) > 1
 
 
 def test_ground_without_magic_moves_exactly_as_asked() -> None:

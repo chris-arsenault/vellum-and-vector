@@ -11,7 +11,7 @@ from functools import cached_property
 import numpy as np
 
 from atlas.generation.copperhead.arrays import XY, Field
-from atlas.generation.copperhead.catalogues.fields import Door, MarineForce
+from atlas.generation.copperhead.catalogues.fields import WAKE_C, Door, MarineForce, StormGround
 from atlas.generation.copperhead.catalogues.magic import (
     aurora,
     fire,
@@ -53,6 +53,7 @@ from atlas.generation.copperhead.spatial import Geometry
 
 from . import continents, provinces
 from .climate.exposure import Stations, survey
+from .climate.planetary import PlanetaryGrid
 from .coherence import Constraints, Summits
 from .continents import Coast
 
@@ -299,9 +300,35 @@ class World:
         return greenwood.canopy_drag(self.strongest(vitality))
 
     @cached_property
+    def charge(self) -> Field:
+        """Aurora held in dry ground and its ice."""
+        return self.strongest(np.where(self.terrain.heights >= 0, self.aurora.retained, 0.0))
+
+    @cached_property
+    def crust(self) -> Field:
+        return self.strongest(self.salt.sample(self.terrain.grid, "deposit"))
+
+    @cached_property
+    def brine(self) -> Field:
+        return self.strongest(self.salt.sample(self.terrain.grid, "dissolved"))
+
+    @cached_property
     def wind_mobility(self) -> Field:
-        """The share of the wind that crosses standing Pressure."""
-        return pressure.resistance(self.strongest(self.pressure.intensity))
+        """How freely wind blows. Pressure and Aurora hold it back and Salt flats let it run."""
+        standing = pressure.resistance(self.strongest(self.pressure.intensity))
+        return standing * aurora.stillness(self.curtains) * salt.smoothness(self.crust)
+
+    @property
+    def storm_ground(self) -> StormGround:
+        """Storms rise under cold air, grow over Fire and are pinned by Aurora."""
+        latitude = PlanetaryGrid(self.chart, self.stations.grid, self.stations.coast).latitudes()
+        air = self.chart.planet.sea_level_air(latitude) + self.air_change_c
+        return StormGround(air, self.heat_at_surface, self.curtains)
+
+    @property
+    def storminess(self) -> Field:
+        """Storms as they reach the ground. A sanctuary lies calm behind a battered rim."""
+        return np.clip(self.carry(self.ocean.storminess), 0.0, 1.0)
 
     def pressure_changes(self) -> dict[str, Field]:
         """Highs and lows magic builds in the air above it, by cause."""
@@ -324,18 +351,16 @@ class World:
 
     def air_changes(self) -> dict[str, Field]:
         """Degrees each magic adds to the air, as turned aside by any sanctuary."""
-        deposit = self.strongest(self.salt.sample(self.terrain.grid, "deposit"))
         return {
             "fire": self.carry(fire.warming_c(self.heat_at_surface)),
-            "aurora": self.carry(-aurora.cooling_c(self.curtains)),
-            "salt": self.carry(salt.albedo_c(deposit)),
+            "aurora": self.carry(-aurora.cooling_c(self.curtains, self.charge)),
+            "salt": self.carry(salt.albedo_c(self.crust)),
         }
 
     def sea_changes(self) -> dict[str, Field]:
-        dissolved = self.strongest(self.salt.sample(self.terrain.grid, "dissolved"))
         return {
-            "salt": self.carry(salt.brine_c(dissolved)),
-            "pressure": self.carry(self.marine_force.warming_c),
+            "salt": self.carry(salt.brine_c(self.brine)),
+            "pressure": self.carry(WAKE_C * self.marine_force.wake(self.stations.height_m)),
         }
 
     @cached_property
@@ -348,7 +373,8 @@ class World:
         return total(self.air_changes())
 
     def air_temperature(self, x: Field, y: Field) -> Temperature:
-        return self.thermal.sample(x, y, self.air_change_c)
+        swing = salt.seasonal_swing(self.crust, self.brine)
+        return self.thermal.sample(x, y, self.air_change_c, swing)
 
     def sea_temperature(self, x: Field, y: Field) -> Field:
         return self.ocean.read(self.sea_c, x, y)

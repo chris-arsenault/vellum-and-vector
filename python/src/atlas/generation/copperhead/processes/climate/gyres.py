@@ -7,6 +7,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import spsolve
 
 from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.planet import Planet
 from atlas.generation.copperhead.products.climate import FREEZING_C, CurrentControls, Drift, Flow
 
 from .planetary import PlanetaryGrid, gradient, smooth, unit
@@ -18,8 +19,11 @@ MIXING_DEGREES = 2.0
 EPSILON = 1e-6
 
 
-def equilibrium(latitude: Field) -> Field:
-    return np.maximum(FREEZING_C, 28 - 30 * np.sin(np.radians(latitude)) ** 2)
+def equilibrium(planet: Planet, latitude: Field) -> Field:
+    """The sea follows the planet's warmth and its latitude contrast, less sharply than the air."""
+    return np.maximum(
+        FREEZING_C, 0.42 * planet.sea_level_air(0.0) + 0.58 * planet.sea_level_air(latitude)
+    )
 
 
 @dataclass(frozen=True)
@@ -110,7 +114,7 @@ class Basin:
         """Mix only wet samples. Keep the last water temperature beyond a stopped trace."""
         d = self.world
         sea = (d.coast <= 0).astype(float)
-        here = equilibrium(d.latitudes()) + np.zeros_like(sea)
+        here = equilibrium(d.chart.planet, d.latitudes()) + np.zeros_like(sea)
         along = self.advect(flow, here)
         heat = d.blur(along * sea, MIXING_DEGREES)
         weight = d.blur(sea, MIXING_DEGREES)

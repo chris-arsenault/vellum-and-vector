@@ -2,21 +2,22 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from math import exp, tanh
 
 import numpy as np
 import shapely as geo
 from shapely.affinity import translate
 from shapely.ops import nearest_points
 
-from atlas.generation.copperhead.arrays import Field, identity, key
-from atlas.generation.copperhead.catalogues.fields import BeamOrigin
-from atlas.generation.copperhead.chance import draws
+from atlas.generation.copperhead.arrays import XY, Field, identity
+from atlas.generation.copperhead.catalogues.fields import BeamOrigin, StormGround
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import (
     CurrentControls,
     Drift,
     Ocean,
     Passage,
+    Storm,
     Wind,
 )
 from atlas.generation.copperhead.products.provinces import Indices
@@ -34,7 +35,13 @@ from atlas.generation.copperhead.spatial import (
 from .planetary import unit
 
 CALM = 0.08
+# A climb of this height costs a storm most of its power.
 BARRIER_M = 1800
+STORM_OVER_LAND_M = 1_500_000.0
+STORM_AT_SEA_M = 4_000_000.0
+# Fire feeds a storm and Aurora pins it over about this distance.
+STORM_RESPONSE_M = 400_000.0
+SPENT = 0.2
 MIN_BEAM = 0.03
 
 
@@ -169,16 +176,40 @@ class MarineChart:
                 by_id[pin.id] = Passage(pin.id, line, pin.width_metres, pin.strength)
         return tuple(by_id.values())
 
-    def storm(self, route: Passage, frequency: float) -> Passage | None:
-        if draws(key(route.id, "storm"), "climate.pressure.storms", 1).item() > frequency:
-            return None
-        vertices = coords(route.path)
-        x, y = vertices.item(-1, 0), vertices.item(-1, 1)
-        points = [(x, y)]
+    def births(
+        self, origins: tuple[BeamOrigin, ...], brewing: Field
+    ) -> Iterator[tuple[BeamOrigin, XY]]:
+        """Each source raises its storm where the waters nearest to it brew most."""
+        if not origins:
+            return
+        x, y = self.wind.grid.points()
+        centres = np.array([o.centre for o in origins])
+        dx = x[..., None] - centres[:, 0]
+        if self.scale.cylindrical:
+            dx -= self.scale.width * np.rint(dx / self.scale.width)
+        owner = np.hypot(dx, y[..., None] - centres[:, 1]).argmin(axis=2)
+        for i, origin in enumerate(origins):
+            own = np.where(np.equal(owner, i), brewing, 0.0)
+            best = int(own.argmax())
+            yield origin, (x.item(best), y.item(best))
+
+    def storm(
+        self, origin: BeamOrigin, birth: XY, brewing: Field, ground: StormGround
+    ) -> Storm | None:
+        """Follow the wind from a storm's birthplace until it is spent."""
         wind = self.wind
         step = wind.grid.step
         frame = self.scale.frame
-        for _ in range(18):
+        ground_m = np.maximum(self.height_m, 0.0)
+
+        def read(field: Field, at: XY) -> float:
+            px, py = np.array([at[0]]), np.array([at[1]])
+            return wind.grid.linear(field, px, py, wraps=wind.wraps).item()
+
+        x, y = birth
+        power = read(brewing, birth)
+        points, powers = [birth], [power]
+        while power > SPENT:
             flow = wind.sample(np.array([x]), np.array([y]))
             speed = flow.speed.item()
             if speed < CALM:
@@ -189,19 +220,43 @@ class MarineChart:
                 break
             if not self.scale.bounds[1] <= y <= self.scale.bounds[3]:
                 break
-            height = wind.grid.linear(self.height_m, np.array([x]), np.array([y]), wraps=wind.wraps)
-            if height.item() > BARRIER_M:
-                break
-            points.append((x, y))
+            here, last = (x, y), points[-1]
+            climb = max(0.0, read(ground_m, here) - read(ground_m, last))
+            reach = STORM_OVER_LAND_M if read(self.coast, here) > 0 else STORM_AT_SEA_M
+            pinned = read(ground.curtains, here) / STORM_RESPONSE_M
+            fed = tanh(read(ground.heat, here)) / STORM_RESPONSE_M
+            power *= exp(-ds * speed * (1 / reach + pinned) - climb / BARRIER_M)
+            power += (1 - power) * (1 - exp(-ds * speed * fed))
+            points.append(here)
+            powers.append(power)
         if len(points) <= 1:
             return None
-        return Passage(
-            identity(route.id, "storm"),
+        return Storm(
+            identity(origin.id, "storm"),
             geo.LineString(points),
             2 * step,
-            1.0,
-            route.source,
+            max(powers),
+            origin.id,
+            tuple(powers),
         )
+
+    def storminess(self, storms: tuple[Storm, ...]) -> Field:
+        """The strongest storm passing each station, fading away from its track."""
+        x, y = self.wind.grid.points()
+        samples = np.asarray(geo.points(x.ravel(), y.ravel()))
+        result = np.zeros_like(x)
+        for storm in storms:
+            # Ocean tracks keep their original physical width as stations get finer.
+            for image in copies(storm.path, self.scale):
+                points = np.asarray(geo.points(coords(image)))
+                near, distance = geo.STRtree(points).query_nearest(
+                    samples, return_distance=True, all_matches=False
+                )
+                order = np.argsort(near[0, :])
+                power = np.array(storm.powers)[near[1, order]]
+                fade = np.exp(-distance[order] / storm.width_m)
+                np.maximum(result, (power * fade).reshape(x.shape), out=result)
+        return result
 
     def apply(self, base: Drift, routes: tuple[Passage, ...]) -> Drift:
         if not routes:
@@ -225,12 +280,12 @@ class MarineChart:
         return Drift(base.east + east[near] * power, base.north + north[near] * power)
 
 
-def local_routes(routes: tuple[Passage, ...], chart: Scale, scale: Scale) -> tuple[Passage, ...]:
+def local_routes[P: Passage](routes: tuple[P, ...], chart: Scale, scale: Scale) -> tuple[P, ...]:
     """Bring source paths into a child's metre chart, including seam-crossing crops."""
     if not chart.cylindrical:
         return routes
     centre = scale.bounds[0] + scale.width / 2
-    result: list[Passage] = []
+    result: list[P] = []
     for route in routes:
         mid = route.path.centroid
         shift = chart.width * round((centre - mid.x) / chart.width)
