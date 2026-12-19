@@ -9,7 +9,8 @@ from time import perf_counter
 import numpy as np
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues import magic
-from atlas.generation.copperhead.catalogues.magic.hallowed import crossing
+from atlas.generation.copperhead.catalogues.fields import Drift
+from atlas.generation.copperhead.catalogues.magic.hallowed import Parting
 from atlas.generation.copperhead.families import magic as family
 from atlas.generation.copperhead.grid import Grid, gaussian
 from atlas.generation.copperhead.scale import Scale
@@ -157,9 +158,11 @@ def incident_force(f):
     incoming = f.carried("east") if f.prior else np.exp(-(((f.y - 900) / 7900) ** 2))
     strength = pattern.fields["sanctity"]
     extra = np.maximum(0, strength - f.carried("sanctity")) if f.prior else strength
-    east, north = crossing(incoming, extra)
-    if f.prior:
-        north += f.carried("north")
+    across = f.carried("north") if f.prior else np.zeros_like(incoming)
+    flow = Parting(extra, 0, wraps=False)(
+        Drift(incoming, across), np.ones_like(incoming)
+    )
+    east, north = flow.east, flow.north
     rim = np.maximum(0, np.hypot(east, north) - incoming)
     return replace(
         pattern,

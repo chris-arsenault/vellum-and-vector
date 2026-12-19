@@ -783,10 +783,11 @@ file, and World calls them by name.
 | Ask the World for | Laws applied |
 | --- | --- |
 | `deform` | Hallowed turns the change aside onto its rim |
-| `carry(field)` | Hallowed turns wind, currents, heat and cold aside |
+| `carry(field)` | Hallowed piles heat and cold up on its rim |
+| `parting(parent)` | Wind and currents split around Hallowed ground and leave a calm lee |
 | `air_temperature`, `air_changes` | Fire warms, incident Aurora cools, Salt reflects sunlight |
 | `sea_temperature`, `sea_changes` | Pressure warms, Salt brine changes heat exchange |
-| `planetary_pressure`, `local_pressure` | Fire lowers air pressure, Aurora raises it |
+| `pressure_changes` | Fire lowers air pressure, Aurora raises it |
 | `marine_force` | Pressure drives currents and storms |
 | `wind_mobility`, `canopy` | Pressure resists wind, Greenwood adds drag |
 | `doors` | Veil joins two distant places |
@@ -795,9 +796,13 @@ Stored temperatures are natural. The magical change is added when the World
 answers, so it appears once at every scale and each share can be read by name.
 An authored temperature still holds over it.
 
-Hallowed ground is calm inside and built up at the edge. What it turns aside
-is conserved and lands on the open rim. Because `deform` and `carry` apply
-it, a new process is diverted without naming Hallowed.
+Hallowed ground is calm inside and built up at the edge. Uplift, heat and cold
+it turns aside are conserved and land on the open rim. Anything that flows
+parts instead: blocked air or water builds pressure upwind, speeds along both
+flanks and leaves a lee that closes over a distance set by the sanctuary's own
+width. A refined map includes sanctuaries just outside its edge. Because
+`deform`, `carry` and `parting` apply this, a new process is diverted without
+naming Hallowed.
 
 A Veil door carries sea air from its high-pressure end to its low-pressure
 end. The arriving air keeps the temperature of the place it left. A
@@ -836,7 +841,8 @@ sets shelter. The child applies land drag, steering, forward blockage and
 crest and pass acceleration once to the inherited background. Greenwood
 slows wind through the canopy and downwind over adjacent water. Pressure
 resists motion. Fire and Aurora change local convergence.
-Hallowed diverts surface flow around the protected interior. Local
+Surface flow parts around Hallowed ground, so storms that follow the wind
+bend around it too. Local
 bearing anchors are evaluated at the new stations in world coordinates.
 Wind direction is east and north in the map frame. Speed is relative and
 interpolated separately so converging vectors preserve their strength.
@@ -849,7 +855,7 @@ immediate parent ocean. The [basin solve](../../python/src/atlas/generation/copp
 balances wind curl against friction and rotation on wet stations. The
 streamfunction vanishes on land and wraps in longitude on a cylinder.
 Rotated local wind drag adds surface drift. Pressure flux drives water
-along the wave and Hallowed diverts currents at the perimeter. Following
+along the wave and currents part around Hallowed water. Following
 the resulting flow upstream gives
 the temperature carried from other latitudes. Eddies mix it among wet
 stations. Offshore transport and diverging equatorial trades bring cold

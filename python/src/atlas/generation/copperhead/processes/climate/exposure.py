@@ -8,7 +8,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.fields import Carry
+from atlas.generation.copperhead.catalogues.fields import Drift, Part
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import Circulation, Flow, Wind, WindControls
 from atlas.generation.copperhead.products.terrain import Surface
@@ -51,13 +51,17 @@ class Stations:
             old.background.sample(parent.grid, x, y, wraps=parent.wraps),
         )
 
-    def terrain(self, parent: Wind | None) -> tuple[Grid, Field]:
-        grid = self.grid
+    def beyond(self, margin: int) -> Grid:
+        """The same stations continued past every edge of the map."""
+        step = self.grid.step
 
         def extend(values: Field) -> Field:
-            return values.item(0) + grid.step * np.arange(-PAD, len(values) + PAD, dtype=float)
+            return values.item(0) + step * np.arange(-margin, len(values) + margin, dtype=float)
 
-        padded = Grid(extend(grid.x), extend(grid.y), grid.step)
+        return Grid(extend(self.grid.x), extend(self.grid.y), step)
+
+    def terrain(self, parent: Wind | None) -> tuple[Grid, Field]:
+        padded = self.beyond(PAD)
         dry = self.ground
         if parent is None:
             top = np.pad(dry, ((PAD, PAD), (0, 0)), mode="edge")
@@ -143,7 +147,7 @@ class AirInputs:
     pressure: Field
     canopy: Field
     mobility: Field
-    carry: Carry
+    part: Part
 
     def surface_wind(self, wind: Wind, strength: float) -> Wind:
         """Apply local surface influences once, after inheriting the background."""
@@ -158,11 +162,14 @@ class AirInputs:
         )
         canopy = np.maximum(self.canopy, shadow * 0.7)
         drag = (1 - canopy) * self.mobility
-        east = self.carry(drag * (incoming.east - strength * np.tanh(dx)))
-        north = self.carry(drag * (incoming.north - strength * np.tanh(dy)))
+        moving = Drift(
+            drag * (incoming.east - strength * np.tanh(dx)),
+            drag * (incoming.north - strength * np.tanh(dy)),
+        )
+        turned = self.part(moving, np.ones_like(drag))
         return replace(
             wind,
-            surface=Flow(east, north, np.hypot(east, north)),
+            surface=Flow(turned.east, turned.north, turned.speed),
             shelter=1 - (1 - wind.shelter) * (1 - canopy),
         )
 

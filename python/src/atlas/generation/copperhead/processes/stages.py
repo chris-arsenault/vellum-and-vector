@@ -234,23 +234,23 @@ def make_coherence(w: World, parent: World | None) -> World:
     return w.settle("coherence", finished).adding(summits)
 
 
-def air(w: World) -> AirInputs:
+def air(w: World, parent: World | None) -> AirInputs:
     return AirInputs(
         w.stations,
         w.chart,
         total(w.pressure_changes()),
         w.canopy,
         w.wind_mobility,
-        w.carry,
+        w.parting(parent),
     )
 
 
 def make_wind(w: World, parent: World | None) -> World:
     prior = parent.atmosphere if parent else None
-    return w.adding(climate.atmosphere(air(w), w.seed, w.run.wind, prior))
+    return w.adding(climate.atmosphere(air(w, parent), w.seed, w.run.wind, prior))
 
 
-def sea(w: World) -> SeaInputs:
+def sea(w: World, parent: World | None) -> SeaInputs:
     return SeaInputs(
         w.land,
         w.chart,
@@ -259,12 +259,12 @@ def sea(w: World) -> SeaInputs:
         w.stations,
         w.atmosphere.wind,
         w.marine_force,
-        w.carry,
+        w.parting(parent),
     )
 
 
 def make_ocean(w: World, parent: World | None) -> World:
-    return w.adding(climate.ocean(sea(w), w.run.currents, parent.ocean if parent else None))
+    return w.adding(climate.ocean(sea(w, parent), w.run.currents, parent.ocean if parent else None))
 
 
 def thermal_model(w: World) -> ThermalModel:

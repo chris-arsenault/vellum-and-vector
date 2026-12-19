@@ -11,7 +11,7 @@ with its products added. Processes keep ordinary typed arguments.
 Each magical system is matter and law. Matter is a stored product. Law is a
 hand-written function in that system's catalogue file which World calls by
 name when it answers a physical question. Hallowed diversion applies to every
-ground change and every carried quantity, so a process cannot forget it.
+ground change, flow and carried quantity, so a process cannot forget it.
 
 Natural quantities are stored. Magical changes are added when World answers.
 

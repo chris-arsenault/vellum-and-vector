@@ -4,20 +4,24 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from math import hypot, sqrt
+from math import pow as power
 
 import numpy as np
 from scipy import ndimage as ndi
+from scipy.sparse import coo_matrix
+from scipy.sparse.linalg import spsolve
 from shapely import box
 
-from atlas.generation.copperhead.arrays import Field, identity, key
+from atlas.generation.copperhead.arrays import Field, Indices, Mask, identity, key
+from atlas.generation.copperhead.catalogues.fields import Drift
 from atlas.generation.copperhead.catalogues.geography import Structure
 from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import (
+    Grid,
     accommodate,
     finer,
     gaussian,
-    gradient,
     smoothstep,
 )
 from atlas.generation.copperhead.patches import Deformation, Window
@@ -31,6 +35,13 @@ REFERENCE_M = 32_000.0
 REFERENCE_SAMPLES = 192
 FLANK_SAMPLES = 13
 WALL_SAMPLES = 2
+# A wake mixes away sideways at a steady angle, so its length follows the width of the sanctuary.
+WAKE_SPREAD = 0.25
+WAKE_CALM = 0.7
+WAKE_PROBES = 12
+# An enclosed sea has nowhere to send the last of the blocked flow.
+SCREEN = 1e-4
+TINY = 1e-12
 
 
 def links(f: Frame, density: int, range_m: float) -> tuple[Field, tuple[Path, ...]]:
@@ -178,7 +189,7 @@ class Diversion:
 
 
 def barrier(sanctity: Field, *, wraps: bool) -> Diversion:
-    """A sanctuary as wind, water and warmth meet it on the climate stations."""
+    """A sanctuary as warmth and cold meet it on the climate stations."""
     ward = smoothstep(0, 0.6, sanctity)
     return Diversion(ward, np.ones_like(ward), 1.0, wraps)
 
@@ -263,21 +274,109 @@ class Shell:
         return accommodate(heights - blocked, received) - blocked
 
 
-def crossing(incoming: Field, protected: Field) -> tuple[Field, Field]:
-    """Eastward transport. The stream function gives the bend around each wall."""
-    obstacle = obstacle_strength(protected, FLANK_SAMPLES, wraps=False)
-    blocked = incoming * obstacle
-    east = (
-        incoming
-        - blocked
-        + divert(
-            blocked,
-            openings(obstacle, protected),
-            lambda field: ndi.gaussian_filter1d(field, FLANK_SAMPLES, axis=0),
-        )
+@dataclass(frozen=True)
+class Side:
+    """One of the four faces between every cell and its neighbour."""
+
+    dx: int
+    dy: int
+    near: Indices
+    edge: Mask
+    # What the open face passes, and the flow that can no longer use it.
+    ease: Field
+    lost: Field
+
+
+def equalize(sides: list[Side], backing: Field) -> Field:
+    """The pressure at which every cell passes on what it receives. It is zero off the map."""
+    cells = np.arange(backing.size)
+    total = np.full(backing.shape, SCREEN)
+    rows, cols, values = [cells], [cells], [np.zeros(0)]
+    for side in sides:
+        total += side.ease
+        inside = ~side.edge.ravel()
+        rows.append(cells[inside])
+        cols.append(side.near.ravel()[inside])
+        values.append(-side.ease.ravel()[inside])
+    values[0] = total.ravel()
+    matrix = coo_matrix(
+        (np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),
+        shape=(backing.size, backing.size),
     )
-    _, bend = gradient(np.cumsum(east - incoming, axis=0))
-    return east, -bend
+    return np.asarray(spsolve(matrix.tocsc(), backing.ravel()), dtype=np.float64)
+
+
+@dataclass(frozen=True)
+class Parting:
+    """Wind and water meeting protected ground.
+
+    The stream splits upwind, speeds past both flanks and leaves a calm lee.
+    The ward also covers `margin` stations around the map, where a sanctuary
+    next door still turns the flow.
+    """
+
+    ward: Field
+    margin: int
+    wraps: bool
+
+    def __call__(self, flow: Drift, clear: Field) -> Drift:
+        """Turn a flow over the ground it can cross: everywhere for wind, the sea for currents."""
+        if not np.any(self.ward):
+            return flow
+
+        def widen(field: Field) -> Field:
+            return np.pad(field, self.margin, mode="edge")
+
+        wide = Drift(widen(flow.east), widen(flow.north))
+        share = (1 - self.ward) * (1 - WAKE_CALM * self.lee(wide))
+        turned = self.around(wide, share, widen(clear))
+        edge = self.margin
+        inner = np.s_[edge:-edge, edge:-edge] if edge else np.s_[:, :]
+        return Drift(turned.east[inner], turned.north[inner])
+
+    def lee(self, flow: Drift) -> Field:
+        """The calm behind a sanctuary closes as the stream beside it mixes in."""
+        rows = len(self.ward)
+        cols = self.ward.size // rows
+        grid = Grid.cover((0, 0, cols, rows), 1.0)
+        x, y = grid.points()
+        heading, calm = flow.heading, np.zeros_like(self.ward)
+        for i in range(WAKE_PROBES):
+            distance = power(max(rows, cols) / 2, i / (WAKE_PROBES - 1))
+            mode = ("constant", "wrap" if self.wraps else "constant")
+            mixed = ndi.gaussian_filter(self.ward, WAKE_SPREAD * distance, mode=mode)
+            u, v = x - distance * heading.east, y - distance * heading.north
+            np.maximum(calm, grid.linear(mixed, u, v, wraps=self.wraps), out=calm)
+        return calm
+
+    def around(self, flow: Drift, share: Field, clear: Field) -> Drift:
+        """Pressure builds where the stream is blocked and drives it around the obstacle."""
+        east, north = flow.east, flow.north
+        height = len(share)
+        width = share.size // height
+        rows: Indices = np.arange(height)[:, None]
+        cols: Indices = np.arange(width)
+        sides: list[Side] = []
+        backing = np.zeros_like(share)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            i, j = np.broadcast_arrays(rows + dy, (cols + dx) % width if self.wraps else cols + dx)
+            row = np.clip(i, 0, height - 1)
+            col = np.clip(j, 0, width - 1)
+            edge = np.not_equal(row, i) | np.not_equal(col, j)
+            near = np.asarray(row * width + col, dtype=np.int64)
+            beside = share.take(near)
+            passage = np.minimum(clear, clear.take(near))
+            ease = passage * 2 * share * beside / (share + beside + TINY)
+            outward = 0.5 * (dx * (east + east.take(near)) + dy * (north + north.take(near)))
+            backing += (share * passage - ease) * outward
+            sides.append(Side(dx, dy, near, edge, ease, (ease - passage) * outward))
+        pressure = equalize(sides, backing)
+        here = pressure.reshape(share.shape)
+        for side in sides:
+            beyond = np.where(side.edge, 0.0, pressure.take(side.near))
+            change = 0.5 * (side.lost + side.ease * (here - beyond))
+            east, north = east + side.dx * change, north + side.dy * change
+        return Drift(east, north)
 
 
 def hallowed(f: Frame) -> Pattern:

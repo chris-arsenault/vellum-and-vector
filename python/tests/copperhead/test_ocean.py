@@ -49,7 +49,7 @@ def circulate(
         period=None,
     )
     force = marine_force(layer, grid, shore.distance, s.grid, s.coast)
-    sea = climate.SeaInputs(land, chart, grid, shore.distance, s, wind, force, lambda flow: flow)
+    sea = climate.SeaInputs(land, chart, grid, shore.distance, s, wind, force, lambda flow, _: flow)
     return climate.ocean(sea, controls, parent)
 
 

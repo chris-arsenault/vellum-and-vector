@@ -8,7 +8,7 @@ from worlds import chart, sanctuaries, stand
 
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues import magic
-from atlas.generation.copperhead.catalogues.fields import Door
+from atlas.generation.copperhead.catalogues.fields import Door, Drift
 from atlas.generation.copperhead.catalogues.magic import veil
 from atlas.generation.copperhead.families.magic import Occurrence, Origin, establish
 from atlas.generation.copperhead.families.resolution import Family
@@ -64,6 +64,21 @@ def test_an_invented_heat_goes_around_a_sanctuary() -> None:
     assert arrived.max() > 13
     # Cold piles up the same way.
     assert np.allclose(w.carry(-heat), -arrived)
+
+
+def test_a_sanctuary_off_the_map_still_turns_the_wind() -> None:
+    w, _ = holy_ground()
+    # A finer map of the ground just west of the sanctuary.
+    crop = Grid.cover((-16000, -4000, -14000, 4000), 250)
+    flat = np.full((len(crop.y), len(crop.x)), 1500.0)
+    child = stand(Surface(crop, flat)).adding(sanctuaries(Surface(crop, flat)))
+    child = child.adding(Structure(7, w.scale, child.scale, Family(), Family()))
+    wind = Drift(np.ones_like(child.stations.coast), np.zeros_like(child.stations.coast))
+    assert not child.barrier.protected.any()
+    assert child.parting(None)(wind, wind.east) is wind
+    turned = child.parting(w)(wind, wind.east)
+    assert turned.speed.min() < 0.7
+    assert np.abs(turned.north).max() > 0.2
 
 
 def test_ground_without_magic_moves_exactly_as_asked() -> None:

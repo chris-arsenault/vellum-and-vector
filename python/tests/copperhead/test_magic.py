@@ -6,8 +6,9 @@ from worlds import sanctuaries
 
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues import magic
+from atlas.generation.copperhead.catalogues.fields import Drift
 from atlas.generation.copperhead.catalogues.magic.greenwood import colonize
-from atlas.generation.copperhead.catalogues.magic.hallowed import crossing, enclosure
+from atlas.generation.copperhead.catalogues.magic.hallowed import Parting, enclosure
 from atlas.generation.copperhead.catalogues.magic.medium import Influence, Style
 from atlas.generation.copperhead.families.magic import (
     Occurrence,
@@ -150,13 +151,31 @@ def test_breaching_the_circuit_exposes_the_interior_but_leaves_the_inner_ward() 
 
 
 def test_hallowed_diverts_incident_force_to_the_flanks() -> None:
-    fields = site("hallowed", (2, 2, 0)).pattern.fields
-    inside = fields["interior"] > 0.4
-    assert "incoming" not in fields
-    incoming = np.exp(-(((Y - 900) / 7900) ** 2))
-    east, north = crossing(incoming, fields["sanctity"])
-    assert east[inside].mean() < incoming[inside].mean() * 0.8
-    assert (np.hypot(east, north) - incoming).max() > 0.25
+    ward = np.where(np.hypot(X, Y) < 5000, 1.0, 0.0)
+    steady, quiet = np.ones_like(X), np.zeros_like(X)
+    turned = Parting(ward, 0, wraps=False)(Drift(steady, quiet), steady)
+    assert turned.speed[ward > 0].mean() < 0.1
+    near, flank = np.abs(X) < 2000, (np.abs(Y) > 6000) & (np.abs(Y) < 9000)
+    assert turned.speed[near & flank].min() > 1.1
+    assert turned.speed[near & flank].max() > 1.3
+    # Both sides share the load, with no thin spike where the stream meets the wall.
+    assert turned.speed.max() < 3
+    upwind = (X < -4000) & (X > -9000)
+    assert turned.north[upwind & (Y > 2000) & (Y < 6000)].mean() > 0.2
+    assert turned.north[upwind & (Y < -2000) & (Y > -6000)].mean() < -0.2
+    lee, fetch = ((np.abs(Y) < 2000) & (sign * X > 7000) & (sign * X < 10000) for sign in (1, -1))
+    assert turned.speed[lee].mean() < 0.6 * turned.speed[fetch].mean()
+
+
+def test_a_current_parts_around_sacred_water_without_crossing_land() -> None:
+    ward = np.where(np.hypot(X, Y) < 4000, 1.0, 0.0)
+    sea = np.where(np.abs(Y) < 8000, 1.0, 0.0)
+    along = Drift(sea.copy(), np.zeros_like(X))
+    turned = Parting(ward, 0, wraps=False)(along, sea)
+    assert np.abs(turned.north[(np.abs(Y) > 7700) & (sea > 0)]).max() < 0.05
+    assert turned.east[(np.abs(X) < 1000) & (np.abs(Y) > 5500) & (sea > 0)].min() > 1.2
+    # Without a sanctuary nothing moves.
+    assert Parting(0 * ward, 0, wraps=False)(along, sea) is along
 
 
 def test_a_crossing_ridge_feeds_the_exposed_perimeter_even_on_refinement() -> None:

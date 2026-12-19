@@ -228,7 +228,7 @@ def planetary(args, g, controls, stats):
     from atlas.generation.copperhead.processes.stages import air
 
     w = g.atmosphere.wind
-    inputs = air(g)
+    inputs = air(g, None)
     s = inputs.stations
 
     def solve():
@@ -243,7 +243,7 @@ def planetary(args, g, controls, stats):
         pressure=calm,
         canopy=calm,
         mobility=calm + 1,
-        carry=lambda flow: flow,
+        part=lambda flow, _: flow,
     )
     quiet, _ = climate.world_wind(plain, g.seed, controls)
     fig, axes = plt.subplots(2, 2, figsize=(16, 8.5), layout="constrained")

@@ -21,7 +21,7 @@ from atlas.generation.copperhead.catalogues.magic import (
     salt,
     veil,
 )
-from atlas.generation.copperhead.catalogues.magic.hallowed import Diversion
+from atlas.generation.copperhead.catalogues.magic.hallowed import Diversion, Parting
 from atlas.generation.copperhead.controls import Controls
 from atlas.generation.copperhead.patches import Deformation
 from atlas.generation.copperhead.products.climate import (
@@ -273,8 +273,19 @@ class World:
         return hallowed.barrier(self.strongest(sanctity), wraps=self.wraps)
 
     def carry(self, incident: Field) -> Field:
-        """Move wind, water or warmth across the stations. Sanctuaries turn it aside."""
+        """Move warmth or cold across the stations. It piles up on the rim of a sanctuary."""
         return self.barrier(incident)
+
+    def parting(self, parent: "World | None") -> Parting:
+        """How wind and water go around the sanctuaries on this map and just outside it."""
+        ward = self.barrier.protected
+        if parent is None:
+            return Parting(ward, 0, self.wraps)
+        margin = max(len(self.stations.grid.x), len(self.stations.grid.y)) // 2
+        points = self.stations.beyond(margin).points()
+        around = parent.stations.grid.linear(parent.barrier.protected, *points, wraps=parent.wraps)
+        around[margin:-margin, margin:-margin] = ward
+        return Parting(around, margin, wraps=False)
 
     @cached_property
     def marine_force(self) -> MarineForce:

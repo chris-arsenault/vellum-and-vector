@@ -6,7 +6,7 @@ import numpy as np
 import shapely as geo
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.fields import Carry, MarineForce
+from atlas.generation.copperhead.catalogues.fields import MarineForce, Part
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import (
     CurrentControls,
@@ -90,7 +90,7 @@ class SeaInputs:
     stations: Stations
     wind: Wind
     force: MarineForce
-    carry: Carry
+    part: Part
 
     @property
     def domain(self) -> Geometry:
@@ -114,15 +114,15 @@ class SeaInputs:
         )
 
     def along_shore(self, flow: Drift) -> Drift:
-        """Remove shore-normal motion at the actual land edge, then let the world move the rest."""
+        """Remove shore-normal motion at the actual land edge, then let the world part the rest."""
         s = self.stations
         dry = geo.intersects_xy(self.land.surface, *s.grid.points())
         nx, ny = unit(*gradient(dry.astype(float), wraps=s.wraps))
-        crossing = flow.east * nx + flow.north * ny
-        east = self.carry(flow.east - nx * crossing)
-        north = self.carry(flow.north - ny * crossing)
-        sea = s.coast <= 0
-        return Drift(np.where(sea, east, 0.0), np.where(sea, north, 0.0))
+        onshore = flow.east * nx + flow.north * ny
+        sea = (s.coast <= 0).astype(float)
+        along = Drift(sea * (flow.east - nx * onshore), sea * (flow.north - ny * onshore))
+        turned = self.part(along, sea)
+        return Drift(sea * turned.east, sea * turned.north)
 
 
 def upwelling_c(rising: Field) -> Field:

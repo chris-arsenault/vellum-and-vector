@@ -8,7 +8,7 @@ import numpy as np
 
 from atlas.generation.copperhead.arrays import XY, Field
 
-# The world moves wind, water or warmth, and magic ground can turn it aside.
+# The world moves warmth, and magic ground can turn it aside.
 type Carry = Callable[[Field], Field]
 
 
@@ -31,6 +31,15 @@ class Drift:
     @property
     def speed(self) -> Field:
         return np.hypot(self.east, self.north)
+
+    @property
+    def heading(self) -> "Drift":
+        length = np.maximum(self.speed, np.finfo(float).tiny)
+        return Drift(self.east / length, self.north / length)
+
+
+# The world moves wind or water over the ground it can cross, and magic ground can part it.
+type Part = Callable[[Drift, Field], Drift]
 
 
 @dataclass(frozen=True)
