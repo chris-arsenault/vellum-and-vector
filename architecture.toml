@@ -352,9 +352,11 @@ forbid_depend_on = [
 
 [components."native.gis"]
 role = "foundation"
-responsibility = "Batched map-local editing, topology checks, raster reads and publication encoding. No access to private generator state."
+responsibility = "Batched map-local editing, topology checks, raster reads, publication encoding, wire type declarations and shared catalogue tables. No access to private generator state."
 paths = [
     "python/native/src/authoring.rs",
+    "python/native/src/catalogues.rs",
+    "python/native/src/contracts.rs",
     "python/native/src/overlays.rs",
     "python/native/src/raster.rs",
     "python/native/src/regions.rs",
@@ -370,15 +372,8 @@ paths = ["python/native/src/lib.rs"]
 
 [components."native.v2"]
 role = "host"
-responsibility = "Optional V2 wheel bindings and legacy callbacks, isolated from Copperhead numerical kernels."
-paths = [
-    "python/native/src/catalogues.rs",
-    "python/native/src/contracts.rs",
-    "python/native/src/drafts.rs",
-    "python/native/src/planning.rs",
-    "python/native/src/profiles.rs",
-    "python/native/src/publication.rs",
-]
+responsibility = "Optional bindings for the V2 comparison build, isolated from everything shared."
+paths = ["python/native/src/v2/*.rs"]
 
 [patterns.family-population-occurrence]
 role = "family"

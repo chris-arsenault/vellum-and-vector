@@ -24,7 +24,6 @@ esac
 py="$UV_PROJECT_ENVIRONMENT/bin/python"
 if [[ ${1:-} == --v2 ]]; then
     uv sync --locked --inexact --group v2
-    uv run --no-sync python -m tools.materials --check
 elif [[ ${1:-} == --release ]]; then
     uv sync --locked --group release
 fi

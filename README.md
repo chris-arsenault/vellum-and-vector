@@ -15,7 +15,7 @@ Earlier browser-only saves [stay in their original browser profile](docs/using-t
 Run `make` to build and check Copperhead. Use `make test` for the tests alone.
 The [development guide](docs/development.md) covers the science harness and
 the local atlas. New worlds use Copperhead for continental and regional geology.
-Use `make ENGINE=v2 local-up` to enable the V2 generator as well.
+Use `make ENGINE=v2 local-up` to enable the V2 generator as well, for comparing worlds.
 
 ## Quickstart
 
@@ -32,10 +32,10 @@ pnpm dev
 
 Vite prints the local URL and proxies `/api` to `127.0.0.1:44138`. If you
 already have a running LAN backend, skip `make local-up` and set
-`ATLAS_DEV_SERVER` to its URL before starting Vite. To check the full V2 host and editor, run
+`ATLAS_DEV_SERVER` to its URL before starting Vite. To run the checks, use
 
 ```sh
-make ENGINE=v2 ci
+make ci check-web rust-check
 ```
 
 Toolchains, focused tests and browser scenarios are in the

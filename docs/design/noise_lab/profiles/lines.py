@@ -8,7 +8,7 @@ from time import perf_counter
 
 import atlas_native
 
-COPPERHEAD = not hasattr(atlas_native, "catalogue_items")
+COPPERHEAD = not hasattr(atlas_native, "NativeDraft")
 
 # Reference file names predate the catalogue keys. Keep the names independent
 # of table order so adding a form cannot silently reassign a reference.

@@ -1,5 +1,5 @@
 //! One opaque handle per Python draft. Only lazy pack readers survive a call.
-use crate::planning::{child, planner};
+use super::planning::{child, planner};
 use atlas_generation_v2::{
     draft::{Draft, GenerationFrame, Source},
     spatial::Sample,
@@ -306,8 +306,8 @@ impl NativeDraft {
                 self.draft.vectors(&self.kernel, &r, name)
             })
             .map_err(invalid)?;
-        let header = crate::publication::header(&vectors.map)?;
-        let rows = crate::publication::rows(&vectors.batch)?;
+        let header = super::publication::header(&vectors.map)?;
+        let rows = super::publication::rows(&vectors.batch)?;
         (
             pythonize(py, &header)?,
             pythonize(py, &rows)?,

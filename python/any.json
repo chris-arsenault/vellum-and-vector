@@ -1,17 +1,13 @@
 {
-  "include": [
-    "src/atlas/generation/copperhead",
-    "tests/copperhead",
-    "src/atlas/generation/candidates.py",
-    "src/atlas/generation/checkpoint.py",
-    "src/atlas/generation/geology_*.py",
-    "src/atlas/generation/drafts.py",
-    "src/atlas/generation/engines.py",
-    "src/atlas/generation/workspace.py",
-    "src/atlas/maps/*.py",
-    "tools/geology_check.py",
-    "tests/test_generators.py",
-    "tests/test_local_atlas.py"
+  "include": ["src", "tests", "tools", "native/atlas_native.pyi"],
+  "exclude": [
+    "tools/checkpoints.py",
+    "tools/drafts.py",
+    "tools/groups.py",
+    "tools/processes.py",
+    "tools/products.py",
+    "tools/retained.py",
+    "tools/stages.py"
   ],
   "venvPath": ".",
   "venv": ".venv",

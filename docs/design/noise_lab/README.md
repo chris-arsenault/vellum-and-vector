@@ -7,8 +7,7 @@ shared field and image checks. Pass `-k` to select a subset.
 
 Coast and chain profile fitting, incision studies and draft inspection require an explicit
 `scripts/science --v2` command. That environment lives in `.artifacts/v2`.
-Use `make ENGINE=v2 science` after native V2 changes and `scripts/science --v2 test`
-for the full lab suite.
+Use `make ENGINE=v2 science` after native changes.
 
 ## Discrete magical geography
 

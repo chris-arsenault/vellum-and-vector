@@ -5,7 +5,7 @@
 //! `urban/character.rs`. Regional [`crate::civilization::PlaceKind`] facts stay in
 //! [`crate::civilization::catalogues::places::PLACE_KINDS`] (single source of truth).
 use super::{
-    CityCharter, CityCraft, DistrictProgram, DistrictTrait, EconomicRole, ProgramControls,
+    CityCharter, DistrictProgram, DistrictTrait, EconomicRole, ProgramControls,
     SocialCharacter, UrbanGround,
 };
 use crate::{
@@ -20,7 +20,6 @@ use atlas_catalogue::{
     level, scaled, Added, Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs, Level,
     Scaled, Span, Weighed,
 };
-use atlas_materials::CraftFacts;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -498,41 +497,6 @@ pub static CIVIC_ORDERS: Catalogue<CivicOrderFacts> = Catalogue {
         },
     ],
 };
-
-/// The crafts open to a city, each weighed by its economy, tradition and local media.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenCrafts {
-    /// The weight each open craft is drawn by, on the scale of [`NONE_CRAFT_WEIGHT`] that
-    /// practising none is drawn by beside them; a craft not open to the city is left out.
-    pub crafts: Vec<Level<Craft>>,
-}
-impl OpenCrafts {
-    /// The crafts open to a city, from each practice and the weight it is drawn by.
-    pub fn new(scored: &[(CityCraft, f64)]) -> Self {
-        Self {
-            crafts: scored
-                .iter()
-                .map(|(practice, weight)| Level::new(practice.craft, *weight))
-                .collect(),
-        }
-    }
-    pub fn total(&self) -> f64 {
-        self.crafts.iter().map(|c| c.level).sum()
-    }
-}
-impl Inputs for OpenCrafts {
-    fn typical() -> Self {
-        Self {
-            crafts: vec![Level::new(Craft::Fire, 1.8), Level::new(Craft::Salt, 0.6)],
-        }
-    }
-}
-impl Weighed<OpenCrafts> for CraftFacts {
-    fn weight(&self, open: &OpenCrafts) -> f64 {
-        level(&open.crafts, &self.entry.key)
-    }
-}
 
 /// What a district's site and city bring to the choice of its economic role and social
 /// character.

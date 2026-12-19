@@ -37,7 +37,7 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-raster`         | Decoding and sampling of published rasters                                    |
 | `crates/atlas-catalogue`      | The catalogue contract every authored catalogue is declared in                |
 | `crates/atlas-publication`    | Feature records, the kind and layer catalogues, the raster writer and lineage |
-| `crates/atlas-generation-v2`  | Packed drafts, terrain, generated features and gazetteer naming               |
+| `crates/atlas-generation-v2`  | The V2 generator, kept for comparison. It is neither tested nor linted        |
 | `crates/atlas-chance`         | Chance and noise                                                              |
 | `crates/atlas-hpc`            | Packed collections and reusable numerical work buffers                        |
 | `crates/atlas-materials`      | Craft, commodity, setting, deposit and soil catalogues, native bedrock inputs |
@@ -74,7 +74,7 @@ Map listings and descriptors expose this information as `generatorVersion`.
 private checkpoints. The viewer reads published GIS layers independently of
 the engine that produced them.
 
-`make ENGINE=v2 contracts` regenerates TypeScript from the owning schemas. Python supplies
+`make contracts` regenerates TypeScript from the owning schemas. Python supplies
 catalogue requests and results, map read arguments, new-map requests and terrain
 edits. Rust supplies published map values, vector editing types and geography.
 See [development](development.md#python-backend) for the checks.
@@ -156,14 +156,15 @@ rejects any number held by position. A weighed catalogue's draw is item data, a 
 record per catalogue such as `RiteDraw`, which its `Weighed` implementation interprets.
 Its inputs are an owned `Inputs` value with a typical case.
 
-[The native registry](../python/native/src/catalogues.rs) binds each Rust catalogue
+[The native registry](../python/native/src/catalogues.rs) binds each shared Rust catalogue
 once with its group and the input types it accepts. The same registration provides
 item schemas, example inputs and access to the catalogue's weight function.
+A V2 build adds that generator's own tables from `python/native/src/v2`.
 [The Python service](../python/src/atlas/generation/catalogues.py) owns the request
 and result types. It lists rock and crust directly, appends the native listings
 and caches the combined definitions. It delegates odds requests to the native
 weight functions. Both backends serve `POST /api/catalogues`. The frontend
-reads it as `ContextServices.catalogues` on the Catalogues page. `make ENGINE=v2 contracts` exports
+reads it as `ContextServices.catalogues` on the Catalogues page. `make contracts` exports
 the listing types to `packages/map`. The registry tests check every catalogue's contract,
 that no two catalogues share an id or a key type name, and that every weighing takes
 named inputs and gives odds.

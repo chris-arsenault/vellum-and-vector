@@ -6,14 +6,54 @@ import type {
   RealScaleKind,
   RegionSelection,
 } from "./generated";
-import type {
-  GeographicIntent,
-  Geography,
-  HexSize,
-  ProcessPanel,
-  Quality,
-  StageStatus,
-} from "./generatedGeography";
+import type { Geography, HexSize, Quality, StageStatus } from "./generatedGeography";
+export type GeographicOutcome =
+  | "island"
+  | "shield"
+  | "volcanicBelt"
+  | "range"
+  | "plateau"
+  | "valley"
+  | "highland"
+  | "lowland"
+  | "river";
+export type Placement =
+  | { kind: "anywhere" }
+  | { kind: "existing"; point: [number, number] }
+  | { kind: "at"; point: [number, number] }
+  | { kind: "near"; point: [number, number]; radius: number }
+  | { kind: "within"; outline: Array<[number, number]> }
+  | { kind: "along"; course: Array<[number, number]> }
+  | { kind: "inside"; feature: string }
+  | { kind: "between"; first: string; second: string };
+export type ProcessPanel = {
+  owner: string;
+  name: string;
+  stage: string;
+  strategy: string;
+  notices: Array<string>;
+  controls: Record<string, unknown>;
+};
+export type GeographicIntent = {
+  id: string;
+  name: string;
+  outcome: GeographicOutcome;
+  placement: Placement;
+  required: boolean;
+  /**
+   * Try the specified location first; allow another suitable site if it is unavailable.
+   */
+  preferLocation: boolean;
+  /**
+   * Physical reach of the formation in metres.
+   */
+  reach: number;
+  /**
+   * Optional author-selected relief or target elevation in metres.
+   */
+  height: number | null;
+  placementRoll: number;
+};
 export type AdaptiveMultiplier = 1 | 2 | 4 | 8 | 16 | 32;
 export type RealScaleChoice = {
   kind: RealScaleKind;

@@ -21,7 +21,7 @@ pub use bedrock::{Arrangement, Crust, Rock, SettingRelief};
 pub use commodity::{
     Commodity, CommodityFacts, District, Setting, SettingFacts, COMMODITIES, SETTINGS,
 };
-pub use craft::{Craft, CraftFacts, CRAFTS};
+pub use craft::{Craft, CraftFacts, OpenCrafts, CRAFTS};
 pub use deposit::{Deposit, DepositFacts, DEPOSITS};
 pub use soil::{
     Notable, Parent, SlopePosition, Soil, SoilKind, SoilKindFacts, WaterSource, SOIL_KINDS,

@@ -138,7 +138,7 @@ The descriptors in `profile::describe` measure real and shaped lines the same wa
 The gallery includes a three-raster cubic Julia example. It removes each input in turn and measures which points change escape classification at the same iteration budget. A second sheet shows a classical Mandelbrot slice, an affine fern, a harmonic curve, measured spectra and the source-frame sequence reused by FreeNoise.
 
 ```sh
-cargo +stable test -p atlas-chance -p atlas-generation-v2
+cargo +stable test -p atlas-chance
 make science
 scripts/science fields
 scripts/science dynamics

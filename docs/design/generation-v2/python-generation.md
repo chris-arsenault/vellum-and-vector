@@ -51,7 +51,7 @@ from the workload and measured cost.
 
 At commit `1aae0e5e`, [Python's draft](../../../python/src/atlas/generation/drafts.py)
 validates a stage limit and calls `self.native.compute(through)`. The
-[binding](../../../python/native/src/drafts.rs) hands execution through that
+[binding](../../../python/native/src/v2/drafts.rs) hands execution through that
 stage to the Rust draft. Much of the scientific composition is consequently
 invisible to the Python caller.
 

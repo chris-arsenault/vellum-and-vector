@@ -7,9 +7,11 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 import atlas_native
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from atlas.generation.catalogues import CatalogueListing, ItemOdds, OddsRequest
+from atlas.generation.copperhead.scale import Quality
+from atlas.generation.requests import Geography
 from atlas.generation.schedule import StageStatus
 from atlas.gis.authored import NewMapRequest
 from atlas.gis.painting import Edit, TerrainOutcome
@@ -116,7 +118,7 @@ PRIMITIVES = {
     "boolean": "boolean",
     "null": "null",
 }
-ENUMS = {"group": "CatalogueGroup", "mode": "BrushMode"}
+ENUMS = {"group": "CatalogueGroup", "mode": "BrushMode", "projection": "Projection"}
 
 
 class FieldSchema(BaseModel):
@@ -201,6 +203,15 @@ def catalogues() -> str:
     return "\n".join(['import type { JsonValue } from "./generated";', "", *declarations(models)])
 
 
+def geography() -> str:
+    models = {
+        "Quality": FieldSchema.model_validate(TypeAdapter(Quality).json_schema()),
+        "Geography": FieldSchema.model_validate(Geography.model_json_schema()),
+        "StageStatus": FieldSchema.model_validate(StageStatus.model_json_schema()),
+    }
+    return "\n".join(declarations(models))
+
+
 def authoring() -> str:
     schema = Definitions.model_validate(Authoring.model_json_schema())
     variants = schema.definitions["Edit"].variants
@@ -250,11 +261,10 @@ def sources() -> dict[Path, str]:
         {
             "generated": native["map"],
             "generatedEditing": native["authoring"] + native["structure"],
-            "generatedGeography": native["geography"],
+            "generatedGeography": native["hexes"],
         }
     )
-    stage = FieldSchema.model_validate(StageStatus.model_json_schema())
-    types[MAP / "generatedGeography.ts"] += "\n" + declarations({"StageStatus": stage})[0]
+    types[MAP / "generatedGeography.ts"] += "\n" + geography()
     vocabulary = atlas_native.structure_vocabulary().strip()
     types[MAP / "generatedStructure.ts"] = (
         f"export const structureVocabulary = {vocabulary} as const;"
@@ -305,7 +315,7 @@ def update(root: Path, outputs: dict[Path, str], *, check: bool) -> None:
             target.write_text(expected)
     if outdated:
         raise SystemExit(
-            "Outdated TypeScript contracts. Run make ENGINE=v2 contracts.\n" + "\n".join(outdated)
+            "Outdated TypeScript contracts. Run make contracts.\n" + "\n".join(outdated)
         )
 
 

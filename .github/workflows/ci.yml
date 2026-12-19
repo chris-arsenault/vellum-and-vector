@@ -18,8 +18,6 @@ permissions:
   packages: write
 jobs:
   python:
-    env:
-      ENGINE: ${{ inputs.engine || 'copperhead' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -29,41 +27,13 @@ jobs:
         with:
           python-version-file: python/.python-version
       - uses: actions/cache@v5
-        if: env.ENGINE == 'copperhead'
         with:
           path: .artifacts/copperhead/target/release
           key: copperhead-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/native/Cargo.lock', 'python/native/Cargo.toml', 'Cargo.toml') }}
       - name: Copperhead
-        if: env.ENGINE == 'copperhead'
         run: |
           python -m pip install uv==0.13.9
           make ci
-      - uses: actions/setup-node@v6
-        if: env.ENGINE == 'v2'
-        with:
-          node-version-file: .node-version
-      - uses: actions/cache@v5
-        if: env.ENGINE == 'v2'
-        with:
-          path: |
-            python/native/target/release
-            python/native/target/x86_64-unknown-linux-gnu/release
-          key: atlas-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/uv.lock', 'python/tools/build-wheel.sh', 'python/native/Cargo.*', 'python/native/src/**', 'crates/atlas-generation-v2/**', 'crates/atlas-materials/**', 'crates/atlas-spatial/**', 'crates/atlas-names/**', 'crates/atlas-raster/**', 'crates/atlas-publication/**', 'crates/atlas-hpc/**', 'crates/atlas-chance/**', 'crates/atlas-map/**', 'crates/atlas-catalogue/**', 'Cargo.toml') }}
-      - uses: pnpm/action-setup@v4
-        if: env.ENGINE == 'v2'
-      - name: V2 host checks
-        if: env.ENGINE == 'v2'
-        run: |
-          python -m pip install uv==0.13.9
-          pnpm install --frozen-lockfile
-          make check-python
-          bash python/tools/check-wheel.sh --v2
-          export UV_PROJECT_ENVIRONMENT="$PWD/.artifacts/v2/.venv"
-          cd python
-          uv run --no-sync python -m tools.postgis
-          uv run --no-sync python -m tools.hosts
-          uv run --no-sync python -m tools.stages
-          uv run --no-sync python -m tools.drafts
   ci:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: python

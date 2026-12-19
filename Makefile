@@ -14,14 +14,14 @@ include Makefile.v2
 else ifeq ($(ENGINE),copperhead)
 export UV_PROJECT_ENVIRONMENT := $(CURDIR)/python/.venv
 
-.PHONY: ci check check-python check-fast build native-wheel science test test-unit test-science
+.PHONY: ci check check-python check-fast build native-wheel science test test-unit test-science test-host
 .PHONY: lint lint-python format format-check typecheck test-architecture test-rust rust-check test-perf local-topo
 ci check check-python check-fast: lint format-check typecheck test
 
 build native-wheel science: python/.venv/.kernels
 
 # Python is installed editable. Only shared native sources can invalidate the wheel.
-KERNEL_INPUTS = $(shell find crates/atlas-chance crates/atlas-hpc crates/atlas-map crates/atlas-catalogue crates/atlas-publication crates/atlas-names crates/atlas-spatial crates/atlas-raster -type f)
+KERNEL_INPUTS = $(shell find crates/atlas-chance crates/atlas-hpc crates/atlas-map crates/atlas-catalogue crates/atlas-publication crates/atlas-materials crates/atlas-names crates/atlas-spatial crates/atlas-raster -type f)
 # An exact uv sync may remove packages installed outside the lockfile.
 ifeq ($(wildcard python/.venv/lib/python*/site-packages/atlas_native/__init__.py),)
 .PHONY: python/.venv/.kernels
@@ -36,7 +36,7 @@ python/.venv/.dependencies: python/pyproject.toml python/uv.lock python/.python-
 
 python/.venv/.kernels: python/.venv/.dependencies python/tools/build-wheel.sh Cargo.toml \
 	python/native/Cargo.toml python/native/Cargo.lock python/native/pyproject.toml python/native/atlas_native.pyi \
-	python/native/src/lib.rs python/native/src/science.rs python/native/src/landforms.rs python/native/src/surface.rs python/native/src/measure.rs python/native/src/forms.rs python/native/src/dynamics.rs $(addprefix python/native/src/,authoring.rs overlays.rs raster.rs regions.rs vector.rs) $(KERNEL_INPUTS)
+	python/native/src/lib.rs python/native/src/science.rs python/native/src/landforms.rs python/native/src/surface.rs python/native/src/measure.rs python/native/src/forms.rs python/native/src/dynamics.rs $(addprefix python/native/src/,authoring.rs catalogues.rs contracts.rs overlays.rs raster.rs regions.rs vector.rs) $(KERNEL_INPUTS)
 	bash python/tools/build-wheel.sh
 	@python/.venv/bin/python -c 'import atlas_native as n; assert not hasattr(n, "NativeDraft")'
 	@touch "$@"
@@ -46,6 +46,7 @@ lint: test-architecture lint-python
 lint-python: python/.venv/.dependencies
 	cd python && .venv/bin/ruff check
 	cd python && .venv/bin/python -m tools.boundaries
+	cd python && .venv/bin/python -m tools.materials --check
 
 test-architecture:
 	scripts/arch check
@@ -60,15 +61,24 @@ typecheck: build
 	cd python && .venv/bin/pyright
 	cd python && .venv/bin/basedpyright -p any.json
 
-test test-unit test-science: build
+test test-unit: test-science test-host
+
+test-science: build
 	scripts/science test $(PYTEST_ARGS)
+
+# Maps, hosts, editing, contracts and tools.
+test-host: build
+	cd python && PATH="$(CURDIR)/python/.venv/bin:$$PATH" python -m pytest --ignore=tests/copperhead
 
 test-rust:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) test --locked
 	cargo +$(NATIVE_RUST_TOOLCHAIN) test --locked --manifest-path tools/arch/Cargo.toml
 
+# cargo fmt reads the whole workspace unless it is given names.
+SHARED_CRATES = $(filter-out atlas-generation-v2,$(notdir $(patsubst %/Cargo.toml,%,$(wildcard crates/*/Cargo.toml))))
 rust-check: test-rust
-	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --check
+	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --package $(SHARED_CRATES) --check
+	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --manifest-path python/native/Cargo.toml --check
 	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --manifest-path tools/arch/Cargo.toml --check
 	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --locked --all-targets -- -D warnings
 	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --locked --manifest-path tools/arch/Cargo.toml --all-targets -- -D warnings
@@ -87,6 +97,7 @@ test-browser: build
 	pnpm --dir frontend test:browser
 
 test-postgis: build
+	cd python && .venv/bin/python -m tools.postgis
 	cd python && .venv/bin/python -m tools.geology_check
 
 test-python-hosts: build
@@ -107,14 +118,24 @@ local-region: build
 local-rerun: build
 	@scripts/local-atlas.sh rerun "$(MAP)" --from "$(FROM)" $(if $(THROUGH),--through "$(THROUGH)")
 
-.PHONY: contracts build-hosts test-python-hosts test-python-stages test-python-gis
+.PHONY: contracts build-hosts check-web
 build-hosts:
 	bash python/tools/build-wheel.sh --release
 	bash python/tools/package.sh
 
-contracts test-python-stages test-python-gis:
-	@echo "Use make ENGINE=v2 $@ for the V2 toolchain." >&2
-	@exit 2
+# Regenerate the TypeScript contracts and the rock values used by the Rust crates.
+contracts: build
+	cd python && .venv/bin/python -m tools.materials
+	cd python && .venv/bin/python tools/contracts.py
+
+check-web: build
+	pnpm lint
+	pnpm exec prettier --check packages '*.json' '*.ts' '*.yaml'
+	cd frontend && pnpm exec prettier --check src '*.ts' '*.json' index.html
+	pnpm typecheck
+	pnpm --dir frontend run test
+	pnpm exec vitest run -c vitest.architecture.config.ts
+	cd python && .venv/bin/python tools/contracts.py --check
 
 else
 $(error Choose ENGINE=copperhead or ENGINE=v2)

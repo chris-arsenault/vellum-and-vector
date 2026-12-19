@@ -3,10 +3,9 @@
 ## Generator selection
 
 The LAN and hosted servers expose [the same engines](../python/src/atlas/generation/engines.py)
-through the geology `generators` action. A new world defaults to V2.
-[Copperhead (V3)](design/copperhead.md) is registered for setup. Run continental
-formation with `scripts/science continents`. The editor still requires the
-complete geology checkpoint.
+through the geology `generators` action. A new world uses
+[Copperhead (V3)](design/copperhead.md) unless its request names V2 or adopts an
+authored map.
 Requests for an unavailable engine return HTTP 501 before a job or draft starts.
 
 A hosted job records `generatorVersion` in its request. Existing maps use
@@ -15,6 +14,9 @@ parent's version. Reopening and retrying check that choice before reading
 any private generation state.
 
 ## V2 generation
+
+V2 is kept to compare its worlds with Copperhead's. It is neither tested nor linted.
+The rest of this document describes it.
 
 Python plans each V2 generation batch in `python/src/atlas/generation`. The Rust libraries
 compute its products and hold their spatial indexes in `crates/atlas-generation-v2`.
@@ -1095,6 +1097,4 @@ structure built once rather than by the geometry engine per point:
 | Chance, noise, fractals, walks      | [Process sampling guide](process-noise.md)                          |
 | Features that persist across scales | [`resolution`](../crates/atlas-generation-v2/src/resolution/mod.rs) |
 | Packed collections and work buffers | [`crates/atlas-hpc/src/lib.rs`](../crates/atlas-hpc/src/lib.rs)     |
-| Fast tests on explicit inputs       | `cargo +stable test -p atlas-chance -p atlas-generation-v2`         |
-| Benchmarks                          | `make ENGINE=v2 test-perf`                                                    |
 | A generated map to look at          | [Local atlas](local-atlas.md)                                       |

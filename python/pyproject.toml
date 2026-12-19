@@ -49,17 +49,16 @@ build-backend = "uv_build"
 module-name = "atlas"
 
 [tool.pyright]
-include = ["src/atlas/generation/copperhead", "tests/copperhead",
-    "src/atlas/generation/candidates.py",
-    "src/atlas/generation/checkpoint.py",
-    "src/atlas/generation/geology_*.py",
-    "src/atlas/generation/drafts.py",
-    "src/atlas/generation/engines.py",
-    "src/atlas/generation/workspace.py",
-    "src/atlas/maps/*.py",
-    "tools/geology_check.py",
-    "tests/test_generators.py",
-    "tests/test_local_atlas.py",
+include = ["src", "tests", "tools", "native/atlas_native.pyi"]
+# These tools only serve V2, which is kept for comparison.
+exclude = [
+    "tools/checkpoints.py",
+    "tools/drafts.py",
+    "tools/groups.py",
+    "tools/processes.py",
+    "tools/products.py",
+    "tools/retained.py",
+    "tools/stages.py",
 ]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
@@ -77,6 +76,16 @@ reportImplicitStringConcatenation = "error"
 enableTypeIgnoreComments = false
 
 [tool.ruff]
+# These tools only serve V2, which is kept for comparison.
+extend-exclude = [
+    "tools/checkpoints.py",
+    "tools/drafts.py",
+    "tools/groups.py",
+    "tools/processes.py",
+    "tools/products.py",
+    "tools/retained.py",
+    "tools/stages.py",
+]
 line-length = 100
 target-version = "py312"
 
@@ -175,4 +184,4 @@ ban-relative-imports = "parents"
 
 [tool.pytest.ini_options]
 addopts = "-q --strict-config --strict-markers"
-testpaths = ["tests/copperhead"]
+testpaths = ["tests"]

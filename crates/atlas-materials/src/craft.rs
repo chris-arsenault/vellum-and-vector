@@ -1,6 +1,8 @@
 //! The seven magics, as the lore names them ([docs/lore/magic.md](../../../docs/lore/magic.md)):
 //! each acts through its own medium, and none serves as fuel for another.
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use atlas_catalogue::{
+    level, Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs, Level, Weighed,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +111,38 @@ pub static CRAFTS: Catalogue<CraftFacts> = Catalogue {
         },
     ],
 };
+
+/// The crafts open to a city, each weighed by its economy, tradition and local media.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenCrafts {
+    /// The weight each open craft is drawn by. A craft that is not open to the city is
+    /// left out.
+    pub crafts: Vec<Level<Craft>>,
+}
+impl OpenCrafts {
+    pub fn new(open: impl IntoIterator<Item = (Craft, f64)>) -> Self {
+        Self {
+            crafts: open
+                .into_iter()
+                .map(|(craft, weight)| Level::new(craft, weight))
+                .collect(),
+        }
+    }
+    pub fn total(&self) -> f64 {
+        self.crafts.iter().map(|c| c.level).sum()
+    }
+}
+impl Inputs for OpenCrafts {
+    fn typical() -> Self {
+        Self::new([(Craft::Fire, 1.8), (Craft::Salt, 0.6)])
+    }
+}
+impl Weighed<OpenCrafts> for CraftFacts {
+    fn weight(&self, open: &OpenCrafts) -> f64 {
+        level(&open.crafts, &self.entry.key)
+    }
+}
 
 #[cfg(test)]
 mod tests {

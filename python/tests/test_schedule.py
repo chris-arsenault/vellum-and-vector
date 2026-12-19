@@ -3,12 +3,10 @@ from struct import pack
 from uuid import uuid4
 from zlib import compress
 
-import atlas_native
 import cbor2
 import pytest
 
 from atlas.contracts import MapId, MapRef, RevisionId
-from atlas.generation.drafts import Draft
 from atlas.generation.manifest import live_head
 from atlas.generation.packs import Disk
 from atlas.generation.processes import PROCESSES, Owner
@@ -48,23 +46,6 @@ def test_run_all_stops_before_the_first_incomplete_parent_group() -> None:
         Schedule.build(None, {str(o) for group in world.groups[:2] for o in group.owners}).limit
         == 2
     )
-
-
-def test_draft_respects_parent_limit_and_rerolls_from_selected_owner(tmp_path: Path) -> None:
-    handle = atlas_native.NativeDraft(
-        {"world": str(uuid4()), "space": str(uuid4())}, None, Disk(tmp_path)
-    )
-    draft = Draft(handle, Schedule.build(None, {"magic-sources"}))
-    assert draft.target(all_stages=False) == 0
-    assert draft.target(all_stages=True) == 1
-    with pytest.raises(ValueError, match="parent"):
-        draft.plan({"kind": "rerun", "from": "geology", "through": "Climate"})
-    plan = draft.plan(
-        {"kind": "rerun", "from": "landform-definitions", "through": "geology", "reroll": True}
-    )
-    assert plan.through == 0
-    assert plan.withdraw == Owner.LANDFORM_DEFINITIONS
-    assert plan.rolls == (Owner.LANDFORM_DEFINITIONS, Owner.ELEVATION)
 
 
 def test_stage_matching() -> None:

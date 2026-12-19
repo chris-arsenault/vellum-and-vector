@@ -103,19 +103,13 @@ def catalogues() -> list[Catalogue]:
     return [
         ground_catalogue(rock.Rock, rock.RockFacts, rock.NAME, rock.ABOUT, rock.ROCKS),
         ground_catalogue(crust.Crust, crust.CrustFacts, crust.NAME, crust.ABOUT, crust.CRUSTS),
-        *(
-            CATALOGUES.validate_json(atlas_native.catalogue_items(), strict=True)
-            if hasattr(atlas_native, "catalogue_items")
-            else []
-        ),
+        *CATALOGUES.validate_json(atlas_native.catalogue_items(), strict=True),
     ]
 
 
 def query(payload: Record) -> JsonValue:
     command = COMMAND.validate_python(payload)
     if isinstance(command, Weigh):
-        if not hasattr(atlas_native, "catalogue_weights"):
-            raise ValueError("This host has no weighted catalogues")
         request = command.request
         weights = atlas_native.catalogue_weights(
             request.catalogue, request.inputs, json.dumps(request.values)

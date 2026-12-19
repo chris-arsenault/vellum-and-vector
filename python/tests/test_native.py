@@ -9,6 +9,9 @@ import pytest
 
 from tests.raster import fixture
 
+# Bindings that only the V2 comparison build has.
+COMPARISON = {"measure_chain", "profile_figures", "raise_chains", "shape_profiles"}
+
 
 def vector(*values: float) -> memoryview:
     return memoryview(array("d", values))
@@ -57,25 +60,12 @@ def test_installed_signatures(tmp_path: Path) -> None:
     stub = Path("native/atlas_native.pyi").read_text()
     functions: dict[str, object] = dict(inspect.getmembers(atlas_native, inspect.isbuiltin))
     for node in ast.parse(stub).body:
-        if isinstance(node, ast.FunctionDef):
+        if isinstance(node, ast.FunctionDef) and node.name not in COMPARISON:
             function = functions.pop(node.name)
             assert callable(function)
             parameters = inspect.signature(function).parameters
             assert list(parameters) == [arg.arg for arg in node.args.args]
     assert not functions
-    native = next(
-        c for c in ast.parse(stub).body if isinstance(c, ast.ClassDef) and c.name == "NativeDraft"
-    )
-    methods: dict[str, object] = dict(inspect.getmembers(atlas_native.NativeDraft))
-    for method in native.body:
-        if isinstance(method, ast.FunctionDef):
-            expected = [arg.arg for arg in method.args.args]
-            if method.name == "__init__":
-                assert list(inspect.signature(atlas_native.NativeDraft).parameters) == expected[1:]
-            else:
-                operation = methods[method.name]
-                assert callable(operation)
-                assert list(inspect.signature(operation).parameters) == expected
     source = tmp_path / "wrong.py"
     source.write_text("from atlas_native import profile_drops\nprofile_drops('bad', [], 10)\n")
     check = run(["pyright", "-p", ".", str(source)], capture_output=True, text=True, check=False)

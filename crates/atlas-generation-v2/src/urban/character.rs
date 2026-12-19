@@ -7,7 +7,7 @@ use crate::{
     ecology::RangeKind,
 };
 use atlas_catalogue::Closed;
-use atlas_materials::CRAFTS;
+use atlas_materials::{OpenCrafts, CRAFTS};
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
@@ -375,7 +375,11 @@ pub(super) fn draw_practised_craft(
     scored: Vec<(CityCraft, f64)>,
     draw: Chance,
 ) -> Option<CityCraft> {
-    let open = OpenCrafts::new(&scored);
+    let open = OpenCrafts::new(
+        scored
+            .iter()
+            .map(|(practice, weight)| (practice.craft, *weight)),
+    );
     let total = open.total();
     if total <= 0. || draw.unit([2., 1.]) * (total + NONE_CRAFT_WEIGHT) < NONE_CRAFT_WEIGHT {
         return None;

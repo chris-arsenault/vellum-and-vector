@@ -1,26 +1,20 @@
 //! Packed, native-endian f64 in row-major order. Borrowed buffers never cross detach.
 mod authoring;
-#[cfg(feature = "v2")]
 mod catalogues;
-#[cfg(feature = "v2")]
 mod contracts;
-#[cfg(feature = "v2")]
-mod drafts;
 mod dynamics;
 mod forms;
 mod landforms;
 mod measure;
 mod overlays;
-#[cfg(feature = "v2")]
-mod planning;
-#[cfg(feature = "v2")]
-mod profiles;
-#[cfg(feature = "v2")]
-mod publication;
 mod raster;
 mod regions;
 mod science;
 mod surface;
+// The comparison generator. Nothing else depends on it, and it is neither linted nor tested.
+#[cfg(feature = "v2")]
+#[rustfmt::skip]
+mod v2;
 mod vector;
 use crate::science::vector;
 use atlas_chance::chance::Chance;
@@ -165,18 +159,37 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(regions::draw_region, m)?)?;
     overlays::register(m)?;
     m.add_function(wrap_pyfunction!(geometry_wkb, m)?)?;
+    m.add_function(wrap_pyfunction!(catalogue_items, m)?)?;
+    m.add_function(wrap_pyfunction!(catalogue_weights, m)?)?;
+    m.add_function(wrap_pyfunction!(contracts::contract_types, m)?)?;
     #[cfg(feature = "v2")]
-    register_host(m)?;
+    v2::register(m)?;
     Ok(())
 }
-#[cfg(feature = "v2")]
-fn register_host(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    profiles::register(m)?;
-    m.add_class::<drafts::NativeDraft>()?;
-    m.add_function(wrap_pyfunction!(catalogues::catalogue_items, m)?)?;
-    m.add_function(wrap_pyfunction!(catalogues::catalogue_weights, m)?)?;
-    m.add_function(wrap_pyfunction!(contracts::contract_types, m)?)?;
-    Ok(())
+
+fn registry() -> Vec<catalogues::Binding> {
+    #[cfg(not(feature = "v2"))]
+    return catalogues::shared();
+    #[cfg(feature = "v2")]
+    catalogues::shared()
+        .into_iter()
+        .chain(v2::catalogues::generation())
+        .collect()
+}
+
+#[pyfunction]
+fn catalogue_items(py: Python<'_>) -> PyResult<String> {
+    catalogues::items(py, &registry())
+}
+
+#[pyfunction]
+fn catalogue_weights(
+    py: Python<'_>,
+    catalogue: &str,
+    inputs: &str,
+    values: &str,
+) -> PyResult<catalogues::Weights> {
+    catalogues::weights(py, &registry(), catalogue, inputs, values)
 }
 
 /// Python-authored shapes use the same encoder as native generation.

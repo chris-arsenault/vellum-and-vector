@@ -14,24 +14,19 @@ crate-type = ["cdylib"]
 # Development and release wheels share the numerical and GIS bindings.
 # Only an explicit comparison build includes the V2 generator.
 [features]
-v2 = [
-    "dep:atlas-generation-v2",
-    "dep:atlas-materials",
-    "dep:schemars",
-    "dep:ts-rs",
-]
+v2 = ["dep:atlas-generation-v2"]
 
 [dependencies]
 atlas-generation-v2 = { path = "../../crates/atlas-generation-v2", optional = true }
-atlas-materials = { path = "../../crates/atlas-materials", optional = true }
-schemars = { version = "1.2", optional = true }
+atlas-materials = { path = "../../crates/atlas-materials" }
+schemars = "1.2"
 atlas-names = { path = "../../crates/atlas-names" }
 atlas-catalogue = { path = "../../crates/atlas-catalogue" }
 uuid = { version = "1", features = ["v4"] }
 ciborium = { version = "0.2" }
 atlas-spatial = { path = "../../crates/atlas-spatial" }
 serde_json = "1"
-ts-rs = { version = "12", features = ["serde-json-impl"], optional = true }
+ts-rs = { version = "12", features = ["serde-json-impl"] }
 serde = { version = "1", features = ["derive"] }
 atlas-raster = { path = "../../crates/atlas-raster" }
 atlas-publication = { path = "../../crates/atlas-publication" }

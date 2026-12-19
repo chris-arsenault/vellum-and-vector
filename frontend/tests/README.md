@@ -13,7 +13,7 @@ test("finds a named place in the registry", async ({ page }) => {
 });
 ```
 
-Run `make ENGINE=v2 test-browser` with Docker available. Playwright builds the client and
+Run `make test-browser` with Docker available. Playwright builds the client and
 starts the Python application on loopback. The [local atlas harness](../../docs/local-atlas.md#inspect-supplied-maps)
 publishes the same maps used by GIS editing tests to disposable PostGIS.
 Each scenario rolls back the previous transaction and restores the workspace

@@ -4,6 +4,10 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- The Catalogues page lists soils, deposits, commodities, crafts, towns, map layers, feature
+  kinds and naming cultures on every server. It showed only rocks and crusts unless the
+  server included the V2 generator. [Architecture](docs/architecture.md)
+
 - New worlds order the rocks of a metamorphic belt by how deeply each was buried. In new
   Copperhead worlds, coasts, mountain fronts and island chains answer temperature, relief
   and size a little differently, so a seed draws somewhat different land than before.

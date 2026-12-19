@@ -7,7 +7,6 @@ from atlas.contracts import RECORD
 from atlas.generation.catalogues import CatalogueListing, ItemOdds, catalogues, query
 from atlas.generation.materials.crust import Crust
 from atlas.generation.materials.rock import Rock
-from atlas.generation.processes import PROCESSES
 
 
 def constants(schema: JsonValue) -> set[str]:
@@ -31,7 +30,6 @@ def test_catalogue_contracts() -> None:
     listings = TypeAdapter(list[CatalogueListing]).validate_python(query({"method": "list"}))
     owners = {row.id: row for row in listings}
     assert len(owners) == len(listings)
-    assert [item.id for item in owners["process"].items] == [process.owner for process in PROCESSES]
     for catalogue in listings:
         assert catalogue.items
         assert len({item.id for item in catalogue.items}) == len(catalogue.items)
@@ -41,9 +39,6 @@ def test_catalogue_contracts() -> None:
             name = item.facts.get("name")
             assert isinstance(name, str)
             assert name
-    kinds = {item.id for item in owners["feature-kind"].items}
-    for site in owners["local-magic-site"].items:
-        assert f"magic:{site.id}" in kinds
 
 
 def test_bedrock_catalogues_keep_public_keys_and_references() -> None:
@@ -80,7 +75,7 @@ def test_every_weighing_includes_excluded_items() -> None:
                 assert row.share == pytest.approx(row.weight / sum(item.weight for item in results))
 
 
-@pytest.mark.parametrize("catalogue", ["process", "rock", "crust"])
+@pytest.mark.parametrize("catalogue", ["deposit", "rock", "crust"])
 def test_unknown_weighing_is_rejected(catalogue: str) -> None:
     with pytest.raises(ValueError, match="not weighed by"):
         query(

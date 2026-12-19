@@ -32,7 +32,7 @@ The editor uses same-origin HTTP. Backend failures stay visible.
 For a local packaging check on Linux with uv, zip and the native toolchain installed
 
 ```sh
-make ENGINE=v2 build-lan
+make build-lan
 docker build -t vellum-and-vector:local atlas
 docker build -t vellum-database:local database
 ```
@@ -66,7 +66,7 @@ candidates live in the running LAN process. The hosted job queue and its
 progress banner belong to the hosted deployment.
 
 For local database development, `compose.database.yaml` supplies an isolated
-PostGIS instance. `make ENGINE=v2 test-postgis` starts its own disposable PostGIS
+PostGIS instance. `make test-postgis` starts its own disposable PostGIS
 container on loopback. Neither command contacts the TrueNAS database.
 
 ## Agent authoring over MCP
@@ -78,7 +78,7 @@ logic and no state of its own. The backend URL is the first argument, else `ATLA
 `http://127.0.0.1:4123`. The URL can also use HTTPS.
 
 ```sh
-make ENGINE=v2 native-wheel
+make native-wheel
 claude mcp add atlas -- "$PWD/.artifacts/v2/.venv/bin/python" -m atlas.hosts.mcp http://host:port
 ```
 
