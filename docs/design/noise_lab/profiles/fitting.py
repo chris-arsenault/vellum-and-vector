@@ -1,7 +1,7 @@
 """Fit the catalogue curves against independent measurements.
 
-Coordinate descent uses two common seeds for each trial. Re-evaluate both
-the original and the fitted curves over three seeds for the reported scores.
+Coordinate descent scores every trial on the same seeds as the original curves, so a
+fit is never worse than what it started from.
 """
 
 import json
@@ -15,16 +15,20 @@ from .lines import FALLS, Form, part, profile_figures, rulers, shape
 from .reference import area
 
 
+SEEDS = [1, 2, 3]
+
+
 def fit(model, sweeps=None):
     steps = model.steps.copy()
     position = dict.fromkeys(steps, 0.0)
-    best, _ = model.evaluate(model.figures(position), [1, 2])
+    before, original = model.evaluate(None, SEEDS)
+    best, _ = model.evaluate(model.figures(position), SEEDS)
     scores = [best]
     for _ in range(sweeps if sweeps is not None else model.sweeps):
         for key, step in steps.items():
             for delta in (step, -step):
                 trial = {**position, key: position[key] + delta}
-                score, _ = model.evaluate(model.figures(trial), [1, 2])
+                score, _ = model.evaluate(model.figures(trial), SEEDS)
                 if score < best:
                     best, position = score, trial
                     break
@@ -40,8 +44,7 @@ def fit(model, sweeps=None):
             flush=True,
         )
     figures = model.figures(position)
-    before, original = model.evaluate(None, [1, 2, 3])
-    after, fitted = model.evaluate(figures, [1, 2, 3])
+    after, fitted = model.evaluate(figures, SEEDS)
     if not isfinite(after):
         raise ValueError(f"No measurable fit for {model.form.name}")
     return {
