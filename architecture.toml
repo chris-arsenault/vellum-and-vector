@@ -533,3 +533,20 @@ remedy = "Take the physical quantity as an input. Write the law in its magic cat
 authority = "docs/design/copperhead.md"
 applies_to_components = ["copperhead.processes.climate"]
 forbid_imports = ["magic"]
+
+# Accepted findings. A duplication is named by its structural hash, so a new one still fails.
+
+[[exemptions]]
+rule = "ARCH-QLTY-DUP"
+target = "python/src/atlas/generation/copperhead/catalogues/chains.py:9083679fc9e44a27e2fc88d56c80e1ee"
+reason = "Island chain rows state the same traits of an outline with separately calibrated values. They share a vocabulary, not a rule, and merging them would flatten fitted shapes."
+
+[[exemptions]]
+rule = "ARCH-QLTY-DUP"
+target = "python/src/atlas/generation/copperhead/catalogues/coasts.py:60b537869d3f38c7f5aa865275161558"
+reason = "Coast rows state the same traits of an outline with separately calibrated values. They share a vocabulary, not a rule, and merging them would flatten fitted shapes."
+
+[[exemptions]]
+rule = "ARCH-QLTY-DUP"
+target = "python/src/atlas/generation/copperhead/catalogues/landforms/profiles.py:b4254577e79bc309ddc10788d763c765"
+reason = "Mountain and crater rows state the same traits of an outline with separately calibrated values. They share a vocabulary, not a rule, and merging them would flatten fitted shapes."
