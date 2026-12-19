@@ -77,18 +77,6 @@ reportImplicitStringConcatenation = "error"
 enableTypeIgnoreComments = false
 
 [tool.ruff]
-include = ["src/atlas/generation/copperhead/**/*.py", "tests/copperhead/**/*.py",
-    "src/atlas/generation/candidates.py",
-    "src/atlas/generation/checkpoint.py",
-    "src/atlas/generation/geology_*.py",
-    "src/atlas/generation/drafts.py",
-    "src/atlas/generation/engines.py",
-    "src/atlas/generation/workspace.py",
-    "src/atlas/maps/*.py",
-    "tools/geology_check.py",
-    "tests/test_generators.py",
-    "tests/test_local_atlas.py",
-]
 line-length = 100
 target-version = "py312"
 

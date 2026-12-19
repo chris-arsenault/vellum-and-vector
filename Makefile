@@ -45,6 +45,7 @@ lint: test-architecture lint-python
 
 lint-python: python/.venv/.dependencies
 	cd python && .venv/bin/ruff check
+	cd python && .venv/bin/python -m tools.boundaries
 
 test-architecture:
 	scripts/arch check

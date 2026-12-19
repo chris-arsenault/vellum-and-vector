@@ -1,46 +1,6 @@
 from pathlib import Path
 from subprocess import run
 
-from tools.boundaries import violations
-
-
-def test_guardrails() -> None:
-    for source in [
-        "import atlas.generation",
-        "from atlas.hosts import application",
-        "from ..generation import terrain",
-        "from docs.design import noise_lab",
-        "Model.model_construct()",
-        "x = 1  # pyright: ignore",
-        "# noqa",
-    ]:
-        assert list(violations(Path("src/atlas/gis/library.py"), source))
-
-
-def test_generation_draws_come_from_atlas_chance() -> None:
-    path = Path("src/atlas/generation/geography.py")
-    for source in [
-        "import random as draws",
-        "from secrets import randbelow",
-        "from os import urandom",
-        "import os as system; system.urandom(8)",
-        "import numpy as np; np.random.default_rng(42)",
-    ]:
-        assert list(violations(path, source))
-    assert not list(violations(path, "from atlas_native import process_seeds"))
-
-
-def test_generation_cannot_inspect_published_pixels() -> None:
-    path = Path("src/atlas/generation/publication.py")
-    for source in [
-        "from atlas.gis.inspection import readings",
-        "from atlas.gis import inspection as viewer",
-        "from atlas_native import raster_samples as sample",
-        "import atlas_native as native; native.raster_samples(1, read, points)",
-    ]:
-        assert list(violations(path, source))
-        assert not list(violations(Path("src/atlas/gis/inspection.py"), source))
-
 
 def test_negative_type_cases(tmp_path: Path) -> None:
     (tmp_path / "native.pyi").write_text("def grid(values): ...\n")

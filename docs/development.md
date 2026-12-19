@@ -113,8 +113,12 @@ workflow waits for this check before building release artifacts.
 - Strict Pyright checks the package, tools and tests, including stub coverage,
   swapped IDs, unknown types and incomplete matches. Basedpyright also checks
   inferred and explicit `Any`, including values returned by dynamic decoders.
-- Ruff requires annotations and rejects casts. The boundary check rejects
-  inline checker overrides, bypassed validation and forbidden imports.
+- Ruff holds the package, tools and tests to one standard. It requires annotations
+  and rejects casts.
+- `python -m tools.boundaries` checks which packages may import which, where chance comes
+  from, bypassed validation and inline checker overrides. Each finding says why the rule
+  exists and what to do instead, and `--rules` lists them all. State a new rule in
+  [the policy](../python/tools/boundaries/policy.py). A new kind of rule subclasses `Rule`.
 - Pydantic validates incoming JSON and decoded CBOR separately. The tests
   include malformed messages and programs that must fail static checking.
 - `make ENGINE=v2 contracts` runs [the Python generator](../python/tools/contracts.py)

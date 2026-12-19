@@ -3,7 +3,6 @@
 
 export UV_PROJECT_ENVIRONMENT := $(CURDIR)/.artifacts/v2/.venv
 V2_CHECKS := src tests tools native/atlas_native.pyi
-V2_RUFF := --config 'include=["*.py","*.pyi"]'
 check: check-python
 
 ci: check-python lint format-check typecheck test test-architecture rust-check terraform-fmt-check
@@ -50,11 +49,11 @@ native-wheel:
 
 check-python: native-wheel
 	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --manifest-path python/native/Cargo.toml --check
-	cd python && uv run --no-sync ruff check $(V2_RUFF) $(V2_CHECKS)
-	cd python && uv run --no-sync ruff format --check $(V2_RUFF) $(V2_CHECKS)
+	cd python && uv run --no-sync ruff check $(V2_CHECKS)
+	cd python && uv run --no-sync ruff format --check $(V2_CHECKS)
 	cd python && uv run --no-sync pyright --venvpath "$(CURDIR)/.artifacts/v2" $(V2_CHECKS)
 	cd python && uv run --no-sync basedpyright -p any.json --venvpath "$(CURDIR)/.artifacts/v2" $(V2_CHECKS)
-	cd python && uv run --no-sync python tools/boundaries.py $(V2_CHECKS)
+	cd python && uv run --no-sync python -m tools.boundaries
 	cd python && uv run --no-sync python tools/contracts.py --check
 	cd python && uv run --no-sync python -m tools.processes --check
 	cd python && uv run --no-sync python -m pytest tests
