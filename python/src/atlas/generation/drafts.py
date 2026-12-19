@@ -23,6 +23,7 @@ from atlas.generation.requests import Ground, Progress, Source
 from atlas.generation.schedule import GEOLOGY_OWNERS, Schedule
 from atlas.gis.database import RECORD, Maps, Record
 from atlas.gis.publication import JobGuard
+from atlas.gis.revisions import Profile
 
 
 class Rerun(Contract):
@@ -208,14 +209,14 @@ class Session:
         inputs = Inputs(self.maps)
         frame = None
         if source.map:
-            inputs.frame(source.map, reopen=True)
+            inputs.reopen(source.map)
         if source.adopt:
-            frame = inputs.frame(source.adopt, adopt=True)
+            frame = inputs.adoptable(source.adopt)
         schedule, resolved = Schedule.resolve(
             self.packs,
             source,
             parent,
-            adopted_region=frame is not None and frame.profile == "region",
+            adopted_region=frame is not None and frame.profile == Profile.REGION,
         )
         if source.selection:
             if not resolved:

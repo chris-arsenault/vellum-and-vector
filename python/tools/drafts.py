@@ -11,7 +11,7 @@ from pydantic import TypeAdapter
 from atlas.contracts import MapRef
 from atlas.generation.publication import Superseded
 from atlas.generation.schedule import STAGES
-from atlas.gis.authored import NewMapRequest, create
+from atlas.gis.authored import AuthoredProfile, NewMapRequest, create
 from atlas.gis.database import RECORD, Database, Lan, Maps, Record
 from atlas.gis.editing import editing
 from atlas.gis.publication import Publisher
@@ -41,7 +41,8 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
             assert first["published"] == ref
         else:
             ref = create(
-                app.maps, NewMapRequest(name="Setup", profile="region", width=1000, height=500)
+                app.maps,
+                NewMapRequest(name="Setup", profile=AuthoredProfile.REGION, width=1000, height=500),
             )
             edit = editing(
                 app.maps,

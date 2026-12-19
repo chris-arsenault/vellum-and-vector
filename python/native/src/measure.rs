@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 fn invalid(msg: &str) -> PyErr {
     PyValueError::new_err(msg.to_string())
 }
-fn positive(v: f64) -> bool {
+pub(super) fn positive(v: f64) -> bool {
     v.is_finite() && v > 0.
 }
 pub(super) fn check_lengths(lengths: &[f64]) -> PyResult<()> {

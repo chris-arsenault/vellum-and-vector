@@ -53,69 +53,12 @@ def test_invalid_buffers() -> None:
 
 def test_installed_signatures(tmp_path: Path) -> None:
     stub = Path("native/atlas_native.pyi").read_text()
-    functions = {
-        "keyed_draws": atlas_native.keyed_draws,
-        "weighted_ranks": atlas_native.weighted_ranks,
-        "noise_fields": atlas_native.noise_fields,
-        "frequency_bands": atlas_native.frequency_bands,
-        "rough_ovals": atlas_native.rough_ovals,
-        "grow_skeleton": atlas_native.grow_skeleton,
-        "planar_rings": atlas_native.planar_rings,
-        "shape_courses": atlas_native.shape_courses,
-        "grow_courses": atlas_native.grow_courses,
-        "lay_bodies": atlas_native.lay_bodies,
-        "profile_figures": atlas_native.profile_figures,
-        "describe_shore": atlas_native.describe_shore,
-        "shape_profiles": atlas_native.shape_profiles,
-        "measure_chain": atlas_native.measure_chain,
-        "raise_chains": atlas_native.raise_chains,
-        "unit_draws": atlas_native.unit_draws,
-        "polygon_overlay": atlas_native.polygon_overlay,
-        "escape_grid": atlas_native.escape_grid,
-        "cascade_grid": atlas_native.cascade_grid,
-        "noise_schedule": atlas_native.noise_schedule,
-        "affine_orbit": atlas_native.affine_orbit,
-        "harmonic_curve": atlas_native.harmonic_curve,
-        "geometry_wkb": atlas_native.geometry_wkb,
-        "process_seeds": atlas_native.process_seeds,
-        "catalogue_items": atlas_native.catalogue_items,
-        "catalogue_weights": atlas_native.catalogue_weights,
-        "floor_shell": atlas_native.floor_shell,
-        "mark_edit": atlas_native.mark_edit,
-        "plan_edit": atlas_native.plan_edit,
-        "restore_terrain": atlas_native.restore_terrain,
-        "paint_terrain": atlas_native.paint_terrain,
-        "authoring_catalog": atlas_native.authoring_catalog,
-        "field_raster": atlas_native.field_raster,
-        "vector_catalog": atlas_native.vector_catalog,
-        "hex_coverage": atlas_native.hex_coverage,
-        "terrain_raster": atlas_native.terrain_raster,
-        "draw_region": atlas_native.draw_region,
-        "region_choices": atlas_native.region_choices,
-        "put_region": atlas_native.put_region,
-        "check_regions": atlas_native.check_regions,
-        "raster_samples": atlas_native.raster_samples,
-        "noise_grid": atlas_native.noise_grid,
-        "conditioned": atlas_native.conditioned,
-        "spectrum": atlas_native.spectrum,
-        "cascade": atlas_native.cascade,
-        "events": atlas_native.events,
-        "patch_draw": atlas_native.patch_draw,
-        "incise": atlas_native.incise,
-        "drainage": atlas_native.drainage,
-        "talus": atlas_native.talus,
-        "ridge": atlas_native.ridge,
-        "fractal": atlas_native.fractal,
-        "cellular": atlas_native.cellular,
-        "gabor": atlas_native.gabor,
-        "branches": atlas_native.branches,
-        "contract_types": atlas_native.contract_types,
-        "structure_vocabulary": atlas_native.structure_vocabulary,
-        "profile_drops": atlas_native.profile_drops,
-    }
+    functions: dict[str, object] = dict(inspect.getmembers(atlas_native, inspect.isbuiltin))
     for node in ast.parse(stub).body:
         if isinstance(node, ast.FunctionDef):
-            parameters = inspect.signature(functions.pop(node.name)).parameters
+            function = functions.pop(node.name)
+            assert callable(function)
+            parameters = inspect.signature(function).parameters
             assert list(parameters) == [arg.arg for arg in node.args.args]
     assert not functions
     native = next(

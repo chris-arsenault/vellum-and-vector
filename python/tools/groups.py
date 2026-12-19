@@ -11,7 +11,7 @@ from atlas.generation.manifest import live_head, read
 from atlas.generation.packs import Disk
 from atlas.generation.processes import Owner
 from atlas.generation.requests import Source
-from atlas.gis.authored import NewMapRequest, create
+from atlas.gis.authored import AuthoredProfile, NewMapRequest, create
 from atlas.gis.batches import CatalogValues, Feature, write_features
 from atlas.gis.database import Database, Lan, Maps, Record
 from atlas.gis.description import describe
@@ -24,7 +24,9 @@ from tools.products import verify
 
 def island(maps: Maps) -> Record:
     """Supply a named landmass with a consistent feature identity across runs."""
-    payload = create(maps, NewMapRequest(name="Island", profile="region", width=1200, height=800))
+    payload = create(
+        maps, NewMapRequest(name="Island", profile=AuthoredProfile.REGION, width=1200, height=800)
+    )
     ref = MapRef.model_validate(payload)
     land = Feature(
         id=UUID("be6e43a3-4e9d-41d9-a338-2ce27932d720"),

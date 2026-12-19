@@ -59,25 +59,32 @@ def columns(features: Sequence[Feature | PackedFeature]) -> list[Column]:
     return [Column(key=k, label=headings.get(k, k), numeric=v) for k, v in sorted(numeric.items())]
 
 
+def property_of(value: object) -> Property | None:
+    """The published property a scalar attribute declares. Nested values stay out of styling."""
+    if isinstance(value, bool):
+        return Property(type="boolean")
+    if isinstance(value, str):
+        return Property(type="string")
+    if isinstance(value, (int, float)):
+        return Property(type="number")
+    return None
+
+
+def properties(features: Sequence[Feature | PackedFeature]) -> dict[str, Property]:
+    """The first scalar a layer carries under each name decides that property's type."""
+    found = {key: Property(type="string") for key in ("name", "kind")}
+    for key, value in (item for f in features for item in f.attributes.items()):
+        declared = property_of(value)
+        if declared is not None:
+            found.setdefault(key, declared)
+    return found
+
+
 def catalog(
     layer: VectorKind, types: dict[str, FeatureType], features: Sequence[Feature | PackedFeature]
 ) -> Catalog:
     counts = Counter(f.type_id for f in features)
     footprints = {f.type_id for f in features if f.footprint}
-    properties = {k: Property(type="string") for k in ("name", "kind")}
-    for f in features:
-        for key, v in f.attributes.items():
-            if isinstance(v, (int, float, str)):
-                properties.setdefault(
-                    key,
-                    Property(
-                        type="boolean"
-                        if isinstance(v, bool)
-                        else "string"
-                        if isinstance(v, str)
-                        else "number"
-                    ),
-                )
     kinds = [
         t.model_copy(update={"count": counts[k], "footprints": k in footprints})
         for k, t in sorted(types.items())
@@ -88,7 +95,7 @@ def catalog(
         feature_types=kinds,
         default_style=layer.style,
         presets=layer.presets,
-        properties=properties,
+        properties=properties(features),
         examples=[],
         geometries=[],
     )

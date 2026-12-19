@@ -1,5 +1,5 @@
 //! Batch access to the same line and island operations used by generation.
-use crate::measure::{check_lengths, measures, validate};
+use crate::measure::{check_lengths, measures, positive, validate};
 use atlas_catalogue::Closed;
 use atlas_chance::{chance::Chance, profile::*};
 use atlas_generation_v2::{
@@ -26,10 +26,6 @@ fn invalid(message: impl std::fmt::Display) -> PyErr {
 
 fn key<T: Closed>(id: &str) -> PyResult<T> {
     T::from_id(id).ok_or_else(|| invalid(format!("Unknown form {id}")))
-}
-
-fn positive(v: f64) -> bool {
-    v.is_finite() && v > 0.
 }
 
 fn character(form: &str, strength: f64) -> PyResult<Character> {
@@ -86,6 +82,9 @@ struct Part {
 }
 
 impl Part {
+    fn measured(&self) -> bool {
+        self.from.is_finite() && self.grain.is_none_or(f64::is_finite)
+    }
     fn read(&self) -> PyResult<Character> {
         let mut c = character(&self.form, self.strength)?;
         if let Some(f) = &self.figures {
@@ -103,6 +102,44 @@ impl Part {
 struct Line {
     points: Vec<Point>,
     parts: Vec<Part>,
+}
+
+impl Line {
+    fn ordered(&self) -> bool {
+        self.parts.iter().all(Part::measured)
+            && self.parts.windows(2).all(|p| p[0].from < p[1].from)
+    }
+    fn characters(&self) -> PyResult<Vec<Character>> {
+        validate(std::slice::from_ref(&self.points))?;
+        if self.parts.is_empty() || !self.ordered() {
+            return Err(invalid("Expected ordered stretches"));
+        }
+        self.parts.iter().map(Part::read).collect()
+    }
+}
+
+/// The band of wavelengths a line is shaped in, and the width of its blends.
+struct Band {
+    finest: f64,
+    coarsest: f64,
+    blend: f64,
+}
+
+impl Band {
+    fn physical(&self) -> bool {
+        [self.finest, self.coarsest, self.blend]
+            .into_iter()
+            .all(positive)
+            && self.finest <= self.coarsest
+    }
+    fn setting(&self, field: Chance) -> Setting {
+        Setting {
+            finest: self.finest,
+            coarsest: self.coarsest,
+            blend: self.blend,
+            field,
+        }
+    }
 }
 
 #[pyfunction]
@@ -155,14 +192,14 @@ fn shape_profiles<'py>(
     let (stream, seeds) = draws;
     let lines: Vec<Line> = depythonize(lines).map_err(invalid)?;
     let [finest, coarsest, blend] = scale;
+    let band = Band {
+        finest,
+        coarsest,
+        blend,
+    };
     check_lengths(&rulers)?;
     validate(&fences)?;
-    if lines.is_empty()
-        || !positive(finest)
-        || !positive(coarsest)
-        || finest > coarsest
-        || !positive(blend)
-    {
+    if lines.is_empty() || !band.physical() {
         return Err(invalid("Expected lines and valid shaping scales"));
     }
     let fences = fences
@@ -172,35 +209,15 @@ fn shape_profiles<'py>(
             closed: false,
         })
         .collect::<Vec<_>>();
-    let mut characters = Vec::new();
-    for line in &lines {
-        validate(std::slice::from_ref(&line.points))?;
-        if line.parts.is_empty()
-            || line
-                .parts
-                .iter()
-                .any(|p| !p.from.is_finite() || p.grain.is_some_and(|x| !x.is_finite()))
-            || line.parts.windows(2).any(|p| p[1].from <= p[0].from)
-        {
-            return Err(invalid("Expected ordered stretches"));
-        }
-        characters.push(
-            line.parts
-                .iter()
-                .map(Part::read)
-                .collect::<PyResult<Vec<_>>>()?,
-        );
-    }
+    let characters = lines
+        .iter()
+        .map(Line::characters)
+        .collect::<PyResult<Vec<_>>>()?;
     let result = py.detach(|| {
         seeds
             .iter()
             .map(|&seed| {
-                let setting = Setting {
-                    finest,
-                    coarsest,
-                    blend,
-                    field: Chance::named(seed, &format!("{stream}.field")),
-                };
+                let setting = band.setting(Chance::named(seed, &format!("{stream}.field")));
                 let courses = lines
                     .iter()
                     .zip(&characters)

@@ -30,7 +30,11 @@ def terrain_raster(
     grid: str, heights: memoryview[int] | memoryview[float], wraps: bool, coverage: bytes | None
 ) -> tuple[str, bytes]: ...
 def field_raster(
-    grid: str, band: str, values: memoryview[int] | memoryview[float], wraps: bool = False, coverage: bytes | None = None
+    grid: str,
+    band: str,
+    values: memoryview[int] | memoryview[float],
+    wraps: bool = False,
+    coverage: bytes | None = None,
 ) -> tuple[str, bytes]: ...
 def vector_catalog(profile: str, magic: str, kinds: str) -> str: ...
 def hex_coverage(grid: str, features: str) -> str: ...
@@ -147,8 +151,12 @@ def transport(
 ) -> bytes: ...
 def raster_segments(shape: tuple[int, int], data: memoryview[float]) -> bytes: ...
 def project_profile(
-    shape: tuple[int, int], field: memoryview[float], normals: tuple[memoryview[float], memoryview[float]],
-    buckets: int, controls: tuple[float, float, float, float], exponential: bool,
+    shape: tuple[int, int],
+    field: memoryview[float],
+    normals: tuple[memoryview[float], memoryview[float]],
+    buckets: int,
+    controls: tuple[float, float, float, float],
+    exponential: bool,
 ) -> bytes: ...
 def ridge(
     shape: tuple[int, int],
@@ -282,19 +290,23 @@ def rough_ovals(
 def weighted_ranks(
     seed: int, stream: str, rows: list[tuple[int, list[tuple[int, float]]]]
 ) -> list[list[int]]: ...
-
-def competitive_growth(sites: memoryview[float], links: memoryview[float], rates: memoryview[float]) -> bytes: ...
-def patch_ranks(sites: memoryview[float], groups: list[tuple[int, float, int]], octaves: int) -> bytes: ...
+def competitive_growth(
+    sites: memoryview[float], links: memoryview[float], rates: memoryview[float]
+) -> bytes: ...
+def patch_ranks(
+    sites: memoryview[float], groups: list[tuple[int, float, int]], octaves: int
+) -> bytes: ...
 def bounded_walks(
-    seed: int, starts: list[tuple[tuple[float, float, float], int]], barriers: memoryview[float],
-    fan: list[float], gait: tuple[float, float, float, float], field: tuple[float, int, float],
+    seed: int,
+    starts: list[tuple[tuple[float, float, float], int]],
+    barriers: memoryview[float],
+    fan: list[float],
+    gait: tuple[float, float, float, float],
+    field: tuple[float, int, float],
 ) -> list[bytes]: ...
-
 def apply_patches(
     shape: tuple[int, int],
     grid: memoryview[float],
     edits: list[tuple[tuple[int, int], int, str, memoryview[float], memoryview[float]]],
 ) -> bytes: ...
-def grid_prominence(
-    shape: tuple[int, int], grid: memoryview[float], wraps: bool
-) -> bytes: ...
+def grid_prominence(shape: tuple[int, int], grid: memoryview[float], wraps: bool) -> bytes: ...

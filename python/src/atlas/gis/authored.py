@@ -1,12 +1,13 @@
 """Create an authored map on open ocean with the existing layer vocabulary."""
 
 from array import array
+from enum import StrEnum
 from math import floor
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import uuid4
 
 import atlas_native
-from pydantic import BeforeValidator
+from pydantic import BeforeValidator, Field
 
 from atlas.contracts import Contract, MapId, MapRef, RevisionId, arguments
 from atlas.gis.batches import Asset, Batch
@@ -27,19 +28,39 @@ from atlas.gis.publication import Publisher
 from atlas.gis.queries import Polygon
 from atlas.gis.terrain import publish_terrain
 
-PROFILES = {
-    "world": ("world", 6_000_000.0, 3_000_000.0),
-    "region": ("region", 600_000.0, 400_000.0),
-    "city": ("local", 6000.0, 4000.0),
-}
 SUBDIVISION = 25.0
+
+
+class AuthoredProfile(StrEnum):
+    """A level of the atlas an author can start from, with its vocabulary and usual size."""
+
+    vocabulary: str
+    width: float
+    height: float
+
+    def __new__(cls, name: str, vocabulary: str, width: float, height: float) -> Self:
+        level = str.__new__(cls, name)
+        level._value_ = name
+        level.vocabulary = vocabulary
+        level.width = width
+        level.height = height
+        return level
+
+    WORLD = "world", "world", 6_000_000.0, 3_000_000.0
+    REGION = "region", "region", 600_000.0, 400_000.0
+    CITY = "city", "local", 6000.0, 4000.0
 
 
 class NewMapRequest(Contract):
     name: Name
-    profile: Literal["world", "region", "city"]
+    # CBOR and JSON both carry the level's name.
+    profile: Annotated[AuthoredProfile, Field(strict=False)]
     width: Positive | None = None
     height: Positive | None = None
+
+    @property
+    def size(self) -> tuple[float, float]:
+        return self.width or self.profile.width, self.height or self.profile.height
 
 
 class NewMap(Contract):
@@ -61,12 +82,11 @@ class Vocabulary(Contract):
 
 
 def blank(request: NewMapRequest, ref: MapRef) -> tuple[Descriptor, float]:
-    profile, width, height = PROFILES[request.profile]
-    width = request.width or width
-    height = request.height or height
+    vocabulary = request.profile.vocabulary
+    width, height = request.size
     bounds = [0.0, 0.0, width, height]
     precision = max(max(width, height) / 1e9, 1e-6)
-    vocab = Vocabulary.model_validate_json(atlas_native.authoring_catalog(profile))
+    vocab = Vocabulary.model_validate_json(atlas_native.authoring_catalog(vocabulary))
     source = Vector(
         kind="vector",
         data=AssetRef(asset_id=f"{ref.map_id}:authored", media_type="application/geo+json"),
@@ -97,7 +117,7 @@ def blank(request: NewMapRequest, ref: MapRef) -> tuple[Descriptor, float]:
         world_id=uuid4(),
         name=request.name.strip(),
         primary_space_id=ref.map_id,
-        profile=profile,
+        profile=vocabulary,
         region_scale=Scale(
             level=0,
             next_area=width * height / SUBDIVISION,

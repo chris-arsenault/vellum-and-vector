@@ -4,10 +4,10 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from atlas.generation.packs import Disk
-from atlas.generation.worker import Event, Result, State, Worker
 from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.storage import Files
 from atlas.hosts.jobs import Jobs, Orchestrator
+from atlas.hosts.worker import Event, Result, State, Worker
 
 
 def retries(db: Database, root: Path, executions: Orchestrator) -> None:

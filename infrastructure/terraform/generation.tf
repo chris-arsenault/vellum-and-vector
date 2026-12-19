@@ -66,7 +66,7 @@ module "worker_lambda" {
   layers            = [aws_lambda_layer_version.science.arn]
   package_file      = "${path.module}/../../target/lambda/atlas_worker.zip"
   runtime           = "python3.12"
-  handler           = "atlas.generation.worker.handler"
+  handler           = "atlas.hosts.worker.handler"
   role_arn          = aws_iam_role.worker.arn
   vpc               = module.ctx.vpc
   timeout           = 900

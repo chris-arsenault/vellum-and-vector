@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import NamedTuple
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import atlas_native
 from pydantic import TypeAdapter
@@ -12,78 +11,43 @@ from pydantic import TypeAdapter
 from atlas.contracts import MapId, MapRef, RevisionId, identifier
 from atlas.generation.packs import Bucket, Disk, manifest_key
 from atlas.gis.batches import Asset, PackedBatch
-from atlas.gis.database import NIL, PAGE, Maps
+from atlas.gis.database import NIL, Maps
 from atlas.gis.layout import Catalog, Layer, PackedDescriptor, Raster, RasterData
 from atlas.gis.publication import JobGuard, Publisher
-from atlas.gis.queries import Bounds
+from atlas.gis.revisions import Frame, authored_coasts, ground
 from atlas.gis.storage import staged_assets
 
-
-class Frame(NamedTuple):
-    space: bytes
-    precision: float
-    periodic_width: float | None
-    bounds: Bounds
-    domain: Bounds
-    shape: bytes
-    level: int
-    profile: str
-
-
-FRAME = TypeAdapter(tuple[bytes, float, float | None, Bounds, Bounds, bytes, int, str, bool, int])
-COASTS = TypeAdapter(list[tuple[bytes, bytes]])
 RASTER = TypeAdapter(dict[str, object])
 
 
 @dataclass
 class Inputs:
+    """The published maps a draft starts from."""
+
     maps: Maps
 
-    def frame(self, ref: MapRef, *, adopt: bool = False, reopen: bool = False) -> Frame:
-        maps = self.maps
-        maps.require(ref.map_id)
-        row = maps.db.execute(
-            """SELECT uuid_send(s.id),s.precision,s.periodic_width,r.bounds,s.bounds,
-            ST_AsBinary(r.footprint),r.region_level,r.profile,
-            coalesce(r.real_scale->>'kind'='authored',false),coalesce((r.real_scale->>'edits')::int,0)
-            FROM map.revisions r JOIN map.spaces s ON
-            (s.map_id,s.revision,s.id)=(r.map_id,r.revision,r.primary_space_id)
-            WHERE r.map_id=%s AND r.revision=%s""",
-            (ref.map_id, ref.revision),
-            binary=True,
-        ).fetchone()
-        if row is None:
-            raise LookupError("Map revision was not found")
-        space, precision, width, bounds, domain, shape, level, profile, authored, edits = (
-            FRAME.validate_python(row, strict=True)
-        )
-        if reopen and edits:
+    def frame(self, ref: MapRef) -> Frame:
+        return ground(self.maps, ref).frame
+
+    def reopen(self, ref: MapRef) -> Frame:
+        """A map about to be generated again. Ground edits made by hand would be lost."""
+        stored = ground(self.maps, ref)
+        if stored.edits:
             raise ValueError("This local map has authored ground edits")
-        if adopt and (not authored or profile not in ("world", "region")):
+        return stored.frame
+
+    def adoptable(self, ref: MapRef) -> Frame:
+        """An authored map whose coasts can start a generated one."""
+        stored = ground(self.maps, ref)
+        if not stored.adoptable:
             raise ValueError("Choose an authored continental map")
-        return Frame(space, precision, width, bounds, domain, shape, level, profile)
+        return stored.frame
 
     def adopt(self, ref: MapRef, draft: atlas_native.NativeDraft) -> None:
         after = NIL
-        while rows := self.coasts(ref, after):
+        while rows := authored_coasts(self.maps, ref, after):
             draft.adopt(rows)
             after = identifier(rows[-1][0])
-
-    def coasts(self, ref: MapRef, after: UUID) -> list[tuple[bytes, bytes]]:
-        maps = self.maps
-        maps.require(ref.map_id)
-        rows = maps.db.execute(
-            """SELECT uuid_send(f.id),ST_AsBinary(f.geometry)
-            FROM map.features f JOIN map.revisions r USING(map_id,revision)
-            JOIN map.spaces s ON (s.map_id,s.revision,s.id)=(r.map_id,r.revision,r.primary_space_id)
-            WHERE r.map_id=%s AND r.revision=%s AND f.space_id=s.id
-            AND r.real_scale->>'kind'='authored' AND f.layer_id='vector:landmasses'
-            AND f.geometry && ST_MakeEnvelope(s.bounds[1],s.bounds[2],s.bounds[3],s.bounds[4],0)
-            AND f.id>%s ORDER BY f.id LIMIT %s""",
-            (ref.map_id, ref.revision, after, PAGE),
-            binary=True,
-        ).fetchall()
-        return COASTS.validate_python(rows, strict=True)
 
 
 class Superseded(Exception):

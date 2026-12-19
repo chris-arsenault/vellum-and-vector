@@ -55,7 +55,7 @@ frame backend "LAN backend on TrueNAS" hostframe z 22 in-layer hosts at 60,330 s
 }
 frame cloud "AWS" hostframe z 26 in-layer hosts at 1140,330 size 400,520 edited "CLI (agent)" at 1794725354416 {
   card cloud_store "PostGIS and private S3" / "map schema and assets" host icon lucide:Database z 27 source "python/src/atlas/gis/storage.py" at 1170,400 size 340,80 edited "CLI (agent)" at 1794725354416
-  card cloud_worker "Lambda worker" / "Step Functions stage group" host icon lucide:Cpu z 28 source "python/src/atlas/generation/worker.py" at 1170,560 size 340,80 edited "CLI (agent)" at 1794725354416
+  card cloud_worker "Lambda worker" / "Step Functions stage group" host icon lucide:Cpu z 28 source "python/src/atlas/hosts/worker.py" at 1170,560 size 340,80 edited "CLI (agent)" at 1794725354416
   text cloud_note "The authenticated API reads published maps. Jobs retain their private inputs." caption z 29 at 1170,700 size 340,70 edited "CLI (agent)" at 1794725354416
 }
 text hosts_caption "Two complete deployments of the same boundary, never a hybrid." caption z 30 in-layer hosts align center at 60,945 size 1480,40 edited "CLI (agent)" at 1794725669883
@@ -68,7 +68,7 @@ frame r_job "Generation across both hosts" region z 43 jump in-layer job badge l
     card j_facade "HTTP commands" / "MapEditing.geology" contract icon lucide:Braces z 50 source "packages/map/src/editing.ts" anchor "MapEditing" at 2100,240 size 260,70 edited "CLI (agent)" at 1794725392478
   }
   frame lane_aws "Hosted service" lane z 52 at 2416,80 size 308,820 edited "CLI (agent)" at 1794725392478 {
-    card j_aws_job "Generation job" / "Step Functions and Lambda" host icon lucide:Cpu z 53 source "python/src/atlas/generation/worker.py" anchor "step" at 2440,240 size 260,70 edited "CLI (agent)" at 1794725392478
+    card j_aws_job "Generation job" / "Step Functions and Lambda" host icon lucide:Cpu z 53 source "python/src/atlas/hosts/worker.py" anchor "step" at 2440,240 size 260,70 edited "CLI (agent)" at 1794725392478
     node j_aws_store "PostGIS and S3" / "published revision" database store z 56 source "python/src/atlas/gis/service.py" anchor "dispatch" at 2440,620 size 260,100 edited "CLI (agent)" at 1794725392478
   }
   frame lane_core "Shared Python and Rust" lane z 57 at 2756,80 size 308,820 edited "CLI (agent)" at 1794725392478 {

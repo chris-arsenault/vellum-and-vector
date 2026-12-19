@@ -11,9 +11,10 @@ from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import MapRef, decode_cbor
-from atlas.generation.engines import GENERATORS, stored_version
+from atlas.generation.engines import GENERATORS
 from atlas.generation.requests import Defaults
 from atlas.gis.database import RECORD, Hosted, Lan, Maps, Record
+from atlas.gis.revisions import generator_version
 from atlas.gis.service import Reply, error, get_asset, request
 from atlas.hosts.contexts import Contexts
 from atlas.hosts.generation import Generation
@@ -71,7 +72,7 @@ class Application:
         if action.get("action") == "defaults":
             return Defaults.model_validate(action).controls().model_dump(mode="json")
         if action.get("action") == "available":
-            version = stored_version(self.maps, MapRef.model_validate(action.get("map")))
+            version = generator_version(self.maps, MapRef.model_validate(action.get("map")))
             if version is None or GENERATORS[version].unavailable_reason:
                 return False
         if isinstance(self.maps.access, Lan):

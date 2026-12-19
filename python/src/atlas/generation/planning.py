@@ -7,17 +7,19 @@ from pydantic import BaseModel
 from atlas.generation import geography, geology
 
 
-def operation[T: BaseModel](model: type[T], plan: Callable[[T], BaseModel]) -> Callable[[str], str]:
+def operation[T: BaseModel](
+    decode: Callable[[str], T], plan: Callable[[T], BaseModel]
+) -> Callable[[str], str]:
     def run(payload: str) -> str:
-        return plan(model.model_validate_json(payload)).model_dump_json()
+        return plan(decode(payload)).model_dump_json()
 
     return run
 
 
 PLANNERS = {
-    "geology": operation(geology.Inputs, geology.select),
-    "geography": operation(geography.Inputs, geography.select),
-    "child": operation(geography.Child, geography.inherit),
+    "geology": operation(geology.Request.decode, geology.Request.plan),
+    "geography": operation(geography.Inputs.model_validate_json, geography.select),
+    "child": operation(geography.Child.model_validate_json, geography.inherit),
 }
 
 

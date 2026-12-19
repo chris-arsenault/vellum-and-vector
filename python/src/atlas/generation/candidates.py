@@ -155,7 +155,7 @@ class CopperDraft:
 
 def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> CopperDraft:
     if source.map:
-        Inputs(maps).frame(source.map, reopen=True)
+        Inputs(maps).reopen(source.map)
         saved = restore(store, source.map)
         parent = None
         if above := saved.place.parent:

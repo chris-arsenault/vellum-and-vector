@@ -1,4 +1,5 @@
 //! Each call runs a complete grid operation with native iteration buffers.
+use crate::measure::positive;
 use crate::science::{dimensions, optional_vector, records, samples, vector};
 use atlas_hpc::grid::{self as physical_grid, GridScratch};
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
@@ -138,6 +139,30 @@ fn talus<'py>(
     samples(py, &h)
 }
 
+/// West, south, east and north of a raster.
+struct Extent([f64; 4]);
+impl Extent {
+    fn encloses_ground(&self) -> bool {
+        let [w, s, e, n] = self.0;
+        positive(e - w) && positive(n - s)
+    }
+}
+
+/// How a ridge falls away from its crest and peaks.
+struct RidgeFall {
+    crest: f64,
+    peak: f64,
+    decay: f64,
+    age: f64,
+    asymmetry: f64,
+}
+impl RidgeFall {
+    fn physical(&self) -> bool {
+        let spread = [self.crest, self.peak, self.decay];
+        spread.into_iter().all(positive) && self.age.is_finite() && self.asymmetry.is_finite()
+    }
+}
+
 #[pyfunction]
 fn ridge<'py>(
     py: Python<'py>,
@@ -148,14 +173,15 @@ fn ridge<'py>(
     normals: (PyBuffer<f64>, PyBuffer<f64>),
     controls: [f64; 5],
 ) -> PyResult<Pair<'py>> {
-    let [w, s, e, n] = bounds;
-    let [r, rp, decay, age, asymmetry] = controls;
-    if !(w < e && s < n && (e - w).is_finite() && (n - s).is_finite())
-        || !controls.iter().all(|v| v.is_finite())
-        || r <= 0.
-        || rp <= 0.
-        || decay <= 0.
-    {
+    let [crest, peak, decay, age, asymmetry] = controls;
+    let fall = RidgeFall {
+        crest,
+        peak,
+        decay,
+        age,
+        asymmetry,
+    };
+    if !Extent(bounds).encloses_ground() || !fall.physical() {
         return Err(PyValueError::new_err(
             "Invalid ridge bounds, radii or controls",
         ));
@@ -173,14 +199,14 @@ fn ridge<'py>(
     let mut rock = vec![0.; x.len()];
     py.detach(|| {
         physical_grid::vector_ridge_hardness(
-            (w, s, e, n),
+            bounds.into(),
             shape[0],
             shape[1],
             &lines,
             peaks,
             &x,
             &y,
-            (r, rp, decay),
+            (crest, peak, decay),
             (age, asymmetry),
             &mut ridge,
             &mut rock,
@@ -210,6 +236,22 @@ fn raster_segments<'py>(
     samples(py, &grid)
 }
 
+/// A radial response: how far it reaches and where its shoulder breaks.
+struct Falloff {
+    scale: f64,
+    base: f64,
+    shoulder: f64,
+    power: f64,
+}
+impl Falloff {
+    fn reaches(&self) -> bool {
+        positive(self.scale) && positive(self.power)
+    }
+    fn proportioned(&self) -> bool {
+        (0.0..=1.0).contains(&self.base) && (0.0..1.0).contains(&self.shoulder)
+    }
+}
+
 #[pyfunction]
 fn project_profile<'py>(
     py: Python<'py>,
@@ -224,13 +266,13 @@ fn project_profile<'py>(
     let nx = grid(py, shape, normals.0)?;
     let ny = grid(py, shape, normals.1)?;
     let [scale, base, shoulder, power] = controls;
-    if buckets == 0
-        || controls.iter().any(|x| !x.is_finite())
-        || scale <= 0.
-        || !(0.0..=1.0).contains(&base)
-        || !(0.0..1.0).contains(&shoulder)
-        || power <= 0.
-    {
+    let falloff = Falloff {
+        scale,
+        base,
+        shoulder,
+        power,
+    };
+    if buckets == 0 || !falloff.reaches() || !falloff.proportioned() {
         return Err(PyValueError::new_err("Invalid profile"));
     }
     let mut out = vec![0.; f.len()];

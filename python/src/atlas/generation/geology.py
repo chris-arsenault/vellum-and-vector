@@ -1,6 +1,6 @@
 """Choose geology inputs, pin unchanged seeds and invalidate downstream products."""
 
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 
 import atlas_native
 from pydantic import Field
@@ -42,70 +42,125 @@ class Relief(Contract):
 type Kernel = Annotated[Coast | Provinces | Forms | Relief, Field(discriminator="kind")]
 
 
-class Inputs(Contract):
+class GeologyFrame(Contract):
+    """The ground being made and the world whose broad relief it belongs to."""
+
     frame: Bounds
     world_frame: Bounds
+    local: Local | None
+
+    @property
+    def span(self) -> float:
+        # A region preserves the wavelength of the world it samples.
+        west, south, east, north = self.frame if self.local else self.world_frame
+        return min(east - west, north - south)
+
+    def forms(self) -> Forms:
+        return Forms(
+            reference_prominence=4.0 if self.local else Landforms().prominence,
+            families=["orogens", "escarpments", "volcanics", "impacts"],
+        )
+
+    def relief(self) -> Relief:
+        span = self.span
+        return Relief(
+            wavelength=span * 0.55,
+            belt_width=None if self.local else min(span * 0.045, 135000.0),
+        )
+
+    def kernel(self, owner: Owner) -> Kernel:
+        match owner:
+            case Owner.LANDMASS_TOPOLOGY:
+                return Coast()
+            case Owner.GEOLOGICAL_PROVINCES:
+                return Provinces()
+            case Owner.LANDFORM_DEFINITIONS:
+                return self.forms()
+            case Owner.ELEVATION:
+                return self.relief()
+            case _:
+                raise ValueError(f"Unknown geology owner {owner}")
+
+
+class SeedSchedule(Contract):
+    """The world seed and per-process rolls, beside those of the map being changed."""
+
     seed: int
     rolls: Rolls
     old_seed: int | None
     old_rolls: Rolls | None
-    local: Local | None
+
+    def unchanged(self, index: int) -> bool:
+        if self.old_rolls is None or self.old_seed != self.seed:
+            return False
+        return self.old_rolls[index] == self.rolls[index]
+
+    def seeds(self, base: dict[Owner, Origin]) -> dict[Owner, int]:
+        """Fresh draws, except where an unchanged roll keeps the stored product's seed."""
+        streams = [(str(p.owner), roll) for p, roll in zip(GEOLOGY, self.rolls, strict=True)]
+        draws = atlas_native.process_seeds(self.seed, b"", streams)
+        kept = {
+            process.owner: base[process.owner].seed
+            for index, process in enumerate(GEOLOGY)
+            if process.owner in base and self.unchanged(index)
+        }
+        return {p.owner: draw for p, draw in zip(GEOLOGY, draws, strict=True)} | kept
+
+
+class Lineage(Contract):
+    """The parent products and adopted coasts this geology descends from."""
+
     parent: dict[Owner, str] | None
     adopted_region: bool
     adopted_revision: str | None
+
+    @property
+    def regional(self) -> bool:
+        return self.parent is not None or self.adopted_region
+
+    def adopts(self, owner: Owner) -> bool:
+        return owner == Owner.LANDMASS_TOPOLOGY and bool(self.adopted_revision)
+
+    def supplies(self, owner: Owner) -> bool:
+        return self.parent is not None and owner in self.parent
+
+    def inputs(self, owner: Owner) -> list[str]:
+        reads = [owner]
+        if owner == Owner.LANDMASS_TOPOLOGY:
+            reads.extend((Owner.MAGIC_PRESSURE, Owner.MAGIC_AURORA))
+        parent = self.parent or {}
+        return [parent[key] for key in reads if key in parent]
+
+    def source(self, owner: Owner, local: Local | None) -> Source:
+        if self.adopts(owner):
+            return "adopted"
+        if local:
+            return "local"
+        return "world" if self.parent is None else "regional"
+
+    def origin(self, owner: Owner, *, strategy: str, seed: int, instructions: str) -> Origin:
+        return Origin(
+            owner=owner,
+            producer=owner,
+            strategy=strategy,
+            seed=seed,
+            instructions=instructions,
+            inputs=self.inputs(owner),
+            change="Whole",
+            base=None,
+            cause=self.adopted_revision if self.adopts(owner) else None,
+        )
+
+
+class Controls(Contract):
+    """Current author controls beside the products already made from earlier ones."""
+
     instructions: dict[Owner, str]
     base: dict[Owner, Origin]
 
-    def seeds(self) -> dict[Owner, int]:
-        streams = [(str(p.owner), roll) for p, roll in zip(GEOLOGY, self.rolls, strict=True)]
-        draws = atlas_native.process_seeds(self.seed, b"", streams)
-        seeds: dict[Owner, int] = {}
-        for i, process in enumerate(GEOLOGY):
-            prior = self.base.get(process.owner)
-            unchanged = (
-                self.old_seed == self.seed and self.old_rolls and self.old_rolls[i] == self.rolls[i]
-            )
-            seeds[process.owner] = prior.seed if prior and unchanged else draws[i]
-        return seeds
-
-
-def process_origin(inputs: Inputs, process: Process, strategy: str, seed: int) -> Origin:
-    owner = process.owner
-    parent = inputs.parent or {}
-    reads = [owner]
-    if owner == Owner.LANDMASS_TOPOLOGY:
-        reads.extend((Owner.MAGIC_PRESSURE, Owner.MAGIC_AURORA))
-    return Origin(
-        owner=owner,
-        producer=owner,
-        strategy=strategy,
-        seed=seed,
-        instructions=inputs.instructions[owner],
-        inputs=[parent[key] for key in reads if key in parent],
-        change="Whole",
-        base=None,
-        cause=inputs.adopted_revision if owner == Owner.LANDMASS_TOPOLOGY else None,
-    )
-
-
-def kernel(inputs: Inputs, owner: Owner) -> Kernel:
-    if owner == Owner.LANDMASS_TOPOLOGY:
-        return Coast()
-    if owner == Owner.GEOLOGICAL_PROVINCES:
-        return Provinces()
-    if owner == Owner.LANDFORM_DEFINITIONS:
-        return Forms(
-            reference_prominence=4.0 if inputs.local else Landforms().prominence,
-            families=["orogens", "escarpments", "volcanics", "impacts"],
-        )
-    if owner != Owner.ELEVATION:
-        raise ValueError(f"Unknown geology owner {owner}")
-    # A region preserves the wavelength of the world it samples.
-    west, south, east, north = inputs.frame if inputs.local else inputs.world_frame
-    span = min(east - west, north - south)
-    return Relief(
-        wavelength=span * 0.55, belt_width=None if inputs.local else min(span * 0.045, 135000.0)
-    )
+    def retains(self, owner: Owner, planned: Origin) -> bool:
+        stored = self.base.get(owner)
+        return stored is not None and stored.satisfies(planned)
 
 
 class Operation(Contract):
@@ -121,52 +176,60 @@ class Plan(Contract):
     operations: list[Operation]
 
 
-def reusable(old: Origin | None, current: Origin) -> bool:
-    return old is not None and (
-        old.seed == current.seed
-        and old.strategy == current.strategy
-        and old.instructions == current.instructions
-        and old.inputs[: len(current.inputs)] == current.inputs
-    )
+class Request(Contract):
+    """One geology decision: where, from which draws and parent, and under which controls."""
 
+    ground: GeologyFrame
+    draws: SeedSchedule
+    lineage: Lineage
+    controls: Controls
 
-def select(inputs: Inputs) -> Plan:
-    if inputs.local and inputs.parent is None:
-        raise ValueError("Local geology needs an accepted parent")
-    seeds = inputs.seeds()
-    inherit: list[Owner] = []
-    operations: list[Operation] = []
-    changed: set[Owner] = set()
-    ready: set[Owner] = set()
-    regional = inputs.parent is not None
-    for process in GEOLOGY:
-        owner = process.owner
-        strategy = process.strategies.choose(
-            inputs.local, regional=regional or inputs.adopted_region
+    @classmethod
+    def decode(cls, payload: str) -> Self:
+        """The native planner sends one flat record. Each part reads its own fields."""
+        return cls(
+            ground=GeologyFrame.model_validate_json(payload, extra="ignore"),
+            draws=SeedSchedule.model_validate_json(payload, extra="ignore"),
+            lineage=Lineage.model_validate_json(payload, extra="ignore"),
+            controls=Controls.model_validate_json(payload, extra="ignore"),
         )
-        if not strategy:
-            if not inputs.parent or owner not in inputs.parent:
-                raise ValueError(f"Missing inherited geology for {owner}")
-            inherit.append(owner)
-        else:
-            if not ready.issuperset(process.reads):
-                raise ValueError("A stage input is missing or cyclic")
-            origin = process_origin(inputs, process, strategy, seeds[owner])
-            if not changed.isdisjoint(process.reads) or not reusable(
-                inputs.base.get(owner), origin
-            ):
-                source: Source = "local" if inputs.local else ("regional" if regional else "world")
-                if owner == Owner.LANDMASS_TOPOLOGY and inputs.adopted_revision:
-                    source = "adopted"
-                operations.append(
-                    Operation(
-                        kernel=kernel(inputs, owner),
-                        owner=owner,
-                        source=source,
-                        reads=list(process.reads),
-                        origin=origin,
-                    )
-                )
-                changed.add(owner)
-        ready.add(owner)
-    return Plan(inherit=inherit, operations=operations)
+
+    def strategy(self, process: Process) -> str | None:
+        """None means the accepted parent's product is inherited."""
+        chosen = process.strategies.choose(self.ground.local, regional=self.lineage.regional)
+        if chosen is None and not self.lineage.supplies(process.owner):
+            raise ValueError(f"Missing inherited geology for {process.owner}")
+        return chosen
+
+    def operation(self, process: Process, strategy: str, seed: int) -> Operation:
+        owner = process.owner
+        return Operation(
+            kernel=self.ground.kernel(owner),
+            owner=owner,
+            source=self.lineage.source(owner, self.ground.local),
+            reads=list(process.reads),
+            origin=self.lineage.origin(
+                owner,
+                strategy=strategy,
+                seed=seed,
+                instructions=self.controls.instructions[owner],
+            ),
+        )
+
+    def plan(self) -> Plan:
+        if self.ground.local and self.lineage.parent is None:
+            raise ValueError("Local geology needs an accepted parent")
+        seeds = self.draws.seeds(self.controls.base)
+        inherit: list[Owner] = []
+        operations: dict[Owner, Operation] = {}
+        for process in GEOLOGY:
+            owner = process.owner
+            strategy = self.strategy(process)
+            if strategy is None:
+                inherit.append(owner)
+                continue
+            operation = self.operation(process, strategy, seeds[owner])
+            stale = not operations.keys().isdisjoint(process.reads)
+            if stale or not self.controls.retains(owner, operation.origin):
+                operations[owner] = operation
+        return Plan(inherit=inherit, operations=list(operations.values()))

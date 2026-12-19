@@ -109,7 +109,7 @@ NAMES = {
     "Area": "HeightArea",
     "Peak": "HeightPeak",
 }
-ENUMS = {"group": "CatalogueGroup", "profile": "AuthoredProfile", "mode": "BrushMode"}
+ENUMS = {"group": "CatalogueGroup", "mode": "BrushMode"}
 
 
 class FieldSchema(BaseModel):
@@ -179,7 +179,7 @@ def declarations(models: dict[str, FieldSchema]) -> list[str]:
         for field, value in model.properties.items():
             if value.enum:
                 result.append(f"export type {ENUMS[field]} = {value.render()};")
-        prefix = "export " if model.properties else ""
+        prefix = "export " if model.properties or model.enum else ""
         result.append(f"{prefix}type {NAMES.get(key, key)} = {model.render()};")
     return result
 

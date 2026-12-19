@@ -8,13 +8,13 @@ from uuid import UUID
 
 from atlas.generation.manifest import read
 from atlas.generation.packs import Disk
-from atlas.generation.worker import Event, Worker
 from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.description import describe
 from atlas.gis.layout import Descriptor
 from atlas.gis.publication import Publisher
 from atlas.gis.storage import Files
 from atlas.hosts.jobs import Jobs
+from atlas.hosts.worker import Event, Worker
 from tools.hosts import Executions
 from tools.postgis import database
 

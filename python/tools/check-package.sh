@@ -46,7 +46,7 @@ done
 docker run --rm --network none --user 1000:1000 --entrypoint python -i \
     -e ENGINE="$engine" -e LAMBDA_TASK_ROOT=/var/task -e PYTHONPATH=/var/task:/opt/python \
     -v "$stage/atlas_worker:/var/task:ro" -v "$stage/atlas_science:/opt:ro" public.ecr.aws/lambda/python:3.12 - <<'PY'
-from atlas.generation.worker import handler
+from atlas.hosts.worker import handler
 import atlas_native
 import os
 from atlas.generation.candidates import estimate

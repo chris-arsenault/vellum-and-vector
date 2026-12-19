@@ -300,7 +300,7 @@ authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
 [components."atlas.worker"]
 role = "host"
 responsibility = "Lambda stage entry point, RDS connections and job coordination."
-paths = ["python/src/atlas/generation/worker.py"]
+paths = ["python/src/atlas/hosts/worker.py"]
 
 [components."copperhead.landforms"]
 role = "catalogue"

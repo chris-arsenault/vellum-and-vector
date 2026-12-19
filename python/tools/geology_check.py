@@ -15,7 +15,6 @@ from atlas.generation.copperhead.families.resolution import Subject
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.magic import Source
 from atlas.generation.packs import Disk, manifest_key
-from atlas.generation.worker import Event, Worker
 from atlas.generation.workspace import Workspace
 from atlas.gis.database import RECORD, Hosted, Lan, Maps, Record
 from atlas.gis.description import describe
@@ -27,6 +26,7 @@ from atlas.gis.storage import Files
 from atlas.hosts.application import Application
 from atlas.hosts.generation import Generation
 from atlas.hosts.mcp import Tools
+from atlas.hosts.worker import Event, Worker
 from tools.postgis import database
 
 MAGIC_SYSTEM_COUNT = 7
@@ -63,9 +63,12 @@ def published_gis(lan: Application, hosted: Application, store: Disk, parent: Ma
     assert any(sea)
     assert not all(sea)
     fields = readings(hosted.maps, parent, space, [[1e6, 1e6]], None)[0]
-    assert {"raster:wind-speed", "raster:temperature", "raster:seasonal-range", "raster:precipitation"} <= {
-        str(r["layerId"]) for r in fields
-    }
+    assert {
+        "raster:wind-speed",
+        "raster:temperature",
+        "raster:seasonal-range",
+        "raster:precipitation",
+    } <= {str(r["layerId"]) for r in fields}
     assert not {
         "raster:wind-shelter",
         "raster:wind-reversal",

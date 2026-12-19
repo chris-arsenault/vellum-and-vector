@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Final, Literal
+from typing import Final, Literal, Self
 
 type Local = Literal["city", "street", "ground"]
 
@@ -62,6 +62,31 @@ class Strategies:
     district_street: str | None = None
     ground: str | None = None
 
+    @classmethod
+    def everywhere(cls, name: str) -> Self:
+        """One strategy serves every map scale."""
+        return cls.by_detail(wide=name, local=name)
+
+    @classmethod
+    def by_detail(cls, *, wide: str, local: str) -> Self:
+        """World and region share a strategy. Local maps use a finer one."""
+        return cls.by_scale(world=wide, region=wide, local=local)
+
+    @classmethod
+    def by_scale(cls, *, world: str, region: str, local: str) -> Self:
+        """City, street and ground maps share the local strategy."""
+        return cls(world=world, region=region, city=local, street=local, ground=local)
+
+    @classmethod
+    def wide(cls, name: str) -> Self:
+        """World and region run one strategy. Local maps inherit its product."""
+        return cls(world=name, region=name)
+
+    @classmethod
+    def along_streets(cls, *, district: str, standalone: str) -> Self:
+        """Street maps follow their city's district. Without one they stand alone."""
+        return cls(street=standalone, district_street=district, ground=standalone)
+
     def choose(self, local: Local | None, *, regional: bool, district: bool = False) -> str | None:
         if local is None:
             return self.region if regional else self.world
@@ -93,6 +118,16 @@ class Process:
         return None
 
 
+# Magic is read in the order it forms: in the ground, then living country, then settled places.
+GROUND_MAGIC: Final = (
+    Owner.MAGIC_FIRE,
+    Owner.MAGIC_AURORA,
+    Owner.MAGIC_PRESSURE,
+    Owner.MAGIC_SALT,
+)
+LIVING_MAGIC: Final = (*GROUND_MAGIC, Owner.MAGIC_GREENWOOD, Owner.MAGIC_VEIL)
+SETTLED_MAGIC: Final = (*LIVING_MAGIC, Owner.MAGIC_BARROWS, Owner.MAGIC_HALLOWED)
+
 # Arconis: docs/architecture/subsystems.arconis#item=generation
 PROCESSES: Final = (
     Process(
@@ -117,12 +152,8 @@ PROCESSES: Final = (
             Owner.LANDMASS_TOPOLOGY,
             Owner.GEOLOGICAL_PROVINCES,
         ),
-        Strategies(
-            city="local-landforms",
-            ground="local-landforms",
-            region="regional-landforms",
-            street="local-landforms",
-            world="macro-landforms",
+        Strategies.by_scale(
+            world="macro-landforms", region="regional-landforms", local="local-landforms"
         ),
     ),
     Process(
@@ -134,13 +165,7 @@ PROCESSES: Final = (
             Owner.GEOLOGICAL_PROVINCES,
             Owner.LANDFORM_DEFINITIONS,
         ),
-        Strategies(
-            city="local-terrain",
-            ground="local-terrain",
-            region="regional-relief",
-            street="local-terrain",
-            world="macro-relief",
-        ),
+        Strategies.by_scale(world="macro-relief", region="regional-relief", local="local-terrain"),
     ),
     Process(
         Owner.MAGIC_SOURCES,
@@ -152,12 +177,10 @@ PROCESSES: Final = (
             Owner.LANDFORM_DEFINITIONS,
             Owner.ELEVATION,
         ),
-        Strategies(
-            city="regional-source-realization",
-            ground="regional-source-realization",
-            region="regional-source-realization",
-            street="regional-source-realization",
+        Strategies.by_scale(
             world="world-source-composition",
+            region="regional-source-realization",
+            local="regional-source-realization",
         ),
     ),
     # Uneven heating drives wind and currents. Temperature reads both before moisture.
@@ -166,13 +189,7 @@ PROCESSES: Final = (
         "The world's past",
         "Climate",
         (),
-        Strategies(
-            city="drawn-past",
-            ground="drawn-past",
-            region="drawn-past",
-            street="drawn-past",
-            world="drawn-past",
-        ),
+        Strategies.everywhere("drawn-past"),
     ),
     Process(
         Owner.WIND,
@@ -183,12 +200,8 @@ PROCESSES: Final = (
             Owner.ELEVATION,
             Owner.MAGIC_SOURCES,
         ),
-        Strategies(
-            city="terrain-exposure",
-            ground="terrain-exposure",
-            region="terrain-exposure",
-            street="terrain-exposure",
-            world="prevailing-circulation",
+        Strategies.by_scale(
+            world="prevailing-circulation", region="terrain-exposure", local="terrain-exposure"
         ),
     ),
     Process(
@@ -214,12 +227,8 @@ PROCESSES: Final = (
             Owner.OCEAN_CIRCULATION,
             Owner.MAGIC_SOURCES,
         ),
-        Strategies(
-            city="regional-thermal",
-            ground="regional-thermal",
-            region="regional-thermal",
-            street="regional-thermal",
-            world="macro-thermal",
+        Strategies.by_scale(
+            world="macro-thermal", region="regional-thermal", local="regional-thermal"
         ),
     ),
     Process(
@@ -234,12 +243,8 @@ PROCESSES: Final = (
             Owner.OCEAN_CIRCULATION,
             Owner.MAGIC_SOURCES,
         ),
-        Strategies(
-            city="regional-moisture",
-            ground="regional-moisture",
-            region="regional-moisture",
-            street="regional-moisture",
-            world="climate-moisture",
+        Strategies.by_scale(
+            world="climate-moisture", region="regional-moisture", local="regional-moisture"
         ),
     ),
     Process(
@@ -256,13 +261,7 @@ PROCESSES: Final = (
             Owner.GEOLOGICAL_PROVINCES,
             Owner.MAGIC_SOURCES,
         ),
-        Strategies(
-            city="glacial-detail",
-            ground="glacial-detail",
-            region="glacial-detail",
-            street="glacial-detail",
-            world="ice-geography",
-        ),
+        Strategies.by_scale(world="ice-geography", region="glacial-detail", local="glacial-detail"),
     ),
     Process(
         Owner.RIVERS_LAKES,
@@ -280,12 +279,8 @@ PROCESSES: Final = (
             Owner.OCEAN_CIRCULATION,
             Owner.MAGIC_SOURCES,
         ),
-        Strategies(
-            city="metric-channel",
-            ground="metric-channel",
-            region="regional-drainage",
-            street="metric-channel",
-            world="macro-drainage",
+        Strategies.by_scale(
+            world="macro-drainage", region="regional-drainage", local="metric-channel"
         ),
         earthworks=True,
         on_worked_ground=True,
@@ -303,7 +298,7 @@ PROCESSES: Final = (
             Owner.OCEAN_CIRCULATION,
             Owner.RIVERS_LAKES,
         ),
-        Strategies(region="first-speech", world="first-speech"),
+        Strategies.wide("first-speech"),
     ),
     Process(
         Owner.MAGIC_FIRE,
@@ -321,13 +316,7 @@ PROCESSES: Final = (
             Owner.RIVERS_LAKES,
             Owner.ICE,
         ),
-        Strategies(
-            city="fire-veins",
-            ground="fire-veins",
-            region="fire-veins",
-            street="fire-veins",
-            world="fire-veins",
-        ),
+        Strategies.everywhere("fire-veins"),
         earthworks=True,
     ),
     Process(
@@ -346,13 +335,7 @@ PROCESSES: Final = (
             Owner.ICE,
             Owner.MAGIC_FIRE,
         ),
-        Strategies(
-            city="aurora-charge",
-            ground="aurora-charge",
-            region="aurora-charge",
-            street="aurora-charge",
-            world="aurora-charge",
-        ),
+        Strategies.everywhere("aurora-charge"),
         earthworks=True,
     ),
     Process(
@@ -372,13 +355,7 @@ PROCESSES: Final = (
             Owner.MAGIC_FIRE,
             Owner.MAGIC_AURORA,
         ),
-        Strategies(
-            city="pressure-rays",
-            ground="pressure-rays",
-            region="pressure-rays",
-            street="pressure-rays",
-            world="pressure-rays",
-        ),
+        Strategies.everywhere("pressure-rays"),
         earthworks=True,
     ),
     Process(
@@ -399,13 +376,7 @@ PROCESSES: Final = (
             Owner.MAGIC_AURORA,
             Owner.MAGIC_PRESSURE,
         ),
-        Strategies(
-            city="salt-brine",
-            ground="salt-brine",
-            region="salt-brine",
-            street="salt-brine",
-            world="salt-brine",
-        ),
+        Strategies.everywhere("salt-brine"),
         earthworks=True,
     ),
     Process(
@@ -421,13 +392,7 @@ PROCESSES: Final = (
             Owner.RIVERS_LAKES,
             Owner.ICE,
         ),
-        Strategies(
-            city="physiography",
-            ground="physiography",
-            region="physiography",
-            street="physiography",
-            world="physiography",
-        ),
+        Strategies.everywhere("physiography"),
     ),
     Process(
         Owner.SOILS,
@@ -442,18 +407,9 @@ PROCESSES: Final = (
             Owner.MOISTURE,
             Owner.RIVERS_LAKES,
             Owner.ICE,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
+            *GROUND_MAGIC,
         ),
-        Strategies(
-            city="local-substrate",
-            ground="local-substrate",
-            region="substrate-provinces",
-            street="local-substrate",
-            world="substrate-provinces",
-        ),
+        Strategies.by_detail(wide="substrate-provinces", local="local-substrate"),
         on_worked_ground=True,
     ),
     Process(
@@ -471,18 +427,9 @@ PROCESSES: Final = (
             Owner.ICE,
             Owner.NATURAL_REGIONS,
             Owner.SOILS,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
+            *GROUND_MAGIC,
         ),
-        Strategies(
-            city="greenwood-roots",
-            ground="greenwood-roots",
-            region="greenwood-roots",
-            street="greenwood-roots",
-            world="greenwood-roots",
-        ),
+        Strategies.everywhere("greenwood-roots"),
         earthworks=True,
     ),
     Process(
@@ -496,19 +443,10 @@ PROCESSES: Final = (
             Owner.MOISTURE,
             Owner.OCEAN_CIRCULATION,
             Owner.RIVERS_LAKES,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
+            *GROUND_MAGIC,
             Owner.MAGIC_GREENWOOD,
         ),
-        Strategies(
-            city="veil-tears",
-            ground="veil-tears",
-            region="veil-tears",
-            street="veil-tears",
-            world="veil-tears",
-        ),
+        Strategies.everywhere("veil-tears"),
         earthworks=True,
     ),
     Process(
@@ -524,20 +462,9 @@ PROCESSES: Final = (
             Owner.ELEVATION,
             Owner.RIVERS_LAKES,
             Owner.ICE,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
         ),
-        Strategies(
-            city="habitat-mosaic",
-            ground="habitat-mosaic",
-            region="habitat-mosaic",
-            street="habitat-mosaic",
-            world="bioregions",
-        ),
+        Strategies.by_scale(world="bioregions", region="habitat-mosaic", local="habitat-mosaic"),
     ),
     Process(
         Owner.BIOGEOGRAPHY,
@@ -553,19 +480,12 @@ PROCESSES: Final = (
             Owner.MOISTURE,
             Owner.RIVERS_LAKES,
             Owner.ICE,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
         ),
-        Strategies(
-            city="regional-species-pools",
-            ground="regional-species-pools",
-            region="regional-species-pools",
-            street="regional-species-pools",
+        Strategies.by_scale(
             world="world-species-pools",
+            region="regional-species-pools",
+            local="regional-species-pools",
         ),
     ),
     Process(
@@ -580,23 +500,12 @@ PROCESSES: Final = (
             Owner.WIND,
             Owner.RIVERS_LAKES,
             Owner.ELEVATION,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
             Owner.TEMPERATURE,
             Owner.MOISTURE,
             Owner.ICE,
         ),
-        Strategies(
-            city="individual-cover",
-            ground="individual-cover",
-            region="cover-patches",
-            street="individual-cover",
-            world="cover-patches",
-        ),
+        Strategies.by_detail(wide="cover-patches", local="individual-cover"),
     ),
     Process(
         Owner.FAUNA,
@@ -612,20 +521,9 @@ PROCESSES: Final = (
             Owner.MOISTURE,
             Owner.RIVERS_LAKES,
             Owner.ICE,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
         ),
-        Strategies(
-            city="local-wildlife-character",
-            ground="local-wildlife-character",
-            region="wildlife-ranges",
-            street="local-wildlife-character",
-            world="wildlife-ranges",
-        ),
+        Strategies.by_detail(wide="wildlife-ranges", local="local-wildlife-character"),
     ),
     Process(
         Owner.RESOURCES,
@@ -642,24 +540,13 @@ PROCESSES: Final = (
             Owner.BIOGEOGRAPHY,
             Owner.SURFACE_COVER,
             Owner.FAUNA,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
             Owner.TEMPERATURE,
             Owner.MOISTURE,
             Owner.ICE,
             Owner.OCEAN_CIRCULATION,
         ),
-        Strategies(
-            city="local-sites",
-            ground="local-sites",
-            region="regional-opportunities",
-            street="local-sites",
-            world="regional-opportunities",
-        ),
+        Strategies.by_detail(wide="regional-opportunities", local="local-sites"),
     ),
     Process(
         Owner.WORLD_CHRONICLE,
@@ -679,14 +566,9 @@ PROCESSES: Final = (
             Owner.SURFACE_COVER,
             Owner.FAUNA,
             Owner.RESOURCES,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
         ),
-        Strategies(region="era-chronicle", world="era-chronicle"),
+        Strategies.wide("era-chronicle"),
     ),
     Process(
         Owner.CULTURES,
@@ -707,12 +589,7 @@ PROCESSES: Final = (
             Owner.BIOMES,
             Owner.SURFACE_COVER,
             Owner.FAUNA,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
         ),
         Strategies(
             city="local-identity",
@@ -741,12 +618,7 @@ PROCESSES: Final = (
             Owner.BIOMES,
             Owner.SURFACE_COVER,
             Owner.FAUNA,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
         ),
         Strategies(
             city="regional-footprints", region="regional-footprints", world="settlement-hierarchy"
@@ -772,12 +644,7 @@ PROCESSES: Final = (
             Owner.SURFACE_COVER,
             Owner.ELEVATION,
             Owner.RESOURCES,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
         ),
         Strategies(city="working-land", region="working-land", world="working-land"),
     ),
@@ -798,12 +665,7 @@ PROCESSES: Final = (
             Owner.PRODUCTIVE_LAND,
             Owner.RESOURCES,
             Owner.MAGIC_SOURCES,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
             Owner.ELEVATION,
             Owner.LANDMASS_TOPOLOGY,
             Owner.RIVERS_LAKES,
@@ -836,18 +698,13 @@ PROCESSES: Final = (
             Owner.ELEVATION,
             Owner.RIVERS_LAKES,
             Owner.LANDMASS_TOPOLOGY,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
             Owner.RESOURCES,
             Owner.NATURAL_REGIONS,
             Owner.SOILS,
             Owner.SURFACE_COVER,
         ),
-        Strategies(region="political-territories", world="political-territories"),
+        Strategies.wide("political-territories"),
     ),
     Process(
         Owner.REGIONAL_WAYS,
@@ -870,17 +727,12 @@ PROCESSES: Final = (
             Owner.RIVERS_LAKES,
             Owner.RESOURCES,
             Owner.LANDMASS_TOPOLOGY,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
             Owner.NATURAL_REGIONS,
             Owner.SOILS,
             Owner.SURFACE_COVER,
         ),
-        Strategies(region="intersettlement-network", world="intersettlement-network"),
+        Strategies.wide("intersettlement-network"),
         earthworks=True,
     ),
     Process(
@@ -899,14 +751,9 @@ PROCESSES: Final = (
             Owner.RIVERS_LAKES,
             Owner.LANDMASS_TOPOLOGY,
             Owner.ICE,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
         ),
-        Strategies(region="regional-site-composition", world="regional-site-composition"),
+        Strategies.wide("regional-site-composition"),
         earthworks=True,
     ),
     Process(
@@ -926,7 +773,7 @@ PROCESSES: Final = (
             Owner.MAGIC_AURORA,
             Owner.MAGIC_SALT,
         ),
-        Strategies(region="salt-of-the-dead", world="salt-of-the-dead"),
+        Strategies.wide("salt-of-the-dead"),
         earthworks=True,
     ),
     Process(
@@ -947,14 +794,9 @@ PROCESSES: Final = (
             Owner.RIVERS_LAKES,
             Owner.LANDMASS_TOPOLOGY,
             Owner.MAGIC_SOURCES,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
+            *LIVING_MAGIC,
         ),
-        Strategies(region="hallowed-practice", world="hallowed-practice"),
+        Strategies.wide("hallowed-practice"),
         earthworks=True,
     ),
     Process(
@@ -981,14 +823,7 @@ PROCESSES: Final = (
             Owner.RIVERS_LAKES,
             Owner.REGIONAL_WAYS,
             Owner.REGIONAL_PLACES,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
-            Owner.MAGIC_BARROWS,
-            Owner.MAGIC_HALLOWED,
+            *SETTLED_MAGIC,
             Owner.RESOURCES,
             Owner.SURFACE_COVER,
             Owner.NATURAL_REGIONS,
@@ -1013,14 +848,7 @@ PROCESSES: Final = (
             Owner.RIVERS_LAKES,
             Owner.REGIONAL_WAYS,
             Owner.REGIONAL_PLACES,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
-            Owner.MAGIC_BARROWS,
-            Owner.MAGIC_HALLOWED,
+            *SETTLED_MAGIC,
             Owner.RESOURCES,
             Owner.SURFACE_COVER,
             Owner.NATURAL_REGIONS,
@@ -1050,14 +878,7 @@ PROCESSES: Final = (
             Owner.PRODUCTIVE_LAND,
             Owner.RESOURCES,
             Owner.ECONOMY,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
-            Owner.MAGIC_BARROWS,
-            Owner.MAGIC_HALLOWED,
+            *SETTLED_MAGIC,
             Owner.NATURAL_REGIONS,
             Owner.SOILS,
             Owner.CULTURES,
@@ -1066,11 +887,7 @@ PROCESSES: Final = (
             Owner.TEMPERATURE,
             Owner.MOISTURE,
         ),
-        Strategies(
-            district_street="district-streets",
-            ground="standalone-streets",
-            street="standalone-streets",
-        ),
+        Strategies.along_streets(district="district-streets", standalone="standalone-streets"),
         earthworks=True,
         parent_product=Owner.SETTLEMENTS,
     ),
@@ -1090,14 +907,7 @@ PROCESSES: Final = (
             Owner.NATURAL_REGIONS,
             Owner.SOILS,
             Owner.SURFACE_COVER,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
-            Owner.MAGIC_BARROWS,
-            Owner.MAGIC_HALLOWED,
+            *SETTLED_MAGIC,
             Owner.RESOURCES,
             Owner.CULTURES,
             Owner.REGIONAL_WAYS,
@@ -1106,11 +916,7 @@ PROCESSES: Final = (
             Owner.TEMPERATURE,
             Owner.MOISTURE,
         ),
-        Strategies(
-            district_street="district-holdings",
-            ground="standalone-holdings",
-            street="standalone-holdings",
-        ),
+        Strategies.along_streets(district="district-holdings", standalone="standalone-holdings"),
         earthworks=True,
         on_worked_ground=True,
         parent_product=Owner.SETTLEMENTS,
@@ -1132,14 +938,7 @@ PROCESSES: Final = (
             Owner.SURFACE_COVER,
             Owner.RIVERS_LAKES,
             Owner.REGIONAL_PLACES,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
-            Owner.MAGIC_BARROWS,
-            Owner.MAGIC_HALLOWED,
+            *SETTLED_MAGIC,
             Owner.NATURAL_REGIONS,
             Owner.SOILS,
             Owner.REGIONAL_WAYS,
@@ -1148,11 +947,7 @@ PROCESSES: Final = (
             Owner.TEMPERATURE,
             Owner.MOISTURE,
         ),
-        Strategies(
-            district_street="district-buildings",
-            ground="standalone-buildings",
-            street="standalone-buildings",
-        ),
+        Strategies.along_streets(district="district-buildings", standalone="standalone-buildings"),
         parent_product=Owner.SETTLEMENTS,
     ),
     Process(
@@ -1171,14 +966,7 @@ PROCESSES: Final = (
             Owner.ELEVATION,
             Owner.RIVERS_LAKES,
             Owner.SURFACE_COVER,
-            Owner.MAGIC_FIRE,
-            Owner.MAGIC_AURORA,
-            Owner.MAGIC_PRESSURE,
-            Owner.MAGIC_SALT,
-            Owner.MAGIC_GREENWOOD,
-            Owner.MAGIC_VEIL,
-            Owner.MAGIC_BARROWS,
-            Owner.MAGIC_HALLOWED,
+            *SETTLED_MAGIC,
             Owner.ECONOMY,
             Owner.CULTURES,
             Owner.MAGIC_SOURCES,
@@ -1190,11 +978,7 @@ PROCESSES: Final = (
             Owner.TEMPERATURE,
             Owner.MOISTURE,
         ),
-        Strategies(
-            district_street="district-services",
-            ground="standalone-services",
-            street="standalone-services",
-        ),
+        Strategies.along_streets(district="district-services", standalone="standalone-services"),
         earthworks=True,
         on_worked_ground=True,
         parent_product=Owner.SETTLEMENTS,

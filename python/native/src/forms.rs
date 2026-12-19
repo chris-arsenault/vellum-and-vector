@@ -1,4 +1,5 @@
 //! Batched adapters for parameterized shapes. All choices and draw names come from Python.
+use crate::measure::positive;
 use crate::science::{records, vector};
 use atlas_catalogue::Span;
 use atlas_chance::{
@@ -15,7 +16,24 @@ fn invalid() -> PyErr {
     PyValueError::new_err("Invalid geometry, curve or physical band")
 }
 
-type Knots = Vec<(f64, f64)>;
+/// A curve over wavelength as Python sends it.
+#[derive(FromPyObject)]
+struct Knots(Vec<(f64, f64)>);
+impl Knots {
+    fn physical(&self) -> bool {
+        self.0.iter().all(|&(x, y)| positive(x) && y.is_finite())
+    }
+    fn increasing(&self) -> bool {
+        self.0.windows(2).all(|p| p[0].0 < p[1].0)
+    }
+    fn curve(self) -> PyResult<ScaleCurve> {
+        if self.0.is_empty() || !self.physical() || !self.increasing() {
+            return Err(invalid());
+        }
+        Ok(ScaleCurve::new(&self.0))
+    }
+}
+
 type Profile = (
     [Knots; 6],
     Vec<f64>,
@@ -25,25 +43,15 @@ type Profile = (
     [f64; 2],
 );
 type Layout = (Profile, bool, [f64; 2], [f64; 4], Knots, Knots, f64);
-fn curve(k: Knots) -> PyResult<ScaleCurve> {
-    if k.is_empty()
-        || k.iter()
-            .any(|(x, y)| !x.is_finite() || *x <= 0. || !y.is_finite())
-        || k.windows(2).any(|p| p[0].0 >= p[1].0)
-    {
-        return Err(invalid());
-    }
-    Ok(ScaleCurve::new(&k))
-}
 fn motif([rate, aspect, spread, taper, wander, lean, grain]: [Knots; 7]) -> PyResult<Motif> {
     Ok(Motif {
-        rate: curve(rate)?,
-        aspect: curve(aspect)?,
-        spread: curve(spread)?,
-        taper: curve(taper)?,
-        wander: curve(wander)?,
-        lean: curve(lean)?,
-        grain: curve(grain)?,
+        rate: rate.curve()?,
+        aspect: aspect.curve()?,
+        spread: spread.curve()?,
+        taper: taper.curve()?,
+        wander: wander.curve()?,
+        lean: lean.curve()?,
+        grain: grain.curve()?,
     })
 }
 fn profile_data(
@@ -58,24 +66,24 @@ fn profile_data(
 ) -> PyResult<Character> {
     Ok(Character {
         roughness: Roughness {
-            amplitude: curve(amplitude)?,
-            cusp: curve(cusp)?,
-            skew: curve(skew)?,
-            patchiness: curve(patchiness)?,
-            grain: curve(grain)?,
-            facet: curve(facet)?,
+            amplitude: amplitude.curve()?,
+            cusp: cusp.curve()?,
+            skew: skew.curve()?,
+            patchiness: patchiness.curve()?,
+            grain: grain.curve()?,
+            facet: facet.curve()?,
             facets,
         },
         inlets: motif(inlets)?,
         capes: motif(capes)?,
         detached: Detached {
-            rate: curve(rate)?,
-            members: curve(members)?,
-            offset: curve(offset)?,
-            spread: curve(spread)?,
-            elongation: curve(elongation)?,
-            parallel: curve(parallel)?,
-            grain: curve(alignment)?,
+            rate: rate.curve()?,
+            members: members.curve()?,
+            offset: offset.curve()?,
+            spread: spread.curve()?,
+            elongation: elongation.curve()?,
+            parallel: parallel.curve()?,
+            grain: alignment.curve()?,
         },
         variation: Variation {
             spread: variation,
@@ -98,8 +106,8 @@ fn layout(
         character,
         chain: profile::Chain {
             bodies,
-            regularity: curve(regularity)?,
-            sizes: curve(sizes)?,
+            regularity: regularity.curve()?,
+            sizes: sizes.curve()?,
             taper,
         },
     })
@@ -413,6 +421,50 @@ impl atlas_chance::forms::body::Surface for Surface {
     }
 }
 
+/// Caller-owned cells. Negative clearance masks an unavailable one.
+struct Lattice {
+    corner: [f64; 2],
+    cell: [f64; 2],
+    cols: usize,
+    wraps: bool,
+    clearance: Vec<f64>,
+}
+impl Lattice {
+    /// Whole rows of cells, one for each site.
+    fn covers(&self, sites: usize) -> bool {
+        self.cols != 0
+            && self.clearance.len() == sites
+            && self.clearance.len().is_multiple_of(self.cols)
+    }
+    fn measured(&self) -> bool {
+        self.cell.iter().all(|&v| positive(v)) && self.corner.iter().all(|v| v.is_finite())
+    }
+    fn resolution(&self) -> f64 {
+        (self.cell[0] * self.cell[1]).sqrt()
+    }
+    fn surface(&self) -> Surface {
+        Surface {
+            left: self.corner[0],
+            period: self.wraps.then_some(self.cols as f64 * self.cell[0]),
+        }
+    }
+    fn clearance_at(&self, [x, y]: [f64; 2]) -> Option<f64> {
+        let across = ((x - self.corner[0]) / self.cell[0]).floor();
+        let col = if self.wraps {
+            across.rem_euclid(self.cols as f64)
+        } else {
+            across
+        };
+        let row = ((y - self.corner[1]) / self.cell[1]).floor();
+        let rows = self.clearance.len() / self.cols;
+        if !(0. ..self.cols as f64).contains(&col) || !(0. ..rows as f64).contains(&row) {
+            return None;
+        }
+        let room = self.clearance[row as usize * self.cols + col as usize];
+        (room >= 0.).then_some(room)
+    }
+}
+
 /// Evaluate a single calibrated plan over a caller-owned lattice. Negative
 /// clearance masks unavailable cells. All form walks read this array locally.
 #[pyfunction]
@@ -445,33 +497,25 @@ fn grow_skeleton<'py>(
         max_extra,
     };
     let draw = Chance::for_seed(seed, stream);
-    let ([x, y, dx, dy], cols, wrap) = grid;
-    let room = vector(py, clearance)?;
+    let ([x, y, dx, dy], cols, wraps) = grid;
+    let lattice = Lattice {
+        corner: [x, y],
+        cell: [dx, dy],
+        cols,
+        wraps,
+        clearance: vector(py, clearance)?,
+    };
     let coords = points(py, sites)?;
-    if cols == 0
-        || room.len() != coords.len()
-        || !room.len().is_multiple_of(cols)
-        || ![area, dx, dy].iter().all(|v| v.is_finite() && *v > 0.)
-        || ![x, y, core[0], core[1]].iter().all(|v| v.is_finite())
-    {
+    if !lattice.covers(coords.len()) || !lattice.measured() {
         return Err(invalid());
     }
-    let surface = Surface {
-        left: x,
-        period: wrap.then_some(cols as f64 * dx),
-    };
+    if !positive(area) || core.iter().any(|v| !v.is_finite()) {
+        return Err(invalid());
+    }
+    let surface = lattice.surface();
     let (scores, reach, limbs) = py.detach(|| {
-        let body = body::plan_for(&facts, core, area, draw, (dx * dy).sqrt(), |[a, b]| {
-            let u = ((a - x) / dx).floor();
-            let col = if wrap { u.rem_euclid(cols as f64) } else { u };
-            let row = ((b - y) / dy).floor();
-            if !(0. ..cols as f64).contains(&col)
-                || !(0. ..(room.len() / cols) as f64).contains(&row)
-            {
-                return None;
-            }
-            let r = room[row as usize * cols + col as usize];
-            (r >= 0.).then_some(r)
+        let body = body::plan_for(&facts, core, area, draw, lattice.resolution(), |p| {
+            lattice.clearance_at(p)
         });
         let scores: Vec<_> = coords
             .iter()

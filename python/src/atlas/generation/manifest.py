@@ -74,6 +74,15 @@ class Origin(Contract):
     cause: str | None
     change: Literal["Whole"] | dict[Literal["Local"], list[float]]
 
+    @property
+    def recipe(self) -> tuple[str, int, str]:
+        return self.strategy, self.seed, self.instructions
+
+    def satisfies(self, planned: "Origin") -> bool:
+        """A planned origin names leading parent inputs. The stored one also holds its reads."""
+        leading = self.inputs[: len(planned.inputs)]
+        return self.recipe == planned.recipe and leading == planned.inputs
+
 
 class Product(Contract):
     id: Id

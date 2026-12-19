@@ -6,7 +6,14 @@ from pathlib import Path
 from time import perf_counter
 
 from atlas.contracts import MapRef
-from atlas.generation.geology import GEOLOGY, Inputs, select
+from atlas.generation.geology import (
+    GEOLOGY,
+    Controls,
+    GeologyFrame,
+    Lineage,
+    Request,
+    SeedSchedule,
+)
 from atlas.generation.manifest import Manifest, live_head, read
 from atlas.generation.packs import Disk, Pack
 from atlas.generation.processes import Owner
@@ -32,23 +39,24 @@ class Measure:
 def verify_geology(manifest: Manifest, parent: Manifest | None, world: Manifest) -> None:
     settings = manifest.settings
     current = {p.owner: manifest.products[p.owner] for p in GEOLOGY}
-    source = Inputs(
-        frame=manifest.frame,
-        world_frame=world.frame,
-        seed=settings.seed,
-        rolls=settings.rolls,
-        old_seed=None,
-        old_rolls=None,
-        local=settings.local.kind if settings.local else None,
-        parent={Owner(k): str(v.id) for k, v in parent.products.items()} if parent else None,
-        adopted_region=settings.instructions.adopted_region,
-        adopted_revision=str(settings.instructions.adopted_coasts.revision)
-        if settings.instructions.adopted_coasts
-        else None,
-        instructions={owner: product.origin.instructions for owner, product in current.items()},
-        base={},
-    )
-    plan = select(source)
+    coasts = settings.instructions.adopted_coasts
+    plan = Request(
+        ground=GeologyFrame(
+            frame=manifest.frame,
+            world_frame=world.frame,
+            local=settings.local.kind if settings.local else None,
+        ),
+        draws=SeedSchedule(seed=settings.seed, rolls=settings.rolls, old_seed=None, old_rolls=None),
+        lineage=Lineage(
+            parent={Owner(k): str(v.id) for k, v in parent.products.items()} if parent else None,
+            adopted_region=settings.instructions.adopted_region,
+            adopted_revision=str(coasts.revision) if coasts else None,
+        ),
+        controls=Controls(
+            instructions={owner: product.origin.instructions for owner, product in current.items()},
+            base={},
+        ),
+    ).plan()
     for owner in plan.inherit:
         assert parent and current[owner].id == parent.products[owner].id
     for operation in plan.operations:

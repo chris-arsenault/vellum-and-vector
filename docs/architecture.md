@@ -42,8 +42,8 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-hpc`            | Packed collections and reusable numerical work buffers                        |
 | `crates/atlas-materials`      | Craft, commodity, setting, deposit and soil catalogues, native bedrock inputs |
 | `crates/atlas-names`          | Naming                                                                        |
-| `python/src/atlas/generation` | Rock and crust, drafts, edits, schedules, manifests, publication and worker    |
-| `python/src/atlas/hosts`      | LAN, hosted API, job submission and MCP transports                            |
+| `python/src/atlas/generation` | Rock and crust, drafts, edits, schedules, manifests and publication           |
+| `python/src/atlas/hosts`      | LAN, hosted API, job submission, the stage worker and MCP transports          |
 | `python/src/atlas/gis`        | Published reads, authoring, PostGIS transactions and asset storage            |
 | `python/native`               | PyO3 bindings for geometry, editing, rasters, chance and packed computations  |
 | `packages/map`                | Map and generation contracts generated from Python and Rust                   |
