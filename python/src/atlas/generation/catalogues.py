@@ -11,7 +11,7 @@ from pydantic import Field, JsonValue, TypeAdapter
 
 from atlas.contracts import RECORD, Contract, Record
 
-from .materials import MaterialFacts
+from .materials import MaterialFacts, crust, rock
 
 
 class ListCatalogues(Contract):
@@ -100,8 +100,6 @@ def ground_catalogue[K: StrEnum](
 @cache
 def catalogues() -> list[Catalogue]:
     """Preserve listing order and reference schemas across both languages."""
-    from .materials import crust, rock
-
     return [
         ground_catalogue(rock.Rock, rock.RockFacts, rock.NAME, rock.ABOUT, rock.ROCKS),
         ground_catalogue(crust.Crust, crust.CrustFacts, crust.NAME, crust.ABOUT, crust.CRUSTS),

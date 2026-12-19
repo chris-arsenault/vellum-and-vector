@@ -22,6 +22,9 @@ class SelectRegion(Contract):
     method: Literal["selectRegion"]
     args: Annotated[tuple[MapRef, SelectionRequest], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        return select_region(maps, *self.args)
+
 
 class Overlay(Contract):
     operation: Literal["intersection", "difference"]
@@ -61,6 +64,9 @@ class Geometries(Contract):
     method: Literal["geometries"]
     args: Annotated[tuple[MapRef, Identity, list[GeometryQuery]], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        return geometries(maps, *self.args)
+
 
 class CoverageRequest(Contract):
     space_id: Identity
@@ -72,10 +78,16 @@ class Coverage(Contract):
     method: Literal["coverage"]
     args: Annotated[tuple[MapRef, CoverageRequest], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        return coverage(maps, *self.args)
+
 
 class Areas(Contract):
     method: Literal["areas"]
     args: Annotated[tuple[MapRef, Identity, list[Geometry]], BeforeValidator(arguments)]
+
+    def answer(self, maps: Maps) -> object:
+        return areas(maps, *self.args)
 
 
 def select_region(maps: Maps, ref: MapRef, q: SelectionRequest) -> Record:

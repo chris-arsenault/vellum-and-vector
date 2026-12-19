@@ -5,21 +5,47 @@ from urllib.parse import quote
 
 from pydantic import BeforeValidator, Field, JsonValue
 
-from atlas.contracts import RECORD, Contract, MapRef, Record, ReferenceRead, arguments
+from atlas.contracts import Contract, MapRef, Record, ReferenceRead, arguments
 from atlas.gis.database import Maps, first
 from atlas.gis.description import describe
-from atlas.gis.queries import FeatureQuery, features
+from atlas.gis.queries import FeatureQuery, collect
 from atlas.gis.storage import Storage
 from atlas.maps.vectors import geojson
 
+# The largest whole number a browser holds exactly.
+EXACT_INTEGER: Final = 2**53 - 1
 
-class AssetRead(Contract):
-    method: Literal["source", "asset", "export"]
+
+class NamedRead(Contract):
     args: Annotated[tuple[MapRef, str], BeforeValidator(arguments)]
+
+
+class Download(NamedRead):
+    method: Literal["asset"]
+
+    def answer(self, maps: Maps) -> object:
+        return lookup(maps, *self.args).download(maps.storage)
+
+
+class Source(NamedRead):
+    method: Literal["source"]
+
+    def answer(self, maps: Maps) -> object:
+        return source(maps, *self.args)
+
+
+class Export(NamedRead):
+    method: Literal["export"]
+
+    def answer(self, maps: Maps) -> object:
+        return export(maps, *self.args)
 
 
 class Illustration(ReferenceRead):
     method: Literal["illustration"]
+
+    def answer(self, maps: Maps) -> object:
+        return illustrations(maps, *self.args)
 
 
 class Asset(Contract):
@@ -76,7 +102,7 @@ def byte_range(header: str, size: int) -> tuple[int, int]:
     left, right = parts.groups()
     start = int(left) if left else max(size - int(right), 0)
     end = min(int(right), size - 1) if left and right else size - 1
-    if start > end or end > 9_007_199_254_740_991:
+    if start > end or end > EXACT_INTEGER:
         raise ValueError("Unsatisfiable byte range")
     return start, end
 
@@ -90,15 +116,8 @@ def export(maps: Maps, ref: MapRef, format_name: str) -> dict[str, str | bytes]:
         "SELECT jsonb_build_object('spaceId',id) FROM map.spaces WHERE map_id=%s AND revision=%s ORDER BY ordinal",
         ref,
     ):
-        while True:
-            result = features(maps, ref, FeatureQuery.model_validate(row))
-            items = result["items"]
-            if not isinstance(items, list):
-                raise ValueError("Invalid page")
-            output.extend(geojson(RECORD.validate_python(item)) for item in items)
-            if not result["next"]:
-                break
-            row["cursor"] = result["next"]
+        found = collect(maps, ref, FeatureQuery.model_validate(row))
+        output.extend(geojson(feature) for feature in found)
     data = {
         "type": "FeatureCollection",
         "name": descriptor["name"],

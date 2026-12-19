@@ -158,6 +158,7 @@ def write_samples(maps: Maps, r: MapRef, samples: Sequence[Sample | PackedSample
             ]
         )
         for s, shape in zip(samples, shapes, strict=True):
+            x, y, *depth = s.center
             rows.write_row(
                 (
                     *key,
@@ -168,9 +169,9 @@ def write_samples(maps: Maps, r: MapRef, samples: Sequence[Sample | PackedSample
                     s.window.closed_east,
                     s.window.closed_north,
                     s.cell_span,
-                    s.center[0],
-                    s.center[1],
-                    s.center[2] if len(s.center) == 3 else None,
+                    x,
+                    y,
+                    depth[0] if depth else None,
                     s.measure,
                     s.active,
                     [v.model_dump(mode="json") for v in s.sections] or None,

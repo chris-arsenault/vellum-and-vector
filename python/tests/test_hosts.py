@@ -10,7 +10,7 @@ from atlas.gis.database import Hosted
 from atlas.gis.service import Reply
 from atlas.hosts.application import Request
 from atlas.hosts.identity import Identity
-from atlas.hosts.lan import address, static
+from atlas.hosts.lan import Pages, address
 from atlas.hosts.schema import checksum, lock_id, migrations_dir
 
 AUTH = Identity(
@@ -26,13 +26,15 @@ AUTH = Identity(
 def test_current_login_paths() -> None:
     assert AUTH.public(Request("GET", "/api/maps/read")) is None
     challenge = AUTH.authenticate(Request("POST", "/mcp"))
-    assert isinstance(challenge, Reply) and challenge.status == 401
+    assert isinstance(challenge, Reply)
+    assert challenge.status == 401
     assert (
         'resource_metadata="https://api.invalid/.well-known/oauth-protected-resource"'
         in challenge.headers["WWW-Authenticate"]
     )
     discovery = AUTH.public(Request("GET", "/.well-known/oauth-authorization-server"))
-    assert discovery and b"https://id.invalid/oauth2/authorize" in discovery.body
+    assert discovery
+    assert b"https://id.invalid/oauth2/authorize" in discovery.body
     key = rsa.generate_private_key(65537, 2048)
     public = key.public_key()
 
@@ -70,16 +72,16 @@ def test_lan_paths(tmp_path: Path) -> None:
     for bind in ["127.0.0.1:4123", "10.0.0.2:4123", "[::1]:4123", "[fd00::1]:4123"]:
         assert address(bind)[1] == 4123
     for bind in ["0.0.0.0:80", "[::]:80", "8.8.8.8:80", "198.51.100.1:80"]:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="loopback or private LAN"):
             address(bind)
     root = tmp_path / "frontend"
     root.mkdir()
     (tmp_path / "private").write_text("private")
     (root / "index.html").write_text("editor")
     (root / "escape").symlink_to(tmp_path / "private")
-    assert static(root, "/").body == b"editor"
-    assert static(root, "/%2e%2e/private").status == 404
-    assert static(root, "/escape").status == 404
+    assert Pages(root).get("/").body == b"editor"
+    assert Pages(root).get("/%2e%2e/private").status == 404
+    assert Pages(root).get("/escape").status == 404
 
 
 def test_migration_ledger_primitives() -> None:

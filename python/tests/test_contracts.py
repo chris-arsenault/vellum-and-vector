@@ -1,13 +1,17 @@
 import json
 from pathlib import Path
+from typing import Annotated
 from uuid import UUID
 
 import cbor2
 import pytest
+from pydantic import Field, TypeAdapter, ValidationError
 
-from atlas.contracts import READ, Layers, MapId, MapRef, Open, RevisionId, decode_cbor, decode_json
+from atlas.contracts import MapId, MapRef, RevisionId, decode_cbor, decode_json
+from atlas.gis.description import Layers, Open
 from tools.contracts import MAP, READS, modules, sources, update
 
+READ = TypeAdapter(Annotated[Open | Layers, Field(discriminator="method")])
 REFERENCE = MapRef(map_id=MapId(UUID(int=1)), revision=RevisionId(UUID(int=2)))
 WIRE = {"mapId": str(REFERENCE.map_id), "revision": str(REFERENCE.revision)}
 
@@ -35,18 +39,18 @@ def test_request(command: Open | Layers) -> None:
     ],
 )
 def test_invalid_wire_shape(data: object) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError):
         decode_json(json.dumps(data).encode(), READ)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError):
         decode_cbor(cbor2.dumps(data), READ)
 
 
 def test_malformed_or_trailing_bytes() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError):
         decode_json(b"{", READ)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid CBOR"):
         decode_cbor(b"\x81", READ)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="after CBOR command"):
         decode_cbor(cbor2.dumps({"method": "layers", "args": [WIRE]}) + b"trailing", READ)
 
 
@@ -77,7 +81,8 @@ def test_stale_types(tmp_path: Path) -> None:
     (tmp_path / editing).unlink()
     with pytest.raises(SystemExit, match="Outdated") as failure:
         update(tmp_path, outputs, check=True)
-    assert str(READS) in str(failure.value) and str(editing) in str(failure.value)
+    assert str(READS) in str(failure.value)
+    assert str(editing) in str(failure.value)
     assert (tmp_path / READS).read_text() == "export type MapRef = number"
     assert not (tmp_path / editing).exists()
     update(tmp_path, outputs, check=False)

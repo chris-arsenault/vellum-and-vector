@@ -60,11 +60,12 @@ def placement(maps: Maps, m: Descriptor) -> None:
     }
     identity = created(edit(maps, ref, log))
     item = feature(maps, m, identity)
-    assert item and item.attributes["rotation"] == 90
+    assert item
+    assert item.attributes["rotation"] == 90
     x, y = zip(*points(item), strict=True)
     assert max(y) - min(y) == pytest.approx(6.0)
     assert max(x) - min(x) == pytest.approx(0.75)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="positive scale"):
         edit(maps, ref, {**log, "scale": 0})
     with pytest.raises(ValueError, match="no true size"):
         edit(maps, ref, {**log, "kind": "sign"})
@@ -96,7 +97,8 @@ def scatter(maps: Maps, m: Descriptor) -> None:
     for row in rows:
         x, y = zip(*points(Feature.model_validate(row))[:-1], strict=True)
         centre = (sum(x) / len(x), sum(y) / len(y))
-        assert 42 <= centre[0] <= 51 and 52 <= centre[1] <= 61
+        assert 42 <= centre[0] <= 51
+        assert 52 <= centre[1] <= 61
         centres.append(centre)
     assert all(dist(a, b) >= 1.5 - 1e-6 for a, b in combinations(centres, 2))
     edit(maps, ref, "undo")
@@ -107,11 +109,19 @@ def hexes(maps: Maps, m: Descriptor) -> None:
     query = FeatureQuery(space_id=m.primary_space_id, layer_ids=["vector:hexes"])
     first = Feature.model_validate(collect(maps, m.reference, query)[0])
     identity = str(first.id)
-    invalid: list[Record] = [{"command": "delete", "ids": [identity]}]
-    for key, value in [("ground", "Moon dust"), ("cover", "dense"), ("fill", "water")]:
-        invalid.append({"command": "setAttributes", "ids": [identity], "attributes": {key: value}})
-    for command in invalid:
-        with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="cannot be edited by hand"):
+        edit(maps, m.reference, {"command": "delete", "ids": [identity]})
+    for key, value, reason in [
+        ("ground", "Moon dust", "ground is one of"),
+        ("cover", "dense", "cover is one of"),
+        ("fill", "water", "takes only a ground or cover class"),
+    ]:
+        command: Record = {
+            "command": "setAttributes",
+            "ids": [identity],
+            "attributes": {key: value},
+        }
+        with pytest.raises(ValueError, match=reason):
             edit(maps, m.reference, command)
     assert edit(maps, m.reference, "history")["steps"] == []
     assert feature(maps, m, first.id) == first
@@ -125,12 +135,15 @@ def town(maps: Maps, m: Descriptor) -> None:
     house, plot = TypeAdapter(list[UUID]).validate_python(result["created"])
     workshop = feature(maps, m, house)
     yard = feature(maps, m, plot)
-    assert workshop and yard and yard.name == "1 Mill Lane"
+    assert workshop
+    assert yard
+    assert yard.name == "1 Mill Lane"
     assert workshop.attributes["address"] == yard.name
     assert workshop.attributes["rotation"] == 90
     assert all(5 <= x <= 18.25 for x, _ in points(yard))
     edit(maps, ref, "undo")
-    assert feature(maps, m, house) is None and feature(maps, m, plot) is None
+    assert feature(maps, m, house) is None
+    assert feature(maps, m, plot) is None
 
 
 def floors(maps: Maps, m: Descriptor) -> None:
@@ -179,12 +192,14 @@ def floors(maps: Maps, m: Descriptor) -> None:
     for command in removals:
         changed = Descriptor.model_validate(edit(maps, ref, command)["map"])
         landing = feature(maps, changed, up)
-        assert landing and not landing.relations
+        assert landing
+        assert not landing.relations
         assert feature(maps, changed, down) is None
         restored = Descriptor.model_validate(edit(maps, ref, "undo")["map"])
         for source, target in ((down, up), (up, down)):
             item = feature(maps, restored, source)
-            assert item and [link.target_id for link in item.relations] == [target]
+            assert item
+            assert [link.target_id for link in item.relations] == [target]
 
 
 def authoring(db: Database, directory: Path) -> None:

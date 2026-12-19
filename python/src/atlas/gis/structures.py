@@ -9,7 +9,7 @@ from pydantic import BeforeValidator, JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, Identity, MapRef, Record, ReferenceRead, arguments
 from atlas.gis.database import Maps, first
-from atlas.gis.inspection import readings
+from atlas.gis.inspection import bands, readings
 from atlas.maps.geometry import Bounds, Position
 
 CORNERS = TypeAdapter(list[Position])
@@ -18,10 +18,16 @@ CORNERS = TypeAdapter(list[Position])
 class Site(ReferenceRead):
     method: Literal["site"]
 
+    def answer(self, maps: Maps) -> object:
+        return site(maps, *self.args)
+
 
 class Connections(Contract):
     method: Literal["connections"]
     args: Annotated[tuple[MapRef, Identity], BeforeValidator(arguments)]
+
+    def answer(self, maps: Maps) -> object:
+        return connections(maps, *self.args)
 
 
 class LevelNames(Contract):
@@ -105,11 +111,8 @@ class Target(Contract):
         return "caves" if self.floor == "underground" else "another level"
 
 
-def targets(maps: Maps, ref: MapRef, bounds: Bounds, parent: bool) -> list[Target]:
+def targets(maps: Maps, ref: MapRef, bounds: Bounds, families: list[str]) -> list[Target]:
     maps.require(ref.map_id)
-    families = ["structures"]
-    if parent:
-        families.extend(VOCABULARY.connections.reaches_layers)
     rows = maps.records(
         """SELECT jsonb_build_object('id',f.id,'space',space_id,'name',f.name,
         'kind',kind,'family',split_part(regexp_replace(layer_id,'^vector:',''),'@',1),'floor',s.floor)
@@ -127,23 +130,23 @@ def targets(maps: Maps, ref: MapRef, bounds: Bounds, parent: bool) -> list[Targe
 
 def connections(maps: Maps, ref: MapRef, feature_id: UUID) -> list[Record]:
     own = context(maps, ref)
-    local = targets(maps, ref, own.bounds, False)
+    local = targets(maps, ref, own.bounds, ["structures"])
     source = next((t for t in local if t.id == feature_id), None)
     if not source:
         raise ValueError("Choose a stair, ladder or trapdoor on this map")
     rules = VOCABULARY.connections
-    result: list[Record] = []
-    for target in local:
-        if target.space != source.space and target.kind in rules.landings:
-            result.append(
-                {
-                    "featureId": str(target.id),
-                    "label": f"{target.name or target.kind} · {target.label(own)}",
-                }
-            )
+    result: list[Record] = [
+        {
+            "featureId": str(target.id),
+            "label": f"{target.name or target.kind} · {target.label(own)}",
+        }
+        for target in local
+        if target.space != source.space and target.kind in rules.landings
+    ]
     if own.parent and maps.allows(own.parent.map_id):
         parent = context(maps, own.parent)
-        for target in targets(maps, own.parent, own.bounds, True):
+        reached = ["structures", *rules.reaches_layers]
+        for target in targets(maps, own.parent, own.bounds, reached):
             if own.site and target.id == own.site.building_id:
                 continue
             if target.family in rules.reaches_layers or target.kind in rules.reaches_structures:
@@ -160,8 +163,8 @@ def connections(maps: Maps, ref: MapRef, feature_id: UUID) -> list[Record]:
 def shares(values: list[list[Record]]) -> list[JsonValue]:
     totals: dict[str, float] = {}
     active = [v for v in values if v]
-    for bands in active:
-        for band in bands:
+    for row in active:
+        for band in row:
             match = re.fullmatch(
                 r"raster:magic:((?:confluence:)?[^:]+):coverage", str(band["layerId"])
             )
@@ -226,7 +229,12 @@ def site(maps: Maps, ref: MapRef) -> Record:
         if not ancestor or not maps.allows(ancestor.map_id):
             break
         if not any(values):
-            values = readings(maps, ancestor, own.primary, points, None, magic=True)
+            magic = [
+                band
+                for band in bands(maps, ancestor, own.primary)
+                if band.layer.startswith("raster:magic:")
+            ]
+            values = readings(maps, ancestor, points, magic)
         nearby.extend(
             maps.records(
                 """

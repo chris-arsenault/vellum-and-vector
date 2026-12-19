@@ -57,7 +57,8 @@ def verify_geology(manifest: Manifest, parent: Manifest | None, world: Manifest)
         ),
     ).plan()
     for owner in plan.inherit:
-        assert parent and current[owner].id == parent.products[owner].id
+        assert parent
+        assert current[owner].id == parent.products[owner].id
     for operation in plan.operations:
         actual = current[operation.owner].origin
         assert actual.strategy == operation.origin.strategy

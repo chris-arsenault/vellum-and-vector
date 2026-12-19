@@ -7,6 +7,8 @@ from subprocess import run
 import atlas_native
 import pytest
 
+from tests.raster import fixture
+
 
 def vector(*values: float) -> memoryview:
     return memoryview(array("d", values))
@@ -41,13 +43,13 @@ def test_invalid_buffers() -> None:
     ]:
         with pytest.raises((ValueError, BufferError)):
             atlas_native.noise_grid(0, "terrain", 2, 2, bad, v)
-    for distances, heights, windows in [
-        (v, v[:2], v),
-        (v, v, v[:3]),
-        (v, v, vector(1, 0)),
-        (vector(2, 1), v[:2], v),
+    for distances, heights, windows, reason in [
+        (v, v[:2], v, "matching heights"),
+        (v, v, v[:3], "start/end pairs"),
+        (v, v, vector(1, 0), "start/end pairs"),
+        (vector(2, 1), v[:2], v, "ordered station distances"),
     ]:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=reason):
             atlas_native.profile_drops(distances, heights, windows)
 
 
@@ -77,12 +79,11 @@ def test_installed_signatures(tmp_path: Path) -> None:
     source = tmp_path / "wrong.py"
     source.write_text("from atlas_native import profile_drops\nprofile_drops('bad', [], 10)\n")
     check = run(["pyright", "-p", ".", str(source)], capture_output=True, text=True, check=False)
-    assert check.returncode == 1 and "reportArgumentType" in check.stdout, check.stdout
+    assert check.returncode == 1, check.stdout
+    assert "reportArgumentType" in check.stdout, check.stdout
 
 
 def test_tiled_samples() -> None:
-    from tests.raster import fixture
-
     data = fixture()
     samples = atlas_native.raster_samples(
         len(data), lambda offset, length: data[offset : offset + length], [(1, 3, 2), (1, 0, 0)]

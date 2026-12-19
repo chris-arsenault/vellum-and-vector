@@ -38,7 +38,8 @@ def test_run_all_stops_before_the_first_incomplete_parent_group() -> None:
         "Climate",
         "Hydrology",
     ]
-    assert stages[0].run and not any(stage.run for stage in stages[1:])
+    assert stages[0].run
+    assert not any(stage.run for stage in stages[1:])
     assert all(stage.name != "Street composition" for stage in stages)
     assert world.reach(Owner.WIND, 4) == 2
     assert world.reach(Owner.BIOMES, 1) == 1

@@ -8,20 +8,19 @@ from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from functools import cache
+from http import HTTPStatus
 from typing import TYPE_CHECKING, TypeGuard
 
-import psycopg
 from botocore.client import BaseClient
-from botocore.exceptions import BotoCoreError, ClientError
 from botocore.session import Session
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from atlas.contracts import Record
 from atlas.gis.database import Hosted, Maps
-from atlas.gis.service import Reply, error
+from atlas.gis.service import Reply, answered, error
 from atlas.gis.storage import PrivateAssets, s3_client
 from atlas.hosts import mcp
-from atlas.hosts.application import Application, Request
+from atlas.hosts.application import INVALID, UNAVAILABLE, Application, Request
 from atlas.hosts.generation import Generation
 from atlas.hosts.identity import Identity
 from atlas.hosts.jobs import StateMachine
@@ -33,19 +32,19 @@ if TYPE_CHECKING:
 
 class Event(BaseModel):
     model_config = ConfigDict(strict=True)
-    httpMethod: str
+    http_method: str = Field(alias="httpMethod")
     path: str
     headers: dict[str, str]
     body: str | None = None
-    isBase64Encoded: bool = False
+    encoded: bool = Field(default=False, alias="isBase64Encoded")
 
     def request(self) -> Request:
         raw = (self.body or "").encode()
         return Request(
-            self.httpMethod,
+            self.http_method,
             self.path,
             {k.lower(): v for k, v in self.headers.items()},
-            base64.b64decode(raw, validate=True) if self.isBase64Encoded else raw,
+            base64.b64decode(raw, validate=True) if self.encoded else raw,
         )
 
 
@@ -60,21 +59,19 @@ class Gateway:
         subject = self.auth.authenticate(req)
         if isinstance(subject, Reply):
             return subject
-        try:
-            with self.application(subject) as app:
-                if req.method == "POST" and req.path == "/mcp":
-                    return mcp.hosted(app, self.auth.origin, req.body)
-                return app.handle(req)
-        except ValueError:
-            return error(400, "Invalid request")
-        except (psycopg.Error, OSError, BotoCoreError, ClientError):
-            return error(500, "Atlas service unavailable")
+        return answered(lambda: self.serve(subject, req), (INVALID, UNAVAILABLE))
+
+    def serve(self, subject: Hosted, req: Request) -> Reply:
+        with self.application(subject) as app:
+            if req.method == "POST" and req.path == "/mcp":
+                return mcp.hosted(app, self.auth.origin, req.body)
+            return app.handle(req)
 
     def event(self, event: object) -> Record:
         try:
             reply = self.handle(Event.model_validate(event).request())
         except ValueError:
-            reply = error(400, "Invalid request")
+            reply = error(HTTPStatus.BAD_REQUEST, "Invalid request")
         return {
             "statusCode": reply.status,
             "isBase64Encoded": True,
@@ -125,7 +122,7 @@ def application(subject: Hosted) -> Generator[Application]:
         yield Application(Maps(db, subject, storage), generation, machine)
 
 
-def handler(event: object, context: object) -> Record:
+def handler(event: object, _context: object) -> Record:
     auth = Identity(
         os.environ["JWT_ISSUER"],
         tuple(v.strip() for v in os.environ["ALLOWED_CLIENT_IDS"].split(",") if v.strip()),

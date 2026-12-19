@@ -1,12 +1,28 @@
 """Assemble revision, space, band and feature catalogue rows in publication order."""
 
-from typing import Final
+from typing import Final, Literal
 
+from psycopg.sql import SQL
 from pydantic import JsonValue
 
-from atlas.contracts import RECORD, MapRef, Record
+from atlas.contracts import RECORD, MapRef, Record, ReferenceRead
 from atlas.gis.database import Maps, first
 from atlas.maps.layout import Descriptor
+
+
+class Open(ReferenceRead):
+    method: Literal["open"]
+
+    def answer(self, maps: Maps) -> object:
+        return describe(maps, *self.args)
+
+
+class Layers(ReferenceRead):
+    method: Literal["layers"]
+
+    def answer(self, maps: Maps) -> object:
+        return describe(maps, *self.args)["layers"]
+
 
 REVISION: Final = """
 SELECT jsonb_build_object(
@@ -32,16 +48,16 @@ SELECT jsonb_build_object('id',id,'parentSpaceId',parent_space_id,'bounds',bound
 FROM map.spaces WHERE map_id=%s AND revision=%s ORDER BY ordinal
 """
 
-FEATURE_TYPE: Final = """jsonb_build_object('id',t.id,'kind',t.kind,'label',t.label,'path',t.path,
+FEATURE_TYPE: Final = SQL("""jsonb_build_object('id',t.id,'kind',t.kind,'label',t.label,'path',t.path,
         'magicDepiction',(ARRAY['site','course','area'])[magic_depiction+1],
         'count',t.count,'geometries',ARRAY(SELECT shapes[n+1] FROM unnest(t.geometries) n),
         'footprints',footprints) ||
         CASE WHEN size_least IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
           'trueSize',jsonb_build_object('least',size_least,'typical',size_typical,
-          'largest',size_largest,'elongation',size_elongation,'round',size_round)) END"""
+          'largest',size_largest,'elongation',size_elongation,'round',size_round)) END""")
 
 LAYERS: Final = (
-    """
+    SQL("""
 WITH vocab AS (
  SELECT ARRAY['Point','MultiPoint','LineString','MultiLineString','Polygon',
               'MultiPolygon','GeometryCollection'] AS shapes
@@ -73,13 +89,13 @@ SELECT jsonb_build_object(
       FROM map.layer_properties p WHERE (p.map_id,p.revision,p.layer)=(l.map_id,l.revision,l.ordinal)),
       '{}'::jsonb),
     'featureTypes',ARRAY(
-      SELECT """
+      SELECT """)
     + FEATURE_TYPE
-    + """
+    + SQL("""
       FROM map.feature_types t WHERE (t.map_id,t.revision,t.layer)=(l.map_id,l.revision,l.ordinal)
       ORDER BY t.ordinal)))
 FROM map.layers l CROSS JOIN vocab WHERE map_id=%s AND revision=%s ORDER BY l.ordinal
-"""
+""")
 )
 
 

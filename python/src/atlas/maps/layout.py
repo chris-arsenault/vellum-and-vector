@@ -40,7 +40,7 @@ SHAPES = (
 )
 
 
-def check_bounds(b: Bounds, window: bool = False) -> None:
+def check_bounds(b: Bounds, *, window: bool = False) -> None:
     if b[2] < b[0] or b[3] < b[1] or (not window and (b[2] == b[0] or b[3] == b[1])):
         raise ValueError("Invalid map bounds")
 
@@ -214,7 +214,7 @@ class Layer(Contract):
 
     @model_validator(mode="after")
     def check_layer(self) -> Self:
-        check_bounds(self.bounds, isinstance(self.source, Vector))
+        check_bounds(self.bounds, window=isinstance(self.source, Vector))
         types = self.catalog.feature_types
         if len({t.id for t in types}) != len(types):
             raise ValueError("Duplicate feature type")

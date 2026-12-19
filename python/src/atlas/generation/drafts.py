@@ -19,7 +19,7 @@ from atlas.generation.manifest import live_head, read
 from atlas.generation.packs import Bucket, Disk, manifest_key
 from atlas.generation.ports import PublishedMaps
 from atlas.generation.processes import Owner
-from atlas.generation.publication import Inputs, publish
+from atlas.generation.publication import Inputs, Publication
 from atlas.generation.requests import Ground, Progress, Source
 from atlas.generation.schedule import GEOLOGY_OWNERS, Schedule
 from atlas.maps.revisions import JobGuard, Profile
@@ -267,4 +267,5 @@ class Session:
     def publish(self, draft: CandidateDraft, name: str, guard: JobGuard | None = None) -> MapRef:
         if isinstance(draft, CopperDraft):
             return save(self.maps, self.packs, draft, name, guard)
-        return publish(self.maps, self.packs, draft.native, draft.progress.base, name, guard)
+        native = Publication(self.maps, self.packs)
+        return native.publish(draft.native, draft.progress.base, name, guard)

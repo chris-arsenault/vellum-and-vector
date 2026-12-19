@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, Final, Protocol
 from uuid import UUID, uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
+from psycopg.sql import SQL
 from psycopg.types.json import Jsonb
 
-from atlas.contracts import Record
+from atlas.contracts import MapId, Record
 from atlas.generation.engines import choose
 from atlas.generation.requests import Job
 from atlas.gis.database import Hosted, Maps, first
@@ -19,6 +20,9 @@ from atlas.gis.store import MapStore
 
 if TYPE_CHECKING:
     from mypy_boto3_stepfunctions import SFNClient
+
+
+LOG = logging.getLogger(__name__)
 
 
 class Orchestrator(Protocol):
@@ -42,11 +46,22 @@ class StateMachine:
         self.client.stop_execution(executionArn=arn, cause="Canceled by user")
 
 
-FIELDS: Final = """jsonb_build_object('jobId',job_id,'subject',subject,'mapId',map_id,
+FIELDS: Final = SQL("""jsonb_build_object('jobId',job_id,'subject',subject,'mapId',map_id,
     'parentMapId',parent_map_id,'kind',kind,'status',status,
     'stageThrough',stage_through,'targetThrough',target_through,'publishedMapId',published_map_id,
     'publishedRevision',published_revision,'executionArn',execution_arn,'request',request,
-    'error',error,'attempt',attempt)"""
+    'error',error,'attempt',attempt)""")
+ONE: Final = SQL("SELECT ") + FIELDS + SQL(" FROM map.jobs WHERE job_id=%s")
+RECENT: Final = (
+    SQL("SELECT ")
+    + FIELDS
+    + SQL(" FROM map.jobs WHERE subject=%s ORDER BY created_at DESC LIMIT 50")
+)
+CREATE: Final = (
+    SQL("""INSERT INTO map.jobs(job_id,subject,map_id,parent_map_id,kind,status,target_through,request)
+    VALUES (%s,%s,%s,%s,%s,'queued',%s,%s) RETURNING """)
+    + FIELDS
+)
 
 
 @dataclass(frozen=True)
@@ -79,9 +94,7 @@ class Jobs:
             spec["generatorVersion"] = engine.version
             record = first(
                 self.maps.records(
-                    """INSERT INTO map.jobs(job_id,subject,map_id,parent_map_id,kind,status,target_through,request)
-                VALUES (%s,%s,%s,%s,%s,'queued',%s,%s) RETURNING """
-                    + FIELDS,
+                    CREATE,
                     identity,
                     self.subject,
                     target.map_id if target else None,
@@ -107,28 +120,20 @@ class Jobs:
         return record
 
     def recent(self) -> Record:
-        return {
-            "jobs": [
-                *self.maps.records(
-                    "SELECT "
-                    + FIELDS
-                    + " FROM map.jobs WHERE subject=%s ORDER BY created_at DESC LIMIT 50",
-                    self.subject,
-                )
-            ]
-        }
+        return {"jobs": [*self.maps.records(RECENT, self.subject)]}
+
+    def published(self, identity: MapId) -> bool:
+        """Whether a job made this map, so that its checkpoint is held here."""
+        row = self.maps.db.execute(
+            """SELECT 1 FROM map.jobs WHERE published_map_id=%s
+            AND status IN ('running','succeeded') LIMIT 1""",
+            (identity,),
+        ).fetchone()
+        return row is not None
 
     def read(self, identity: UUID, *, cancel: bool = False) -> Record:
         with self.maps.db.transaction():
-            records = (
-                self.maps.records(
-                    "SELECT " + FIELDS + " FROM map.jobs WHERE job_id=%s FOR UPDATE", identity
-                )
-                if cancel
-                else self.maps.records(
-                    "SELECT " + FIELDS + " FROM map.jobs WHERE job_id=%s", identity
-                )
-            )
+            records = self.maps.records(ONE + SQL(" FOR UPDATE") if cancel else ONE, identity)
             if not records:
                 raise LookupError("Generation job was not found")
             job = records[0]
@@ -146,5 +151,5 @@ class Jobs:
             try:
                 self.workflow.stop(arn)
             except (BotoCoreError, ClientError, OSError):
-                logging.exception("Could not stop canceled execution for %s", identity)
+                LOG.exception("Could not stop canceled execution for %s", identity)
         return job

@@ -9,6 +9,7 @@ from uuid import UUID
 import pytest
 
 from atlas.contracts import RECORD
+from atlas.generation.engines import V2
 from atlas.generation.packs import Disk
 from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.description import describe
@@ -46,7 +47,8 @@ def stages(db: Database, root: Path) -> None:
     event = Event(job_id=identity, published_revision=None)
     first = worker.step(event)
     print(first, flush=True)
-    assert first.status == "running" and first.published_revision
+    assert first.status == "running"
+    assert first.published_revision
     again = worker.step(event)
     assert again.published_revision == first.published_revision
     next_event = Event(job_id=identity, published_revision=first.published_revision)
@@ -62,18 +64,17 @@ def stages(db: Database, root: Path) -> None:
     assert describe(jobs.maps, interrupted.previous)["name"] == "Two groups"
     second = worker.step(next_event)
     print(second, flush=True)
-    assert (
-        second.status == "succeeded"
-        and second.stage_through == 1
-        and second.published_revision != first.published_revision
-    )
+    assert second.status == "succeeded"
+    assert second.stage_through == 1
+    assert second.published_revision != first.published_revision
     assert worker.step(next_event).published_revision == second.published_revision
 
     finished = worker.current(identity)
-    assert finished and finished.previous
+    assert finished
+    assert finished.previous
     assert finished.attempt == interrupted.attempt + 1
     parent = describe(jobs.maps, finished.previous)
-    assert parent["generatorVersion"] == 2
+    assert parent["generatorVersion"] == V2.version
     child = jobs.create(
         {
             "name": "Western Reach",
@@ -100,17 +101,20 @@ def stages(db: Database, root: Path) -> None:
             },
         }
     )
-    assert RECORD.validate_python(child["request"])["generatorVersion"] == 2
+    assert RECORD.validate_python(child["request"])["generatorVersion"] == V2.version
     child_event = Event(job_id=UUID(str(child["jobId"])), published_revision=None)
     initial = worker.step(child_event)
-    assert initial.status == "running" and initial.published_revision
+    assert initial.status == "running"
+    assert initial.published_revision
     # Reconstruct the child's parent evaluator from the committed product packs.
     result = worker.step(
         Event(job_id=child_event.job_id, published_revision=initial.published_revision)
     )
     print(result, flush=True)
     current = worker.current(child_event.job_id)
-    assert current and current.previous and result.status == "succeeded"
+    assert current
+    assert current.previous
+    assert result.status == "succeeded"
     saved_child = describe(jobs.maps, current.previous)
     assert saved_child["parent"] == parent["reference"]
     assert saved_child["generatorVersion"] == parent["generatorVersion"]

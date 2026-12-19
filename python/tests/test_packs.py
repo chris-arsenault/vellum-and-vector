@@ -38,13 +38,14 @@ def test_lazy_ranges(tmp_path: Path) -> None:
     document = Pack.open(storage, "map/terrain.avpk", 3)
     assert storage.reads == 1
     assert document.chunk(1) == b"stored"
-    assert storage.reads == 2 and storage.size < file.stat().st_size
-    with pytest.raises(ValueError):
+    assert storage.reads == 2
+    assert storage.size < file.stat().st_size
+    with pytest.raises(ValueError, match="Invalid generation range"):
         Pack.open(storage, "../map/terrain.avpk", 3)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unexpected generation pack format"):
         Pack.open(storage, "map/terrain.avpk", 2)
     file.write_bytes(b"AVPK")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Truncated AVPK directory"):
         Pack.open(storage, "map/terrain.avpk", 3)
 
 
@@ -99,7 +100,7 @@ def test_family_sidecars_and_invalid_paths(tmp_path: Path) -> None:
     store.delete(key)
     assert not store.exists(key)
     for bad in ("../map/revision.avpk", "map/any.avpk..", "map/rev.avpk.cascades/../x"):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Invalid generation range"):
             store.put(bad, b"bad")
 
 
@@ -118,7 +119,7 @@ def test_list_and_delete_prefix_disk_and_s3(tmp_path: Path) -> None:
         "map-a/products/landform-definitions/p1.avpk",
         "map-a/products/landform-definitions/p1.avpk.volcanics",
     ]
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid generation prefix"):
         store.list_prefix("../map-a")
     store.delete_prefix("map-a")
     assert store.list_prefix("map-a") == []

@@ -39,13 +39,13 @@ class Argument(BaseModel):
     reference: str | None = Field(default=None, alias="$ref")
     type: str | None = None
     items: "Argument | None" = None
-    anyOf: list["Argument"] | None = None
+    options: list["Argument"] | None = Field(default=None, alias="anyOf")
 
     def ts(self, imports: set[str]) -> str:
         if self.type == "array" and self.items:
             return self.items.ts(imports) + "[]"
-        if self.anyOf:
-            return " | ".join(part.ts(imports) for part in self.anyOf)
+        if self.options:
+            return " | ".join(part.ts(imports) for part in self.options)
         if self.type == "null":
             return "undefined"
         if self.type == "string" or self.reference == "#/$defs/Identity":
@@ -60,7 +60,7 @@ class Argument(BaseModel):
 
 
 class ArgumentsSchema(BaseModel):
-    prefixItems: list[Argument]
+    positions: list[Argument] = Field(alias="prefixItems")
 
 
 def reads() -> str:
@@ -76,7 +76,7 @@ def reads() -> str:
     for method, definition in sorted(schema.discriminator.mapping.items()):
         fields = Operation.model_validate(schema.definitions[definition.removeprefix("#/$defs/")])
         args = ArgumentsSchema.model_validate(fields.properties["args"])
-        types = ", ".join(item.ts(imports) for item in args.prefixItems)
+        types = ", ".join(item.ts(imports) for item in args.positions)
         methods.append(f"  {method}: [{types}];")
     return "\n".join(
         [
@@ -109,6 +109,13 @@ NAMES = {
     "Area": "HeightArea",
     "Peak": "HeightPeak",
 }
+PRIMITIVES = {
+    "integer": "number",
+    "number": "number",
+    "string": "string",
+    "boolean": "boolean",
+    "null": "null",
+}
 ENUMS = {"group": "CatalogueGroup", "mode": "BrushMode"}
 
 
@@ -119,10 +126,10 @@ class FieldSchema(BaseModel):
     const: str | None = None
     enum: list[str] | None = None
     items: "FieldSchema | None" = None
-    minItems: int | None = None
-    maxItems: int | None = None
-    anyOf: list["FieldSchema"] | None = None
-    oneOf: list["FieldSchema"] | None = None
+    least: int | None = Field(default=None, alias="minItems")
+    most: int | None = Field(default=None, alias="maxItems")
+    options: list["FieldSchema"] | None = Field(default=None, alias="anyOf")
+    variants: list["FieldSchema"] | None = Field(default=None, alias="oneOf")
     properties: dict[str, "FieldSchema"] = Field(default_factory=dict)
 
     def name(self) -> str:
@@ -134,33 +141,37 @@ class FieldSchema(BaseModel):
     def render(self) -> str:
         if self.reference:
             return self.name()
-        if self.const is not None:
-            return json.dumps(self.const)
-        if self.enum:
-            return " | ".join(json.dumps(item) for item in self.enum)
-        if self.anyOf:
-            return " | ".join(item.render() for item in self.anyOf)
+        choices = self.choices()
+        if choices:
+            return " | ".join(choices)
         if self.type == "array" and self.items:
-            item = self.items.render()
-            if self.minItems is not None and self.minItems == self.maxItems:
-                return "[" + ", ".join([item] * self.minItems) + "]"
-            return f"Array<{item}>"
-        if self.type in {"integer", "number"}:
-            return "number"
-        if self.type in {"string", "boolean", "null"}:
-            return str(self.type)
+            return self.array(self.items.render())
+        if self.type in PRIMITIVES:
+            return PRIMITIVES[self.type]
         if self.properties:
-            fields: list[str] = []
-            for key, value in self.properties.items():
-                note = f"/** {value.description} */\n" if value.description else ""
-                kind = ENUMS[key] if value.enum else value.render()
-                fields.append(f"{note}{key}: {kind}")
-            return (
-                "{ " + ";\n".join(fields) + " }"
-                if any(f.description for f in self.properties.values())
-                else "{ " + "; ".join(fields) + " }"
-            )
+            return self.members()
         raise ValueError("Unsupported authoring type")
+
+    def choices(self) -> list[str]:
+        if self.const is not None:
+            return [json.dumps(self.const)]
+        if self.enum:
+            return [json.dumps(item) for item in self.enum]
+        return [item.render() for item in self.options or []]
+
+    def array(self, item: str) -> str:
+        if self.least is not None and self.least == self.most:
+            return "[" + ", ".join([item] * self.least) + "]"
+        return f"Array<{item}>"
+
+    def members(self) -> str:
+        fields: list[str] = []
+        for key, value in self.properties.items():
+            note = f"/** {value.description} */\n" if value.description else ""
+            kind = ENUMS[key] if value.enum else value.render()
+            fields.append(f"{note}{key}: {kind}")
+        described = any(f.description for f in self.properties.values())
+        return "{ " + (";\n" if described else "; ").join(fields) + " }"
 
 
 class CatalogueContracts(BaseModel):
@@ -192,7 +203,7 @@ def catalogues() -> str:
 
 def authoring() -> str:
     schema = Definitions.model_validate(Authoring.model_json_schema())
-    variants = schema.definitions["Edit"].oneOf
+    variants = schema.definitions["Edit"].variants
     if not variants:
         raise ValueError("Expected a discriminated terrain edit")
     inline = {variant.name() for variant in variants}

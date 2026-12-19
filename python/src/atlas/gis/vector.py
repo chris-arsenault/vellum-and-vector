@@ -2,17 +2,17 @@
 
 import json
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 
 import atlas_native
-from pydantic import JsonValue, TypeAdapter
+from pydantic import BeforeValidator, JsonValue, TypeAdapter
 
-from atlas.contracts import RECORD, Contract, Identity, MapRef, Record
+from atlas.contracts import RECORD, Contract, Identity, MapRef, Record, ReferenceRead, arguments
 from atlas.gis.batches import write_features
 from atlas.gis.commands import Apply, Command, Connect, Create, Delete, Duplicate, Move, Reshape
 from atlas.gis.database import NIL, Maps, first, lock
 from atlas.gis.description import describe
-from atlas.gis.inspection import readings
+from atlas.gis.inspection import bands, readings
 from atlas.gis.layout import write_layout
 from atlas.gis.painting import Conform, paint
 from atlas.gis.publication import head
@@ -23,6 +23,22 @@ from atlas.maps.layout import Descriptor, Layer, MapSpace
 
 SAMPLE = TypeAdapter(tuple[list[Position], list[str]])
 MARKS = TypeAdapter(tuple[list[Feature], list[Identity]])
+
+
+class Edit(Contract):
+    method: Literal["edit"]
+    args: Annotated[tuple[MapRef, Command], BeforeValidator(arguments)]
+
+    def answer(self, maps: Maps) -> Record:
+        return apply(maps, *self.args)
+
+
+class Replay(ReferenceRead):
+    method: Literal["history", "undo", "redo"]
+
+    def answer(self, maps: Maps) -> Record:
+        (ref,) = self.args
+        return history(maps, ref) if self.method == "history" else apply(maps, ref, self.method)
 
 
 class Layout(Contract):
@@ -64,9 +80,10 @@ class Source:
 
     def sample(self, query: str) -> str:
         points, layers = SAMPLE.validate_json(query, strict=True)
-        return json.dumps(
-            readings(self.maps, self.model.reference, self.model.primary_space_id, points, layers)
-        )
+        ref = self.model.reference
+        measured = bands(self.maps, ref, self.model.primary_space_id)
+        chosen = [band for band in measured if band.layer in layers]
+        return json.dumps(readings(self.maps, ref, points, chosen))
 
     def foreign(self, action: Command) -> str:
         if (
@@ -105,8 +122,9 @@ def history(maps: Maps, r: MapRef) -> Record:
     return {"steps": list[JsonValue](steps)}
 
 
-def replay(maps: Maps, r: MapRef, undo: bool) -> Change:
+def replay(maps: Maps, r: MapRef, direction: Literal["undo", "redo"]) -> Change:
     key = (r.map_id, r.revision)
+    undo = direction == "undo"
     row = maps.db.execute(
         """SELECT sequence,data FROM map.edits WHERE map_id=%s AND revision=%s AND undone=%s
         ORDER BY CASE WHEN undone THEN sequence ELSE -sequence END LIMIT 1 FOR UPDATE""",
@@ -169,9 +187,7 @@ def update_layout(maps: Maps, m: Descriptor, change: Change) -> None:
                 )
 
 
-def apply(maps: Maps, r: MapRef, action: Command | Literal["undo", "redo", "history"]) -> Record:
-    if action == "history":
-        return history(maps, r)
+def apply(maps: Maps, r: MapRef, action: Command | Literal["undo", "redo"]) -> Record:
     maps.require(r.map_id)
     lock(maps, r.map_id)
     m = Descriptor.model_validate(describe(maps, r))
@@ -180,7 +196,7 @@ def apply(maps: Maps, r: MapRef, action: Command | Literal["undo", "redo", "hist
     source = Source(maps, m)
     descriptor = m.model_dump_json()
     if isinstance(action, str):
-        change = replay(maps, r, action == "undo")
+        change = replay(maps, r, action)
         conform = True
     else:
         raw = atlas_native.plan_edit(

@@ -64,7 +64,8 @@ def test_binary_adoption_and_pins() -> None:
         }
     )
     pins = decode_cbor(raw, TypeAdapter(Instructions))
-    assert pins.land == [pinned] and pins.adopted_region
+    assert pins.land == [pinned]
+    assert pins.adopted_region
 
 
 def test_reuse_and_transitive_changes() -> None:
@@ -96,7 +97,8 @@ def test_regional_shores_and_local_inheritance() -> None:
     descent = Lineage(parent=parent, adopted_region=False, adopted_revision=None)
     region = world().model_copy(update={"lineage": descent})
     shore = region.plan().operations[0]
-    assert shore.source == "regional" and shore.origin.strategy == "regional-coast"
+    assert shore.source == "regional"
+    assert shore.origin.strategy == "regional-coast"
     assert shore.origin.inputs == [
         parent[LAND],
         parent[Owner.MAGIC_PRESSURE],
@@ -117,7 +119,8 @@ def test_adopted_region_uses_regional_strategy_and_source_revision() -> None:
     adopted = Lineage(parent=None, adopted_region=True, adopted_revision=revision)
     region = world().model_copy(update={"lineage": adopted})
     land, rock, forms, height = region.plan().operations
-    assert land.origin.cause == revision and land.source == "adopted"
+    assert land.origin.cause == revision
+    assert land.source == "adopted"
     assert rock.source == forms.source == height.source == "world"
     assert forms.origin.strategy == "regional-landforms"
 
@@ -128,5 +131,5 @@ def test_seeds_use_captured_lineage() -> None:
     assert atlas_native.process_seeds(-4, a.bytes, streams) != atlas_native.process_seeds(
         -4, b.bytes, streams
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Expected owner names"):
         atlas_native.process_seeds(-4, b"invalid", streams)

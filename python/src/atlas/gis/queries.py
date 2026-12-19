@@ -3,10 +3,10 @@
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from pydantic import BeforeValidator
+from psycopg.sql import SQL
+from pydantic import BeforeValidator, TypeAdapter
 
 from atlas.contracts import (
-    RECORD,
     Contract,
     Filter,
     Identity,
@@ -18,6 +18,8 @@ from atlas.contracts import (
 from atlas.gis.database import NIL, PAGE, Maps, first, page
 from atlas.maps.geometry import Bounds, Geometry
 from atlas.maps.layout import Space
+
+ROWS = TypeAdapter(list[Record])
 
 
 class FeatureQuery(Contract):
@@ -36,10 +38,16 @@ class Features(Contract):
     method: Literal["features"]
     args: Annotated[tuple[MapRef, FeatureQuery], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        return features(maps, *self.args)
+
 
 class Entities(Contract):
     method: Literal["entities"]
     args: Annotated[tuple[MapRef, list[Identity]], BeforeValidator(arguments)]
+
+    def answer(self, maps: Maps) -> object:
+        return entities(maps, *self.args)
 
 
 class History(Contract):
@@ -48,6 +56,9 @@ class History(Contract):
         tuple[MapRef, Annotated[Identity | None, BeforeValidator(optional)]],
         BeforeValidator(arguments),
     ]
+
+    def answer(self, maps: Maps) -> object:
+        return history(maps, *self.args)
 
 
 def space(maps: Maps, ref: MapRef, space_id: UUID) -> Space:
@@ -65,7 +76,7 @@ def space(maps: Maps, ref: MapRef, space_id: UUID) -> Space:
     return Space.model_validate(row)
 
 
-FEATURE: Final = """jsonb_build_object(
+FEATURE: Final = SQL("""jsonb_build_object(
  'id',f.id,'spaceId',space_id,'layerId',layer_id,'name',name,'entityId',entity_id,
  'typeId',type_id,'kind',kind,'attributes',attributes,'causes',causes,
  'catalog',catalog||jsonb_build_object('origin',origin,'mapOnly',map_only),
@@ -73,17 +84,17 @@ FEATURE: Final = """jsonb_build_object(
  'relations',ARRAY(SELECT jsonb_strip_nulls(jsonb_build_object('kind',r.kind,'targetId',target_id,
   'targetName',target_name,'targetMapId',target_map_id)) FROM map.relations r
   WHERE (r.map_id,r.revision,r.feature_id)=(f.map_id,f.revision,f.id) ORDER BY r.ordinal))
- || CASE WHEN place_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('placeId',place_id) END"""
+ || CASE WHEN place_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('placeId',place_id) END""")
 
 FEATURES: Final = (
-    """
+    SQL("""
 WITH window_bounds AS (SELECT %s::double precision[] AS b),
 q AS (SELECT ST_MakeEnvelope(b[1],b[2],b[3],b[4],0) AS envelope, %s::bool AS footprints,
  ST_ReducePrecision(ST_SetSRID(ST_GeomFromGeoJSON(%s::text),0),%s) AS shape,
  %s::text[] AS layers, %s::text[] AS types, %s::uuid[] AS ids, %s::text AS search FROM window_bounds)
-SELECT """
+SELECT """)
     + FEATURE
-    + """
+    + SQL("""
 FROM map.features f CROSS JOIN q
 WHERE map_id=%s AND revision=%s AND space_id=%s AND f.id>%s
  AND (q.envelope IS NULL OR f.geometry && q.envelope OR (q.footprints AND f.footprint && q.envelope))
@@ -93,7 +104,7 @@ WHERE map_id=%s AND revision=%s AND space_id=%s AND f.id>%s
  AND (ids IS NULL OR f.id=ANY(ids))
  AND (search IS NULL OR strpos(lower(coalesce(f.name,'')),lower(search))>0)
 ORDER BY f.id LIMIT %s
-"""
+""")
 )
 
 
@@ -151,10 +162,7 @@ def collect(maps: Maps, ref: MapRef, query: FeatureQuery) -> list[Record]:
     result: list[Record] = []
     while True:
         chunk = features(maps, ref, query)
-        rows = chunk["items"]
-        if not isinstance(rows, list):
-            raise ValueError("Invalid page")
-        result.extend(RECORD.validate_python(row, strict=True) for row in rows)
+        result.extend(ROWS.validate_python(chunk["items"], strict=True))
         if not chunk["next"]:
             return result
         query = query.model_copy(update={"cursor": UUID(str(chunk["next"]))})

@@ -3,6 +3,7 @@
 import math
 from typing import Annotated, Final, Literal
 
+from psycopg.sql import SQL
 from pydantic import BeforeValidator, Field, field_validator
 
 from atlas.contracts import Contract, Filter, MapRef, Record, arguments
@@ -56,8 +57,11 @@ class Registry(Contract):
     method: Literal["registry"]
     args: Annotated[tuple[MapRef, RegistryRequest], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        return registry(maps, *self.args)
 
-SCOPE: Final = """
+
+SCOPE: Final = SQL("""
 WITH current_map AS (SELECT map_id,revision,world_id FROM map.revisions WHERE map_id=%s AND revision=%s),
 params AS (SELECT %s::jsonb AS q, %s::text AS sort_key, %s::bigint AS size,
 %s::bigint AS requested, %s::float8[] AS b),
@@ -72,9 +76,9 @@ scoped AS (
  (h.map_id,h.revision)=(f.map_id,f.revision))))
  AND (b IS NULL OR ST_Intersects(f.geometry,ST_MakeEnvelope(b[1],b[2],b[3],b[4],0))
  OR ST_Intersects(f.footprint,ST_MakeEnvelope(b[1],b[2],b[3],b[4],0)))
-"""
+""")
 
-FILTER: Final = """
+FILTER: Final = SQL("""
 ), filtered AS (
  SELECT s.*,sort_key FROM scoped s CROSS JOIN params
  WHERE (NOT (q->>'named')::bool OR coalesce(attributes->>'nameStatus','')<>'label')
@@ -95,14 +99,14 @@ FILTER: Final = """
 ), hits AS (
  SELECT * FROM filtered ORDER BY (v->>sort_key IS NULL OR v->>sort_key=''),
  CASE WHEN jsonb_typeof(v->sort_key)='number' THEN (v->>sort_key)::numeric END
-"""
+""")
 
 RESULT: Final = (
-    """,map_id,id LIMIT (SELECT size FROM paging) OFFSET (SELECT page*size FROM paging)
+    SQL(""",map_id,id LIMIT (SELECT size FROM paging) OFFSET (SELECT page*size FROM paging)
 ), types AS (
- SELECT t.map_id,t.revision,t.layer,t.id,t.path,"""
+ SELECT t.map_id,t.revision,t.layer,t.id,t.path,""")
     + FEATURE_TYPE
-    + """ AS item
+    + SQL(""" AS item
  FROM map.feature_types t CROSS JOIN (SELECT ARRAY['Point','MultiPoint','LineString','MultiLineString',
  'Polygon','MultiPolygon','GeometryCollection'] AS shapes) vocab
  JOIN (SELECT DISTINCT map_id,revision,type_layer,type_id FROM scoped) k
@@ -118,12 +122,12 @@ SELECT jsonb_build_object('total',total,'matching',matching,'page',page,
    FROM unnest(ARRAY['status','state','profile','space']) k),
  'types',ARRAY(SELECT item FROM types GROUP BY item,id,path ORDER BY id,path)),
  'rows',ARRAY(SELECT jsonb_build_object('reference',jsonb_build_object('mapId',f.map_id,'revision',f.revision),
- 'feature',"""
+ 'feature',""")
     + FEATURE
-    + """,'type',(SELECT item FROM types t WHERE
+    + SQL(""",'type',(SELECT item FROM types t WHERE
  (t.map_id,t.revision,t.layer,t.id)=(f.map_id,f.revision,f.type_layer,f.type_id)),'values',v)
  FROM hits f)) FROM paging
-"""
+""")
 )
 
 
@@ -139,10 +143,12 @@ def registry(maps: Maps, ref: MapRef, query: RegistryRequest) -> Record:
         query.bounds,
         query.scope == "world",
     ]
-    sql = SCOPE
+    owned = SQL("")
     if isinstance(maps.access, Hosted):
-        sql += " AND EXISTS (SELECT 1 FROM map.owners o WHERE o.map_id=f.map_id AND o.subject=%s)"
+        owned = SQL(
+            " AND EXISTS (SELECT 1 FROM map.owners o WHERE o.map_id=f.map_id AND o.subject=%s)"
+        )
         args.append(maps.access.subject)
-    direction = " DESC" if query.sort.descending else " ASC"
-    sql += FILTER + direction + ", lower(v->>sort_key)" + direction + RESULT
-    return first(maps.records(sql, *args))
+    direction = SQL(" DESC" if query.sort.descending else " ASC")
+    order = direction + SQL(", lower(v->>sort_key)") + direction
+    return first(maps.records(SCOPE + owned + FILTER + order + RESULT, *args))

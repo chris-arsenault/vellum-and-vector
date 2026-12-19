@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 from math import sqrt
-from typing import Annotated
+from typing import Annotated, Final
 
 from pydantic import Field
 
@@ -63,6 +63,11 @@ class Rock(StrEnum):
     TORNSTONE = "tornstone"
 
 
+# Igneous rock this rich in bases is basalt or gabbro. Half soluble is mostly carbonate.
+MAFIC_BASES: Final = 0.7
+CARBONATE_SOLUBILITY: Final = 0.5
+
+
 class RockFacts(MaterialFacts[Rock]):
     """Physical properties of one bedrock kind."""
 
@@ -87,7 +92,8 @@ class RockFacts(MaterialFacts[Rock]):
         """Shale to basalt on the historical resistance scale."""
         return min(1.0, max(0.0, (self.resistance - 600.0) / 2000.0))
 
-    def _breakdown(self) -> float:
+    @property
+    def breakdown(self) -> float:
         # Cracks admit water. Quartz breaks into grains but resists decay to clay.
         return (
             sqrt(1000.0 / self.resistance)
@@ -97,7 +103,7 @@ class RockFacts(MaterialFacts[Rock]):
 
     @property
     def weathering(self) -> float:
-        return self._breakdown() / ROCKS[Rock.STRATA]._breakdown()
+        return self.breakdown / ROCKS[Rock.STRATA].breakdown
 
     @property
     def residue(self) -> float:
@@ -161,11 +167,11 @@ class RockFacts(MaterialFacts[Rock]):
 
     @property
     def mafic(self) -> bool:
-        return self.family == Family.IGNEOUS and self.bases >= 0.7
+        return self.family == Family.IGNEOUS and self.bases >= MAFIC_BASES
 
     @property
     def calcareous(self) -> bool:
-        return self.solubility > 0.5
+        return self.solubility > CARBONATE_SOLUBILITY
 
 
 ROCKS = {

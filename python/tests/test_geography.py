@@ -56,7 +56,9 @@ def test_sources_and_crafts_follow_refinement_without_copying_requests() -> None
     child = inherit(parent).processes
     assert set(child) == {Owner.MAGIC_SOURCES, Owner.MAGIC_SALT}
     sources = child[Owner.MAGIC_SOURCES]
-    assert sources.roll == 0 and sources.controls and sources.controls["pressure"] == 0.7
+    assert sources.roll == 0
+    assert sources.controls
+    assert sources.controls["pressure"] == 0.7
     assert sources.controls["pins"] == []
     assert child[Owner.MAGIC_SALT].controls == {
         "strength": 0.25,
@@ -84,9 +86,11 @@ def test_group_boundaries_and_declared_consumers() -> None:
     operations = active(world)
     assert operations[Owner.MAGIC_SOURCES].origin.strategy == "world-source-composition"
     for owner in (Owner.WIND, Owner.OCEAN_CIRCULATION, Owner.TEMPERATURE, Owner.MOISTURE):
-        assert operations[owner].load_geology and Owner.MAGIC_SOURCES in operations[owner].reads
+        assert operations[owner].load_geology
+        assert Owner.MAGIC_SOURCES in operations[owner].reads
     water = operations[Owner.RIVERS_LAKES]
-    assert water.worked_ground and Owner.ICE in water.reads
+    assert water.worked_ground
+    assert Owner.ICE in water.reads
     assert Owner.RIVERS_LAKES in operations[Owner.LANGUAGE_FAMILIES].reads
     assert Owner.LANGUAGE_FAMILIES in operations[Owner.BIOGEOGRAPHY].reads
     assert Owner.SOILS in operations[Owner.BIOMES].reads
@@ -112,7 +116,8 @@ def test_all_controls_strategies_and_input_order() -> None:
         for op in select(data).operations:
             if isinstance(op, Run):
                 assert set(op.reads) <= ready, (op.owner, set(op.reads) - ready)
-                assert op.origin.owner == op.owner and op.origin.producer == op.owner
+                assert op.origin.owner == op.owner
+                assert op.origin.producer == op.owner
                 assert MODELS[op.owner].model_validate(op.controls)
                 assert op.worked_ground == BY_OWNER[op.owner].on_worked_ground
                 if data.parent:
@@ -145,7 +150,6 @@ def test_scale_specific_strategies_and_worked_ground() -> None:
         street = active(inputs(local, district=district))
         for owner in (Owner.STREET_LAYOUT, Owner.LOCAL_HOLDINGS, Owner.PREMISES, Owner.LOCAL_WORKS):
             assert street[owner].origin.strategy.startswith(prefix)
-        assert (
-            street[Owner.LOCAL_HOLDINGS].worked_ground and street[Owner.LOCAL_WORKS].worked_ground
-        )
+        assert street[Owner.LOCAL_HOLDINGS].worked_ground
+        assert street[Owner.LOCAL_WORKS].worked_ground
         assert Owner.PREMISES in street[Owner.LOCAL_WORKS].reads

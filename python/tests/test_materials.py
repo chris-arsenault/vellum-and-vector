@@ -22,11 +22,13 @@ def test_rock_ground_and_transport() -> None:
     assert ordinary.weathering == ordinary.carries_fire == 1
     assert basalt.weathering > granite.weathering
     assert basalt.carries_fire > ROCKS[Rock.GNEISS].carries_fire
-    assert basalt.mafic and not granite.mafic
+    assert basalt.mafic
+    assert not granite.mafic
     assert sandstone.weathered_texture > shale.weathered_texture
     assert limestone.permeability > shale.permeability
     assert limestone.residue < sandstone.residue
-    assert limestone.calcareous and not granite.calcareous
+    assert limestone.calcareous
+    assert not granite.calcareous
     assert ROCKS[Rock.QUARTZITE].exposure > shale.exposure
 
 
@@ -44,7 +46,8 @@ def test_bed_order_controls_waterfall_contacts() -> None:
 def test_crust_exposure_and_suite_order() -> None:
     shield = CRUSTS[Crust.SHIELD]
     basin = CRUSTS[Crust.SEDIMENTARY]
-    assert isinstance(shield, LandCrust) and isinstance(basin, LandCrust)
+    assert isinstance(shield, LandCrust)
+    assert isinstance(basin, LandCrust)
     assert shield.exposure > basin.exposure + 0.25
     assert CRUSTS[Crust.OCEAN_BASALT].escarpment_exposure == 0 < basin.escarpment_exposure
     assert basin.intervals[0][1] == Rock.SANDSTONE

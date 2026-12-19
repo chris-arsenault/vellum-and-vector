@@ -67,42 +67,48 @@ class Rasters:
 
 
 # Arconis: docs/architecture/subsystems.arconis#item=j_publish
-def publish(
-    maps: PublishedMaps,
-    packs: Disk | Bucket,
-    native: atlas_native.NativeDraft,
-    base: MapRef | None,
-    name: str,
-    guard: JobGuard | None,
-) -> MapRef:
-    if not name.strip():
-        raise ValueError("Name this map")
-    ref = MapRef(map_id=base.map_id if base else MapId(uuid4()), revision=RevisionId(uuid4()))
-    wire = ref.model_dump(mode="json")
-    header_data, batch_data, illustration = native.vectors(wire, name)
-    header = PackedDescriptor.model_validate(header_data)
-    batch = PackedBatch.model_validate(batch_data)
-    (asset,) = batch.assets
-    if header.reference != ref or asset.byte_length != len(illustration):
-        raise ValueError("Mismatched publication batch")
-    native.pack(wire)
-    committed = False
-    try:
-        with maps.publishing() as writer:
-            writer.begin(header, base, progressive=False)
-            try:
-                writer.put(asset, illustration)
-                writer.append(ref, batch)
-                native.rasters(Rasters(writer, header).append)
-                if not writer.finish(ref, guard):
-                    raise SupersededError
-                committed = True
-            finally:
-                if not committed:
-                    writer.discard(ref)
-    finally:
-        if not committed:
-            packs.delete(manifest_key(ref))
-    # A failed or superseded attempt must never promote its checkpoint or collect packs.
-    native.commit(wire)
-    return ref
+@dataclass(frozen=True)
+class Publication:
+    """Where a native draft is published, and where its checkpoint is kept."""
+
+    maps: PublishedMaps
+    packs: Disk | Bucket
+
+    def publish(
+        self,
+        native: atlas_native.NativeDraft,
+        base: MapRef | None,
+        name: str,
+        guard: JobGuard | None,
+    ) -> MapRef:
+        if not name.strip():
+            raise ValueError("Name this map")
+        ref = MapRef(map_id=base.map_id if base else MapId(uuid4()), revision=RevisionId(uuid4()))
+        wire = ref.model_dump(mode="json")
+        header_data, batch_data, illustration = native.vectors(wire, name)
+        header = PackedDescriptor.model_validate(header_data)
+        batch = PackedBatch.model_validate(batch_data)
+        (asset,) = batch.assets
+        if header.reference != ref or asset.byte_length != len(illustration):
+            raise ValueError("Mismatched publication batch")
+        native.pack(wire)
+        committed = False
+        try:
+            with self.maps.publishing() as writer:
+                writer.begin(header, base, progressive=False)
+                try:
+                    writer.put(asset, illustration)
+                    writer.append(ref, batch)
+                    native.rasters(Rasters(writer, header).append)
+                    if not writer.finish(ref, guard):
+                        raise SupersededError
+                    committed = True
+                finally:
+                    if not committed:
+                        writer.discard(ref)
+        finally:
+            if not committed:
+                self.packs.delete(manifest_key(ref))
+        # A failed or superseded attempt must never promote its checkpoint or collect packs.
+        native.commit(wire)
+        return ref

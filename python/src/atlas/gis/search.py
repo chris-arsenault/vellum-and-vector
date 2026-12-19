@@ -4,6 +4,7 @@ import re
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
+from psycopg.sql import SQL
 from pydantic import BeforeValidator, JsonValue
 
 from atlas.contracts import Contract, Identity, MapRef, Record, arguments
@@ -15,14 +16,20 @@ class Settlement(Contract):
     method: Literal["settlement"]
     args: Annotated[tuple[MapRef, Identity], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        return settlement(maps, *self.args)
+
 
 class FindAddress(Contract):
     method: Literal["findAddress"]
     args: Annotated[tuple[MapRef, str], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        return find_address(maps, *self.args)
+
 
 RELATED: Final = (
-    """
+    SQL("""
 WITH ways AS (
  SELECT id,attributes FROM map.features WHERE map_id=%s AND revision=%s AND
  %s::text IN (attributes->>'fromPlace',attributes->>'toPlace',attributes->>'atPlace')
@@ -30,14 +37,14 @@ WITH ways AS (
  SELECT id::text AS target FROM ways UNION SELECT attributes->>'fromPlace' FROM ways
  UNION SELECT attributes->>'toPlace' FROM ways
 )
-SELECT """
+SELECT """)
     + FEATURE
-    + """
+    + SQL("""
 FROM map.features f WHERE map_id=%s AND revision=%s AND f.id<>%s AND
  (f.id::text IN (SELECT target FROM targets) OR (f.kind IN ('sovereignty','control','claim') AND
  EXISTS(SELECT 1 FROM map.relations rel WHERE (rel.map_id,rel.revision,rel.feature_id)=(f.map_id,f.revision,f.id)
  AND rel.target_id::text=%s))) ORDER BY f.id
-"""
+""")
 )
 
 
@@ -70,13 +77,17 @@ def normalize(name: str) -> str:
     return " ".join("".join(c for c in name.lower() if c.isalnum() or c.isspace()).split())
 
 
+# Address numbers are stored as unsigned 32-bit integers.
+HIGHEST_ADDRESS: Final = 2**32 - 1
+
+
 def parse_address(text: str) -> tuple[str, int | None]:
     parts = text.replace(",", " ").split()
     number = None
     for index in (0, -1):
         if parts and re.fullmatch(r"#*[0-9]+", parts[index]):
             n = int(parts[index].lstrip("#"))
-            if n <= 4294967295:
+            if n <= HIGHEST_ADDRESS:
                 number = n
                 parts.pop(index)
                 break

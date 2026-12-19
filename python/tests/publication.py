@@ -1,22 +1,28 @@
 """Integration scenarios called from tools.postgis against its disposable database."""
 
+from array import array
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import atlas_native
 import pytest
 
 from atlas.contracts import MapId, MapRef, RevisionId
+from atlas.gis.assets import lookup
 from atlas.gis.database import Database, Hosted, Lan, Maps
 from atlas.gis.description import describe
 from atlas.gis.inventory import map_index
 from atlas.gis.layout import write_revision
-from atlas.gis.library import find
-from atlas.gis.publication import Publisher, head
+from atlas.gis.library import SaveRequest, find, related, save
+from atlas.gis.navigation import State
+from atlas.gis.publication import MAX_PRIOR_REVISIONS, Publisher, head
 from atlas.gis.queries import FeatureQuery, features, history
 from atlas.gis.storage import Files
+from atlas.gis.terrain import publish_terrain
 from atlas.maps.features import Asset, Batch
-from atlas.maps.layout import Descriptor
-from atlas.maps.revisions import JobGuard
+from atlas.maps.geometry import Polygon
+from atlas.maps.layout import Descriptor, Raster
+from atlas.maps.revisions import JobGuard, Region
 
 
 def revision(identity: MapId) -> MapRef:
@@ -42,22 +48,23 @@ def product_roundtrip(db: Database, path: Path) -> None:
             )
         write_revision(maps, m, None)
         result = Descriptor.model_validate(describe(maps, m.reference))
-        assert result.layers == m.layers and result.spaces == m.spaces
-        assert result.region_scale == m.region_scale and result.parent == m.parent
+        assert result.layers == m.layers
+        assert result.spaces == m.spaces
+        assert result.region_scale == m.region_scale
+        assert result.parent == m.parent
         print(f"Round-tripped {m.name} with {len(m.layers)} generated layers")
 
 
-def publication(db: Database, root: Path) -> None:
-    maps = Maps(db, Lan(), Files(root))
-    original = MapRef(map_id=MapId(UUID(int=1)), revision=RevisionId(UUID(int=16)))
-    template = Descriptor.model_validate(describe(maps, original))
+def fixed_generator(maps: Maps, original: MapRef, template: Descriptor) -> None:
+    db = maps.db
     with db.transaction(force_rollback=True):
         db.execute(
             "UPDATE map.revisions SET generator_version=2 WHERE map_id=%s", (original.map_id,)
         )
         assert describe(maps, original)["generatorVersion"] == 2
         saved = find(maps, original.map_id)
-        assert saved and saved.generator_version == 2
+        assert saved
+        assert saved.generator_version == 2
         assert any(
             row["name"] == template.name and row["generatorVersion"] == 2 for row in map_index(maps)
         )
@@ -66,9 +73,12 @@ def publication(db: Database, root: Path) -> None:
         )
         with pytest.raises(ValueError, match="Cannot change the generator"):
             Publisher(maps).begin(switched, original, progressive=False)
+
+
+def abandoned(maps: Maps, draft: Descriptor) -> None:
+    """A revision shown while it is written can be restarted after its writer is gone."""
+    r = draft.reference
     publisher = Publisher(maps)
-    r = revision(MapId(uuid4()))
-    draft = staged(template, r)
     publisher.begin(draft, None, progressive=True)
     assert head(maps, r.map_id) == r.revision
     assert describe(maps, r)["state"] == "incomplete"
@@ -76,24 +86,12 @@ def publication(db: Database, root: Path) -> None:
     assert describe(maps, r)["state"] == "incomplete"
     publisher.restart(r)
     assert head(maps, r.map_id) is None
-    publisher.begin(draft.model_copy(update={"layers": [draft.layers[0]]}), None, progressive=False)
-    with pytest.raises(ValueError, match="Missing map asset"):
-        publisher.finish(r)
-    assert head(maps, r.map_id) is None
-    raster = Asset(
-        id="elevation",
-        location="dem.tif",
-        media_type="image/tiff",
-        byte_length=1194,
-        illustration=False,
-    )
-    with pytest.raises(ValueError, match="length"):
-        publisher.add_layers(r, draft.layers[1:], raster.model_copy(update={"byte_length": 1}))
-    assert len(Descriptor.model_validate(describe(maps, r)).layers) == 1
-    publisher.add_layers(r, draft.layers[1:], raster)
+
+
+def recorded(template: Descriptor, original: MapRef) -> Batch:
     feature_id = str(uuid4())
     entity_id = str(uuid4())
-    batch = Batch.model_validate(
+    return Batch.model_validate(
         {
             "features": [
                 {
@@ -159,6 +157,26 @@ def publication(db: Database, root: Path) -> None:
             ],
         }
     )
+
+
+def published(maps: Maps, draft: Descriptor, template: Descriptor, batch: Batch) -> None:
+    r = draft.reference
+    publisher = Publisher(maps)
+    publisher.begin(draft.model_copy(update={"layers": [draft.layers[0]]}), None, progressive=False)
+    with pytest.raises(ValueError, match="Missing map asset"):
+        publisher.finish(r)
+    assert head(maps, r.map_id) is None
+    raster = Asset(
+        id="elevation",
+        location="dem.tif",
+        media_type="image/tiff",
+        byte_length=1194,
+        illustration=False,
+    )
+    with pytest.raises(ValueError, match="length"):
+        publisher.add_layers(r, draft.layers[1:], raster.model_copy(update={"byte_length": 1}))
+    assert len(Descriptor.model_validate(describe(maps, r)).layers) == 1
+    publisher.add_layers(r, draft.layers[1:], raster)
     with pytest.raises(ValueError, match="published vector"):
         publisher.append(
             r,
@@ -177,13 +195,18 @@ def publication(db: Database, root: Path) -> None:
             mode="json", exclude_unset=False, exclude={"relations": {0: {"target_map_id"}}}
         )
     ]
-    assert db.execute(
+    assert maps.db.execute(
         """SELECT ST_Equals(s.geometry,f.footprint),s.center_z,s.sections
            FROM map.samples s JOIN map.features f USING(map_id,revision)
            WHERE s.map_id=%s AND s.revision=%s AND s.id='cell'""",
         (r.map_id, r.revision),
     ).fetchone() == (True, None, None)
     assert history(maps, r, None)["items"] == [batch.history[0].model_dump(mode="json")]
+
+
+def rivals(maps: Maps, template: Descriptor, r: MapRef) -> None:
+    """Of two revisions opened from one head, the first to finish wins."""
+    publisher = Publisher(maps)
     second = revision(r.map_id)
     publisher.begin(staged(template, second), r, progressive=True)
     assert head(maps, r.map_id) == second.revision
@@ -202,7 +225,7 @@ def publication(db: Database, root: Path) -> None:
     with pytest.raises(ValueError, match="changed"):
         publisher.begin(staged(template, second), r, progressive=False)
     publisher.begin(staged(template, second), third, progressive=False)
-    db.execute(
+    maps.db.execute(
         """UPDATE map.revisions SET real_scale='{"edits":1}' WHERE map_id=%s AND revision=%s""",
         (third.map_id, third.revision),
     )
@@ -210,18 +233,24 @@ def publication(db: Database, root: Path) -> None:
         publisher.finish(second)
     publisher.discard(second)
     assert head(maps, r.map_id) == third.revision
+
+
+def publication(db: Database, root: Path) -> None:
+    maps = Maps(db, Lan(), Files(root))
+    original = MapRef(map_id=MapId(UUID(int=1)), revision=RevisionId(UUID(int=16)))
+    template = Descriptor.model_validate(describe(maps, original))
+    fixed_generator(maps, original, template)
+    r = revision(MapId(uuid4()))
+    draft = staged(template, r)
+    abandoned(maps, draft)
+    published(maps, draft, template, recorded(template, original))
+    rivals(maps, template, r)
     generated_terrain(maps, template)
     hosted_jobs(db, root, template, original)
     living_hierarchy_and_bounded_revision_gc(maps, template)
 
 
 def living_hierarchy_and_bounded_revision_gc(maps: Maps, template: Descriptor) -> None:
-    from atlas.gis.inventory import map_index
-    from atlas.gis.library import SaveRequest, find, related, save
-    from atlas.gis.navigation import State
-    from atlas.gis.publication import MAX_PRIOR_REVISIONS
-    from atlas.maps.geometry import Polygon
-    from atlas.maps.revisions import Region
 
     publisher = Publisher(maps)
     parent_id = MapId(uuid4())
@@ -317,6 +346,10 @@ def living_hierarchy_and_bounded_revision_gc(maps: Maps, template: Descriptor) -
         assert publisher.finish(nxt)
         child_curr = nxt
 
+    living_heads(maps, parent_curr, child_curr, nav)
+
+
+def living_heads(maps: Maps, parent_curr: MapRef, child_curr: MapRef, nav: State) -> None:
     # Living parent_map_id resolves to current heads across related, describe, inventory, and library.find.
     rel_parent = related(maps, parent_curr)
     assert rel_parent["children"] == [child_curr.model_dump(mode="json")]
@@ -328,7 +361,7 @@ def living_hierarchy_and_bounded_revision_gc(maps: Maps, template: Descriptor) -
     )
     assert idx_child["parent"] == parent_curr.model_dump(mode="json")
 
-    found_parent = find(maps, parent_id)
+    found_parent = find(maps, parent_curr.map_id)
     assert found_parent is not None
     assert found_parent.reference == parent_curr
     assert found_parent.settings == {"k": 1}
@@ -375,13 +408,6 @@ def hosted_jobs(db: Database, root: Path, m: Descriptor, current: MapRef) -> Non
 
 
 def generated_terrain(maps: Maps, template: Descriptor) -> None:
-    from array import array
-
-    import atlas_native
-
-    from atlas.gis.assets import lookup
-    from atlas.gis.terrain import publish_terrain
-    from atlas.maps.layout import Raster
 
     publisher = Publisher(maps)
     r = revision(MapId(uuid4()))

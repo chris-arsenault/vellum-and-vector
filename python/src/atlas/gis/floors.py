@@ -22,6 +22,9 @@ class Floors(Contract):
     method: Literal["openFloors"]
     args: Annotated[tuple[MapRef, Identity], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> Record:
+        return open_floors(maps, *self.args)
+
 
 def feature(maps: Maps, m: Descriptor, identity: UUID) -> Feature | None:
     for frame in m.spaces:

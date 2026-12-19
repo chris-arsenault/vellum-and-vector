@@ -20,7 +20,8 @@ def retries(db: Database, root: Path, executions: Orchestrator) -> None:
         first = worker.claim(event)
         assert isinstance(first, State)
         retry = worker.claim(event)
-        assert isinstance(retry, State) and retry.attempt == first.attempt + 1
+        assert isinstance(retry, State)
+        assert retry.attempt == first.attempt + 1
         if cancel:
             service.read(job_id, cancel=True)
         failed = worker.step(
@@ -31,14 +32,16 @@ def retries(db: Database, root: Path, executions: Orchestrator) -> None:
                 published_revision=None,
             )
         )
-        assert failed.done and failed.published_revision is None
+        assert failed.done
+        assert failed.published_revision is None
         assert failed.status == ("canceled" if cancel else "failed")
         assert worker.step(event) == failed
     fresh = service.create({"name": "Queued"})
     terminal = worker.step(
         Event(job_id=UUID(str(fresh["jobId"])), mark_failed=True, error="Start failed")
     )
-    assert isinstance(terminal, Result) and terminal.status == "failed"
+    assert isinstance(terminal, Result)
+    assert terminal.status == "failed"
 
     # A lost response can reach the failure handler after the stage committed.
     # Never mark a newer checkpoint failed using the previous invocation's input.
@@ -52,8 +55,11 @@ def retries(db: Database, root: Path, executions: Orchestrator) -> None:
         (uuid4(), revision, identity),
     )
     duplicate = worker.step(Event(job_id=identity, published_revision=None, mark_failed=True))
-    assert duplicate.published_revision == revision and duplicate.status == "running"
+    assert duplicate.published_revision == revision
+    assert duplicate.status == "running"
     assert not duplicate.done
     service.read(identity, cancel=True)
     stopped = worker.step(Event(job_id=identity))
-    assert stopped.done and stopped.status == "canceled" and stopped.published_revision == revision
+    assert stopped.done
+    assert stopped.status == "canceled"
+    assert stopped.published_revision == revision

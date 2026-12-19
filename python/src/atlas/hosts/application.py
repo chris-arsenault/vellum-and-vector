@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from typing import Final
 from uuid import UUID
 
@@ -11,11 +12,13 @@ from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import RECORD, MapRef, Record, decode_cbor
-from atlas.generation.engines import GENERATORS
+from atlas.generation.candidates import estimate
+from atlas.generation.engines import COPPERHEAD, GENERATORS, choose
 from atlas.generation.requests import Defaults
+from atlas.generation.workspace import Estimate
 from atlas.gis.database import Hosted, Lan, Maps
 from atlas.gis.revisions import generator_version
-from atlas.gis.service import Reply, error, get_asset, request
+from atlas.gis.service import Refusal, Reply, answered, error, get_asset, request
 from atlas.gis.store import MapStore
 from atlas.hosts.contexts import Contexts
 from atlas.hosts.generation import Generation
@@ -52,8 +55,25 @@ def encoded(value: JsonValue) -> Reply:
     return Reply(200, "application/cbor", cbor2.dumps(value))
 
 
-def response(value: Record, status: int = 200) -> Reply:
+def response(value: Record, status: HTTPStatus = HTTPStatus.OK) -> Reply:
     return Reply(status, "application/json", json.dumps(value).encode())
+
+
+INVALID: Final = Refusal(
+    (cbor2.CBORDecodeError, ValueError), HTTPStatus.BAD_REQUEST, "Invalid request"
+)
+UNAVAILABLE: Final = Refusal(
+    (OSError, psycopg.Error, BotoCoreError, ClientError),
+    HTTPStatus.INTERNAL_SERVER_ERROR,
+    "Atlas service unavailable",
+)
+REFUSALS: Final = (
+    Refusal((NotImplementedError,), HTTPStatus.NOT_IMPLEMENTED),
+    Refusal((PermissionError,), HTTPStatus.FORBIDDEN),
+    Refusal((LookupError,), HTTPStatus.NOT_FOUND, "Resource was not found"),
+    INVALID,
+    UNAVAILABLE,
+)
 
 
 @dataclass(frozen=True)
@@ -68,41 +88,37 @@ class Application:
         return Jobs(self.maps, self.workflow)
 
     def geology(self, action: Record) -> JsonValue:
-        if action.get("action") == "generators":
+        name = action.get("action")
+        if name == "generators":
             return [engine.model_dump(mode="json") for engine in GENERATORS.values()]
-        if action.get("action") == "defaults":
+        if name == "defaults":
             return Defaults.model_validate(action).controls().model_dump(mode="json")
-        if action.get("action") == "available":
-            version = generator_version(self.maps, MapRef.model_validate(action.get("map")))
-            if version is None or GENERATORS[version].unavailable_reason:
-                return False
-        if isinstance(self.maps.access, Lan):
-            if not self.generation.workspace:
-                raise ValueError("Generation is not configured on this server")
-            return self.generation.workspace.execute(MapStore(self.maps), action)
-        match action.get("action"):
-            case "estimate":
-                from atlas.generation.candidates import estimate
-                from atlas.generation.engines import choose
-                from atlas.generation.workspace import Estimate
+        if name == "available" and not self.supported(action):
+            return False
+        return (
+            self.local(action) if isinstance(self.maps.access, Lan) else self.remote(name, action)
+        )
 
-                source = Estimate.model_validate(action)
-                store = MapStore(self.maps)
-                if choose(store, source).version == 3:
-                    return estimate(store, source)
-                raise NotImplementedError("Use the V2 LAN host for V2 estimates")
-            case "available":
-                ref = MapRef.model_validate(action.get("map"))
-                return (
-                    self.maps.db.execute(
-                        """SELECT 1 FROM map.jobs WHERE published_map_id=%s
-                    AND status IN ('running','succeeded') LIMIT 1""",
-                        (ref.map_id,),
-                    ).fetchone()
-                    is not None
-                )
-            case _:
-                raise NotImplementedError("Use POST /api/jobs for asynchronous hosted generation")
+    def supported(self, action: Record) -> bool:
+        version = generator_version(self.maps, MapRef.model_validate(action.get("map")))
+        return version is not None and not GENERATORS[version].unavailable_reason
+
+    def local(self, action: Record) -> JsonValue:
+        if not self.generation.workspace:
+            raise ValueError("Generation is not configured on this server")
+        return self.generation.workspace.execute(MapStore(self.maps), action)
+
+    def remote(self, name: JsonValue, action: Record) -> JsonValue:
+        if name == "available":
+            ref = MapRef.model_validate(action.get("map"))
+            return self.jobs.published(ref.map_id)
+        if name == "estimate":
+            source = Estimate.model_validate(action)
+            store = MapStore(self.maps)
+            if choose(store, source) == COPPERHEAD:
+                return estimate(store, source)
+            raise NotImplementedError("Use the V2 LAN host for V2 estimates")
+        raise NotImplementedError("Use POST /api/jobs for asynchronous hosted generation")
 
     def binary(self, path: str, body: bytes) -> Reply:
         if path == "/api/catalogues":
@@ -128,42 +144,37 @@ class Application:
                     pass
         return request(self.maps, path, body)
 
+    def job(self, call: Request) -> Reply:
+        match call.method, call.path.split("/"):
+            case "POST", ["", "api", "jobs"]:
+                return response(
+                    self.jobs.create(RECORD.validate_json(call.body)), HTTPStatus.ACCEPTED
+                )
+            case "GET", ["", "api", "jobs"]:
+                return response(self.jobs.recent())
+            case "GET", ["", "api", "jobs", identity]:
+                return response(self.jobs.read(UUID(identity)))
+            case "POST", ["", "api", "jobs", identity, "cancel"]:
+                return response(self.jobs.read(UUID(identity), cancel=True))
+            case _:
+                return error(HTTPStatus.NOT_FOUND, "Map endpoint was not found")
+
+    def route(self, call: Request) -> Reply:
+        if call.path in BINARY and call.method == "POST":
+            media = call.headers.get("content-type", "").partition(";")[0].strip().lower()
+            if media != "application/cbor":
+                return error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Expected application/cbor")
+            reply = self.binary(call.path, call.body)
+            reply.headers["Cache-Control"] = "no-store"
+            return reply
+        if call.method in ("GET", "HEAD") and call.path.startswith("/api/maps/"):
+            return get_asset(
+                self.maps, call.path, call.headers.get("range"), head=call.method == "HEAD"
+            )
+        if isinstance(self.maps.access, Hosted):
+            return self.job(call)
+        return error(HTTPStatus.NOT_FOUND, "Map endpoint was not found")
+
     # Arconis: docs/architecture/subsystems.arconis#item=j_be_http — Atlas HTTP requests.
     def handle(self, call: Request) -> Reply:
-        try:
-            if call.path in BINARY and call.method == "POST":
-                if (
-                    call.headers.get("content-type", "").partition(";")[0].strip().lower()
-                    != "application/cbor"
-                ):
-                    return error(415, "Expected application/cbor")
-                reply = self.binary(call.path, call.body)
-                reply.headers["Cache-Control"] = "no-store"
-                return reply
-            if call.method in ("GET", "HEAD") and call.path.startswith("/api/maps/"):
-                return get_asset(
-                    self.maps, call.path, call.headers.get("range"), head=call.method == "HEAD"
-                )
-            if isinstance(self.maps.access, Hosted):
-                match call.method, call.path.split("/"):
-                    case "POST", ["", "api", "jobs"]:
-                        return response(self.jobs.create(RECORD.validate_json(call.body)), 202)
-                    case "GET", ["", "api", "jobs"]:
-                        return response(self.jobs.recent())
-                    case "GET", ["", "api", "jobs", identity]:
-                        return response(self.jobs.read(UUID(identity)))
-                    case "POST", ["", "api", "jobs", identity, "cancel"]:
-                        return response(self.jobs.read(UUID(identity), cancel=True))
-                    case _:
-                        pass
-            return error(404, "Map endpoint was not found")
-        except NotImplementedError as exc:
-            return error(501, str(exc))
-        except PermissionError as exc:
-            return error(403, str(exc))
-        except LookupError:
-            return error(404, "Resource was not found")
-        except (cbor2.CBORDecodeError, ValueError):
-            return error(400, "Invalid request")
-        except (OSError, psycopg.Error, BotoCoreError, ClientError):
-            return error(500, "Atlas service unavailable")
+        return answered(lambda: self.route(call), REFUSALS)

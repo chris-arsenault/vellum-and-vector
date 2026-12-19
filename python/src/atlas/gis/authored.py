@@ -66,6 +66,9 @@ class NewMap(Contract):
     method: Literal["newMap"]
     args: Annotated[tuple[NewMapRequest], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> Record:
+        return create(maps, *self.args)
+
 
 class Entry(Contract):
     id: str

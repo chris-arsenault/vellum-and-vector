@@ -206,12 +206,7 @@ class Pack:
     @classmethod
     def open(cls, store: Store, key: str, kind: int) -> Pack:
         data = store.read(key, 0, 65536)
-        if (
-            data[:4] != b"AVPK"
-            or integer(data, 4, 2) != 1
-            or integer(data, 6, 2) != kind
-            or not 1 <= kind <= 6
-        ):
+        if data[:4] != b"AVPK" or integer(data, 4, 2) != 1 or integer(data, 6, 2) != kind:
             raise ValueError("Unexpected generation pack format")
         start = 24 + integer(data, 8)
         count = integer(data, 12)

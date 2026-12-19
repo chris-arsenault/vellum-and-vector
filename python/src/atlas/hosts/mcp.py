@@ -5,6 +5,7 @@ import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from http import HTTPStatus
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -20,12 +21,18 @@ from atlas.hosts.application import Application, Request, response
 
 TOOLS = results.ROWS.validate_json(Path(__file__).with_name("tools.json").read_bytes())
 JOBS = {"start_generation", "job_status", "cancel_job"}
+EDITS = {"apply_edit", "edit_terrain", "undo", "redo"}
 VERSION = "2025-03-26"
 VALUE = TypeAdapter(JsonValue)
 
 
 def select(args: Record, *keys: str) -> Record:
     return {k: args[k] for k in keys if args.get(k) is not None}
+
+
+def command(endpoint: str, method: str, *args: JsonValue) -> Request:
+    data = cbor2.dumps({"method": method, "args": args})
+    return Request("POST", "/api/maps/" + endpoint, {"content-type": "application/cbor"}, data)
 
 
 @dataclass(frozen=True)
@@ -35,7 +42,7 @@ class Tools:
 
     def fetch(self, req: Request) -> JsonValue:
         reply = self.send(req)
-        if reply.status >= 400:
+        if reply.status >= HTTPStatus.BAD_REQUEST:
             raise ValueError(
                 str(RECORD.validate_json(reply.body).get("message", "Atlas request failed"))
             )
@@ -44,76 +51,67 @@ class Tools:
         return VALUE.validate_json(reply.body)
 
     def call(self, endpoint: str, method: str, *args: JsonValue) -> Record:
-        data = cbor2.dumps({"method": method, "args": args})
-        result = self.fetch(
-            Request("POST", "/api/maps/" + endpoint, {"content-type": "application/cbor"}, data)
-        )
-        return RECORD.validate_python(result)
+        return RECORD.validate_python(self.fetch(command(endpoint, method, *args)))
+
+    def job(self, name: str, args: Record) -> Record:
+        if name == "start_generation":
+            req = Request("POST", "/api/jobs", body=json.dumps(args).encode())
+        else:
+            path = "/api/jobs/" + str(UUID(str(args.get("jobId"))))
+            req = (
+                Request("GET", path) if name == "job_status" else Request("POST", path + "/cancel")
+            )
+        job = RECORD.validate_python(self.fetch(req))
+        if job.get("publishedMapId"):
+            job.update(self.link(job["publishedMapId"]))
+        return job
+
+    def link(self, identity: JsonValue) -> Record:
+        return {"url": f"{self.origin.rstrip('/')}/?map={identity}"} if self.origin else {}
 
     def run(self, name: str, args: Record) -> JsonValue:
-        if name in JOBS and self.origin:
-            if name == "start_generation":
-                req = Request("POST", "/api/jobs", body=json.dumps(args).encode())
-            else:
-                path = "/api/jobs/" + str(UUID(str(args.get("jobId"))))
-                req = (
-                    Request("GET", path)
-                    if name == "job_status"
-                    else Request("POST", path + "/cancel")
-                )
-            job = RECORD.validate_python(self.fetch(req))
-            if job.get("publishedMapId"):
-                job["url"] = f"{self.origin.rstrip('/')}/?map={job['publishedMapId']}"
-            return job
-        if name == "geology":
-            return self.fetch(
-                Request(
-                    "POST",
-                    "/api/maps/editing",
-                    {"content-type": "application/cbor"},
-                    cbor2.dumps({"method": "geology", "args": [args["action"]]}),
-                )
-            )
-        if name == "list_maps":
-            return results.saved(self.call("library", "list", args.get("cursor")))
-        if name == "create_map":
-            ref = self.call("editing", "newMap", select(args, "name", "profile", "width", "height"))
-            result: Record = {"map": ref}
-            if self.origin:
-                result["url"] = f"{self.origin.rstrip('/')}/?map={ref['mapId']}"
-            return result
+        if self.origin and name in JOBS:
+            return self.job(name, args)
         if name in JOBS or not any(tool["name"] == name for tool in TOOLS):
             raise ValueError(f"Unknown tool: {name}")
-        ref = select(RECORD.validate_python(args.get("map")), "mapId", "revision")
         match name:
-            case "describe_map":
-                return results.describe(self.call("read", "open", ref))
-            case "list_kinds" | "query_features":
-                item = self.call("read", "open", ref)
-                layer = results.layer_id(item, args.get("layer"))
-                if name == "list_kinds":
-                    return results.kinds(item, layer)
-                query = select(args, "bounds", "text", "cursor")
-                query["spaceId"] = item["primarySpaceId"]
-                if layer:
-                    query["layerIds"] = [layer]
-                return results.features(
-                    self.call("read", "features", ref, query), args.get("limit")
-                )
-            case "edit_history":
-                return results.history(self.call("editing", "history", ref))
-            case "apply_edit":
-                return results.outcome(self.call("editing", "edit", ref, args["command"]))
-            case "edit_terrain":
-                return self.call("editing", "terrain", ref, args["edit"])
-            case "undo" | "redo":
-                if args.get("target") == "terrain":
-                    return self.call("editing", name + "Terrain", ref)
-                if args.get("target") != "features":
-                    raise ValueError('Choose "features" or "terrain"')
-                return results.outcome(self.call("editing", name, ref))
+            case "geology":
+                return self.fetch(command("editing", "geology", args["action"]))
+            case "list_maps":
+                return results.saved(self.call("library", "list", args.get("cursor")))
+            case "create_map":
+                size = select(args, "name", "profile", "width", "height")
+                ref = self.call("editing", "newMap", size)
+                return {"map": ref, **self.link(ref["mapId"])}
             case _:
-                raise ValueError(f"Unknown tool: {name}")
+                ref = select(RECORD.validate_python(args.get("map")), "mapId", "revision")
+                return self.edit(name, ref, args) if name in EDITS else self.read(name, ref, args)
+
+    def read(self, name: str, ref: Record, args: Record) -> JsonValue:
+        if name == "edit_history":
+            return results.history(self.call("editing", "history", ref))
+        item = self.call("read", "open", ref)
+        if name == "describe_map":
+            return results.describe(item)
+        layer = results.layer_id(item, args.get("layer"))
+        if name == "list_kinds":
+            return results.kinds(item, layer)
+        query = select(args, "bounds", "text", "cursor")
+        query["spaceId"] = item["primarySpaceId"]
+        if layer:
+            query["layerIds"] = [layer]
+        return results.features(self.call("read", "features", ref, query), args.get("limit"))
+
+    def edit(self, name: str, ref: Record, args: Record) -> JsonValue:
+        if name == "edit_terrain":
+            return self.call("editing", "terrain", ref, args["edit"])
+        if name == "apply_edit":
+            return results.outcome(self.call("editing", "edit", ref, args["command"]))
+        if args.get("target") == "terrain":
+            return self.call("editing", name + "Terrain", ref)
+        if args.get("target") != "features":
+            raise ValueError('Choose "features" or "terrain"')
+        return results.outcome(self.call("editing", name, ref))
 
     def rpc(self, message: Record) -> Record | None:
         if "id" not in message:
@@ -136,34 +134,32 @@ class Tools:
                     "tools": [tool for tool in TOOLS if self.origin or tool["name"] not in JOBS]
                 }
             case "tools/call":
-                params = message.get("params")
-                if not isinstance(params, dict) or not isinstance(name := params.get("name"), str):
-                    reply["error"] = {"code": -32602, "message": "tools/call needs a tool name"}
-                    return reply
-                content: Record = {}
-                try:
-                    val = self.run(name, RECORD.validate_python(params.get("arguments", {})))
-                    text = (
-                        val
-                        if isinstance(val, str)
-                        else json.dumps(val, indent=2, ensure_ascii=False)
-                    )
-                except (KeyError, ValueError, OSError, cbor2.CBORDecodeError) as exc:
-                    text = str(exc)
-                    content["isError"] = True
-                content["content"] = [{"type": "text", "text": text}]
-                reply["result"] = content
+                reply.update(self.use(message.get("params")))
             case str() as method:
                 reply["error"] = {"code": -32601, "message": f"Method not found: {method}"}
             case _:
                 reply["error"] = {"code": -32600, "message": "A request needs a method"}
         return reply
 
+    def use(self, params: JsonValue) -> Record:
+        """A failing tool is a result the model can read. Only a malformed call is an error."""
+        if not isinstance(params, dict) or not isinstance(name := params.get("name"), str):
+            return {"error": {"code": -32602, "message": "tools/call needs a tool name"}}
+        result: Record = {}
+        try:
+            val = self.run(name, RECORD.validate_python(params.get("arguments", {})))
+            text = val if isinstance(val, str) else json.dumps(val, indent=2, ensure_ascii=False)
+        except (KeyError, ValueError, OSError, cbor2.CBORDecodeError) as exc:
+            text = str(exc)
+            result["isError"] = True
+        result["content"] = [{"type": "text", "text": text}]
+        return {"result": result}
+
 
 def hosted(app: Application, origin: str, body: bytes) -> Reply:
     reply = Tools(app.handle, origin).rpc(RECORD.validate_json(body))
     if reply is None:
-        return Reply(202, "application/json", b"")
+        return Reply(HTTPStatus.ACCEPTED, "application/json", b"")
     result = response(reply)
     result.headers["MCP-Protocol-Version"] = VERSION
     return result
@@ -198,7 +194,8 @@ def main() -> None:
                 "error": {"code": -32700, "message": "Parse error"},
             }
         if reply is not None:
-            print(json.dumps(reply), flush=True)
+            sys.stdout.write(json.dumps(reply) + "\n")
+            sys.stdout.flush()
 
 
 if __name__ == "__main__":

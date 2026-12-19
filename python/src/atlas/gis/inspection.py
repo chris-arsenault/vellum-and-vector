@@ -27,6 +27,9 @@ class Inspect(Contract):
     method: Literal["inspect"]
     args: Annotated[tuple[MapRef, InspectionRequest], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        return inspect(maps, *self.args)
+
 
 class Band(Contract):
     layer: str
@@ -83,15 +86,8 @@ class Band(Contract):
                     result[j].append(self.reading(value))
 
 
-def readings(
-    maps: Maps,
-    ref: MapRef,
-    space_id: UUID,
-    points: list[Position],
-    layers: list[str] | None,
-    *,
-    magic: bool = False,
-) -> list[list[Record]]:
+def bands(maps: Maps, ref: MapRef, space_id: UUID) -> list[Band]:
+    """Every measured layer of a space, in display order."""
     maps.require(ref.map_id)
     rows = maps.records(
         """
@@ -108,13 +104,14 @@ def readings(
         ref.revision,
         space_id,
     )
+    return [Band.model_validate(row) for row in rows]
+
+
+def readings(
+    maps: Maps, ref: MapRef, points: list[Position], measured: list[Band]
+) -> list[list[Record]]:
     result: list[list[Record]] = [[] for _ in points]
-    for row in rows:
-        band = Band.model_validate(row)
-        if (layers is not None and band.layer not in layers) or (
-            magic and not band.layer.startswith("raster:magic:")
-        ):
-            continue
+    for band in measured:
         band.sample(maps, ref, points, result)
     return result
 
@@ -199,6 +196,11 @@ def inspect(maps: Maps, ref: MapRef, q: InspectionRequest) -> Record:
         ref.revision,
         [UUID(v) for v in visible],
     )
+    measured = [
+        band
+        for band in bands(maps, ref, q.space_id)
+        if q.layer_ids is None or band.layer in q.layer_ids
+    ]
     return {
         "reference": ref.model_dump(mode="json"),
         "spaceId": str(q.space_id),
@@ -206,5 +208,5 @@ def inspect(maps: Maps, ref: MapRef, q: InspectionRequest) -> Record:
         "features": list[JsonValue](found),
         "causes": list[JsonValue](causes),
         "samples": list[JsonValue](cells),
-        "values": list[JsonValue](readings(maps, ref, q.space_id, [point], q.layer_ids)[0]),
+        "values": list[JsonValue](readings(maps, ref, [point], measured)[0]),
     }

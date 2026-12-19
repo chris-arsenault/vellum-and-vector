@@ -1,12 +1,14 @@
 """Claim an attempt, resolve its published boundary and run exactly one published group."""
 
 import os
+import sys
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from botocore.session import Session as AwsSession
+from psycopg.sql import SQL
 from pydantic import BeforeValidator
 
 from atlas.contracts import Contract, MapId, MapRef, Record, RevisionId, identifier
@@ -92,10 +94,11 @@ class Outcome(Contract):
     publish_ms: int
 
 
-ROW: Final = """jsonb_build_object('jobId',job_id,'subject',subject,'attempt',attempt,
+ROW: Final = SQL("""jsonb_build_object('jobId',job_id,'subject',subject,'attempt',attempt,
     'request',request,'status',status,'stageThrough',stage_through,'targetThrough',target_through,
     'previous',CASE WHEN published_map_id IS NOT NULL THEN
-    jsonb_build_object('mapId',published_map_id,'revision',published_revision) END)"""
+    jsonb_build_object('mapId',published_map_id,'revision',published_revision) END)""")
+ONE: Final = SQL("SELECT ") + ROW + SQL(" FROM map.jobs WHERE job_id=%s")
 
 
 @dataclass(frozen=True)
@@ -105,9 +108,7 @@ class Worker:
     assets: Storage
 
     def current(self, job_id: UUID) -> State | None:
-        row = self.db.execute(
-            "SELECT " + ROW + " FROM map.jobs WHERE job_id=%s", (job_id,)
-        ).fetchone()
+        row = self.db.execute(ONE, (job_id,)).fetchone()
         return State.model_validate(row[0]) if row else None
 
     def claim(self, event: Event) -> State | Result:
@@ -115,9 +116,7 @@ class Worker:
         # consumes that input. A retry of the old event must not advance two groups.
         check = "published_revision" in event.model_fields_set
         with self.db.transaction():
-            row = self.db.execute(
-                "SELECT " + ROW + " FROM map.jobs WHERE job_id=%s FOR UPDATE", (event.job_id,)
-            ).fetchone()
+            row = self.db.execute(ONE + SQL(" FOR UPDATE"), (event.job_id,)).fetchone()
             if not row:
                 return Result(
                     job_id=event.job_id,
@@ -243,7 +242,7 @@ class Worker:
 
 
 # Arconis: docs/architecture/subsystems.arconis#item=cloud_worker
-def handler(event: object, context: object) -> Record:
+def handler(event: object, _context: object) -> Record:
     request = Event.model_validate(event)
     store = Bucket(
         s3_client(AwsSession().create_client("s3")),
@@ -253,5 +252,6 @@ def handler(event: object, context: object) -> Record:
     assets = PrivateAssets(store.client, store.bucket, os.environ["ASSETS_PREFIX"])
     with connect() as db:
         result = Worker(db, store, assets).step(request)
-    print(result.model_dump_json(), flush=True)
+    sys.stdout.write(result.model_dump_json() + "\n")
+    sys.stdout.flush()
     return result.model_dump(mode="json")

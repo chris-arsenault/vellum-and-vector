@@ -1,11 +1,11 @@
 """Public map commands. JSON and CBOR use the same camel-case wire keys."""
 
 from io import BytesIO
-from typing import Annotated, Literal, NewType, TypeGuard
+from typing import Annotated, Final, Literal, NewType, TypeGuard
 from uuid import UUID
 
 import cbor2
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, ConfigDict, JsonValue, TypeAdapter
 from pydantic.alias_generators import to_camel
 
 GeneratorVersion = Literal[2, 3]
@@ -27,12 +27,15 @@ class Contract(BaseModel):
     )
 
 
+UUID_DIGITS: Final = 32
+
+
 def identifier(value: object) -> UUID:
     if isinstance(value, UUID):
         identity = value
     elif isinstance(value, bytes):
         identity = UUID(bytes=value)
-    elif isinstance(value, str) and len(value.replace("-", "")) == 32:
+    elif isinstance(value, str) and len(value.replace("-", "")) == UUID_DIGITS:
         identity = UUID(hex=value)
     else:
         raise ValueError("Expected a UUID")
@@ -66,18 +69,6 @@ def arguments(value: object) -> object:
 
 class ReferenceRead(Contract):
     args: Annotated[tuple[MapRef], BeforeValidator(arguments)]
-
-
-class Open(ReferenceRead):
-    method: Literal["open"]
-
-
-class Layers(ReferenceRead):
-    method: Literal["layers"]
-
-
-type Read = Open | Layers
-READ = TypeAdapter(Annotated[Read, Field(discriminator="method")])
 
 
 def decode_cbor[T](payload: bytes, contract: TypeAdapter[T]) -> T:

@@ -12,7 +12,7 @@ from atlas.gis.assets import illustrations
 from atlas.gis.database import Maps, first
 from atlas.gis.description import describe
 from atlas.gis.navigation import State, validate
-from atlas.gis.queries import space
+from atlas.gis.queries import ROWS, space
 from atlas.maps.geometry import Bounds, Geometry, Position
 from atlas.maps.layout import Space
 
@@ -39,10 +39,16 @@ class Choices(Contract):
     method: Literal["choices"]
     args: Annotated[tuple[MapRef, State, Query], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        return select(maps, *self.args)
+
 
 class Draw(Contract):
     method: Literal["draw"]
     args: Annotated[tuple[MapRef, State, Drawing], BeforeValidator(arguments)]
+
+    def answer(self, maps: Maps) -> object:
+        return select(maps, *self.args)
 
 
 def canonical(frame: Space, x: float) -> float:
@@ -128,18 +134,13 @@ def neighborhood(frame: Space, sources: list[Record]) -> list[Bounds]:
 def ocean(maps: Maps, ref: MapRef) -> Record | None:
     geometries: list[JsonValue] = []
     for asset in illustrations(maps, ref):
-        features = RECORD.validate_json(asset["bytes"], strict=True)["features"]
-        if not isinstance(features, list):
-            raise ValueError("Invalid illustration")
-        for feature in features:
-            row = RECORD.validate_python(feature, strict=True)
-            if (
-                row.get("geometry")
-                and RECORD.validate_python(row["properties"], strict=True).get("featureId") is None
-            ):
-                geometries.append(
-                    SHAPE.validate_python(row["geometry"], strict=True).model_dump(mode="json")
-                )
+        collection = RECORD.validate_json(asset["bytes"], strict=True)
+        geometries.extend(
+            SHAPE.validate_python(row["geometry"], strict=True).model_dump(mode="json")
+            for row in ROWS.validate_python(collection["features"], strict=True)
+            if row.get("geometry")
+            and RECORD.validate_python(row["properties"], strict=True).get("featureId") is None
+        )
     if geometries or maps.revision(
         "SELECT '{}'::jsonb FROM map.layers WHERE map_id=%s AND revision=%s AND id='terrain'", ref
     ):

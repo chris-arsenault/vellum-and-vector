@@ -47,12 +47,13 @@ def test_negative_type_cases(tmp_path: Path) -> None:
     source = tmp_path / "bad.py"
     source.write_text("""
 import native
-from atlas.contracts import MapRef, Read
+from atlas.contracts import MapRef
+from atlas.gis.description import Layers, Open
 
 def swapped(r:MapRef)->MapRef:
     return MapRef(map_id=r.revision, revision=r.map_id)
 
-def incomplete(r:Read)->None:
+def incomplete(r:Open|Layers)->None:
     match r.method:
         case 'open': print(r.args)
 

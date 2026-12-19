@@ -36,9 +36,11 @@ def test_catalogue_contracts() -> None:
         assert catalogue.items
         assert len({item.id for item in catalogue.items}) == len(catalogue.items)
         for item in catalogue.items:
-            assert item.id and item.facts.get("key") is not None
+            assert item.id
+            assert item.facts.get("key") is not None
             name = item.facts.get("name")
-            assert isinstance(name, str) and name
+            assert isinstance(name, str)
+            assert name
     kinds = {item.id for item in owners["feature-kind"].items}
     for site in owners["local-magic-site"].items:
         assert f"magic:{site.id}" in kinds
@@ -53,7 +55,8 @@ def test_bedrock_catalogues_keep_public_keys_and_references() -> None:
     rocks = {item.id: item.facts for item in rock.items}
     assert rocks["sandstone"]["underHeat"] == "quartzite"
     ocean = next(item.facts for item in crust.items if item.id == "OceanBasalt")
-    assert ocean["marine"] and "escarpmentScale" not in ocean
+    assert ocean["marine"]
+    assert "escarpmentScale" not in ocean
 
 
 def test_catalogue_references() -> None:

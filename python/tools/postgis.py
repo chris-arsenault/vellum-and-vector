@@ -17,6 +17,7 @@ from atlas.gis.library import delete_map, find
 from atlas.gis.service import Reply, get_asset, request
 from atlas.gis.storage import Files
 from atlas.hosts.schema import initialize
+from tests.raster import fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -76,8 +77,6 @@ def database(*, with_fixture: bool = True) -> Generator[Database]:
 
 
 def test_client(db: Database, root: Path) -> None:
-    from tests.raster import fixture
-
     (root / "dem.tif").write_bytes(fixture())
     (root / "sea.geojson").write_bytes(b'{"features":[]}')
     maps = Maps(db, Hosted("reader"), Files(root))
@@ -127,11 +126,13 @@ def check_removal(db: Database, root: Path) -> None:
     maps = Maps(db, Hosted("reader"), Files(root))
     parent, child = MapId(UUID(int=1)), MapId(UUID(int=2))
     current = find(maps, parent)
-    assert current and current.navigation.regions[0].child
+    assert current
+    assert current.navigation.regions[0].child
     with db.transaction(force_rollback=True):
         delete_map(maps, child)
         saved = find(maps, parent)
-        assert saved and saved.version == current.version + 1
+        assert saved
+        assert saved.version == current.version + 1
         assert saved.navigation.version == current.navigation.version + 1
         assert saved.navigation.regions[0].child is None
         assert find(maps, child) is None

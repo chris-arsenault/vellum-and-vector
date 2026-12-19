@@ -6,6 +6,7 @@ from uuid import UUID
 
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
+from psycopg.sql import SQL, Composed
 from pydantic import JsonValue
 
 from atlas.contracts import RECORD, MapId, MapRef, Record
@@ -56,10 +57,10 @@ class Maps:
         if not self.allows(identity):
             raise PermissionError("Map access is denied for this subject")
 
-    def records(self, sql: LiteralString, *args: object) -> list[Record]:
+    def records(self, sql: LiteralString | SQL | Composed, *args: object) -> list[Record]:
         return [RECORD.validate_python(row[0], strict=True) for row in self.db.execute(sql, args)]
 
-    def revision(self, sql: LiteralString, ref: MapRef) -> list[Record]:
+    def revision(self, sql: LiteralString | SQL | Composed, ref: MapRef) -> list[Record]:
         return self.records(sql, ref.map_id, ref.revision)
 
 

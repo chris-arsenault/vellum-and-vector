@@ -8,10 +8,7 @@ from atlas.contracts import (
     Contract,
     Identity,
     MapId,
-    MapRef,
     Record,
-    ReferenceRead,
-    arguments,
     identifier,
 )
 from atlas.gis.painting import XY
@@ -176,12 +173,3 @@ type Command = Annotated[
     | Connect,
     Field(discriminator="command"),
 ]
-
-
-class Edit(Contract):
-    method: Literal["edit"]
-    args: Annotated[tuple[MapRef, Command], BeforeValidator(arguments)]
-
-
-class Replay(ReferenceRead):
-    method: Literal["history", "undo", "redo"]

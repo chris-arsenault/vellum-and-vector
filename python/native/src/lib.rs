@@ -142,7 +142,7 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(process_seeds, m)?)?;
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
-    m.add("EditRejected", m.py().get_type::<vector::EditRejected>())?;
+    m.add("EditRejectedError", m.py().get_type::<vector::EditRejectedError>())?;
     m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
     m.add_function(wrap_pyfunction!(raster::wrapping_grid, m)?)?;
     m.add_function(wrap_pyfunction!(raster::terrain_raster, m)?)?;

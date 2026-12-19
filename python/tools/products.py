@@ -39,7 +39,8 @@ def verify(state: Manifest, parent: Manifest | None) -> set[Owner]:
     for op in select(data).operations:
         key = op.owner
         if isinstance(op, Keep):
-            assert parent and state.products[key].id == parent.products[key].id, key
+            assert parent, key
+            assert state.products[key].id == parent.products[key].id, key
         elif isinstance(op, Run):
             origin = state.products[key].origin
             assert origin.strategy == op.origin.strategy, (key, origin.strategy, op.origin.strategy)

@@ -1,30 +1,29 @@
 """One producer per open revision. Postgres locks arbitrate across workers and edits."""
 
-import logging
 from dataclasses import dataclass, field
 from typing import Final, Literal
-from uuid import UUID
 
-from botocore.exceptions import BotoCoreError, ClientError
+from pydantic import TypeAdapter
 
 from atlas.contracts import GeneratorVersion, MapId, MapRef, RevisionId
 from atlas.gis.batches import write_asset, write_batch
 from atlas.gis.database import Hosted, Maps, lock
 from atlas.gis.layout import write_layers, write_revision
+from atlas.gis.storage import remove_unreferenced
 from atlas.maps.features import Asset, Batch, PackedBatch
 from atlas.maps.layout import Descriptor, Layer, PackedDescriptor
 from atlas.maps.revisions import JobGuard
 
 MAX_PRIOR_REVISIONS: Final = 3
+REVISION = TypeAdapter(RevisionId)
+EXPECTED = TypeAdapter[RevisionId | None](RevisionId | None)
 
 
 def head(maps: Maps, identity: MapId) -> RevisionId | None:
     row = maps.db.execute("SELECT revision FROM map.heads WHERE map_id=%s", (identity,)).fetchone()
     if not row:
         return None
-    if not isinstance(row[0], UUID):
-        raise ValueError("Invalid revision")
-    return RevisionId(row[0])
+    return REVISION.validate_python(row[0], strict=True)
 
 
 def set_head(maps: Maps, r: MapRef) -> None:
@@ -101,11 +100,7 @@ def pending(maps: Maps, r: MapRef) -> RevisionId | None:
     ).fetchone()
     if not row:
         raise ValueError("Map publication is not open")
-    if row[0] is None:
-        return None
-    if not isinstance(row[0], UUID):
-        raise ValueError("Invalid expected revision")
-    return RevisionId(row[0])
+    return EXPECTED.validate_python(row[0], strict=True)
 
 
 def require_assets(maps: Maps, r: MapRef) -> None:
@@ -266,11 +261,7 @@ class Publisher:
                 advance_job(maps, r, guard)
             retired = prune_revisions(maps, r)
         if maps.idle:
-            for loc in retired:
-                try:
-                    maps.storage.remove(loc)
-                except (OSError, BotoCoreError, ClientError):
-                    logging.exception("Could not remove unreferenced asset %s", loc)
+            remove_unreferenced(maps.storage, retired)
         self._opened = None
         return True
 

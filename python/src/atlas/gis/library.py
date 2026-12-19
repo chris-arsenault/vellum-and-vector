@@ -1,10 +1,9 @@
 import json
-import logging
 from datetime import UTC, datetime
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from botocore.exceptions import BotoCoreError, ClientError
+from psycopg.sql import SQL
 from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
 from atlas.contracts import (
@@ -25,6 +24,9 @@ from atlas.gis.database import NIL, PAGE, Hosted, Maps, first, lock
 from atlas.gis.description import describe
 from atlas.gis.navigation import Commit, State, validate
 from atlas.gis.regions import Choices, Draw
+from atlas.gis.storage import remove_unreferenced
+
+NAME = TypeAdapter(str)
 
 type Identity = Annotated[MapId, BeforeValidator(identifier)]
 
@@ -35,18 +37,39 @@ class ListMaps(Contract):
         tuple[Annotated[Identity | None, BeforeValidator(optional)]], BeforeValidator(arguments)
     ]
 
+    def answer(self, maps: Maps) -> object:
+        return browse(maps, *self.args)
+
 
 class FindMap(Contract):
     method: Literal["open", "find"]
     args: Annotated[tuple[Identity], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> object:
+        saved = find(maps, *self.args)
+        if saved is None:
+            if self.method == "find":
+                return None
+            raise LookupError("Saved map was not found")
+        return saved.model_dump(
+            mode="json",
+            exclude_unset=False,
+            exclude={"problem"} if saved.problem is None else set(),
+        )
+
 
 class Related(ReferenceRead):
     method: Literal["related"]
 
+    def answer(self, maps: Maps) -> object:
+        return related(maps, *self.args)
+
 
 class Navigation(ReferenceRead):
     method: Literal["read"]
+
+    def answer(self, maps: Maps) -> object:
+        return navigation(maps, *self.args)
 
 
 class SaveRequest(Contract):
@@ -59,6 +82,9 @@ class SaveRequest(Contract):
 class Save(Contract):
     method: Literal["save"]
     args: Annotated[tuple[SaveRequest], BeforeValidator(arguments)]
+
+    def answer(self, maps: Maps) -> object:
+        return save(maps, *self.args)
 
 
 LIBRARY = TypeAdapter(Annotated[ListMaps | FindMap | Related | Save, Field(discriminator="method")])
@@ -88,19 +114,17 @@ class Document(Summary):
     metadata: ViewFormat | None = Field(alias="_atlasFormat", default=None, exclude=True)
 
 
-HEADS: Final = """
+HEADS: Final = SQL("""
 SELECT jsonb_build_object('mapId',h.map_id,'revision',h.revision,'name',r.name,
     'generatorVersion',r.generator_version,'saved',s.data)
 FROM map.heads h JOIN map.revisions r USING(map_id, revision)
 LEFT JOIN map.saved s ON s.map_id=h.map_id WHERE r.complete
-"""
+""")
 
 
 def document(row: Record) -> Document:
     current = MapRef.model_validate({"mapId": row["mapId"], "revision": row["revision"]})
-    name = row["name"]
-    if not isinstance(name, str):
-        raise ValueError("Missing map name")
+    name = NAME.validate_python(row["name"], strict=True)
     version = GENERATOR_VERSION.validate_python(row["generatorVersion"], strict=True)
     saved = row["saved"]
     if saved is not None:
@@ -146,7 +170,7 @@ def resolve_navigation(maps: Maps, state: State) -> State:
 
 def find(maps: Maps, map_id: MapId) -> Document | None:
     maps.require(map_id)
-    rows = maps.records(HEADS + " AND h.map_id=%s", map_id)
+    rows = maps.records(HEADS + SQL(" AND h.map_id=%s"), map_id)
     if not rows:
         return None
     doc = document(rows[0])
@@ -157,16 +181,16 @@ def browse(maps: Maps, cursor: MapId | None) -> Record:
     if isinstance(maps.access, Hosted):
         rows = maps.records(
             HEADS
-            + """ AND h.map_id>%s AND EXISTS
+            + SQL(""" AND h.map_id>%s AND EXISTS
             (SELECT 1 FROM map.owners o WHERE o.map_id=h.map_id AND o.subject=%s)
-            ORDER BY h.map_id""",
+            ORDER BY h.map_id"""),
             cursor or NIL,
             maps.access.subject,
         )
         more = False
     else:
         rows = maps.records(
-            HEADS + " AND h.map_id>%s ORDER BY h.map_id LIMIT %s", cursor or NIL, PAGE + 1
+            HEADS + SQL(" AND h.map_id>%s ORDER BY h.map_id LIMIT %s"), cursor or NIL, PAGE + 1
         )
         more = len(rows) > PAGE
         rows = rows[:PAGE]
@@ -206,27 +230,8 @@ def related(maps: Maps, ref: MapRef) -> Record:
     }
 
 
-def library(maps: Maps, payload: bytes) -> Record | None:
-
-    call = decode_cbor(payload, LIBRARY)
-    match call:
-        case ListMaps():
-            return browse(maps, call.args[0])
-        case FindMap():
-            saved = find(maps, call.args[0])
-            if saved is None:
-                if call.method == "find":
-                    return None
-                raise LookupError("Saved map was not found")
-            return saved.model_dump(
-                mode="json",
-                exclude_unset=False,
-                exclude={"problem"} if saved.problem is None else set(),
-            )
-        case Save():
-            return save(maps, call.args[0])
-        case Related():
-            return related(maps, call.args[0])
+def library(maps: Maps, payload: bytes) -> object:
+    return decode_cbor(payload, LIBRARY).answer(maps)
 
 
 def navigation(maps: Maps, ref: MapRef) -> Record:
@@ -332,8 +337,4 @@ def delete_map(maps: Maps, map_id: MapId) -> None:
             }
             retired = [loc for loc in candidates if loc not in still_used]
     if maps.idle:
-        for loc in retired:
-            try:
-                maps.storage.remove(loc)
-            except (OSError, BotoCoreError, ClientError):
-                logging.exception("Could not remove unreferenced asset %s", loc)
+        remove_unreferenced(maps.storage, retired)

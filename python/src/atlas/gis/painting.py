@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 import atlas_native
-from pydantic import BeforeValidator, Field
+from pydantic import BeforeValidator, Field, TypeAdapter
 
 from atlas.contracts import Contract, Identity, MapRef, Record, ReferenceRead, arguments
 from atlas.gis.assets import lookup
@@ -15,6 +15,9 @@ from atlas.gis.publication import head
 from atlas.maps.layout import Descriptor, Fraction, Raster
 
 type XY = Annotated[list[float], Field(min_length=2, max_length=2)]
+
+
+PATCH = TypeAdapter(bytes)
 
 
 class Brush(Contract):
@@ -77,9 +80,15 @@ class Terrain(Contract):
     method: Literal["terrain"]
     args: Annotated[tuple[MapRef, Edit], BeforeValidator(arguments)]
 
+    def answer(self, maps: Maps) -> Record:
+        return paint(maps, *self.args)
+
 
 class Step(ReferenceRead):
     method: Literal["undoTerrain", "redoTerrain"]
+
+    def answer(self, maps: Maps) -> Record:
+        return paint(maps, *self.args, self.method)
 
 
 class Rect(Contract):
@@ -154,10 +163,9 @@ def paint(maps: Maps, r: MapRef, action: Edit | Literal["undoTerrain", "redoTerr
         ).fetchone()
         if row is None:
             return status(maps, r, None)
-        if not isinstance(row[1], bytes):
-            raise ValueError("Invalid terrain patch")
+        patch = PATCH.validate_python(row[1], strict=True)
         rect, data = atlas_native.restore_terrain(
-            grid, asset.read(maps.storage, 0, asset.byte_length), row[1], redo
+            grid, asset.read(maps.storage, 0, asset.byte_length), patch, redo
         )
         maps.db.execute(
             "UPDATE map.terrain_history SET undone=%s WHERE map_id=%s AND revision=%s AND sequence=%s",

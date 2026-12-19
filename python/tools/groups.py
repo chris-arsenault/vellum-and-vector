@@ -112,7 +112,8 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
     result = session.publish(draft, "Stage groups")
     print("Publication", round(perf_counter() - publishing, 2), "seconds", flush=True)
     manifest = read(packs, result)
-    assert manifest.settings.through == schedule.limit and describe(maps, result)["layers"]
+    assert manifest.settings.through == schedule.limit
+    assert describe(maps, result)["layers"]
     seen = verify(
         manifest, read(packs, live_head(packs, manifest.parent)) if manifest.parent else None
     )

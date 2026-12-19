@@ -75,7 +75,7 @@ pub fn plan_edit(
             &mut || Id::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
             &spatial,
         )
-        .map_err(EditRejected::new_err)?;
+        .map_err(EditRejectedError::new_err)?;
         town::name(&mut draft, map.reference.map_id, &Names).map_err(invalid)?;
         let scope = change::Scope {
             store: &source,
@@ -153,7 +153,7 @@ pub fn mark_edit(
                         && map.layers.iter().any(|l| l.id == f.layer_id)
                 }) && authoring::in_locked_layer(f, real)
                 {
-                    return Err(EditRejected::new_err("Unlock the feature's layer first"));
+                    return Err(EditRejectedError::new_err("Unlock the feature's layer first"));
                 }
             }
         }
@@ -216,7 +216,7 @@ pub fn floor_shell(
         dump(&(built.map, built.features))
     })
 }
-pyo3::create_exception!(atlas_native, EditRejected, PyValueError);
+pyo3::create_exception!(atlas_native, EditRejectedError, PyValueError);
 
 /// Compute all variable-width footprints and marked hexes for one coordinate space.
 #[pyfunction]

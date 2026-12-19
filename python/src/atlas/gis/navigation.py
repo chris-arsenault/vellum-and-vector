@@ -1,7 +1,10 @@
 """Map-owned presentation changes. Polygon topology uses the shared precision kernel."""
 
+from __future__ import annotations
+
 import json
-from typing import Annotated, Literal
+from abc import ABC, abstractmethod
+from typing import Annotated, Literal, override
 
 import atlas_native
 from pydantic import BeforeValidator, Field
@@ -24,38 +27,106 @@ class State(Contract):
     regions: list[Region] = Field(default_factory=list[Region])
     views: list[View] = Field(default_factory=list[View])
 
+    def revised(
+        self, *, regions: list[Region] | None = None, views: list[View] | None = None
+    ) -> State:
+        return State(
+            version=self.version + 1,
+            regions=self.regions if regions is None else regions,
+            views=self.views if views is None else views,
+        )
+
+
+class Change(Contract, ABC):
+    """One change to how a map is presented. The descriptor is the map it belongs to."""
+
+    @abstractmethod
+    def change(self, state: State, descriptor: str) -> State: ...
+
 
 class Attachment(Contract):
     region_id: str = Field(alias="region_id")
     child: MapRef
 
 
-class Attach(Contract):
+class Attach(Change):
     kind: Literal["attachChild"]
     data: Attachment
 
+    @override
+    def change(self, state: State, descriptor: str) -> State:
+        link = self.data
+        current = next((r for r in state.regions if r.id == link.region_id), None)
+        if current is None:
+            raise ValueError("Unknown region")
+        if current.child and current.child.map_id != link.child.map_id:
+            raise ValueError("Open the existing finer map")
+        attached = current.model_copy(update={"child": link.child})
+        return state.revised(regions=[attached if r is current else r for r in state.regions])
 
-class PutRegion(Contract):
+
+class PutRegion(Change):
     kind: Literal["putRegion"]
     data: Region
 
+    @override
+    def change(self, state: State, descriptor: str) -> State:
+        return State.model_validate_json(
+            atlas_native.put_region(
+                descriptor, state.model_dump_json(), self.data.model_dump_json()
+            )
+        )
 
-class PutView(Contract):
+
+class PutView(Change):
     kind: Literal["putView"]
     data: View
 
+    @override
+    def change(self, state: State, descriptor: str) -> State:
+        return state.revised(views=[*(v for v in state.views if v.id != self.data.id), self.data])
 
-class Remove(Contract):
-    kind: Literal["removeRegion", "removeView"]
+
+class RemoveRegion(Change):
+    kind: Literal["removeRegion"]
     data: str
 
+    @override
+    def change(self, state: State, descriptor: str) -> State:
+        chosen = next((r for r in state.regions if r.id == self.data), None)
+        if (
+            not chosen
+            or chosen.child
+            or any(r.parent_id == self.data for r in state.regions)
+            or any(v.region_id == self.data for v in state.views)
+        ):
+            raise ValueError("Choose an existing unreferenced region")
+        return state.revised(regions=[r for r in state.regions if r is not chosen])
 
-type Change = Annotated[Attach | PutRegion | PutView | Remove, Field(discriminator="kind")]
+
+class RemoveView(Change):
+    kind: Literal["removeView"]
+    data: str
+
+    @override
+    def change(self, state: State, descriptor: str) -> State:
+        views = [v for v in state.views if v.id != self.data]
+        if len(views) == len(state.views):
+            raise ValueError("Unknown view")
+        return state.revised(views=views)
+
+
+type AnyChange = Annotated[
+    Attach | PutRegion | PutView | RemoveRegion | RemoveView, Field(discriminator="kind")
+]
 
 
 class Commit(Contract):
     method: Literal["commit"]
-    args: Annotated[tuple[MapRef, State, Change], BeforeValidator(arguments)]
+    args: Annotated[tuple[MapRef, State, AnyChange], BeforeValidator(arguments)]
+
+    def answer(self, maps: Maps) -> object:
+        return commit(maps, *self.args)
 
 
 def validate(maps: Maps, ref: MapRef, state: State, descriptor: str) -> None:
@@ -76,47 +147,9 @@ def validate(maps: Maps, ref: MapRef, state: State, descriptor: str) -> None:
                 raise ValueError("The finer map belongs to another parent")
 
 
-def change_state(descriptor: str, state: State, change: Change) -> State:
-    regions = list(state.regions)
-    views = list(state.views)
-    match change:
-        case PutRegion(data=region):
-            return State.model_validate_json(
-                atlas_native.put_region(
-                    descriptor, state.model_dump_json(), region.model_dump_json()
-                )
-            )
-        case Attach(data=link):
-            for index, current in enumerate(regions):
-                if current.id == link.region_id:
-                    if current.child and current.child.map_id != link.child.map_id:
-                        raise ValueError("Open the existing finer map")
-                    regions[index] = current.model_copy(update={"child": link.child})
-                    break
-            else:
-                raise ValueError("Unknown region")
-        case PutView(data=view):
-            views = [v for v in views if v.id != view.id] + [view]
-        case Remove(kind="removeRegion", data=identity):
-            chosen = next((r for r in regions if r.id == identity), None)
-            if (
-                not chosen
-                or chosen.child
-                or any(r.parent_id == identity for r in regions)
-                or any(v.region_id == identity for v in views)
-            ):
-                raise ValueError("Choose an existing unreferenced region")
-            regions.remove(chosen)
-        case Remove(data=identity):
-            views = [v for v in views if v.id != identity]
-            if len(views) == len(state.views):
-                raise ValueError("Unknown view")
-    return State(version=state.version + 1, regions=regions, views=views)
-
-
 def commit(maps: Maps, ref: MapRef, state: State, change: Change) -> Record:
     descriptor = json.dumps(describe(maps, ref))
     validate(maps, ref, state, descriptor)
-    result = change_state(descriptor, state, change)
+    result = change.change(state, descriptor)
     validate(maps, ref, result, descriptor)
     return result.model_dump(mode="json")

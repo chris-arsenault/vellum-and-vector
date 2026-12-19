@@ -5,6 +5,7 @@ import json
 import os
 from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from pathlib import Path
 from subprocess import check_output
 from tempfile import TemporaryDirectory
@@ -16,8 +17,10 @@ import atlas_native
 import cbor2
 import jwt
 import psycopg
+import pytest
 
 from atlas.contracts import RECORD, Record
+from atlas.generation import copperhead
 from atlas.gis.database import Database, Hosted, Lan, Maps
 from atlas.gis.service import Reply
 from atlas.gis.storage import Files
@@ -61,50 +64,61 @@ def job_checks(db: Database, root: Path, gen: Generation) -> None:
         return app.handle(Request("POST", "/api/jobs", body=json.dumps(body).encode()))
 
     data = post(app, "/api/maps/editing", {"method": "geology", "args": [{"action": "generators"}]})
-    assert data.status == 200
+    assert data.status == HTTPStatus.OK
     engines = ROWS.validate_python(cbor2.loads(data.body))
     assert [engine["version"] for engine in engines] == [2, 3]
     assert engines[1]["unavailableReason"] is None
-    assert submit({"name": "Lake", "seed": "11"}).status == 400
-    assert submit({"name": "Lake", "generatorVersion": 4}).status == 400
-    assert submit({"name": "Lake", "generatorVersion": 3, "local": {"kind": "city"}}).status == 400
+    assert submit({"name": "Lake", "seed": "11"}).status == HTTPStatus.BAD_REQUEST
+    assert submit({"name": "Lake", "generatorVersion": 4}).status == HTTPStatus.BAD_REQUEST
+    assert (
+        submit({"name": "Lake", "generatorVersion": 3, "local": {"kind": "city"}}).status
+        == HTTPStatus.BAD_REQUEST
+    )
     assert (
         submit(
             {"name": "Lake", "map": {"mapId": str(UUID(int=3)), "revision": str(UUID(int=10))}}
         ).status
-        == 403
+        == HTTPStatus.FORBIDDEN
     )
     with db.transaction(force_rollback=True):
         ref: Record = {"mapId": str(UUID(int=1)), "revision": str(UUID(int=16))}
         db.execute("UPDATE map.revisions SET generator_version=3 WHERE name='Island 1'")
-        assert submit({"name": "Mismatch", "map": ref, "generatorVersion": 2}).status == 400
+        assert (
+            submit({"name": "Mismatch", "map": ref, "generatorVersion": 2}).status
+            == HTTPStatus.BAD_REQUEST
+        )
     assert not workflow.started
     created = submit({"name": "Lake", "seed": 11, "targetThrough": 0})
-    assert created.status == 202, created
+    assert created.status == HTTPStatus.ACCEPTED, created
     job = RECORD.validate_json(created.body)
-    assert job["status"] == "queued" and str(workflow.started[0]) == job["jobId"]
-    assert RECORD.validate_python(job["request"])["generatorVersion"] == 3
+    assert job["status"] == "queued"
+    assert str(workflow.started[0]) == job["jobId"]
+    assert RECORD.validate_python(job["request"])["generatorVersion"] == copperhead.VERSION
     path = f"/api/jobs/{job['jobId']}"
-    assert app.handle(Request("GET", path)).status == 200
-    assert other.handle(Request("GET", path)).status == 403
-    assert other.handle(Request("POST", path + "/cancel")).status == 403
+    assert app.handle(Request("GET", path)).status == HTTPStatus.OK
+    assert other.handle(Request("GET", path)).status == HTTPStatus.FORBIDDEN
+    assert other.handle(Request("POST", path + "/cancel")).status == HTTPStatus.FORBIDDEN
     assert not workflow.stopped
     assert RECORD.validate_json(other.handle(Request("GET", "/api/jobs")).body) == {"jobs": []}
     canceled = app.handle(Request("POST", path + "/cancel"))
     assert RECORD.validate_json(canceled.body)["status"] == "canceled"
     assert workflow.stopped == [job["executionArn"]]
-    assert post(app, "/api/contexts", {"method": "list"}).status == 501
+    assert post(app, "/api/contexts", {"method": "list"}).status == HTTPStatus.NOT_IMPLEMENTED
     assert (
         post(
             app, "/api/maps/editing", {"method": "geology", "args": [{"action": "defaults"}]}
         ).status
-        == 200
+        == HTTPStatus.OK
     )
     assert (
         post(app, "/api/maps/editing", {"method": "geology", "args": [{"action": "start"}]}).status
-        == 501
+        == HTTPStatus.NOT_IMPLEMENTED
     )
-    assert post(app, "/api/catalogues", {"method": "list"}).status == 200
+    assert post(app, "/api/catalogues", {"method": "list"}).status == HTTPStatus.OK
+
+
+def signed_in(_issuer: str, _token: str) -> Record:
+    return {"sub": "reader"}
 
 
 def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
@@ -115,7 +129,7 @@ def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
         "api",
         "domain",
         "https://atlas.invalid",
-        lambda issuer, token: {"sub": "reader"},
+        signed_in,
     )
     flow = Executions()
     gateway = Gateway(
@@ -126,12 +140,12 @@ def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
         {"iss": "pool", "client_id": "web", "sub": "reader"}, "test" * 10, algorithm="HS256"
     )
     headers = {"authorization": f"Bearer {token}"}
-    assert gateway.handle(Request("GET", "/api/jobs")).status == 401
+    assert gateway.handle(Request("GET", "/api/jobs")).status == HTTPStatus.UNAUTHORIZED
     assert (
         gateway.handle(
             Request("POST", "/mcp", headers, b'{"method":"notifications/initialized"}')
         ).status
-        == 202
+        == HTTPStatus.ACCEPTED
     )
 
     def rpc(method: str, params: Record) -> Record:
@@ -143,7 +157,7 @@ def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
                 "body": json.dumps({"method": method, "id": 1, "params": params}),
             }
         )
-        assert result["statusCode"] == 200, result
+        assert result["statusCode"] == HTTPStatus.OK, result
         reply = RECORD.validate_json(base64.b64decode(str(result["body"])))
         return RECORD.validate_python(reply["result"])
 
@@ -152,7 +166,7 @@ def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
         assert not result.get("isError"), result
         return RECORD.validate_json(str(rows(result, "content")[0]["text"]))
 
-    assert len(rows(rpc("tools/list", {}), "tools")) == 14
+    assert len(rows(rpc("tools/list", {}), "tools")) == len(mcp.TOOLS)
     job = tool("start_generation", {"name": "Isle"})
     assert tool("job_status", {"jobId": job["jobId"]})["status"] == "queued"
     assert tool("cancel_job", {"jobId": job["jobId"]})["status"] == "canceled"
@@ -179,7 +193,8 @@ def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
         "creatorLayer": None,
     }
     edit = tool("apply_edit", {"map": ref, "command": action})
-    assert edit["created"] and edit["map"] == ref
+    assert edit["created"]
+    assert edit["map"] == ref
     assert (
         rows(tool("query_features", {"map": ref, "layer": "landmasses"}), "features")[0]["name"]
         == "Isle"
@@ -210,11 +225,11 @@ def gateway_checks(db: Database, root: Path, gen: Generation) -> None:
         "body": base64.b64encode(cbor2.dumps({"method": "open", "args": [ref]})).decode(),
         "headers": {**headers, "content-type": "application/cbor"},
     }
-    assert gateway.event(event)["statusCode"] == 200
+    assert gateway.event(event)["statusCode"] == HTTPStatus.OK
     event["headers"] = {"authorization": f"Bearer {other}", "content-type": "application/cbor"}
-    assert gateway.event(event)["statusCode"] == 403
+    assert gateway.event(event)["statusCode"] == HTTPStatus.FORBIDDEN
     event["headers"] = {"content-type": "application/cbor"}
-    assert gateway.event(event)["statusCode"] == 401
+    assert gateway.event(event)["statusCode"] == HTTPStatus.UNAUTHORIZED
     assert tool("geology", {"action": {"action": "defaults"}})["coasts"]
 
 
@@ -227,7 +242,10 @@ def harness(gen: Generation, root: Path) -> None:
             assert mcp.remote(url, Request("GET", "/?map=1")).body == b"editor"
             tools = mcp.Tools(lambda req: mcp.remote(url, req))
             reply = tools.rpc({"method": "tools/list", "id": 1})
-            assert reply and len(rows(RECORD.validate_python(reply["result"]), "tools")) == 11
+            assert reply
+            assert len(rows(RECORD.validate_python(reply["result"]), "tools")) == len(
+                mcp.TOOLS
+            ) - len(mcp.JOBS)
             assert RECORD.validate_python(tools.run("list_maps", {}))["maps"]
             result = check_output(
                 [
@@ -283,12 +301,8 @@ def migration_checks(db: Database, root: Path) -> None:
     for script in migrations_dir().glob("*.sql"):
         (tampered / script.name).write_bytes(script.read_bytes())
     (tampered / "001_map_schema.sql").write_bytes(b"-- modified applied migration\n")
-    try:
+    with pytest.raises(RuntimeError, match=r"Checksum mismatch for 001_map_schema\.sql"):
         initialize(db, scripts=tampered)
-    except RuntimeError as exc:
-        assert "Checksum mismatch for 001_map_schema.sql" in str(exc)
-    else:
-        raise AssertionError("Expected checksum mismatch for edited applied migration")
     failing = root / "failing_migrations"
     failing.mkdir()
     for script in migrations_dir().glob("*.sql"):
@@ -296,12 +310,8 @@ def migration_checks(db: Database, root: Path) -> None:
     (failing / "999_broken.sql").write_bytes(
         b"CREATE TABLE map.broken_probe (id int);\nSELECT * FROM map.nonexistent_table;\n"
     )
-    try:
+    with pytest.raises(psycopg.Error):
         initialize(db, scripts=failing)
-    except psycopg.Error:
-        pass
-    else:
-        raise AssertionError("Expected broken migration to fail")
     assert db.execute("SELECT to_regclass('map.broken_probe')").fetchone() == (None,)
     after = [
         (row[0], row[1])
@@ -332,15 +342,15 @@ def local_checks(db: Database, root: Path) -> None:
             Maps(db, Lan(), Files(root / "maps")), gen, contexts=Contexts(root / "resources")
         )
         inventory = post(app, "/api/contexts", {"method": "list"})
-        assert inventory.status == 200, inventory
+        assert inventory.status == HTTPStatus.OK, inventory
         assert RECORD.validate_python(cbor2.loads(inventory.body))["maps"]
         assert (
             post(
                 app, "/api/maps/editing", {"method": "geology", "args": [{"action": "defaults"}]}
             ).status
-            == 200
+            == HTTPStatus.OK
         )
-        assert app.handle(Request("GET", "/api/jobs")).status == 404
+        assert app.handle(Request("GET", "/api/jobs")).status == HTTPStatus.NOT_FOUND
         pack = root / "resources" / ".geology" / str(UUID(int=2))
         pack.mkdir(parents=True)
         (root / "maps" / "loose.tif").write_bytes(b"temp")
@@ -352,8 +362,9 @@ def local_checks(db: Database, root: Path) -> None:
                 "request": {"kind": "map", "id": str(UUID(int=1)), "descendants": True},
             },
         )
-        assert deleted.status == 200, deleted
-        assert not pack.exists() and not (root / "maps" / "loose.tif").exists()
+        assert deleted.status == HTTPStatus.OK, deleted
+        assert not pack.exists()
+        assert not (root / "maps" / "loose.tif").exists()
         assert RECORD.validate_python(cbor2.loads(deleted.body))["cleanup"] == []
 
 

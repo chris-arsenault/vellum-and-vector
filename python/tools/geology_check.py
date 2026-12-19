@@ -18,7 +18,7 @@ from atlas.generation.packs import Disk, manifest_key
 from atlas.generation.workspace import Workspace
 from atlas.gis.database import Hosted, Lan, Maps
 from atlas.gis.description import describe
-from atlas.gis.inspection import readings
+from atlas.gis.inspection import bands, readings
 from atlas.gis.library import SaveRequest, find, save
 from atlas.gis.navigation import State
 from atlas.gis.storage import Files
@@ -59,10 +59,12 @@ def published_gis(lan: Application, hosted: Application, store: Disk, parent: Ma
     assert any(t.kind == "surface-current" and t.count > 0 for t in oceans.catalog.feature_types)
     space = UUID(str(desc["primarySpaceId"]))
     sites = [[x * 5e5, y * 5e5] for x in range(1, 12) for y in range(1, 6)]
-    sea = readings(hosted.maps, parent, space, sites, ["raster:sea-temperature"])
+    measured = bands(hosted.maps, parent, space)
+    temperature = [band for band in measured if band.layer == "raster:sea-temperature"]
+    sea = readings(hosted.maps, parent, sites, temperature)
     assert any(sea)
     assert not all(sea)
-    fields = readings(hosted.maps, parent, space, [[1e6, 1e6]], None)[0]
+    fields = readings(hosted.maps, parent, [[1e6, 1e6]], measured)[0]
     assert {
         "raster:wind-speed",
         "raster:temperature",
