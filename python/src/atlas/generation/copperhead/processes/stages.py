@@ -10,7 +10,7 @@ import atlas_native
 
 from atlas.generation.copperhead.catalogues.magic.veil import coastal
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.products.climate import Atmosphere, Ocean, Thermal
+from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import Landforms, Raised
 from atlas.generation.copperhead.products.magic import (
@@ -28,7 +28,7 @@ from atlas.generation.copperhead.products.terrain import Elevation
 from atlas.generation.copperhead.scale import Bounds, Scale
 
 from . import climate, coherence, continents, landforms, magic, provinces
-from .climate import AirInputs, SeaInputs, ThermalModel
+from .climate import AirInputs, MoistureModel, SeaInputs, ThermalModel
 from .coherence import Summits
 from .continents import Coast
 from .magic.tears import Contacts, dislocate, tears
@@ -294,6 +294,30 @@ def make_temperature(w: World, parent: World | None) -> World:
     return w.adding(model.solve(w.seed, parent.thermal, parent.atmosphere.wind))
 
 
+def moisture_model(w: World) -> MoistureModel:
+    air = w.air_temperature(*w.stations.grid.points())
+    return MoistureModel(
+        w.stations,
+        w.chart,
+        w.atmosphere.wind,
+        w.sea_c,
+        air.mean_c,
+        w.storminess,
+        w.ocean.upwelling,
+        w.breath,
+        w.thirst,
+        w.doors(),
+        w.run.moisture,
+    )
+
+
+def make_moisture(w: World, parent: World | None) -> World:
+    model = moisture_model(w)
+    if parent is None:
+        return w.adding(model.solve(w.seed))
+    return w.adding(model.solve(w.seed, parent.moisture, parent.atmosphere.wind))
+
+
 @dataclass(frozen=True)
 class Stage:
     name: str
@@ -322,6 +346,7 @@ STAGES = (
     Stage("wind", (Atmosphere,), make_wind),
     Stage("ocean-circulation", (Ocean,), make_ocean),
     Stage("temperature", (Thermal,), make_temperature),
+    Stage("moisture", (Moisture,), make_moisture),
 )
 NAMES = tuple(stage.name for stage in STAGES)
 
@@ -345,7 +370,7 @@ def advance(
     w: World,
     parent: World | None = None,
     *,
-    through: str = "temperature",
+    through: str = NAMES[-1],
     timings: dict[str, float] | None = None,
 ) -> World:
     """Run every unfinished stage in order, up to and including this one."""
@@ -363,7 +388,7 @@ def generate(
     run: Run,
     parent: World | None = None,
     *,
-    through: str = "temperature",
+    through: str = NAMES[-1],
     timings: dict[str, float] | None = None,
 ) -> World:
     return advance(World(run), parent, through=through, timings=timings)
@@ -373,7 +398,7 @@ def region(
     parent: World,
     bounds: Bounds,
     *,
-    through: str = "temperature",
+    through: str = NAMES[-1],
     timings: dict[str, float] | None = None,
 ) -> World:
     """Refine part of a map with the author's choices unchanged."""

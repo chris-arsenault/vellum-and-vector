@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from shapely.affinity import translate
 
 from atlas.contracts import MapRef
-from atlas.generation.controls import OceanCirculation, Temperature, Wind, WorldPast
+from atlas.generation.controls import Moisture, OceanCirculation, Temperature, Wind, WorldPast
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.landforms.mountains import Crests
 from atlas.generation.copperhead.families.landforms import feature, outline
@@ -24,6 +24,7 @@ from atlas.generation.copperhead.processes.provinces import Declaration
 from atlas.generation.copperhead.processes.world import Run, World
 from atlas.generation.copperhead.products.climate import (
     CurrentControls,
+    MoistureControls,
     ThermalControls,
     WindControls,
 )
@@ -225,6 +226,11 @@ def climate_controls(run: Run, change: Record, *, regional: bool) -> Run:
         return replace(
             run, thermal=ThermalControls.model_validate({**data, "calibration": calibration})
         )
+    if change.get("owner") == "moisture":
+        water = Moisture.model_validate(change.get("controls"))
+        return replace(
+            run, moisture=MoistureControls.model_validate(water.model_dump(by_alias=False))
+        )
     if change.get("owner") == "wind":
         wind = Wind.model_validate(change.get("controls"))
         return replace(run, wind=WindControls.model_validate(wind.model_dump(by_alias=False)))
@@ -233,7 +239,7 @@ def climate_controls(run: Run, change: Record, *, regional: bool) -> Run:
         current = run.scale.planet
         planet = Planet.model_validate({**current.model_dump(), **past.model_dump(by_alias=False)})
         return replace(run, scale=run.scale.model_copy(update={"planet": planet}))
-    raise ValueError("Choose temperature, ocean-circulation, wind or world-past")
+    raise ValueError("Choose moisture, temperature, ocean-circulation, wind or world-past")
 
 
 def edit(w: World, change: Record, *, regional: bool) -> Run:

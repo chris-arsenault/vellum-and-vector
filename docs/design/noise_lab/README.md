@@ -136,6 +136,17 @@ reports median thermal solve time with wind, ocean and magic samples ready.
 The separately timed maritime traversal is included in that solve.
 Rendering, diagnostics and GIS publication are excluded.
 
+## Moisture
+
+```sh
+scripts/science moisture --seed 7
+scripts/science moisture --reuse --repeat 7
+```
+
+Each sheet in `.artifacts/noise-lab/out/moisture/` shows annual rain with
+surface wind, aridity, seasonal contrast and fog. `moisture.json` holds the
+dry, middle and wet land rainfall of each level and the median solve time.
+
 ## Geology
 
 Run `scripts/science geology --seed 7` for a world, a region around the

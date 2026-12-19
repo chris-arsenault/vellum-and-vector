@@ -224,6 +224,13 @@ def weather(w: World, x: Field, y: Field) -> tuple[Weather, ...]:
             w.sea_temperature(x, y),
             marine=True,
         ),
+        Weather(
+            "raster:precipitation",
+            "Annual precipitation",
+            "mm/year",
+            "Moisture",
+            w.moisture.sample(x, y).annual_mm,
+        ),
     )
 
 

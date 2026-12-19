@@ -10,7 +10,7 @@ from atlas.generation.copperhead.catalogues.fields import Carry
 from atlas.generation.copperhead.products.climate import Thermal, ThermalControls, Wind
 from atlas.generation.copperhead.scale import Scale
 
-from .exposure import PAD, Stations, relief
+from .exposure import PAD, Stations
 from .maritime import Links, marine_air, maritime_path
 from .planetary import PlanetaryGrid, gradient, smooth
 
@@ -58,9 +58,7 @@ class ThermalModel:
         sigma = max(1.0, min(1.5, SLOPE_M / step))
         slope = ndi.gaussian_filter(padded, sigma, truncate=3.0)
         rise = gradient(slope, wraps=False)[1][inside] * np.sign(latitude) / step
-        weight = smooth(np.full_like(ground, (SLOPE_M - step) / 20_000.0))
-        around = ndi.gaussian_filter(padded, 3.5, truncate=3.0)[inside]
-        hollow = weight * smooth((around - ground) / relief(step * 3.5))
+        hollow = s.hollows(exterior)
         shelter = self.wind.shelter
         sun = (
             np.clip(75 * rise, -2.2, 2.2) * smooth(np.abs(latitude) / 30) * (0.65 + 0.55 * shelter)

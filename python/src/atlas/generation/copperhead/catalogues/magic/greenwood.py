@@ -225,6 +225,11 @@ def filaments(f: Frame, substrate: Field, start: Field, open_ground: Field) -> F
     return np.tanh(4 * skeleton) * open_ground
 
 
+def breath(vitality: Field) -> Field:
+    """Roots that reach deep water wet the passing air, where the canopy is alive."""
+    return np.clip(vitality, 0.0, 1.0)
+
+
 def canopy_drag(vitality: Field) -> Field:
     """Shelter grows with the fraction of air intercepted by living canopy."""
     return 1 - np.exp(-1.4 * vitality)

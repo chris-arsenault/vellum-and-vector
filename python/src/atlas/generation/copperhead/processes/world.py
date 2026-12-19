@@ -28,6 +28,8 @@ from atlas.generation.copperhead.products.climate import (
     FREEZING_C,
     Atmosphere,
     CurrentControls,
+    Moisture,
+    MoistureControls,
     Ocean,
     Temperature,
     Thermal,
@@ -79,6 +81,7 @@ class Run:
     wind: WindControls = field(default_factory=WindControls)
     currents: CurrentControls = field(default_factory=CurrentControls)
     thermal: ThermalControls = field(default_factory=ThermalControls)
+    moisture: MoistureControls = field(default_factory=MoistureControls)
 
 
 def total(causes: Mapping[str, Field]) -> Field:
@@ -185,6 +188,10 @@ class World:
     @property
     def thermal(self) -> Thermal:
         return self.read(Thermal)
+
+    @property
+    def moisture(self) -> Moisture:
+        return self.read(Moisture)
 
     # Where the map is.
 
@@ -295,9 +302,20 @@ class World:
         return pressure.marine_force(self.pressure, self.terrain.grid, shore, s.grid, s.coast)
 
     @cached_property
+    def vitality(self) -> Field:
+        return self.strongest(self.greenwood.sample(self.terrain.grid, "vitality"))
+
+    @property
     def canopy(self) -> Field:
-        vitality = self.greenwood.sample(self.terrain.grid, "vitality")
-        return greenwood.canopy_drag(self.strongest(vitality))
+        return greenwood.canopy_drag(self.vitality)
+
+    @property
+    def breath(self) -> Field:
+        return greenwood.breath(self.vitality)
+
+    @property
+    def thirst(self) -> Field:
+        return salt.thirst(self.crust)
 
     @cached_property
     def charge(self) -> Field:

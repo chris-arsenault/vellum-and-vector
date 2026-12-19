@@ -31,24 +31,16 @@ their host reach, lake or mouth directly.
 
 ## What can run first
 
-Ice needs real forcing. [Planet](../../python/src/atlas/generation/copperhead/planet.py)
-estimates air temperatures for geology. It cannot tell how much snow a
-mountain receives or how exposed a bay is. V2 has temperature, moisture,
-ocean circulation and world history upstream of ice.
-
-Start in the harness with a real Copperhead geology result and explicit
-fields for mean air temperature and seasonal range in °C, precipitation in
-mm/year and marine exposure, plus past glacial cooling in °C. Sample these
-through the same interface the upstream products will supply. Use supplied
-source identity and potential for aurora associations where available.
-Ice owns neither climate generation nor magic source placement. The
+The climate stages supply ice with what it needs. A finished
+[World](../../python/src/atlas/generation/copperhead/processes/world.py)
+answers mean air temperature and seasonal range in °C and annual
+precipitation in mm at any point. Marine exposure and storminess are held on
+its climate stations. `WorldPast` holds the
+cooling, rainfall and sea level of the glacial maximum. Ice owns neither
+climate generation nor magic source placement. The
 [product requirements](../product-spec.md) for Fire-driven basal melt
 and Aurora charge transport belong with their eventual physical inputs.
 An Aurora association alone does not implement those interactions.
-
-This lets us exercise the complete ice process in isolation. Ordinary
-world generation needs the upstream producers connected before we can
-claim end-to-end hydrology. Keep the supplied cases in the harness.
 
 ## Ice design
 

@@ -75,6 +75,7 @@ def main():
     wind.register(sub, DEFAULT_OUT / "wind")
     wind.register(sub, DEFAULT_OUT / "ocean", name="ocean")
     wind.register(sub, DEFAULT_OUT / "temperature", name="temperature")
+    wind.register(sub, DEFAULT_OUT / "moisture", name="moisture")
     magic.register(sub, DEFAULT_OUT / "magic")
 
     p_cst = sub.add_parser("coasts", help="Render 16 3D coastal margins, fjords, rias & barrier lagoons + 1x/5x/25x zoom")
@@ -147,6 +148,8 @@ def main():
         paths = magic.run(args)
     elif args.cmd == "temperature":
         paths = wind.temperature(args)
+    elif args.cmd == "moisture":
+        paths = wind.moisture(args)
     elif args.cmd == "ocean":
         paths = wind.ocean(args)
     elif args.cmd == "wind":

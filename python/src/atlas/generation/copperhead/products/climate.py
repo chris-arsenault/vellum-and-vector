@@ -205,3 +205,51 @@ class Thermal:
         for anchor in self.anchors:
             mean += anchor.weight(x, y, self.period) * (anchor.value - mean)
         return Temperature(mean, read(self.seasonal_range_c * swing))
+
+
+class MoistureControls(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    wetness: float = Parameter(default=1, ge=0)
+    # Ground gives back much of the rain it takes, so sea air stays damp far inland.
+    drying_reach_metres: float = Parameter(default=5_000_000, gt=0)
+    orographic_contrast: float = Parameter(default=1, ge=0)
+    storm_contribution: float = Parameter(default=1, ge=0)
+    anchors: tuple[Bearing, ...] = ()
+
+
+@dataclass(frozen=True)
+class Rainfall:
+    annual_mm: Field
+    # Water the air would take from wet ground over a year.
+    demand_mm: Field
+    seasonal_contrast: Field
+    fog: Field
+
+    @property
+    def aridity(self) -> Field:
+        return np.clip(1 - self.annual_mm / np.maximum(self.demand_mm, 1.0), 0.0, 1.0)
+
+
+@dataclass(frozen=True)
+class Moisture:
+    """Rain as the wind, sea and storms made it. Their magic is already in it."""
+
+    grid: Grid
+    wraps: bool
+    period: float | None
+    # What the air still holds, against air off the warmest sea.
+    vapour: Field
+    annual_mm: Field
+    demand_mm: Field
+    seasonal_contrast: Field
+    fog: Field
+    anchors: tuple[Bearing, ...]
+
+    def sample(self, x: Field, y: Field) -> Rainfall:
+        def read(values: Field) -> Field:
+            return self.grid.linear(values, x, y, wraps=self.wraps)
+
+        rain = read(self.annual_mm)
+        for anchor in self.anchors:
+            rain += anchor.weight(x, y, self.period) * (anchor.value - rain)
+        return Rainfall(rain, read(self.demand_mm), read(self.seasonal_contrast), read(self.fog))

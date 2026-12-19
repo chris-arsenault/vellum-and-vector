@@ -14,6 +14,12 @@ All notable user-visible changes are recorded here.
   before this change stay viewable but cannot be refined or rerun, so generate a new world.
   [Copperhead](docs/design/copperhead.md#world-state-and-interactions)
 
+- New Copperhead worlds have rain. The **Annual precipitation** layer shows wet windward coasts,
+  rain shadows, subtropical deserts and an equatorial rain belt. Fire country draws rain,
+  Aurora ground is dry, living Greenwood wets the land downwind and Salt dries it. The
+  Generation sidebar's moisture controls apply to the world map.
+  [Moisture](docs/design/copperhead.md#moisture)
+
 - A refined map's Generation sidebar names what its parent map has changed or gained since
   the map was drawn, and **Refresh from parent** takes it up while keeping the map's pins,
   instructions and settings. [Using the atlas](docs/using-the-atlas.md#working-through-stages-on-the-lan)

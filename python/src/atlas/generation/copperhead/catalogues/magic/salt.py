@@ -265,6 +265,11 @@ def smoothness(deposit: Field) -> Field:
     return 1 + 0.25 * np.tanh(deposit)
 
 
+def thirst(deposit: Field) -> Field:
+    """Dry crust draws water out of the air that crosses it."""
+    return np.tanh(deposit)
+
+
 def seasonal_swing(deposit: Field, dissolved: Field) -> Field:
     """Dry crust heats and cools fast. Standing brine evens out the year."""
     return 1 + 0.35 * (np.tanh(deposit) - np.tanh(dissolved))

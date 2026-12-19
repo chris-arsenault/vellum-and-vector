@@ -17,6 +17,7 @@ def register(sub, out, *, name="wind"):
         "wind": "Inspect circulation, lee shelter and magical forcing",
         "ocean": "Inspect sea temperature, currents and coastal exchange",
         "temperature": "Inspect mean temperature and seasonal range along a mountainous coast",
+        "moisture": "Inspect rainfall, aridity, its season and fog along a mountainous coast",
     }
     p = sub.add_parser(name, help=help_text[name])
     p.add_argument("--seed", type=int, default=7)
@@ -113,8 +114,8 @@ def levels(args, controls, stats):
                     parent.scale,
                     args.focus
                     or (
-                        shoreline(parent, mountains=args.cmd == "temperature")
-                        if args.cmd in ("ocean", "temperature")
+                        shoreline(parent, mountains=args.cmd != "ocean")
+                        if args.cmd != "wind"
                         else lee(
                             parent.atmosphere.wind,
                             parent.scale,
@@ -125,7 +126,7 @@ def levels(args, controls, stats):
                 g = region(parent, bounds, through="coherence")
             path.write_bytes(checkpoint.encode(g))
         stats[name] = {"bounds": g.scale.bounds, "seed": g.seed}
-        for stage in ("wind", "ocean-circulation", "temperature"):
+        for stage in ("wind", "ocean-circulation", "temperature", "moisture"):
 
             def solve(g=g, parent=parent, stage=stage):
                 # A fresh copy holds no cached station fields.
@@ -572,5 +573,43 @@ def temperature(args):
         )
         paths.append(save(fig, args.out / f"{name}.png"))
     report = args.out / "temperature.json"
+    report.write_text(json.dumps(stats, indent=2) + "\n")
+    return [*paths, report]
+
+
+def moisture(args):
+    import matplotlib.pyplot as plt
+    from atlas.generation.copperhead.products.climate import WindControls
+
+    if args.repeat < 1:
+        raise ValueError("Choose at least one timing repetition")
+    args.out.mkdir(parents=True, exist_ok=True)
+    paths, stats = [], {"repetitions": args.repeat}
+    controls = WindControls(bearing_degrees=args.bearing)
+    for name, g in zip(
+        ("world", "region", "nested"), levels(args, controls, stats), strict=True
+    ):
+        wind, made = g.atmosphere.wind, g.moisture
+        rain = made.sample(*made.grid.points())
+        land = g.stations.coast > 0
+        if land.any():
+            stats[name]["land_rain_mm"] = [
+                float(v) for v in np.percentile(rain.annual_mm[land], (5, 50, 95))
+            ]
+        fig, axes = plt.subplots(2, 2, figsize=(14, 9), layout="constrained")
+        for ax, (title, field, palette, limits, flow) in zip(
+            axes.flat,
+            (
+                ("Annual rain · mm", rain.annual_mm, "YlGnBu", (0, 2500), True),
+                ("Aridity", rain.aridity, "YlOrBr", (0, 1), False),
+                ("Seasonal contrast", rain.seasonal_contrast, "magma", (0, 1), False),
+                ("Fog", rain.fog, "Greys_r", (0, 1), False),
+            ),
+            strict=True,
+        ):
+            plot(ax, g, wind, title, field, palette=palette, limits=limits, flow=flow)
+        fig.suptitle(f"{name.title()}    /    {g.scale.width / 1000:.0f} km across")
+        paths.append(save(fig, args.out / f"{name}.png"))
+    report = args.out / "moisture.json"
     report.write_text(json.dumps(stats, indent=2) + "\n")
     return [*paths, report]

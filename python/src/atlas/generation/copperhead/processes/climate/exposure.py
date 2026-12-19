@@ -9,7 +9,7 @@ from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.fields import Drift, Part
-from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.products.climate import Circulation, Flow, Wind, WindControls
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
@@ -18,6 +18,7 @@ from .planetary import gradient, smooth, unit
 
 # Three standard deviations of the widest local average, beyond all four probes.
 PAD = 9
+VALLEY_M = 25_000.0
 
 
 def relief(distance: float) -> float:
@@ -71,6 +72,15 @@ class Stations:
         )
         heights[PAD:-PAD, PAD:-PAD] = dry
         return padded, heights
+
+    def hollows(self, exterior: Wind | None) -> Field:
+        """How deep each station sits below the ground around it, once maps resolve valleys."""
+        _, padded = self.terrain(exterior)
+        ground = padded[PAD:-PAD, PAD:-PAD]
+        around = ndi.gaussian_filter(padded, 3.5, truncate=3.0)[PAD:-PAD, PAD:-PAD]
+        step = self.grid.step
+        resolved = smoothstep(0.0, 1.0, (VALLEY_M - step) / 20_000.0)
+        return resolved * smooth((around - ground) / relief(step * 3.5))
 
     def heading(
         self, flow: Flow, controls: WindControls, slopes: tuple[Field, Field]

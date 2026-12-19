@@ -791,6 +791,7 @@ file, and World calls them by name.
 | `marine_force` | Pressure drives currents and lifts cold water onto shelves |
 | `storm_ground`, `storminess` | Storms rise under cold air, grow over Fire, are pinned by Aurora and spare Hallowed ground |
 | `wind_mobility`, `canopy` | Pressure and Aurora hold wind back, Salt flats let it run, Greenwood adds drag |
+| `breath`, `thirst` | Living Greenwood wets the passing air, Salt crust dries it |
 | `doors` | Veil joins two distant places |
 
 Stored temperatures are natural. The magical change is added when the World
@@ -924,12 +925,34 @@ The checkpoint retains the background, marine anomaly, local adjustment, seasona
 range and travel costs. The [temperature harness](noise_lab/README.md#air-temperature)
 shows the local contributions separately.
 
+### Moisture
+
+[Moisture](../../python/src/atlas/generation/copperhead/processes/climate/moisture.py)
+follows each station's air back along the wind to the sea it came from. Warm
+water gives it more to carry. Followed forward again, the air dries slowly
+over land, loses water to every new height it climbs and arrives drier still
+below a ridge it has crossed. It wets over living Greenwood and dries over
+Salt crust. Air leaving a Veil door is as damp as the place it entered.
+
+The air yields rain where it rises, which is into a low, up the slope in its
+way or poleward. Under a high it keeps its water. Fire country draws rain
+this way and ground under Aurora curtains is dry. Storms and monsoons add
+their own rain. Water raised from the deep fogs the facing coast, and
+sheltered hollows trap fog on maps fine enough to resolve a valley.
+
+The product holds annual rain in millimetres, the water the air could take
+from wet ground, seasonal contrast, fog and the vapour the air still carries.
+The sea, wind, storms and air it reads already hold their magic, so it is
+stored whole. A child takes its parent's vapour where air enters the map.
+It keeps the parent's rain and demand over the same country and lets finer
+ground move them about within it. Rainfall anchors act at sampling time.
+
 ### Climate publication
 
-The atlas publishes wind speed, sea surface temperature, mean air temperature
-and seasonal range on a coarser display grid. Sea temperature uses the land
-polygons to mask dry pixels. The two air temperature rasters cover land
-and water in degrees Celsius.
+The atlas publishes wind speed, sea surface temperature, mean air temperature,
+seasonal range and annual precipitation on a coarser display grid. Sea temperature uses the land
+polygons to mask dry pixels. The two air temperature rasters and precipitation cover
+land and water.
 Wind arrows and Pressure storm tracks belong to `vector:climate`.
 Surface and Pressure currents belong to `vector:oceans`. The
 [science harness](noise_lab/README.md#atmospheric-circulation) shows
