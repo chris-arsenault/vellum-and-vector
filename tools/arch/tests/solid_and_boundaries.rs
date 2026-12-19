@@ -183,6 +183,33 @@ fn clean_workspace_with_transitive_frozen_subtypes_passes() {
 }
 
 #[test]
+fn a_subpackage_imported_through_its_parent_is_judged_as_the_subpackage() {
+    for (line, reaches_in) in [
+        ("from pkg.processes import open\n", false),
+        ("from pkg.processes import open, helper\n", true),
+        ("from pkg.processes import closed\n", true),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let mut manifest = seed_clean_workspace(tmp.path());
+        write_repo_file(tmp.path(), "src/pkg/processes/open.py", "");
+        write_repo_file(tmp.path(), "src/pkg/processes/closed.py", "");
+        write_repo_file(tmp.path(), "src/pkg/runner/run.py", line);
+        let processes = manifest.components.get_mut("processes").unwrap();
+        processes.public_contracts = vec!["pkg.processes.open".to_string()];
+        let mut runner = processes.clone();
+        runner.paths = vec!["src/pkg/runner/**/*.py".to_string()];
+        runner.public_contracts = vec![];
+        manifest.components.insert("runner".to_string(), runner);
+        let rules = run_check(tmp.path(), &manifest);
+        assert_eq!(
+            rules.contains(&"ARCH-ENCAP".to_string()),
+            reaches_in,
+            "{line} gave {rules:?}"
+        );
+    }
+}
+
+#[test]
 fn catches_dip_inversion_and_encapsulation_bypass() {
     let tmp = TempDir::new().unwrap();
     let mut manifest = seed_clean_workspace(tmp.path());

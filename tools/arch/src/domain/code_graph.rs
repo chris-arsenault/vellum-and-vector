@@ -189,21 +189,24 @@ impl CodeGraph {
 
     pub fn resolve_import_target_file(&self, edge: &ImportEdge) -> Vec<&str> {
         let mut resolved = Vec::new();
-        if let Some(file) = self.module_to_file.get(&edge.resolved_module) {
-            resolved.push(file.as_str());
-        }
         let sep = if edge.resolved_module.starts_with("crate") {
             "::"
         } else {
             "."
         };
+        // A submodule's name leads to that submodule. Any other name, or none, comes
+        // from the named module itself.
+        let mut from_module = edge.imported_names.is_empty();
         for name in &edge.imported_names {
             let candidate = format!("{}{sep}{name}", edge.resolved_module);
-            if let Some(file) = self.module_to_file.get(&candidate)
-                && !resolved.contains(&file.as_str())
-            {
-                resolved.push(file.as_str());
+            match self.module_to_file.get(&candidate) {
+                Some(file) if !resolved.contains(&file.as_str()) => resolved.push(file.as_str()),
+                Some(_) => {}
+                None => from_module = true,
             }
+        }
+        if from_module && let Some(file) = self.module_to_file.get(&edge.resolved_module) {
+            resolved.push(file.as_str());
         }
         resolved
     }
