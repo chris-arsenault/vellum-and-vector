@@ -109,7 +109,7 @@ module "api_lambda" {
     COGNITO_DOMAIN               = module.ctx.cognito.domain
     JWT_ISSUER                   = module.ctx.cognito.issuer
     KEY_ISSUER                   = nonsensitive(data.aws_ssm_parameter.key_issuer.value)
-    ALLOWED_CLIENT_IDS           = module.cognito_app.client_id
+    ALLOWED_CLIENT_IDS           = local.web_client_id
     GENERATION_STATE_MACHINE_ARN = aws_sfn_state_machine.generation.arn
   }
 
@@ -323,6 +323,22 @@ resource "aws_lb_listener_rule" "api_authenticated" {
     jwt_validation {
       issuer        = module.ctx.cognito.issuer
       jwks_endpoint = module.ctx.cognito.jwks
+
+      additional_claim {
+        name   = "client_id"
+        format = "single-string"
+        values = [local.web_client_id]
+      }
+      additional_claim {
+        name   = "ahara_apps"
+        format = "string-array"
+        values = ["vellum-and-vector"]
+      }
+      additional_claim {
+        name   = "token_use"
+        format = "single-string"
+        values = ["access"]
+      }
     }
   }
 

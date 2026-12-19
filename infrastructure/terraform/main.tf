@@ -39,7 +39,7 @@ module "frontend" {
     apiBaseUrl        = "https://${local.api_hostname}"
     cognitoDomain     = module.ctx.cognito.domain
     cognitoUserPoolId = module.ctx.cognito.user_pool_id
-    cognitoClientId   = module.cognito_app.client_id
+    cognitoClientId   = local.web_client_id
     mcpUrl            = "https://${local.api_hostname}/mcp"
   }
 }
