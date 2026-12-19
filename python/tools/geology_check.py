@@ -62,7 +62,9 @@ def published_gis(lan: Application, hosted: Application, store: Disk, parent: Ma
     assert any(sea)
     assert not all(sea)
     fields = readings(hosted.maps, parent, space, [[1e6, 1e6]], None)[0]
-    assert "raster:wind-speed" in {str(r["layerId"]) for r in fields}
+    assert {"raster:wind-speed", "raster:temperature", "raster:seasonal-range"} <= {
+        str(r["layerId"]) for r in fields
+    }
     assert not {
         "raster:wind-shelter",
         "raster:wind-reversal",
@@ -133,6 +135,9 @@ def check_air(saved: Saved, regional: Saved) -> None:
     assert saved.ocean is not None
     assert regional.ocean is not None
     assert saved.ocean.surface.speed.max() > 0
+    assert saved.thermal is not None
+    assert regional.thermal is not None
+    assert regional.thermal.seasonal_range_c.max() > 0
 
 
 def check(root: Path) -> None:
