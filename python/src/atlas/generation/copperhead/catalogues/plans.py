@@ -3,9 +3,9 @@
 from dataclasses import dataclass
 
 from atlas.generation.copperhead.arrays import XY
-from atlas.generation.copperhead.shapes import Curve
 
-from .selection import Entry, ramp, unit
+from .preferences import Breakup, LandSize, Latitude
+from .selection import Entry
 
 
 @dataclass(frozen=True)
@@ -82,15 +82,15 @@ class Assembly:
 @dataclass(frozen=True)
 class Plan(Entry):
     shape: Assembly
-    area_share: Curve
-    fragmentation: Curve
-    poleward_share: Curve
+    size: LandSize
+    breakup: Breakup
+    latitude: Latitude
 
     def weight(self, g: Ground) -> float:
         return (
-            ramp(self.area_share, unit(g.share))
-            * ramp(self.fragmentation, unit(g.fragmentation))
-            * ramp(self.poleward_share, unit(g.poleward))
+            self.size.value_at(g.share)
+            * self.breakup.value_at(g.fragmentation)
+            * self.latitude.value_at(g.poleward)
         )
 
 
@@ -116,9 +116,9 @@ PLANS: tuple[Plan, ...] = (
             ),
             Outline((220000.0, 420000.0), 0.55),
         ),
-        area_share=((0.05, 0.6), (0.25, 1.1), (0.65, 0.9)),
-        fragmentation=((0.0, 1.6), (0.4, 0.9), (0.85, 0.25)),
-        poleward_share=((0.0, 0.85), (0.55, 1.1), (0.85, 1.35)),
+        size=LandSize(small=0.6, middling=1.1, large=0.9),
+        breakup=Breakup(whole=1.6, broken=0.9, shattered=0.25),
+        latitude=Latitude(tropical=0.85, temperate=1.1, polar=1.35),
     ),
     Plan(
         key="peninsular-sea",
@@ -141,9 +141,9 @@ PLANS: tuple[Plan, ...] = (
             ),
             Outline((130000.0, 260000.0), 0.82),
         ),
-        area_share=((0.08, 0.35), (0.28, 1.15), (0.65, 1.45)),
-        fragmentation=((0.0, 0.5), (0.4, 1.2), (0.85, 1.1)),
-        poleward_share=((0.0, 1.0), (0.6, 1.05), (0.9, 0.7)),
+        size=LandSize(small=0.35, middling=1.15, large=1.45),
+        breakup=Breakup(whole=0.5, broken=1.2, shattered=1.1),
+        latitude=Latitude(tropical=1.0, temperate=1.05, polar=0.7),
     ),
     Plan(
         key="cordilleran-ribbon",
@@ -166,9 +166,9 @@ PLANS: tuple[Plan, ...] = (
             ),
             Outline((160000.0, 320000.0), 0.62),
         ),
-        area_share=((0.04, 1.25), (0.22, 1.05), (0.55, 0.5)),
-        fragmentation=((0.0, 0.8), (0.45, 1.1), (0.9, 0.85)),
-        poleward_share=((0.0, 1.05), (0.5, 1.0), (0.9, 0.75)),
+        size=LandSize(small=1.25, middling=1.05, large=0.5),
+        breakup=Breakup(whole=0.8, broken=1.1, shattered=0.85),
+        latitude=Latitude(tropical=1.05, temperate=1.0, polar=0.75),
     ),
     Plan(
         key="isthmus-linked",
@@ -191,9 +191,9 @@ PLANS: tuple[Plan, ...] = (
             ),
             Outline((150000.0, 300000.0), 0.68),
         ),
-        area_share=((0.06, 0.2), (0.25, 0.95), (0.55, 1.4)),
-        fragmentation=((0.0, 0.45), (0.38, 1.15), (0.85, 0.8)),
-        poleward_share=((0.0, 1.1), (0.55, 0.95), (0.9, 0.55)),
+        size=LandSize(small=0.2, middling=0.95, large=1.4),
+        breakup=Breakup(whole=0.45, broken=1.15, shattered=0.8),
+        latitude=Latitude(tropical=1.1, temperate=0.95, polar=0.55),
     ),
     Plan(
         key="rifted-archipelago",
@@ -216,8 +216,8 @@ PLANS: tuple[Plan, ...] = (
             ),
             Outline((110000.0, 220000.0), 0.88),
         ),
-        area_share=((0.03, 1.4), (0.22, 1.05), (0.55, 0.45)),
-        fragmentation=((0.0, 0.1), (0.35, 0.65), (0.75, 1.55), (1.0, 1.85)),
-        poleward_share=((0.0, 1.0), (0.6, 1.0), (0.9, 0.85)),
+        size=LandSize(small=1.4, middling=1.05, large=0.45),
+        breakup=Breakup(whole=0.1, broken=0.76, shattered=1.67),
+        latitude=Latitude(tropical=1.0, temperate=1.0, polar=0.85),
     ),
 )
