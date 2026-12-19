@@ -55,7 +55,7 @@ maintenance of the boundaries they protect.
 | Pressure / Greenwood | salted coastal springs                                                                                                                             |
 | Pressure / Salt      | brine shore: fog and poisoned ground where a Pressure coast meets Salt land                                                                        |
 | Greenwood / Salt     | dying trees, Veil where fields change sharply                                                                                                      |
-| Hallowed / any       | weaker effects inside, concentrated effects at the rim                                                                                             |
+| Hallowed / any       | effects turned aside from a calm interior and built up into a visible rim                                                                          |
 | Veil / any           | closed by Aurora, ruptured by Fire, sealed by Hallowed; knit shut by Greenwood over epochs, held open on Salt ground; carried Pressure cannot pass |
 
 ## Adjacent sources

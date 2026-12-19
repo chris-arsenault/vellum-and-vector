@@ -4,25 +4,39 @@
 
 _The ground on which nothing is harmed._
 
-**Physical character.** Hallowed is created by communities. It accumulates where people gather over
-generations, especially at old centres of settlement and pilgrimage sites. It also holds along
-boundaries they bind through practice: walls, borders and riverbanks. It travels along regularly
-walked routes and is stored in crystals and placed stones at shrines. Abandoning a shrine or ceasing
-to walk a boundary lets it decay.
+**Physical character.** Hallowed turns change aside. Whatever arrives at its boundary is refused
+entry and carried around to the open ground at the rim, where it gathers. The land inside stays as
+it was. The land just outside receives its own share and the sanctuary's as well.
 
-Within Hallowed ground, other systems weaken. Fire halos cool, Salt stops at the boundary, Veil
-doors seal and storm tracks turn aside. Boundaries also stabilise the landscape: rivers keep their
-beds and coasts stop eroding. Over time, the difference between the two sides becomes visible from
-the air. The forces held back inside accumulate along the outer edge.
+The rim is the mark of a sanctuary. A mountain range driven through one splits around level ground
+and raises a broken ring of peaks along the perimeter. A sinking rift leaves the interior standing
+and cuts a deep trough around it. The shape follows the boundary and the force that met it: a
+violent force leaves a towering rim, and a sanctuary that nothing has tested is hard to see.
+
+Communities create and sustain Hallowed. It accumulates where people gather over generations,
+especially at old centres of settlement and pilgrimage sites. Some ground was already hallowed when
+the first people found it, and they settled there because the land around it had been broken and this
+had not. Hallowed also holds along boundaries that communities bind through practice: walls, borders
+and riverbanks. It travels along regularly walked routes and is stored in crystals and placed stones
+at shrines. Abandoning a shrine or ceasing to walk a boundary lets it decay.
+
+The same refusal meets everything that moves. Wind parts around a sanctuary and races along its
+flanks, leaving the air inside still. Hot air breaks against the boundary like a wave on a shell, so
+a cool interior can sit behind a scorched windward arc. Fire's heat and Aurora's cold collect at the
+edge, Salt and its brine pile up there, storm tracks bend away and Veil doors seal. Rivers keep
+their beds and coasts stop eroding. From the air, the two sides look like different countries.
 
 **Where it is found.** At old settlements and sanctuaries, along pilgrimage roads, and beside
 maintained walls and borders. Ruins retain a fading field long after their caretakers leave. Its
 distribution records where communities have maintained these practices over time.
 
 **Effects on the world.** Hallowed protects crops and inhabitants by stabilising rivers and coasts
-and suppressing other systems' hazards. Those hazards concentrate at its edge, making the land just
-outside a great sanctuary unusually dangerous. Hallowed creates no biome of its own. It preserves
-the biomes already within its boundary.
+and turning hazards away. Those hazards build up at its edge, making the land just outside a great
+sanctuary unusually dangerous. Hallowed creates no biome of its own. It preserves the biomes already
+within its boundary.
+
+**Life inside.** Sanctuaries are inhabited. People raise temples, precincts and whole cities within
+them, in strikingly exact geometric forms.
 
 **Practice.** Hallowed practitioners take vows to minimise harm within a boundary. The full vow
 forbids digging, kindling or extinguishing fire, damming water or drawing more than is needed,
@@ -61,10 +75,10 @@ stone loses its Hallowed protection.
 
 _A sanctuary keeper's welcome._
 
-**Interference.** Hallowed suppresses other systems within its boundary and concentrates their
-effects at its edge. Opening a Fire conduit breaks a ward line; Aurora reinforces one. A Hallowed
-boundary redirects Pressure storms, halts Salt and seals Veil doors. Protection inside increases the
-danger outside.
+**Interference.** Hallowed diverts other systems around its boundary and builds up their effects at
+the rim. Opening a Fire conduit breaks a ward line; Aurora reinforces one. A Hallowed boundary
+redirects Pressure storms, halts Salt and seals Veil doors. Protection inside increases the danger
+outside.
 
 ---
 
