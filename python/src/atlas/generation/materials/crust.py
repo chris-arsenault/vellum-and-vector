@@ -66,6 +66,21 @@ class Share(Contract):
         """Each rock's share of a province, in order of occurrence."""
         return tuple(cls(key=rock, share=share) for rock, share in shares.items())
 
+    @classmethod
+    def remade(cls, shares: Mapping[Rock, float], depths: tuple[float, ...]) -> tuple[Self, ...]:
+        """The same pile after burial. Depths give the share of it which reached each grade of
+        heat, from the shallowest."""
+        pile, remade = cls.suite(shares), dict[Rock, float]()
+        for depth in depths:
+            pile = tuple(part.heated() for part in pile)
+            for part in pile:
+                remade[part.key] = remade.get(part.key, 0.0) + part.share * depth
+        return cls.suite(remade)
+
+    def heated(self) -> Self:
+        """What one more grade of heat and pressure makes of this rock."""
+        return self.model_copy(update={"key": ROCKS[self.key].under_heat or self.key})
+
 
 class SettingRelief(Contract):
     """Relief raised by tectonic setting, shared by all rocks in the province."""
@@ -181,14 +196,9 @@ CRUSTS: Final[dict[Crust, CrustFacts]] = {
             name="Metamorphic belt",
             about="A belt of rock remade by mountain building.",
             arrangement=Bands.every(90000.0),
-            suite=Share.suite(
-                {
-                    Rock.SLATE: 0.24,
-                    Rock.SCHIST: 0.28,
-                    Rock.MARBLE: 0.12,
-                    Rock.QUARTZITE: 0.14,
-                    Rock.GNEISS: 0.22,
-                }
+            suite=Share.remade(
+                {Rock.SHALE: 0.74, Rock.LIMESTONE: 0.12, Rock.SANDSTONE: 0.14},
+                depths=(0.32, 0.38, 0.3),
             ),
             relief=SettingRelief(base_m=340.0, hills_m=230.0, ridged=0.75, swells_m=300.0),
             grain=6.0,

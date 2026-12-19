@@ -144,7 +144,7 @@ static CRUST_PROPERTIES: [CrustProperties; 7] = [
         intervals: &[(0.3, Rock::Tuff), (1.0, Rock::Basalt)], grain: 11.0, escarpment_exposure: 0.1595,
         relief: SettingRelief { base_m: 380.0, hills_m: 150.0, swells_m: 220.0, ridged: 0.45 } },
     CrustProperties { marine: false, arrangement: Arrangement::Bands { repeat_m: 90000.0 },
-        intervals: &[(0.24, Rock::Slate), (0.52, Rock::Schist), (0.64, Rock::Marble), (0.78, Rock::Quartzite), (1.0, Rock::Gneiss)], grain: 6.0, escarpment_exposure: 0.310275,
+        intervals: &[(0.2368, Rock::Slate), (0.3568, Rock::Marble), (0.4968, Rock::Quartzite), (0.778, Rock::Schist), (1.0, Rock::Gneiss)], grain: 6.0, escarpment_exposure: 0.31061925,
         relief: SettingRelief { base_m: 340.0, hills_m: 230.0, swells_m: 300.0, ridged: 0.75 } },
     CrustProperties { marine: true, arrangement: Arrangement::Bodies { scale_m: 150000.0 },
         intervals: &[(0.3, Rock::Sandstone), (0.7, Rock::Shale), (1.0, Rock::Limestone)], grain: 2.0, escarpment_exposure: 0.0,

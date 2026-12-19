@@ -1,6 +1,6 @@
 """Behavior of the physical libraries shared with native generation."""
 
-from atlas.generation.materials.crust import CRUSTS, Crust, LandCrust
+from atlas.generation.materials.crust import CRUSTS, Crust, LandCrust, Share
 from atlas.generation.materials.rock import ROCKS, Craft, Rock
 
 
@@ -50,3 +50,24 @@ def test_crust_exposure_and_suite_order() -> None:
     assert basin.intervals[0][1] == Rock.SANDSTONE
     assert basin.intervals[-1][1] == Rock.STRATA
     assert shield.intervals[-1][1] == Rock.GRANITE
+
+
+def test_deeper_burial_remakes_more_of_a_pile() -> None:
+    shale = {Rock.SHALE: 1.0}
+    shallow = {s.key: s.share for s in Share.remade(shale, (0.8, 0.2))}
+    deep = {s.key: s.share for s in Share.remade(shale, (0.2, 0.8))}
+    assert shallow[Rock.SLATE] > deep[Rock.SLATE]
+    assert deep[Rock.SCHIST] > shallow[Rock.SCHIST]
+    assert sum(deep.values()) == sum(shallow.values()) == 1.0
+
+
+def test_a_mountain_belt_keeps_the_marble_and_quartzite_of_its_old_seas() -> None:
+    belt = CRUSTS[Crust.METAMORPHIC]
+    assert isinstance(belt, LandCrust)
+    assert {s.key for s in belt.suite} == {
+        Rock.SLATE,
+        Rock.SCHIST,
+        Rock.GNEISS,
+        Rock.MARBLE,
+        Rock.QUARTZITE,
+    }
