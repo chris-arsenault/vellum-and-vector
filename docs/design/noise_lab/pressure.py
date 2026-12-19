@@ -12,7 +12,7 @@ from . import magic
 
 def focus(g):
     """Follow a receiving coast, including arrivals from beyond the map."""
-    a = g.magic.pressure
+    a = g.pressure
     grid = a.arrivals.grid
     sigma = min(a.intensity.shape) / 30
     coast = np.exp(-np.abs(g.coast.distance) / (sigma * grid.step))
@@ -26,7 +26,7 @@ def focus(g):
 
 
 def metrics(g):
-    a = g.magic.pressure
+    a = g.pressure
     rows = a.arrivals.rows
     return {
         "sources": [
@@ -46,8 +46,8 @@ def metrics(g):
         "peak_intensity": float(a.intensity.max()),
         "peak_opposition": float(a.opposition.max()),
         "peak_absorption": float(a.absorption.max()),
-        "min_change_m": float(g.pressure_change.min()),
-        "max_change_m": float(g.pressure_change.max()),
+        "min_change_m": float(g.elevation.change("pressure").min()),
+        "max_change_m": float(g.elevation.change("pressure").max()),
     }
 
 
@@ -186,12 +186,12 @@ def review(levels, path):
         draw(
             axes[i, :4],
             name,
-            g.magic.pressure,
+            g.pressure,
             g.coast.distance,
-            g.pressure_change,
+            g.elevation.change("pressure"),
             box,
         )
-        surface = getattr(g, "terrain", g.formed)
+        surface = g.terrain
         paint(axes[i, 4], surface)
         axes[i, 4].set_title(
             f"Terrain  /  {surface.grid.step:,.0f} m cells",

@@ -24,6 +24,7 @@ from atlas.generation.copperhead.catalogues.geography import (
 )
 from atlas.generation.copperhead.chance import fields
 from atlas.generation.copperhead.families.resolution import Family
+from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import (
     BoundaryIndex,
@@ -34,6 +35,14 @@ from atlas.generation.copperhead.spatial import (
     union,
 )
 from atlas.generation.materials.crust import CRUSTS, Bodies, Crust
+
+
+@dataclass(frozen=True)
+class Substrate:
+    """Bare rock before any landform, with the province and rock under each cell."""
+
+    surface: Surface
+    samples: Samples
 
 
 @dataclass(frozen=True)

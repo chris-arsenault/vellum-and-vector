@@ -38,20 +38,19 @@ from .geology_rasters import rasters
 def vectors(
     saved: Saved, ref: MapRef, name: str, storage: Storage
 ) -> tuple[PackedDescriptor, PackedBatch]:
-    s, g = saved.settings, saved.geology
-    bounds = list(g.scale.bounds)
+    s, w = saved.place, saved.world
+    bounds = list(w.scale.bounds)
     profile = "region" if s.level else "world"
     space = MapSpace(
         id=s.space,
         parent_space_id=None,
-        bounds=list(s.chart.bounds),
+        bounds=list(w.chart.bounds),
         precision=1e-6,
-        periodic_width=s.chart.width if s.chart.cylindrical else None,
+        periodic_width=w.chart.width if w.chart.cylindrical else None,
         metres_per_unit=1,
         frame=Frame(origin=[0, 0, 0], rotation=0, floor=None),
     )
-    climate = saved.climate()
-    marks = [(m, clipped(g, m.geometry)) for _, m in projections(g, climate)]
+    marks = [(m, clipped(w, m.geometry)) for m in projections(w)]
     marks = [(m, shape) for m, shape in marks if not shape.is_empty]
     vocab = Vocabulary.model_validate_json(
         atlas_native.vector_catalog(
@@ -152,11 +151,11 @@ def vectors(
         primary_space_id=s.space,
         profile=profile,
         bounds=bounds,
-        footprint=g.domain.wkb,
+        footprint=w.domain.wkb,
         spaces=[space],
         region_scale=Scale(
             level=s.level,
-            next_area=g.domain.area / SUBDIVISION,
+            next_area=w.domain.area / SUBDIVISION,
             subdivision=SUBDIVISION,
             minimum_width=space.precision,
             enabled=True,
@@ -171,12 +170,11 @@ def vectors(
 def save(
     maps: Maps, packs: Disk | Bucket, draft: CopperDraft, name: str, guard: JobGuard | None
 ) -> MapRef:
-    if not name.strip() or draft.result is None:
+    if not name.strip() or draft.progress.empty:
         raise ValueError("Choose a name and generate geology first")
     base = draft.base
     ref = MapRef(map_id=base.map_id if base else MapId(uuid4()), revision=RevisionId(uuid4()))
-    draft.compute(0)
-    saved = Saved(draft.settings, draft.result, draft.atmosphere, draft.ocean, draft.thermal)
+    saved = Saved(draft.place, draft.world)
     committed = False
     with staged_assets(maps.storage) as assets:
         header, batch = vectors(saved, ref, name, assets)
@@ -184,7 +182,7 @@ def save(
         writer.begin(header, base, progressive=False)
         try:
             writer.append(ref, batch)
-            rasters(writer, header, saved.geology, saved.climate())
+            rasters(writer, header, saved.world)
             packs.put(manifest_key(ref), checkpoint.encode(saved))
             if not writer.finish(ref, guard):
                 raise Superseded

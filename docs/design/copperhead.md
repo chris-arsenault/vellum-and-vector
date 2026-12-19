@@ -446,10 +446,10 @@ Run `scripts/science landforms` for the
 
 ### Ordered terrain and geological coherence
 
-[Geology](../../python/src/atlas/generation/copperhead/processes/geology.py)
-retains the ground at four checkpoints. Use `geology.world(seed)` and
-`geology.region(parent, bounds)` in Python, or inspect all four with
-[`scripts/science geology`](noise_lab/README.md#geology).
+The [stage list](../../python/src/atlas/generation/copperhead/processes/stages.py)
+runs these steps in order. Use `stages.generate(Run(seed, scale))` and
+`stages.region(parent, bounds)` in Python, or inspect the ground between
+steps with [`scripts/science geology`](noise_lab/README.md#geology).
 
 1. Continental formation sets the signed shoreline, samples established
    coastal reaches and develops each shared island bank once.
@@ -753,56 +753,65 @@ their construction coordinates.
 
 ### World state and interactions
 
-[World](../../python/src/atlas/generation/copperhead/processes/world.py)
-starts with the realized geology for one map. [Climate](../../python/src/atlas/generation/copperhead/processes/climate/__init__.py)
-adds atmosphere, ocean and air temperature in order. A child uses the
-immediate parent's climate for exterior conditions. The world references
-the native products and shares one view of the terrain and magic on the
-climate grid. Each run owns its sampled answers. Checkpoints store the
-products, leaving the view and its caches local to the run.
+A [World](../../python/src/atlas/generation/copperhead/processes/world.py)
+is everything known about one map so far. It holds the products of the
+stages that have run, plus the ground. It is immutable: a stage returns a new
+World with its products added. Reading a product that has not been made yet
+raises an error naming it.
 
-`world.state_at(x, y)` reads the current fields in map metres.
-`world.sample(points)` batches the same read. Both can take a question
-such as `HEAT` to sample a composed answer on the receiving grid.
-`world.ask(HEAT, grid)` returns the whole array. The climate solvers receive
-[`ClimateState`](../../python/src/atlas/generation/copperhead/products/questions.py)
-and use its `surface` through the narrower `Forcing` interface. Only the
-producer sees native observations through `Inputs`. `Magic.fields` and
-`Magic.locations` supply the fields and source locations for magic.
+The [stage list](../../python/src/atlas/generation/copperhead/processes/stages.py)
+is the only place that sets the order. Each `Stage` has a name, a function
+from the World and its parent to the next World, and the products it makes.
+`generate` runs the list, `region` runs it for a child map, and `rewind`
+returns to the state before a named stage. A saved map stores the products.
+Shared views such as the climate stations are rebuilt when first read.
 
-- A consumer asks a physical question. Each contributing catalogue registers
-  a named response in its own `RESPONSES` tuple. For example, Fire warming,
-  Aurora cooling and Salt reflectance all answer `HEAT`. Adding another
-  heat contribution there changes the solver and the point breakdown together.
-  Use the existing [question](../../python/src/atlas/generation/copperhead/catalogues/interactions.py),
-  for example `HEAT.response("salt.albedo", lambda s: albedo_c(s.peak("salt.deposit")))`.
-  Include a new catalogue's tuple once in [magic](../../python/src/atlas/generation/copperhead/catalogues/magic/__init__.py).
-  The solver keeps calling `sites.ask(HEAT)`.
-- `Question.resolve` combines the terms on the receiving grid. Temperature contributions add,
-  mobility factors multiply and canopy drag takes the strongest cover.
-  Spatial answers can carry a whole operation or a coherent vector and
-  source locations. Keep response names in `provider.effect` form so a
-  comparison can remove all contributions from a single provider.
-  A producer that needs its own contribution uses `s.value(POWER)`. Using
-  `s.ask(WAVES)` there would attribute other sources' energy to Pressure.
-  `sites.push(drift)` applies the directed forces. `sites.origins` retains
-  each provider and its individual launch points for current paths.
-- A force crossing the surface uses `sites.transport(incident)`. Hallowed
-  supplies a barrier that intercepts the signed load and redistributes it
-  to open flanks. Wind and currents apply this to velocity components,
-  marine air to transported heat. Terrain construction uses the same
-  `Diversion.split` with its physical width, land mask and overlapping
-  sanctuary shares. Construction settles inherited and new displacement
-  separately.
-- A process owns its algorithm and execution order. The whole-grid solvers
-  still own circulation, advection, local terrain response and refinement.
-  The station view memoizes responses to fixed geology, while each later
-  stage reads the completed atmospheric and marine products from the world.
+Most processes take ordinary arguments and know nothing of the World. The
+`make_*` functions in the stage list read what each one needs.
+
+**The ground.** A stage that moves the ground calls
+`w.deform(stage, cause, change)`. The elevation records who moved it and why,
+so any stage's change can be read back, and the ground can be rebuilt as it
+stood before a stage. `w.settle(stage, cause, surface)` records a surface
+that magic does not bend, such as pinned landforms, Veil displacement and coherence.
+
+**Magic.** Each magical system is two things. Its matter is a product, such
+as veins, crystal or sanctuaries. Its law is the way it changes what the
+World answers. Laws are ordinary functions in that system's own catalogue
+file, and World calls them by name.
+
+| Ask the World for | Laws applied |
+| --- | --- |
+| `deform` | Hallowed turns the change aside onto its rim |
+| `carry(field)` | Hallowed turns wind, currents, heat and cold aside |
+| `air_temperature`, `air_changes` | Fire warms, incident Aurora cools, Salt reflects sunlight |
+| `sea_temperature`, `sea_changes` | Pressure warms, Salt brine changes heat exchange |
+| `planetary_pressure`, `local_pressure` | Fire lowers air pressure, Aurora raises it |
+| `marine_force` | Pressure drives currents and storms |
+| `wind_mobility`, `canopy` | Pressure resists wind, Greenwood adds drag |
+| `doors` | Veil joins two distant places |
+
+Stored temperatures are natural. The magical change is added when the World
+answers, so it appears once at every scale and each share can be read by name.
+An authored temperature still holds over it.
+
+Hallowed ground is calm inside and built up at the edge. What it turns aside
+is conserved and lands on the open rim. Because `deform` and `carry` apply
+it, a new process is diverted without naming Hallowed.
+
+A Veil door carries sea air from its high-pressure end to its low-pressure
+end. The arriving air keeps the temperature of the place it left. A
+refined map around one end uses its parent's answer for the other.
+
+To add a process, write it with plain inputs and a typed product, add a
+`make_*` function and place it in `STAGES`. To add a magical effect, write
+its function in that system's catalogue file and call it from the World
+answer it changes.
 
 ### World history and atmospheric circulation
 
-Wind-only studies call `climate.atmosphere` with a world and an optional
-parent atmosphere.
+Wind-only studies call `climate.atmosphere` with the air inputs from
+`stages.air(world)` and an optional parent atmosphere.
 The world draws a warm high stand, a glacial maximum and a pluvial once.
 Each records age, summer cooling, rainfall relative to today and sea level.
 Geological formation and the glacial maximum share the cooling rule on
@@ -972,18 +981,10 @@ four places for production code. Add each piece when a process first needs it.
   form selection rules. Reuse existing shared catalogues and chance primitives.
 - `families/` owns feature families and their shared resolution across scales.
 
-Declare each public effect and its GIS projections in
-[`products/effects.py`](../../python/src/atlas/generation/copperhead/products/effects.py).
-The same identity covers the native quantity and all its raster components
-and feature groups. Working arrays, diagnostics and same-process refinement
-state stay private. For each interaction, change one physical input and
-measure the response of its consumer. Review the available probes with
-[`scripts/science impact --inputs thermal`](noise_lab/README.md#downstream-impact-checks).
-
-Use [world inspection](noise_lab/README.md#world-inspection) to sample
-the realized map, see individual contributions at a point or across their
-native grid, and compare climate with a selected forcing removed. The
-harness keeps these diagnostics separate from published GIS effects.
+Connect a process through the [World and its stage list](#world-state-and-interactions).
+Publish its results in the host's geology feature and raster modules, which
+read the finished World. Test an interaction by changing one physical input
+and measuring the response of its consumer on a small constructed map.
 
 Keep engine selection, job coordination and GIS publication outside this
 package. Introduce a native kernel only for a concrete batch operation as

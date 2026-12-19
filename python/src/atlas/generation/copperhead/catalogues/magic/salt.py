@@ -8,7 +8,6 @@ import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues.geography import Structure
-from atlas.generation.copperhead.catalogues.interactions import HEAT, SEA_HEAT
 from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms, Section
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
@@ -264,9 +263,3 @@ def albedo_c(deposit: Field) -> Field:
 def brine_c(dissolved: Field) -> Field:
     """Dense brine entrains cold subsurface water."""
     return -2.0 * np.tanh(dissolved)
-
-
-RESPONSES = (
-    HEAT.response("salt.albedo", lambda s: albedo_c(s.peak("salt.deposit"))),
-    SEA_HEAT.response("salt.brine", lambda s: brine_c(s.peak("salt.dissolved"))),
-)

@@ -2,38 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from uuid import UUID, uuid4
 
 import shapely as geo
 
 from atlas.contracts import MapRef
 from atlas.generation import checkpoint
-from atlas.generation.copperhead.processes.climate import realize
-from atlas.generation.copperhead.processes.geology import (
-    EMPTY,
-    Constraints,
-    Foundation,
-    Geology,
-    Instructions,
-    lattice,
-    run,
-)
-from atlas.generation.copperhead.processes.world import World
-from atlas.generation.copperhead.products.climate import (
-    Atmosphere,
-    Climate,
-    CurrentControls,
-    Ocean,
-    Thermal,
-    ThermalControls,
-    WindControls,
-)
+from atlas.generation.copperhead.processes.stages import advance, complete, lattice, rewind
+from atlas.generation.copperhead.processes.world import Instructions, Run, World
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.packs import Store
 from atlas.generation.publication import Inputs
-from atlas.generation.requests import Controls, Defaults, Ground, Progress, Source
+from atlas.generation.requests import Defaults, Ground, Progress, Source
 from atlas.generation.schedule import Schedule
 from atlas.gis.database import Maps, Record
 from atlas.gis.publication import head
@@ -42,39 +24,19 @@ from .geology_editor import climate_controls, edit, preview
 
 
 @dataclass(frozen=True)
-class Settings:
+class Place:
+    """Where a map belongs. Editing never changes it."""
+
     world: UUID
     space: UUID
     level: int
-    scale: Scale
-    chart: Scale
-    seed: int
-    controls: Controls
-    constraints: Constraints
-    edits: Instructions
     parent: MapRef | None
-    wind: WindControls = field(default_factory=WindControls)
-    currents: CurrentControls = field(default_factory=CurrentControls)
-    thermal: ThermalControls = field(default_factory=ThermalControls)
 
 
 @dataclass(frozen=True)
 class Saved:
-    settings: Settings
-    geology: Geology
-    atmosphere: Atmosphere | None = None
-    ocean: Ocean | None = None
-    thermal: Thermal | None = None
-
-    def climate(self) -> Climate:
-        if self.atmosphere and self.ocean and self.thermal:
-            return Climate(self.atmosphere, self.ocean, self.thermal)
-        if self.settings.parent:
-            raise ValueError("Publish the parent region with temperature first")
-        s = self.settings
-        return realize(
-            World(self.geology, self.atmosphere, self.ocean), s.wind, s.currents, s.thermal
-        )
+    place: Place
+    world: World
 
 
 def restore(store: Store, ref: MapRef) -> Saved:
@@ -134,29 +96,25 @@ def estimate(maps: Maps, source: Ground) -> Record:
 
 @dataclass
 class CopperDraft:
-    settings: Settings
+    place: Place
+    world: World
+    parent: World | None = None
     base: MapRef | None = None
-    result: Geology | None = None
-    parent: Geology | None = None
-    history: tuple[tuple[UUID, Settings], ...] = ()
-    atmosphere: Atmosphere | None = None
-    ocean: Ocean | None = None
-    thermal: Thermal | None = None
-    parent_climate: Climate | None = None
+    history: tuple[tuple[UUID, Run], ...] = ()
 
     @property
     def progress(self) -> Progress:
         return Progress(
-            empty=self.result is None,
+            empty=not complete(self.world),
             through=0,
-            parent=self.settings.parent,
+            parent=self.place.parent,
             base=self.base,
             active=[],
         )
 
     @property
     def schedule(self) -> Schedule:
-        return Schedule(None, self.settings.parent is not None, (), 0)
+        return Schedule(None, self.place.parent is not None, (), 0)
 
     def target(self, *, all_stages: bool) -> int:
         del all_stages  # Copperhead has one stage for both preview and completion.
@@ -165,65 +123,31 @@ class CopperDraft:
     def compute(self, through: int) -> None:
         if through != 0:
             raise ValueError("Copperhead publishes geology and climate together")
-        if self.result is None:
-            s = self.settings
-            self.result = run(
-                Foundation(s.seed, s.scale, s.controls, s.constraints, edits=s.edits),
-                parent=self.parent,
-            )
-
-        if self.thermal is None:
-            s = self.settings
-            climate = realize(
-                World(self.result, self.atmosphere, self.ocean),
-                s.wind,
-                s.currents,
-                s.thermal,
-                self.parent_climate,
-            )
-            self.atmosphere, self.ocean, self.thermal = (
-                climate.atmosphere,
-                climate.ocean,
-                climate.thermal,
-            )
+        self.world = advance(self.world, self.parent)
 
     def preview(self, published: MapRef | None) -> Record:
         return preview(self, published)
 
     def vary(self, change: Record) -> CopperDraft:
-        if self.result is None:
+        if self.progress.empty:
             raise ValueError("Compute the geology before editing it")
-        planetary = change.get("kind") == "processControls"
-        settings = (
-            climate_controls(self.settings, change)
-            if planetary
-            else edit(self.settings, self.result, change)
-        )
-        owner = change.get("owner") if planetary else None
-        draft = replace(
-            self,
-            settings=settings,
-            result=self.result if owner in ("wind", "ocean-circulation", "temperature") else None,
-            atmosphere=self.atmosphere if owner in ("ocean-circulation", "temperature") else None,
-            ocean=self.ocean if owner == "temperature" else None,
-            thermal=None,
-            history=(*self.history, (uuid4(), self.settings)),
-        )
+        world, regional = self.world, self.place.parent is not None
+        if change.get("kind") == "processControls":
+            run = climate_controls(world.run, change, regional=regional)
+            owner = change.get("owner")
+            # Climate conditions restart at their own process and keep the ground.
+            kept = () if owner == "world-past" else rewind(world, str(owner)).products
+        else:
+            run, kept = edit(world, change, regional=regional), ()
+        history = (*self.history, (uuid4(), world.run))
+        draft = replace(self, world=World(run, kept), history=history)
         draft.compute(0)
         return draft
 
     def earlier(self, checkpoint_id: UUID) -> CopperDraft:
-        for index, (uid, settings) in enumerate(self.history):
+        for index, (uid, run) in enumerate(self.history):
             if uid == checkpoint_id:
-                draft = replace(
-                    self,
-                    settings=settings,
-                    result=None,
-                    atmosphere=None,
-                    ocean=None,
-                    thermal=None,
-                    history=self.history[:index],
-                )
+                draft = replace(self, world=World(run), history=self.history[:index])
                 draft.compute(0)
                 return draft
         raise ValueError("Unknown checkpoint")
@@ -233,26 +157,16 @@ def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> Cop
     if source.map:
         Inputs(maps).frame(source.map, reopen=True)
         saved = restore(store, source.map)
-        s = saved.settings
         parent = None
-        if s.parent:
-            maps.require(s.parent.map_id)
-            parent = restore(store, s.parent)
-        return CopperDraft(
-            s,
-            None if independent else source.map,
-            saved.geology,
-            parent.geology if parent else None,
-            atmosphere=saved.atmosphere,
-            parent_climate=parent.climate() if parent else None,
-            ocean=saved.ocean,
-            thermal=saved.thermal,
-        )
+        if above := saved.place.parent:
+            maps.require(above.map_id)
+            parent = restore(store, above).world
+        return CopperDraft(saved.place, saved.world, parent, None if independent else source.map)
     scale, level, ref, shape = frame(maps, source)
     edits = Instructions(footprint=shape)
     if ref:
         saved = restore(store, ref)
-        prior = saved.settings
+        prior = saved.world.run
         scale = prior.scale.model_copy(
             update={
                 "bounds": scale.bounds,
@@ -261,15 +175,10 @@ def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> Cop
                 "adaptive": scale.adaptive,
             }
         )
-        s = replace(
-            prior,
-            level=level,
-            scale=scale,
-            parent=ref,
-            edits=edits,
-            controls=source.controls or prior.controls,
-        )
-        return CopperDraft(s, parent=saved.geology, parent_climate=saved.climate())
+        controls = source.controls or prior.controls
+        run = replace(prior, scale=scale, edits=edits, controls=controls)
+        place = replace(saved.place, level=level, parent=ref)
+        return CopperDraft(place, World(run), saved.world)
     if geography := source.geography:
         scale = Scale.model_validate(
             {
@@ -280,17 +189,5 @@ def start(maps: Maps, store: Store, source: Source, *, independent: bool) -> Cop
             }
         )
     controls = source.controls or Defaults(action="defaults").controls()
-    return CopperDraft(
-        Settings(
-            uuid4(),
-            uuid4(),
-            0,
-            scale,
-            scale,
-            source.seed or 0,
-            controls,
-            EMPTY,
-            edits,
-            None,
-        )
-    )
+    run = Run(source.seed or 0, scale, controls, edits=edits)
+    return CopperDraft(Place(uuid4(), uuid4(), 0, None), World(run))

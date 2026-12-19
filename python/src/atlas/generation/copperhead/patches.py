@@ -24,6 +24,19 @@ type Packed = tuple[tuple[int, int], int, str, memoryview[float], memoryview[flo
 
 
 @dataclass(frozen=True)
+class Deformation:
+    """Metres to add to the ground.
+
+    A regional map inherits ground that already holds its parent's broad change.
+    It adds only the finer part, and `broad` keeps the whole change for context.
+    """
+
+    metres: Field
+    broad: Field | None = None
+    parent_step: float = 0.0
+
+
+@dataclass(frozen=True)
 class Window:
     grid: Grid
     row: int = 0

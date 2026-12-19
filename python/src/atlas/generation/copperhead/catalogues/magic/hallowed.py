@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from math import hypot, sqrt
 
 import numpy as np
@@ -10,10 +11,16 @@ from shapely import box
 
 from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.geography import Structure
-from atlas.generation.copperhead.catalogues.interactions import BARRIERS, Inputs
 from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms
 from atlas.generation.copperhead.chance import Stream
-from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
+from atlas.generation.copperhead.grid import (
+    accommodate,
+    finer,
+    gaussian,
+    gradient,
+    smoothstep,
+)
+from atlas.generation.copperhead.patches import Deformation, Window
 from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
@@ -170,9 +177,90 @@ class Diversion:
         return incident - blocked + received
 
 
-def barrier(s: Inputs) -> Diversion:
-    ward = smoothstep(0, 0.6, s.peak("hallowed.sanctity"))
-    return Diversion(ward, np.ones_like(ward), 1.0, s.wraps)
+def barrier(sanctity: Field, *, wraps: bool) -> Diversion:
+    """A sanctuary as wind, water and warmth meet it on the climate stations."""
+    ward = smoothstep(0, 0.6, sanctity)
+    return Diversion(ward, np.ones_like(ward), 1.0, wraps)
+
+
+@dataclass(frozen=True)
+class Wall:
+    """One sanctuary on the terrain grid."""
+
+    window: Window
+    strength: Field
+    width: float
+    wraps: bool
+    inherited: bool
+
+
+def wall(window: Window, sanctity: Field, dry: Field, spread: tuple[float, bool, bool]) -> Wall:
+    width, wraps, inherited = spread
+    strength = obstacle_strength(sanctity, width, wraps=wraps) * window.read(dry)
+    return Wall(window, strength, width, wraps, inherited)
+
+
+@dataclass(frozen=True)
+class Shell:
+    """Every sanctuary on a map, as moving ground meets them.
+
+    The ground inside stays still. The same metres pile up along the open rim.
+    """
+
+    walls: tuple[Wall, ...]
+    dry: Field
+
+    @cached_property
+    def whole(self) -> tuple[Field, Field]:
+        return self.coverage(self.walls)
+
+    @cached_property
+    def established(self) -> tuple[Field, Field]:
+        return self.coverage(tuple(w for w in self.walls if w.inherited))
+
+    def coverage(self, walls: tuple[Wall, ...]) -> tuple[Field, Field]:
+        """Overlapping circuits share a single load at the strongest local sanctity."""
+        strength = np.zeros_like(self.dry)
+        total = np.zeros_like(self.dry)
+        for w in walls:
+            local = w.window.read(strength)
+            np.maximum(local, w.strength, out=local)
+            w.window.read(total)[:] += w.strength
+        np.divide(strength, total, out=total, where=total > 0)
+        return strength, total
+
+    def turn(self, heights: Field, step: float, arriving: Deformation) -> Field | None:
+        """Metres to add to ground that has already moved. None where nothing was met."""
+        blocked, received = np.zeros_like(heights), np.zeros_like(heights)
+        carried: Field | None = None
+        for w in self.walls:
+            # An established sanctuary already turned the parent's broad change,
+            # so it resolves a finer rim. A new one meets only what this map adds.
+            broad = arriving.broad if w.inherited else None
+            # New walls cannot close an outlet the parent's load already used.
+            strength, share = self.whole if broad is None else self.established
+            diversion = Diversion(
+                w.window.read(strength), w.window.read(self.dry), w.width, w.wraps
+            )
+            incident = arriving.metres if broad is None else broad
+            load, diverted = diversion.split(
+                w.window.read(incident), w.strength * w.window.read(share)
+            )
+            if not np.any(load):
+                continue
+            if broad is None:
+                w.window.read(blocked)[:] += load
+                w.window.read(received)[:] += diverted
+            else:
+                if carried is None:
+                    carried = np.zeros_like(heights)
+                w.window.read(carried)[:] += diverted - load
+        if carried is not None:
+            # Filter after diversion so a broad ridge can resolve a fine rim.
+            received += finer(carried, step, arriving.parent_step, self.dry)
+        if not np.any(received) and not np.any(blocked):
+            return None
+        return accommodate(heights - blocked, received) - blocked
 
 
 def crossing(incoming: Field, protected: Field) -> tuple[Field, Field]:
@@ -300,5 +388,3 @@ SANCTUARIES = Habitat(
     samples_per_cell=1,
     samples_per_source=REFERENCE_SAMPLES,
 )
-
-RESPONSES = (BARRIERS.response("hallowed.diversion", barrier),)

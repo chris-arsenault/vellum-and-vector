@@ -53,7 +53,7 @@ def test_child_island_screens_only_the_intercepted_part_of_an_offscreen_beam() -
     # A 200 m island lies between sampled water columns on a 1 km grid.
     land, ground, rock = shelf(box(150100, -18000, 150300, 18000), chart=chart)
     assert ground.heights.max() < 0
-    child, changed = crush(land, BASIN, rock, ground, np.full_like(ground.heights, -10000), parent)
+    child, change = crush(land, BASIN, rock, ground, np.full_like(ground.heights, -10000), parent)
     assert child.sources[0].id == EAST.id
     assert child.intensity[40:56, 100:].mean() < 0.05
     assert child.intensity[72:80, 100:].mean() > 0.3
@@ -61,7 +61,7 @@ def test_child_island_screens_only_the_intercepted_part_of_an_offscreen_beam() -
     # The contact transfers far more than open water along the same front.
     assert child.absorption[40:56, 75].mean() > 10 * child.absorption[40:56, 35].mean()
     # Same sampling footprint as the parent. No second broad excavation.
-    assert changed.heights.min() > -221
+    assert ground.raised(change.metres).heights.min() > -221
 
 
 def test_tapered_strait_focuses_force_and_excavates_its_approach() -> None:

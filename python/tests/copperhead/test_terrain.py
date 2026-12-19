@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 from shapely import LineString, Point, box
+from worlds import relief, stand
 
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
@@ -17,11 +18,6 @@ from atlas.generation.copperhead.processes.coherence import (
     Grade,
     finish,
     measure,
-)
-from atlas.generation.copperhead.processes.landforms.terrain import (
-    InheritedRelief,
-    Support,
-    build,
 )
 from atlas.generation.copperhead.products.landforms import Feature, Formation, Group, Section
 from atlas.generation.copperhead.products.terrain import Surface
@@ -98,11 +94,11 @@ def test_connected_summits_use_final_saddle_and_wrap_only_longitude() -> None:
     z[20, -1] = 1300.0
     z[20, 1:9] = 800.0
     z[20, 9] = 1200.0
-    peaks = measure(ground, wraps=False, support={HOST: [np.array([20 * 41 + 9], dtype=np.int64)]})
+    peaks = measure(ground, wraps=False, raised={HOST: np.array([20 * 41 + 9], dtype=np.int64)})
     assert len(peaks.peaks) == 3
     summit = peaks.peaks.item(peaks.hosts[HOST], 3)
     assert 390 < summit < 410
-    assert len(measure(ground, wraps=True, support={}).peaks) == 2
+    assert len(measure(ground, wraps=True, raised={}).peaks) == 2
 
 
 def test_overlapping_sections_do_not_stack_and_inherited_relief_only_adds_detail() -> None:
@@ -122,17 +118,13 @@ def test_overlapping_sections_do_not_stack_and_inherited_relief_only_adds_detail
         )
     )
     second = replace(rift, id=identity(HOST, "second"))
-    carved = build(ground, ground.heights, (rift, second), support={})
-    single = build(ground, ground.heights, (rift,), support={})
+    carved = relief(ground, None, (rift, second)).terrain
+    single = relief(ground, None, (rift,)).terrain
     assert carved.heights[20, 20] < 200
     assert carved.heights[20, 20] > 0.9 * single.heights[20, 20]
-    refined = build(
-        carved,
-        ground.heights,
-        (rift,),
-        support={},
-        inherited=InheritedRelief(frozenset([rift.id]), 4000.0),
-    )
+    coarse = Surface(Grid.cover((0.0, 0.0, 40000.0, 40000.0), 4000.0), np.full((10, 10), 400.0))
+    parent = stand(coarse, sites=(rift,))
+    refined = relief(carved, ground.heights, (rift,), parent=parent).terrain
     assert refined.heights[20, 20] > 0.8 * carved.heights[20, 20]
     assert np.max(np.abs(refined.heights - carved.heights)) > 10
 
@@ -167,11 +159,11 @@ def test_mountain_and_impact_apply_in_geological_order_and_supply_actual_summits
             None,
         )
     )
-    support: Support = {}
-    raised = build(ground, ground.heights, (peak,), support=support)
-    result = measure(raised, wraps=False, support=support)
+    world = relief(ground, None, (peak,))
+    raised = world.terrain
+    result = measure(raised, wraps=False, raised=world.raised.cells)
     assert result.peaks[result.hosts[peak.id], 2] > 700.0
-    hit = build(ground, ground.heights, (crater, peak), support={})
+    hit = relief(ground, None, (crater, peak)).terrain
     change = hit.heights - raised.heights
     assert change.min() < -100
     assert change.max() > 50
@@ -211,13 +203,9 @@ def test_trench_refinement_changes_the_seafloor_only_inside_its_support() -> Non
             marine=True,
         )
     )
-    child = build(
-        bed,
-        distance,
-        (trench,),
-        support={},
-        inherited=InheritedRelief(frozenset([trench.id]), 8000.0),
-    )
+    coarse = Surface(Grid.cover((0.0, 0.0, 40000.0, 40000.0), 8000.0), np.full((5, 5), -1200.0))
+    parent = stand(coarse, sites=(trench,))
+    child = relief(bed, distance, (trench,), parent=parent).terrain
     change = child.heights - bed.heights
     outside = (distance >= 0) | (np.hypot(x - 20500, y - 20500) > 15000)
     assert np.max(np.abs(change[outside])) < 1.0
@@ -257,7 +245,7 @@ def test_structural_displacement_preserves_local_grade_and_tapers_at_the_tips() 
     )
     valley = replace(site(f), body=box(0, 0, 41000, 41000))
     inland = np.full_like(x, 50000.0)
-    carved = build(slope, inland, (valley,), support={}).heights
+    carved = relief(slope, inland, (valley,)).terrain.heights
     drop = slope.heights - carved
     assert drop[20, 20] > 100
     assert carved[20, 13] > 10
@@ -267,7 +255,7 @@ def test_structural_displacement_preserves_local_grade_and_tapers_at_the_tips() 
     assert drop[23, 27] > drop[23, 13] + 40
     ridge = replace(valley, domain=replace(f, model=Section.RIDGE, marine=True, relief=2400.0))
     sea = Surface(ground.grid, -slope.heights)
-    raised = build(sea, -inland, (ridge,), support={}).heights
+    raised = relief(sea, -inland, (ridge,)).terrain.heights
     assert raised.max() < -5
     assert (raised - sea.heights).max() > 80
 
@@ -293,7 +281,7 @@ def test_narrow_deep_section_has_room_for_a_coastal_slope() -> None:
         marine=True,
     )
     trench = replace(site(f), body=box(0, 15000, 41000, 26000))
-    z = build(bed, 10500.0 - x, (trench,), support={}).heights
+    z = relief(bed, 10500.0 - x, (trench,)).terrain.heights
     assert z[20, 11] > -200
     assert z[20, 26] < -1500
 

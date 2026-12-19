@@ -174,8 +174,8 @@ authorities = ["docs/adr/0031-library-owned-scale-resolution.md", "docs/design/c
 
 [components."copperhead.processes.world"]
 role = "process"
-responsibility = "Resolve world questions and sample the current native products for generation and inspection."
-paths = ["python/src/atlas/generation/copperhead/processes/world.py"]
+responsibility = "Hold the products and ground of one map, and answer physical questions with the laws of magic applied."
+paths = ["python/src/atlas/generation/copperhead/processes/world.py", "python/src/atlas/generation/copperhead/processes/__init__.py"]
 exclude_paths = []
 public_contracts = ["atlas.generation.copperhead.processes.world"]
 may_depend_on = []
@@ -198,7 +198,7 @@ forbid_depend_on = [
     "copperhead.magic.models",
     "copperhead.magic.layers",
     "copperhead.processes.magic",
-    "copperhead.processes.geology",
+    "copperhead.processes.stages",
     "copperhead.processes.world",
     "copperhead.families",
     "copperhead.landforms",
@@ -235,12 +235,20 @@ paths = ["python/src/atlas/generation/copperhead/processes/landforms/**/*.py"]
 public_contracts = ["atlas.generation.copperhead.processes.landforms"]
 authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
 
-[components."copperhead.processes.geology"]
+[components."copperhead.processes.coherence"]
 forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
 role = "process"
-responsibility = "Compose physical and magical geology, then apply terrain coherence and summit measurement."
-paths = ["python/src/atlas/generation/copperhead/processes/*.py"]
-public_contracts = ["atlas.generation.copperhead.processes.geology"]
+responsibility = "Reconcile finished ground with its parent, shoreline and authored grades, then measure summits."
+paths = ["python/src/atlas/generation/copperhead/processes/coherence.py"]
+public_contracts = ["atlas.generation.copperhead.processes.coherence"]
+authorities = ["docs/design/copperhead.md"]
+
+[components."copperhead.processes.stages"]
+forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
+role = "process"
+responsibility = "Run every stage in one visible order, rewind to a named stage, and refine a child map."
+paths = ["python/src/atlas/generation/copperhead/processes/stages.py"]
+public_contracts = ["atlas.generation.copperhead.processes.stages"]
 authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
 
 [components."atlas.generation"]
@@ -519,9 +527,9 @@ forbid_identifiers = [
 
 [[rules]]
 id = "ARCH-CLIMATE-INPUTS"
-principle = "Producer-owned physical interactions"
-description = "Climate consumers may only apply composed physical answers and completed products."
-remedy = "Ask the surface for a physical quantity or transport the incident field. Register each contribution at the producer."
+principle = "World-owned physical interactions"
+description = "Climate processes take composed physical inputs and never read magical matter."
+remedy = "Take the physical quantity as an input. Write the law in its magic catalogue and apply it in World."
 authority = "docs/design/copperhead.md"
 applies_to_components = ["copperhead.processes.climate"]
 forbid_imports = ["Sites", "Book", "Inputs", "Contribution", "Response", "magic"]

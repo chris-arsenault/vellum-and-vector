@@ -82,9 +82,10 @@ def test_refinement_keeps_the_plane_and_does_not_reapply_broad_relief() -> None:
     z = 1000 + 700 * np.exp(-((x - 128000) ** 2 + (y - 64000) ** 2) / 1e8)
     z[:, :50] = -300
     shore = x - 108500
-    child, surface = crystallize(
+    child, change = crystallize(
         12, WORLD, bed(grid), Surface(grid, z), shore, replace(parent, axis=axis)
     )
+    surface = Surface(grid, z).raised(change.metres)
     assert np.cos(2 * child.axis).min() > 0.95
     assert child.retained.max() < 0.001
     assert child.crystal.mean() > 0.8

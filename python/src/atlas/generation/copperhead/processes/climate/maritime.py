@@ -1,5 +1,6 @@
 """How far marine air reaches, and which water supplied its temperature."""
 
+from dataclasses import dataclass
 from math import ceil, hypot
 
 import numpy as np
@@ -7,7 +8,9 @@ from scipy import ndimage as ndi
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.arrays import XY, Field, Indices
+from atlas.generation.copperhead.catalogues.fields import Door
+from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.planet import Planet
 from atlas.generation.copperhead.products.climate import Thermal, Wind
 
@@ -20,7 +23,59 @@ SEA_AIR_OFFSET_C = 1.0
 MIN_SUPPORT = 1e-6
 
 
-def maritime_cost(s: Stations, wind: Wind, parent: Thermal | None = None) -> Field:
+@dataclass(frozen=True)
+class Links:
+    """Veil openings as marine air meets them."""
+
+    doors: tuple[Door, ...] = ()
+    # Every paired opening on the map, also when its other side lies elsewhere.
+    mouths: tuple[XY, ...] = ()
+
+
+NO_LINKS = Links()
+
+
+@dataclass(frozen=True)
+class MarinePath:
+    """The easiest way from the sea to each station, and the last door on it, or -1."""
+
+    cost_m: Field
+    door: Indices
+    entries: tuple[int, ...]
+
+    def through_doors(self, air: Field) -> Field:
+        """Beyond a door the air is the air that entered it."""
+        if not self.entries:
+            return air
+        result = air.copy()
+        # An entry nearer the sea settles first, so one door can feed another.
+        for k in sorted(range(len(self.entries)), key=lambda k: self.cost_m.item(self.entries[k])):
+            result[np.equal(self.door, k)] = result.item(self.entries[k])
+        return result
+
+
+def cell(grid: Grid, point: XY) -> int:
+    col = int(np.abs(grid.x - point[0]).argmin())
+    return int(np.abs(grid.y - point[1]).argmin()) * len(grid.x) + col
+
+
+def last_doors(doors: list[tuple[int, int]], previous: Indices) -> Indices:
+    """Follow every station's path back toward the sea until it meets a door."""
+    nodes = np.arange(len(previous))
+    back = np.where(previous < 0, nodes, previous)
+    found = np.full(len(previous), -1, dtype=np.int64)
+    for k, (entry, leaving) in enumerate(doors):
+        if back.item(leaving) == entry and entry != leaving:
+            found[leaving] = k
+            back[leaving] = leaving
+    while np.any(ahead := np.not_equal(back, back[back])):
+        back[ahead] = back[back[ahead]]
+    return found[back]
+
+
+def maritime_path(
+    s: Stations, wind: Wind, parent: Thermal | None = None, links: Links = NO_LINKS
+) -> MarinePath:
     """One directed shortest-path solve from sea stations and inherited edge costs."""
     grid = s.grid
     height, width = len(grid.y), len(grid.x)
@@ -30,16 +85,20 @@ def maritime_cost(s: Stations, wind: Wind, parent: Thermal | None = None) -> Fie
     edge[[0, -1], :] = True
     if not s.wraps:
         edge[:, [0, -1]] = True
-    sources = cells[edge | (s.coast <= 0)]
     cost = np.maximum(0.0, s.coast)
     if parent is not None:
         incoming = parent.grid.linear(parent.maritime_cost_m, *grid.points(), wraps=parent.wraps)
         cost = np.where(s.coast <= 0, 0.0, incoming)
+        # The parent map saw both sides of every door.
+        edge.ravel()[[cell(grid, point) for point in links.mouths]] = True
+    sources = cells[edge | (s.coast <= 0)]
 
     # The last node is a virtual source. Every incoming edge starts at its
     # actual cost, including costs accumulated behind mountains outside a crop.
-    starts, ends = [np.full_like(sources, count)], [sources]
-    weights = [cost.ravel()[sources]]
+    doors = [(cell(grid, d.entry), cell(grid, d.exit)) for d in links.doors]
+    starts = [np.full_like(sources, count), np.array([a for a, _ in doors], dtype=np.int64)]
+    ends = [sources, np.array([b for _, b in doors], dtype=np.int64)]
+    weights = [cost.ravel()[sources], np.zeros(len(doors))]
     surface = wind.surface
     east, north = unit(surface.east.ravel(), surface.north.ravel())
     ground = s.ground.ravel()
@@ -61,8 +120,12 @@ def maritime_cost(s: Stations, wind: Wind, parent: Thermal | None = None) -> Fie
         (np.concatenate(weights), (np.concatenate(starts), np.concatenate(ends))),
         shape=(count + 1, count + 1),
     )
-    distance = dijkstra(graph.tocsr(), directed=True, indices=count)
-    return np.asarray(distance[:count], dtype=np.float64).reshape(height, width)
+    distance, previous = dijkstra(
+        graph.tocsr(), directed=True, indices=count, return_predecessors=True
+    )
+    cost = np.asarray(distance[:count], dtype=np.float64).reshape(height, width)
+    door = last_doors(doors, np.asarray(previous, dtype=np.int64))[:count]
+    return MarinePath(cost, door.reshape(height, width), tuple(a for a, _ in doors))
 
 
 def marine_air(world: PlanetaryGrid, wind: Wind, water_c: Field, reach: float) -> Field:

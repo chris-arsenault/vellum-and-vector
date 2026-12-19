@@ -8,7 +8,8 @@ from uuid import UUID
 import numpy as np
 from shapely import Point
 
-from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.arrays import Field, Indices
+from atlas.generation.copperhead.displacement import Flow
 from atlas.generation.copperhead.grid import smoothstep
 from atlas.generation.copperhead.products.terrain import Edit, Surface, Window
 from atlas.generation.copperhead.spatial import Geometry, GroundIndex
@@ -50,9 +51,19 @@ class Summits:
             yield ids, (x, y, z, prominence)
 
 
-def measure(
-    surface: Surface, *, wraps: bool, support: dict[UUID, list[np.typing.NDArray[np.int64]]]
-) -> Summits:
+def moved(cells: dict[UUID, Indices], movement: Flow | None) -> dict[UUID, Indices]:
+    """Where Veil carried the ground each landform raised."""
+    if movement is None:
+        return cells
+    source = movement.reverse.indices().ravel()
+    changed = np.flatnonzero(np.not_equal(source, np.arange(len(source))))
+    return {
+        uid: np.concatenate((own[source[own] == own], changed[np.isin(source[changed], own)]))
+        for uid, own in cells.items()
+    }
+
+
+def measure(surface: Surface, *, wraps: bool, raised: dict[UUID, Indices]) -> Summits:
     pairs = surface.peaks(wraps=wraps)
     cells = pairs[:, 0].astype(np.int64)
     row, col = np.divmod(cells, len(surface.grid.x))
@@ -62,8 +73,8 @@ def measure(
     index = np.full(surface.heights.size, len(cells), dtype=np.int64)
     index[cells] = np.arange(len(cells))
     hosts: dict[UUID, int] = {}
-    for key, parts in support.items():
-        best = min(int(index[part].min(initial=len(cells))) for part in parts)
+    for key, own in raised.items():
+        best = int(index[own].min(initial=len(cells)))
         if best < len(cells):
             hosts[key] = best
     return Summits(peaks, hosts)

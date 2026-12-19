@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import cache
-from math import ceil
+from math import ceil, sqrt
 from typing import overload
 
 import atlas_native
@@ -344,3 +344,18 @@ def accommodate(grade: Field, displacement: Field) -> Field:
     scale = np.hypot(available, displacement)
     ratio = np.divide(available, scale, out=np.zeros_like(grade), where=scale > 0)
     return np.where(grade * displacement < 0, displacement * ratio, displacement)
+
+
+def finer(values: Field, step: float, parent_step: float, coverage: Field) -> Field:
+    """Retain only detail below the immediate parent's sampling footprint."""
+    if step >= parent_step:
+        return np.zeros_like(values)
+    sigma = sqrt((parent_step / step) ** 2 - 1.0) * 0.5
+    background = ndi.gaussian_filter(values, sigma, mode="nearest")
+    # Values already include coverage. Normalize the background over the
+    # same support, then give it exactly the same feather as the detail.
+    weight = ndi.gaussian_filter(coverage, sigma, mode="nearest")
+    background = coverage * np.divide(
+        background, weight, out=np.zeros_like(values), where=weight > 0
+    )
+    return values - background

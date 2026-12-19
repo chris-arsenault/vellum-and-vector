@@ -20,6 +20,7 @@ from atlas.generation.materials.crust import CRUSTS
 from . import continental, marine
 from .controls import Controls, Declaration, Instructions
 from .regional import develop
+from .terrain import InheritedGround
 from .terrain import develop as substrate
 
 __all__ = [
@@ -27,6 +28,7 @@ __all__ = [
     "EMPTY",
     "Controls",
     "Declaration",
+    "InheritedGround",
     "Instructions",
     "apply",
     "region",

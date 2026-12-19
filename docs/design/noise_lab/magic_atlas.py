@@ -4,6 +4,8 @@ from time import perf_counter
 
 import numpy as np
 
+from . import ground
+
 # These two display contours have no occurrence boundary. Keep them
 # constant across all windows, independent of each map's brightest pixel.
 FIELD_CONTOUR = 0.1
@@ -20,84 +22,41 @@ QUANTITY = (
 )
 
 
-def replay(g, parent, effects):
-    """Replay the relief pass on the same inherited terrain as production."""
-    from atlas.generation.copperhead.processes.landforms import InheritedRelief, apply_relief
+def fire_effect(g, parent):
+    """What Fire hardening kept standing, against the same relief without Fire."""
+    from dataclasses import replace
 
-    inherited = None
-    if parent:
-        inherited = InheritedRelief(
-            frozenset(s.id for s in parent.original_forms.formations),
-            parent.formed.grid.step,
-        )
-    return apply_relief(
-        g.foundation,
-        g.coast.distance,
-        g.original_forms.formations,
-        g.magic.fire.period,
-        support={},
-        effects=effects,
-        inherited=inherited,
-    ).heights
+    from atlas.generation.copperhead.families.resolution import Family
+    from atlas.generation.copperhead.processes.stages import advance, rewind
 
-
-def without_fire(g, parent):
-    from atlas.generation.copperhead.processes.landforms import TerrainEffects
-    from atlas.generation.copperhead.processes.magic import Protection
-
-    protection = Protection(
-        g.magic.hallowed,
-        g.foundation,
-        g.coast.distance,
-        parent.magic.hallowed if parent else None,
-    )
-    return replay(g, parent, TerrainEffects(deform=protection))
-
-
-def construction_effects(g, parent):
-    """Marginal effect through the end of construction with the other system active."""
-    from atlas.generation.copperhead.processes.landforms import TerrainEffects
-
-    grid = g.formed.grid
-    current = (
-        g.before_veil.heights
-        - g.aurora_change
-        - g.greenwood_change
-        - g.salt_change
-        - g.pressure_change
-    )
-    hard = g.magic.fire.sample(grid, "hardening")
-    fire = current - without_fire(g, parent) if hard.any() else np.zeros_like(current)
-    ward = (
-        current - replay(g, parent, TerrainEffects(hardening=hard))
-        if g.hallowed_change.any()
-        else np.zeros_like(current)
-    )
-    return fire, ward
+    cold = replace(g.fire, family=Family(), occurrences={}, systems=())
+    plain = advance(rewind(g, "relief").adding(cold), parent, through="relief")
+    later = ("aurora", "greenwood", "salt", "pressure", "veil", "coherence")
+    return ground.before(g, *later).heights - plain.terrain.heights
 
 
 def capture(g, parent, timings):
     """Retain only the measured arrays. Replay time is separate from production."""
     start = perf_counter()
-    fire, ward = construction_effects(g, parent)
-    grid = g.formed.grid
-    m = g.magic
+    fire, ward = fire_effect(g, parent), g.elevation.change("hallowed")
+    grid = ground.raw(g).grid
+    m = g
     motion = (
-        np.hypot(g.movement.forward.east, g.movement.forward.north)
-        if g.movement
+        np.hypot(g.dislocation.movement.forward.east, g.dislocation.movement.forward.north)
+        if g.dislocation.movement
         else np.zeros_like(fire)
     )
     arrays = dict(
-        reference=g.before_veil.heights,
-        raw=g.formed.heights,
-        finished=getattr(g, "terrain", g.formed).heights,
+        reference=ground.unmoved(g).heights,
+        raw=ground.raw(g).heights,
+        finished=g.terrain.heights,
         shore=g.coast.distance,
         crystal=m.aurora.crystal,
         motion=motion,
         opposing=m.pressure.opposition,
         loss=m.pressure.absorption,
-        diverted=g.hallowed_change,
-        incident=g.tectonic_m,
+        diverted=g.elevation.change("hallowed"),
+        incident=g.elevation.change("relief"),
         brine=m.salt.sample(grid, "dissolved"),
         hard=m.fire.sample(grid, "hardening"),
     )
@@ -107,7 +66,7 @@ def capture(g, parent, timings):
         step=grid.step,
         centres=grid.centres,
         timings=timings,
-        finished=hasattr(g, "terrain"),
+        finished=ground.finished(g),
         systems={},
     )
     for name, channel, effect in zip(
@@ -116,11 +75,11 @@ def capture(g, parent, timings):
         (
             fire,
             ward,
-            g.aurora_change,
-            g.greenwood_change,
-            g.salt_change,
-            g.pressure_change,
-            g.formed.heights - g.before_veil.heights,
+            g.elevation.change("aurora"),
+            g.elevation.change("greenwood"),
+            g.elevation.change("salt"),
+            g.elevation.change("pressure"),
+            ground.raw(g).heights - ground.unmoved(g).heights,
         ),
         strict=True,
     ):
@@ -141,7 +100,7 @@ def capture(g, parent, timings):
                 )
         else:
             strength = layer.sample(grid, channel)
-            previous = getattr(parent.magic, name.lower()) if parent else {}
+            previous = getattr(parent, name.lower()) if parent else {}
             info.update(
                 ids=[str(k) for k in layer],
                 carried=len(layer.keys() & previous.keys()),
@@ -365,7 +324,7 @@ def sheets(title, meta, a, path):
                 transform=ax.transAxes,
             )
         footer = (
-            "Fire and Hallowed use matched construction replays. Other columns isolate their stage. Veil moves existing relief. Read each effect independently."
+            "Fire uses a matched relief replay. Hallowed sums every change it turned aside. Other columns isolate their stage. Veil moves existing relief. Read each effect independently."
             if effects
             else "Background shows the ground immediately before Veil. The combined view mixes colours at overlaps. Faint tails extend beyond the comparison contours."
         )
@@ -412,12 +371,12 @@ def materials(levels, stats, path):
         color=magic.MUTED,
     )
     for row, (name, g) in zip(axes, levels, strict=True):
-        surface = getattr(g, "terrain", g.formed)
+        surface = g.terrain
         grid = surface.grid
         rgb, _ = topo.shade_elevation(surface.heights[::-1], grid.step, grid.step)
         shade = rgb[::-1, :, :3] @ [0.25, 0.60, 0.15]
         bg = shade[..., None] * np.array([0.43, 0.48, 0.54]) + 0.03
-        m = g.magic
+        m = g
         metrics = {}
         fields = (
             (
@@ -435,7 +394,7 @@ def materials(levels, stats, path):
             ("Aurora crystal", m.aurora.crystal, 0.1, [0.18, 0.94, 0.91]),
         )
         for ax, (label, source, level, colour) in zip(row, fields, strict=True):
-            moved = g.material(source)
+            moved = g.dislocation.material(source)
             before, after = source >= level, moved >= level
             metrics[label] = dict(
                 contour=level,

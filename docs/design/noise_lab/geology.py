@@ -6,6 +6,7 @@ from time import perf_counter, process_time
 
 import numpy as np
 
+from . import ground
 from .landforms import focus
 
 
@@ -115,8 +116,8 @@ def render(levels, path):
         for j, (title, surface) in enumerate(
             [
                 ("Coastal ground", g.coast.surface),
-                ("Rock and bathymetry", g.substrate),
-                ("After landforms", g.formed),
+                ("Rock and bathymetry", g.substrate.surface),
+                ("After landforms", ground.raw(g)),
                 ("Reconciled terrain", g.terrain),
             ]
         ):
@@ -154,7 +155,7 @@ def raw_topography(levels, path):
 
     maps = []
     for name, g in levels:
-        grid = g.formed.grid
+        grid = ground.raw(g).grid
         a, b, c, d = grid.centres
         half = 0.5 * grid.step
         maps.append(
@@ -162,7 +163,7 @@ def raw_topography(levels, path):
                 "name": name,
                 "bounds": (a - half, b - half, c + half, d + half),
                 "span_m": max(c - a, d - b) + grid.step,
-                "elev": g.formed.heights[::-1],
+                "elev": ground.raw(g).heights[::-1],
                 "dx_m": grid.step,
                 "dy_m": grid.step,
             }
@@ -174,7 +175,7 @@ def select_source(g, focus, layer):
     """Track one source ID through both crops, even if a newly visible core is brighter."""
     from shapely import Point
 
-    items = getattr(g.magic, layer).values()
+    items = getattr(g, layer).values()
     if not items:
         raise ValueError(f"No {layer} sources resolved on this map")
     if focus:
@@ -182,8 +183,8 @@ def select_source(g, focus, layer):
     if layer == "hallowed":
 
         def contact(o):
-            patch = g.formed.window(o.grid.centres)
-            return np.abs(patch.read(g.hallowed_change)).sum() if patch else 0
+            patch = ground.raw(g).window(o.grid.centres)
+            return np.abs(patch.read(g.elevation.change("hallowed"))).sum() if patch else 0
 
         return max(items, key=contact)
     if layer == "salt":
@@ -326,7 +327,7 @@ VIEWS = {
 
 def active_margin(g, source, layer):
     """Put the source just beyond the next cut, following a strong active edge."""
-    item = getattr(g.magic, layer)[source]
+    item = getattr(g, layer)[source]
     centre = np.array(item.subject.centre.coords[0])
     x, y = item.grid.points()
     dx, dy = x - centre[0], y - centre[1]
@@ -334,7 +335,7 @@ def active_margin(g, source, layer):
         from atlas.generation.copperhead.products.terrain import Surface
 
         edge = item.pattern.fields["boundary"]
-        load = Surface(g.formed.grid, np.abs(g.hallowed_change)).sample(x, y)
+        load = Surface(ground.raw(g).grid, np.abs(g.elevation.change("hallowed"))).sample(x, y)
         if (load * edge).any():
             edge = edge * load
     else:
@@ -366,7 +367,7 @@ def magic_overlay(levels, source, path, layer):
 
     def draw(ax, g, bounds, bar_km, inset=None, members=None):
         # Native occurrence patterns are in construction coordinates.
-        terrain = g.before_veil
+        terrain = ground.unmoved(g)
         step = terrain.grid.step
         base, _ = topo.shade_elevation(terrain.heights[::-1], step, step)
         # Keep terrain legible under the emission layer.
@@ -376,7 +377,7 @@ def magic_overlay(levels, source, path, layer):
             cool, extent=extent(terrain.grid), origin="upper", interpolation="bilinear"
         )
         for occurrence in (
-            members if members is not None else getattr(g.magic, layer).values()
+            members if members is not None else getattr(g, layer).values()
         ):
             west, east, south, north = extent(occurrence.grid)
             if (
@@ -414,8 +415,8 @@ def magic_overlay(levels, source, path, layer):
 
     # The nested Salt map follows one edge. Show the entire deposit beside it.
     frames = levels[:2] if layer in ("salt", "hallowed") else levels
-    g = next(g for _, g in reversed(frames) if source in getattr(g.magic, layer))
-    site = getattr(g.magic, layer)[source]
+    g = next(g for _, g in reversed(frames) if source in getattr(g, layer))
+    site = getattr(g, layer)[source]
     left, right, bottom, top = extent(site.grid)
     span = 1.5 * site.subject.radii.extent_m
     if layer == "greenwood":
@@ -476,7 +477,7 @@ def magic_overlay(levels, source, path, layer):
     if layer != "fire":
         return files
     world = levels[0][1]
-    systems = sorted(world.magic.fire.systems, key=lambda s: -s.axis.length)
+    systems = sorted(world.fire.systems, key=lambda s: -s.axis.length)
     if systems:
         cols = min(2, len(systems))
         rows = (len(systems) + cols - 1) // cols
@@ -515,7 +516,7 @@ def magic_overlay(levels, source, path, layer):
             ax.set_axis_off()
         for ax, system in zip(axes.flat, systems, strict=False):
             members = [
-                o for o in world.magic.fire.values() if o.subject.parent == system.id
+                o for o in world.fire.values() if o.subject.parent == system.id
             ]
             if not members:
                 continue
@@ -569,7 +570,7 @@ def magic_review(levels, source, stats, path, layer):
     files = []
     parent = None
     for row, (name, g) in enumerate(levels):
-        occurrence = getattr(g.magic, layer).get(source)
+        occurrence = getattr(g, layer).get(source)
         if occurrence is None:
             for ax in axes[row]:
                 ax.set_axis_off()
@@ -588,18 +589,10 @@ def magic_review(levels, source, stats, path, layer):
                 f"{name}  /  {caption}" if ax is axes[row, 0] else caption,
             )
         if layer == "fire":
-            control = magic_atlas.without_fire(g, parent)
-            change = (
-                g.before_veil.heights
-                - g.pressure_change
-                - g.salt_change
-                - g.greenwood_change
-                - g.aurora_change
-                - control
-            )
+            change = magic_atlas.fire_effect(g, parent)
         else:
-            change = getattr(g, layer + "_change")
-        surface = getattr(g, "terrain", g.formed)
+            change = g.elevation.change(layer)
+        surface = g.terrain
         a, b, c, d = occurrence.grid.centres
         if layer in ("salt", "hallowed"):
             # Inspect only the selected ground, without the numerical apron.
@@ -630,7 +623,7 @@ def magic_review(levels, source, stats, path, layer):
         h = window.grid.step / 2
         extent = (x0 - h, x1 + h, y0 - h, y1 + h)
         if layer == "hallowed":
-            incident = window.read(g.tectonic_m)
+            incident = window.read(g.elevation.change("relief"))
             peak = np.abs(incident).max()
             stats[name]["hallowed_detail"]["peak_incident_m"] = float(peak)
             panel = axes[row, 3]
@@ -682,9 +675,9 @@ def aurora_focus(g):
     """Favour exposed crystal near a transition between bright and spent ground."""
     from scipy.ndimage import gaussian_filter
 
-    a = g.magic.aurora
+    a = g.aurora
     radius = min(a.crystal.shape) / 30
-    score = gaussian_filter(np.abs(g.aurora_change), radius)
+    score = gaussian_filter(np.abs(g.elevation.change("aurora")), radius)
     bright = gaussian_filter(a.retained, radius)
     contrast = np.sqrt(
         np.maximum(0, gaussian_filter(a.retained**2, radius) - bright**2)
@@ -695,7 +688,6 @@ def aurora_focus(g):
 
 def aurora_review(levels, path):
     """Keep field scales fixed across crops and show the actual signed edit."""
-    from atlas.generation.copperhead.products.terrain import Surface
     from matplotlib.colors import LinearSegmentedColormap, PowerNorm
     from matplotlib.patches import Rectangle
 
@@ -720,10 +712,10 @@ def aurora_review(levels, path):
         "Before and after isolate the local edit on the inherited terrain. The last column includes subsequent processes.",
     )
     for i, (name, g) in enumerate(levels):
-        a = g.magic.aurora
+        a = g.aurora
         x, y = a.grid.x, a.grid.y
         extent = (x[0], x[-1], y[0], y[-1])
-        delta = g.aurora_change
+        delta = g.elevation.change("aurora")
         limit = np.percentile(np.abs(delta[delta != 0]), 99.5) if delta.any() else 1
         for ax, label, channel, cmap, ceiling in zip(
             axes[i],
@@ -754,7 +746,7 @@ def aurora_review(levels, path):
                 fontsize=9,
                 bbox={"fc": magic.BG, "ec": "none", "alpha": 0.8},
             )
-        surface = getattr(g, "terrain", g.formed)
+        surface = g.terrain
         paint(axes[i, 4], surface)
         axes[i, 4].set_title(
             f"{name}  /  {a.grid.step:,.0f} m cells",
@@ -769,20 +761,16 @@ def aurora_review(levels, path):
                 ax.add_patch(
                     Rectangle((w, s), e - w, n - s, ec="#ffda72", lw=1, fill=False)
                 )
-        after = (
-            g.before_veil.heights
-            - g.pressure_change
-            - g.salt_change
-            - g.greenwood_change
-        )
+        before = ground.before(g, "aurora", "veil")
+        after = ground.before(g, "greenwood", "salt", "pressure", "veil")
         for ax, label, stage in zip(
             panels[i],
             (
                 f"{name}  /  Before",
                 "After Aurora",
-                "Finished" if hasattr(g, "terrain") else "Raw terrain",
+                "Finished" if ground.finished(g) else "Raw terrain",
             ),
-            (Surface(a.grid, after - delta), Surface(a.grid, after), surface),
+            (before, after, surface),
             strict=True,
         ):
             paint(ax, stage)
@@ -795,7 +783,8 @@ def aurora_review(levels, path):
 
 
 def run(args):
-    from atlas.generation.copperhead.processes import geology
+    from atlas.generation.copperhead.processes.stages import generate
+    from atlas.generation.copperhead.processes.world import Run
     from atlas.generation.copperhead.products.landforms import Group
     from atlas.generation.copperhead.scale import Scale
     from atlas.generation.requests import Defaults
@@ -828,13 +817,12 @@ def run(args):
             scale = parent.land.scale.model_copy(
                 update={"bounds": bounds, "cylindrical": False}
             )
-        generate = geology.construct if args.before_coherence else geology.run
-        result = generate(
-            geology.Foundation(args.seed, scale, controls, geology.EMPTY, roll=args.roll),
-            parent=parent,
+        g = generate(
+            Run(args.seed, scale, controls, roll=args.roll),
+            parent,
+            through="veil" if args.before_coherence else "coherence",
             timings=timings,
         )
-        g = result[0] if args.before_coherence else result
         if parent is None:
             host = max(
                 (s for s in g.forms.formations if s.domain.group == Group.OROGEN),
@@ -861,7 +849,7 @@ def run(args):
         elif name == "Region" and args.layer in ("salt", "hallowed") and not args.focus:
             point = active_margin(g, source.subject.id, args.layer)
         seconds = perf_counter() - start
-        surface = g.formed if args.before_coherence else g.terrain
+        surface = g.terrain
         z = surface.heights
         stats[name] = {
             "seconds": seconds,
@@ -873,16 +861,16 @@ def run(args):
             "heights_m": [float(z.min()), float(z.max())],
             "formations": len(g.forms.formations),
             "aurora": {
-                "peak_incident": float(g.magic.aurora.incident.max()),
-                "peak_retained": float(g.magic.aurora.retained.max()),
-                "peak_crystal": float(g.magic.aurora.crystal.max()),
-                "min_change_m": float(g.aurora_change.min()),
-                "max_change_m": float(g.aurora_change.max()),
+                "peak_incident": float(g.aurora.incident.max()),
+                "peak_retained": float(g.aurora.retained.max()),
+                "peak_crystal": float(g.aurora.crystal.max()),
+                "min_change_m": float(g.elevation.change("aurora").min()),
+                "max_change_m": float(g.elevation.change("aurora").max()),
             },
-            "greenwood_sources": len(g.magic.greenwood),
-            "hallowed_sources": len(g.magic.hallowed),
-            "salt_sources": len(g.magic.salt),
-            "fire_sources": len(g.magic.fire),
+            "greenwood_sources": len(g.greenwood),
+            "hallowed_sources": len(g.hallowed),
+            "salt_sources": len(g.salt),
+            "fire_sources": len(g.fire),
             "fire_systems": [
                 {
                     "id": str(system.id),
@@ -890,18 +878,18 @@ def run(args):
                     "length_m": system.axis.length,
                     "districts": [
                         str(o.subject.id)
-                        for o in g.magic.fire.values()
+                        for o in g.fire.values()
                         if o.subject.parent == system.id
                     ],
                 }
-                for system in g.magic.fire.systems
+                for system in g.fire.systems
             ],
             "conflicts": {
                 key: int(np.count_nonzero(stage.heights * g.coast.distance < 0))
                 for key, stage in (
                     ("coast", g.coast.surface),
-                    ("substrate", g.substrate),
-                    ("formed", g.formed),
+                    ("substrate", g.substrate.surface),
+                    ("formed", ground.raw(g)),
                 )
             },
             "wrong_side": int(np.count_nonzero(z * g.coast.distance < 0)),

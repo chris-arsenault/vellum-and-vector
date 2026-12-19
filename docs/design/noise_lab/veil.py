@@ -5,25 +5,25 @@ from matplotlib.colors import PowerNorm
 from matplotlib.patches import Rectangle
 from scipy.ndimage import gaussian_filter
 
-from . import magic
+from . import ground, magic
 
 
 def focus(g):
-    diff = np.abs(g.formed.heights - g.before_veil.heights)
+    diff = np.abs(ground.raw(g).heights - ground.unmoved(g).heights)
     if not diff.any():
         return g.land.domain.centroid.coords[0]
     row, col = np.unravel_index(gaussian_filter(diff, 2).argmax(), diff.shape)
-    grid = g.formed.grid
+    grid = ground.raw(g).grid
     return grid.x.item(col), grid.y.item(row)
 
 
 def metrics(g):
-    layer = g.magic.veil
-    diff = g.formed.heights - g.before_veil.heights
+    layer = g.veil
+    diff = ground.raw(g).heights - ground.unmoved(g).heights
     sources = {
         k: (name, o.subject.centre)
         for name in ("fire", "greenwood", "salt")
-        for k, o in getattr(g.magic, name).items()
+        for k, o in getattr(g, name).items()
     }
 
     def cause(k):
@@ -59,9 +59,9 @@ def metrics(g):
             for o in layer.openings
         ],
         "peak_motion_m": float(
-            np.hypot(g.movement.forward.east, g.movement.forward.north).max()
+            np.hypot(g.dislocation.movement.forward.east, g.dislocation.movement.forward.north).max()
         )
-        if g.movement
+        if g.dislocation.movement
         else 0,
         "change_m": [float(diff.min()), float(diff.max())],
     }
@@ -127,11 +127,12 @@ def study(path):
         7, scale, Contacts(grid, {}, {"pressure": a, "retained": b}, empty), None
     )
     ridge = 900 * np.exp(-(((y - 0.65 * x) / 2100) ** 2))
-    ground = Surface(
+    land = Surface(
         grid, 150 + ridge + 150 * np.exp(-(((y - 0.65 * x - 5600) / 1500) ** 2))
     )
     forms = Landforms(7, scale, Defaults(action="defaults").controls().landforms, {})
-    moved, _, motion = dislocate(layer, ground, np.full_like(x, 10000), forms, {})
+    shift, moved = dislocate(layer, land, np.full_like(x, 10000), forms)
+    motion = shift.movement
     fig, axes = magic.sheet(
         2,
         4,
@@ -154,7 +155,7 @@ def study(path):
         "magma",
     )
     lattice(axes[1, 0], motion.forward if motion else None)
-    for j, (name, surface) in enumerate((("Before", ground), ("After", moved)), 1):
+    for j, (name, surface) in enumerate((("Before", land), ("After", moved)), 1):
         panel(axes[1, j], name, surface.heights, grid, "terrain", " m", limit=1100)
         axes[1, j].contour(
             x, y, surface.heights, [250, 500, 850], colors="#32303d", linewidths=0.65
@@ -162,7 +163,7 @@ def study(path):
     panel(
         axes[1, 3],
         "Change of height",
-        moved.heights - ground.heights,
+        moved.heights - land.heights,
         grid,
         "RdBu_r",
         " m",
@@ -186,7 +187,7 @@ def review(levels, path):
     # which has no geographical meaning outside the fracture calculation.
     names = set()
     for _, g in levels:
-        for item in g.magic.veil.values():
+        for item in g.veil.values():
             for cause in item.subject.domain.causes:
                 if isinstance(cause, str):
                     names.add(cause.split(".")[0])
@@ -194,29 +195,29 @@ def review(levels, path):
                     names.update(
                         k
                         for k in ("fire", "greenwood", "salt")
-                        if cause in getattr(g.magic, k)
+                        if cause in getattr(g, k)
                     )
     channels = {
         "fire": (
             "Fire energy",
             "inferno",
-            lambda g: g.magic.fire.sample(g.formed.grid, "energy"),
+            lambda g: g.fire.sample(ground.raw(g).grid, "energy"),
         ),
-        "aurora": ("Aurora charge", "viridis", lambda g: g.magic.aurora.retained),
+        "aurora": ("Aurora charge", "viridis", lambda g: g.aurora.retained),
         "pressure": (
             "Coastal Pressure",
             "ocean",
-            lambda g: coastal(g.magic.pressure.intensity, g.coast.distance),
+            lambda g: coastal(g.pressure.intensity, g.coast.distance),
         ),
         "greenwood": (
             "Greenwood vitality",
             "YlGn",
-            lambda g: g.magic.greenwood.sample(g.formed.grid, "vitality"),
+            lambda g: g.greenwood.sample(ground.raw(g).grid, "vitality"),
         ),
         "salt": (
             "Salt deposit",
             "cividis",
-            lambda g: g.magic.salt.sample(g.formed.grid, "deposit"),
+            lambda g: g.salt.sample(ground.raw(g).grid, "deposit"),
         ),
     }
     shown = [item for k, item in channels.items() if k in names]
@@ -227,8 +228,8 @@ def review(levels, path):
         "White seams cross the source fields. Strain and residual share one colour scale in each row.",
     )
     for i, (name, g) in enumerate(levels):
-        grid = g.formed.grid
-        layer = g.magic.veil
+        grid = ground.raw(g).grid
+        layer = g.veil
         inputs = panels[i, : len(shown)]
         for ax in (axes[i, 0], *inputs):
             ax.contour(
@@ -270,20 +271,20 @@ def review(levels, path):
             axes[i, 0].add_patch(
                 Rectangle((a, b), c - a, d - b, fill=False, ec="#ffca73")
             )
-        motion = g.movement.forward if g.movement else None
+        motion = g.dislocation.movement.forward if g.dislocation.movement else None
         dist = (
             np.hypot(motion.east, motion.north)
             if motion
-            else np.zeros_like(g.formed.heights)
+            else np.zeros_like(ground.raw(g).heights)
         )
         panel(axes[i, 1], "Horizontal movement", dist, grid, "magma", " m")
         lattice(axes[i, 1], motion)
         for j, title, surface in [
-            (2, "Before Veil", g.before_veil),
+            (2, "Before Veil", ground.unmoved(g)),
             (
                 3,
-                "Finished" if hasattr(g, "terrain") else "After Veil",
-                getattr(g, "terrain", g.formed),
+                "Finished" if ground.finished(g) else "After Veil",
+                g.terrain,
             ),
         ]:
             paint(axes[i, j], surface)
@@ -292,7 +293,7 @@ def review(levels, path):
         panel(
             axes[i, 4],
             "Veil alone",
-            g.formed.heights - g.before_veil.heights,
+            ground.raw(g).heights - ground.unmoved(g).heights,
             grid,
             "RdBu_r",
             " m",

@@ -1,107 +1,184 @@
 """Sample realized fields on terrain and climate display grids. GeoTIFF rows start in the north."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import atlas_native
 import numpy as np
 import shapely as geo
 
-from atlas.generation.copperhead.arrays import Field, buffer
-from atlas.generation.copperhead.processes.geology import Geology
-from atlas.generation.copperhead.processes.world import sample_geology
-from atlas.generation.copperhead.products.climate import Climate
-from atlas.generation.copperhead.products.effects import BANDS
+from atlas.generation.copperhead.arrays import Field, Indices, buffer
+from atlas.generation.copperhead.processes.world import World
+from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS
+from atlas.generation.materials.crust import CRUSTS
+from atlas.generation.materials.rock import ROCKS
 from atlas.gis.layout import PackedDescriptor
 from atlas.gis.publication import Publisher
 from atlas.gis.terrain import publish_raster
 
 
-def coverage(g: Geology) -> bytes | None:
-    if g.land.footprint is None:
+@dataclass(frozen=True)
+class Band:
+    """A field on the terrain grid, as the map publishes it."""
+
+    id: str
+    label: str
+    # None where this map has nothing to show.
+    read: Callable[[World], Field | None]
+    unit: str = "index"
+    categories: tuple[str, ...] = ()
+
+    @property
+    def group(self) -> list[str]:
+        if self.id.startswith("raster:magic:"):
+            return ["Magic", self.id.split(":")[2].title()]
+        return ["Geology"]
+
+
+def material(w: World, cells: Indices) -> Field:
+    """A kind of rock, carried with the ground wherever Veil moved it."""
+    shape = w.terrain.heights.shape
+    shift = w.dislocation.movement
+    return (cells[shift.reverse.indices()] if shift else cells.reshape(shape)).astype(float)
+
+
+def moved(w: World, *, east: bool) -> Field | None:
+    shift = w.dislocation.movement
+    if shift is None:
         return None
-    grid = g.terrain.grid
-    return geo.intersects_xy(g.domain, *grid.points())[::-1].tobytes()
+    return shift.forward.east if east else shift.forward.north
 
 
-def rasters(writer: Publisher, header: PackedDescriptor, g: Geology, climate: Climate) -> None:
-    terrain = g.terrain
+BANDS = (
+    Band(
+        "raster:rock",
+        "Host rock",
+        lambda w: material(w, w.substrate.samples.rock),
+        "category",
+        tuple(ROCKS[k].name for k in ROCK_KEYS),
+    ),
+    Band(
+        "raster:crust",
+        "Crust",
+        lambda w: material(w, w.substrate.samples.crust),
+        "category",
+        tuple(CRUSTS[k].name for k in CRUST_KEYS),
+    ),
+    Band(
+        "raster:magic:fire:coverage",
+        "Fire energy",
+        lambda w: w.fire.sample(w.terrain.grid, "energy"),
+    ),
+    Band(
+        "raster:magic:fire:active",
+        "Geothermal fire energy",
+        lambda w: w.fire.active(w.terrain.grid),
+    ),
+    Band(
+        "raster:magic:fire:hardening",
+        "Fire hardening in rock",
+        lambda w: w.dislocation.material(w.fire.sample(w.terrain.grid, "hardening")),
+    ),
+    Band(
+        "raster:magic:hallowed:coverage",
+        "Hallowed sanctity",
+        lambda w: w.hallowed.sample(w.terrain.grid, "sanctity"),
+    ),
+    Band("raster:magic:aurora:incident", "Incident Aurora", lambda w: w.aurora.incident),
+    Band("raster:magic:aurora:coverage", "Aurora memory", lambda w: w.aurora.retained),
+    Band(
+        "raster:magic:aurora:crystal",
+        "Aurora crystal in rock",
+        lambda w: w.dislocation.material(w.aurora.crystal),
+    ),
+    Band(
+        "raster:magic:greenwood:coverage",
+        "Greenwood vitality",
+        lambda w: w.greenwood.sample(w.terrain.grid, "vitality"),
+    ),
+    Band(
+        "raster:magic:salt:coverage",
+        "Salt deposit",
+        lambda w: w.salt.sample(w.terrain.grid, "deposit"),
+    ),
+    Band(
+        "raster:magic:salt:material",
+        "Salt in rock",
+        lambda w: w.dislocation.material(w.salt.sample(w.terrain.grid, "deposit")),
+    ),
+    Band(
+        "raster:magic:salt:dissolved",
+        "Dissolved salt",
+        lambda w: w.salt.sample(w.terrain.grid, "dissolved"),
+    ),
+    Band("raster:magic:pressure:coverage", "Pressure intensity", lambda w: w.pressure.intensity),
+    Band("raster:magic:pressure:east", "Pressure flux east", lambda w: w.pressure.flux_x),
+    Band("raster:magic:pressure:north", "Pressure flux north", lambda w: w.pressure.flux_y),
+    Band(
+        "raster:magic:veil:coverage",
+        "Veil tear strength",
+        lambda w: w.veil.sample(w.terrain.grid, "tear"),
+    ),
+    Band(
+        "raster:magic:veil:strain",
+        "Residual strain",
+        lambda w: w.veil.sample(w.terrain.grid, "residual"),
+    ),
+    Band("raster:magic:veil:east", "Veil displacement east", lambda w: moved(w, east=True), "m"),
+    Band("raster:magic:veil:north", "Veil displacement north", lambda w: moved(w, east=False), "m"),
+)
+
+
+def coverage(w: World) -> bytes | None:
+    if w.land.footprint is None:
+        return None
+    grid = w.terrain.grid
+    return geo.intersects_xy(w.domain, *grid.points())[::-1].tobytes()
+
+
+def rasters(writer: Publisher, header: PackedDescriptor, w: World) -> None:
+    terrain = w.terrain
     grid = terrain.grid
-    wraps = g.scale.cylindrical
     height, width = len(grid.y), len(grid.x)
-    if wraps:
+    if w.wraps:
         width, height = atlas_native.wrapping_grid(header.bounds, width)
     west, south, east, north = header.bounds
     x, y = np.meshgrid(
         west + (np.arange(width) + 0.5) * (east - west) / width,
         south + (np.arange(height) + 0.5) * (north - south) / height,
     )
-
     spec = json.dumps({"width": width, "height": height, "bounds": header.bounds})
     mask = (
-        geo.intersects_xy(g.land.domain, x, y)[::-1].tobytes()
-        if g.land.footprint is not None
-        else None
+        geo.intersects_xy(w.domain, x, y)[::-1].tobytes() if w.land.footprint is not None else None
     )
     heights = memoryview(
-        np.ascontiguousarray(terrain.sample(x, y, wraps=wraps)[::-1], dtype=np.float32).reshape(-1)
+        np.ascontiguousarray(terrain.sample(x, y, wraps=w.wraps)[::-1], dtype=np.float32).reshape(
+            -1
+        )
     )
-    elevation = atlas_native.terrain_raster(spec, heights, wraps, mask)
-    band = BANDS["terrain"]
-    publish_raster(writer, header, band.id, band.label, ["Terrain"], *elevation)
-
-    def field(
-        key: str,
-        data: Field,
-        labels: tuple[str, ...] = (),
-    ) -> None:
+    elevation = atlas_native.terrain_raster(spec, heights, w.wraps, mask)
+    publish_raster(writer, header, "terrain", "Elevation", ["Terrain"], *elevation)
+    climate_rasters(writer, header, w)
+    for band in BANDS:
+        native = band.read(w)
+        if native is None:
+            continue
+        sampler = grid.nearest if band.categories else grid.linear
+        values = sampler(native, x, y, wraps=w.wraps)
         categories: list[dict[str, object]] = [
             {
                 "value": i,
                 "label": name,
                 "color": None,
                 "surface": None,
-                "present": bool(np.any(np.equal(data, i))),
+                "present": bool(np.any(np.equal(values, i))),
             }
-            for i, name in enumerate(labels)
+            for i, name in enumerate(band.categories)
         ]
-        projection = BANDS[key]
-        band = field_band(projection.label, projection.unit, categories)
-        encoded = atlas_native.field_raster(
-            spec,
-            band,
-            buffer(data[::-1]),
-            wraps,
-            mask,
-        )
-        group = (
-            ["Magic", key.split(".", maxsplit=1)[0].title()]
-            if projection.id.startswith("raster:magic:")
-            else ["Geology"]
-        )
-        publish_raster(
-            writer,
-            header,
-            projection.id,
-            projection.label,
-            group,
-            *encoded,
-        )
-
-    climate_rasters(writer, header, g, climate)
-
-    for key, values, labels in sample_geology(g, x, y):
-        field(key, values, labels)
-
-
-def climate_fields(climate: Climate, x: Field, y: Field) -> Iterator[tuple[str, str, Field]]:
-    for group, product in (
-        ("Wind", climate.atmosphere),
-        ("Temperature", climate.thermal),
-        ("Oceans", climate.ocean),
-    ):
-        for key, values in product.fields(x, y).items():
-            yield key, group, values
+        described = field_band(band.label, band.unit, categories)
+        encoded = atlas_native.field_raster(spec, described, buffer(values[::-1]), w.wraps, mask)
+        publish_raster(writer, header, band.id, band.label, band.group, *encoded)
 
 
 def field_band(label: str, unit: str, categories: list[dict[str, object]]) -> str:
@@ -118,40 +195,64 @@ def field_band(label: str, unit: str, categories: list[dict[str, object]]) -> st
     )
 
 
-def climate_rasters(
-    writer: Publisher, header: PackedDescriptor, g: Geology, climate: Climate
-) -> None:
-    wind = climate.atmosphere.wind
+@dataclass(frozen=True)
+class Weather:
+    """A climate field on the display grid."""
+
+    id: str
+    label: str
+    unit: str
+    group: str
+    values: Field
+    marine: bool = False
+
+
+def weather(w: World, x: Field, y: Field) -> tuple[Weather, ...]:
+    wind = w.atmosphere.wind.sample(x, y)
+    air = w.air_temperature(x, y)
+    return (
+        Weather("raster:wind-speed", "Wind speed", "relative", "Wind", wind.speed),
+        Weather("raster:temperature", "Mean air temperature", "°C", "Temperature", air.mean_c),
+        Weather(
+            "raster:seasonal-range", "Seasonal range", "°C", "Temperature", air.seasonal_range_c
+        ),
+        Weather(
+            "raster:sea-temperature",
+            "Sea surface temperature",
+            "°C",
+            "Oceans",
+            w.sea_temperature(x, y),
+            marine=True,
+        ),
+    )
+
+
+def climate_rasters(writer: Publisher, header: PackedDescriptor, w: World) -> None:
     # One display tile on the short side suffices for the climate station grid.
     bounds = header.bounds
     west, south, east, north = bounds
     step = min(east - west, north - south) / 256
     width, height = round((east - west) / step), round((north - south) / step)
-    wraps = wind.wraps
-    if wraps:
-        width, height = atlas_native.wrapping_grid(bounds, len(wind.grid.x))
+    if w.wraps:
+        width, height = atlas_native.wrapping_grid(bounds, len(w.atmosphere.wind.grid.x))
     x, y = np.meshgrid(
         west + (np.arange(width) + 0.5) * (east - west) / width,
         south + (np.arange(height) + 0.5) * (north - south) / height,
     )
     spec = json.dumps({"width": width, "height": height, "bounds": bounds})
-    inside = geo.intersects_xy(g.domain, x, y) if g.land.footprint is not None else None
+    inside = geo.intersects_xy(w.domain, x, y) if w.land.footprint is not None else None
     mask = inside[::-1].tobytes() if inside is not None else None
-    wet = ~geo.intersects_xy(g.land.surface, x, y)
+    wet = ~geo.intersects_xy(w.land.surface, x, y)
     if inside is not None:
         wet &= inside
-    for key, group, samples in climate_fields(climate, x, y):
-        ocean = key == "ocean.temperature_c"
-        if ocean and not wet.any():
+    for field in weather(w, x, y):
+        if field.marine and not wet.any():
             continue
-        projection = BANDS[key]
         encoded = atlas_native.field_raster(
             spec,
-            field_band(projection.label, projection.unit, []),
-            buffer(samples[::-1]),
-            wraps,
-            wet[::-1].tobytes() if ocean else mask,
+            field_band(field.label, field.unit, []),
+            buffer(field.values[::-1]),
+            w.wraps,
+            wet[::-1].tobytes() if field.marine else mask,
         )
-        publish_raster(
-            writer, header, projection.id, projection.label, ["Climate", group], *encoded
-        )
+        publish_raster(writer, header, field.id, field.label, ["Climate", field.group], *encoded)

@@ -16,13 +16,6 @@ from atlas.generation.copperhead.catalogues.geography import (
     ROCK_KEYS,
     Structure,
 )
-from atlas.generation.copperhead.catalogues.interactions import (
-    DEEP,
-    HEAT,
-    PRESSURE,
-    Inputs,
-    Question,
-)
 from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Group, Landforms
 from atlas.generation.copperhead.chance import Stream, noise
 from atlas.generation.copperhead.contacts import trace
@@ -458,21 +451,3 @@ def warming_c(energy: Field) -> Field:
 def pressure_change(energy: Field) -> Field:
     """The atmospheric low follows geothermal activity independently of local heat."""
     return -2.0 * np.tanh(energy)
-
-
-ACTIVE = Question("exposed geothermal energy")
-
-
-def active(s: Inputs) -> Field:
-    exposed = np.where(
-        s.native_fields["terrain"]() >= 0, s.native_fields["fire.energy.active"](), 0.0
-    )
-    return s.grid.strongest(s.native, exposed, wraps=s.wraps)
-
-
-RESPONSES = (
-    ACTIVE.response("fire.exposed", active),
-    HEAT.response("fire.warming", lambda s: warming_c(s.ask(ACTIVE))),
-    PRESSURE.response("fire.low", lambda s: pressure_change(s.ask(ACTIVE))),
-    DEEP.response("fire.circulation", lambda s: pressure_change(s.ask(ACTIVE))),
-)

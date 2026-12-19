@@ -10,7 +10,7 @@ from atlas.generation.copperhead.catalogues.magic import veil
 from atlas.generation.copperhead.catalogues.magic.medium import Influence
 from atlas.generation.copperhead.families.resolution import Family, Radii, Subject
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes.landforms.terrain import Support
+from atlas.generation.copperhead.processes import coherence
 from atlas.generation.copperhead.processes.magic.tears import Contacts, dislocate, tears
 from atlas.generation.copperhead.products.landforms import Formation, Group, Landforms, Section
 from atlas.generation.copperhead.products.magic import Layer, Opening, VeilLayer
@@ -91,20 +91,21 @@ def test_displaced_peak_tracks_its_host_axis_and_support() -> None:
     forms = Landforms(7, AREA, Defaults(action="defaults").controls().landforms, {}, (site,))
     peak = np.exp(-((X - x) ** 2 + (Y - y) ** 2) / 800**2)
     ground = Surface(GRID, 150 + 800 * peak)
-    support: Support = {uid: [np.flatnonzero(peak > 0.5)]}
-    moved, realized, motion = dislocate(layer, ground, np.full_like(X, 10000), forms, support)
+    shift, moved = dislocate(layer, ground, np.full_like(X, 10000), forms)
+    motion = shift.movement
     assert motion is not None
+    raised = coherence.moved({uid: np.flatnonzero(peak > 0.5)}, motion)
     # The ore and summit start together. Both must arrive at the moved crest.
     ore = motion.reverse.sample(peak)
     assert ore[row, col] < 0.5
     assert ore.ravel()[moved.heights.argmax()] > ore[row, col]
-    crest = realized.sections[0]
+    crest = shift.forms.sections[0]
     assert crest.centre.x > x + GRID.step
     assert crest.domain.axis is not None
     assert crest.domain.axis.distance(Point(0, 0)) < GRID.step
     i, j = np.unravel_index(moved.heights.argmax(), X.shape)
     assert crest.centre.distance(Point(GRID.x.item(int(j)), GRID.y.item(int(i)))) < 2 * GRID.step
-    assert int(moved.heights.argmax()) in support[uid][0]
+    assert int(moved.heights.argmax()) in raised[uid]
 
 
 def test_aurora_and_wards_can_seal_an_opening() -> None:
@@ -138,7 +139,8 @@ def test_displaced_material_respects_a_narrow_channel() -> None:
     ground = Surface(GRID, np.where(channel, -10.0, 100.0))
     forms = Landforms(7, AREA, Defaults(action="defaults").controls().landforms, {})
     # An isolated water column intercepts the full motion in this constructed case.
-    moved, _, motion = dislocate(layer, ground, np.where(channel, -500, 500), forms, {})
+    shift, moved = dislocate(layer, ground, np.where(channel, -500, 500), forms)
+    motion = shift.movement
     assert motion is not None
     assert motion.forward.east[row, col] > GRID.step
     assert moved.heights[row, col] < 0

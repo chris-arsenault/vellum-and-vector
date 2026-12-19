@@ -1,16 +1,12 @@
 """Realize currents once per basin, then resolve exchanges on the finer shore."""
 
+from dataclasses import dataclass
+
 import numpy as np
 import shapely as geo
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.interactions import (
-    LIFT,
-    SEA_HEAT,
-    STORM,
-    WAVES,
-    Transport,
-)
+from atlas.generation.copperhead.catalogues.fields import Carry, MarineForce
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import (
     CurrentControls,
@@ -20,11 +16,11 @@ from atlas.generation.copperhead.products.climate import (
     Wind,
 )
 from atlas.generation.copperhead.products.continents import Continents
-from atlas.generation.copperhead.products.questions import ClimateState, Forcing
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import BoundaryIndex, copies
+from atlas.generation.copperhead.spatial import BoundaryIndex, Geometry, copies
 
-from .gyres import FREEZING_C, Basin
+from .exposure import Stations
+from .gyres import Basin
 from .passages import MarineChart, interiors, local_routes
 from .planetary import PlanetaryGrid, gradient, smooth, unit
 
@@ -83,95 +79,96 @@ def storm_field(
     )
 
 
-def ocean(
-    state: ClimateState,
-    controls: CurrentControls = DEFAULT_CURRENT,
-    parent: Ocean | None = None,
-) -> Ocean:
-    wind = state.wind
-    return currents(state.land, state.chart, state.surface, wind, controls, parent)
+@dataclass(frozen=True)
+class SeaInputs:
+    """What the sea reads from the world."""
+
+    land: Continents
+    chart: Scale
+    terrain: Grid
+    shore: Field
+    stations: Stations
+    wind: Wind
+    force: MarineForce
+    carry: Carry
+
+    @property
+    def domain(self) -> Geometry:
+        land = self.land
+        if not self.stations.wraps:
+            return land.domain
+        a, b, c, e = land.scale.bounds
+        return geo.box(a - land.scale.width, b, c + land.scale.width, e)
+
+    def marine_chart(self) -> MarineChart:
+        s, land = self.stations, self.land
+        return MarineChart(
+            land.scale,
+            self.wind,
+            self.domain,
+            land.ground,
+            land.seed,
+            interiors(self.terrain, self.shore, s.grid.step, land.scale),
+            s.coast,
+            s.height_m,
+        )
+
+    def along_shore(self, flow: Drift) -> Drift:
+        """Remove shore-normal motion at the actual land edge, then let the world move the rest."""
+        s = self.stations
+        dry = geo.intersects_xy(self.land.surface, *s.grid.points())
+        nx, ny = unit(*gradient(dry.astype(float), wraps=s.wraps))
+        crossing = flow.east * nx + flow.north * ny
+        east = self.carry(flow.east - nx * crossing)
+        north = self.carry(flow.north - ny * crossing)
+        sea = s.coast <= 0
+        return Drift(np.where(sea, east, 0.0), np.where(sea, north, 0.0))
 
 
 def upwelling_c(rising: Field) -> Field:
     return -7 * rising
 
 
-def boundary(flow: Drift, land: Continents, grid: Grid, divert: Transport, *, wraps: bool) -> Drift:
-    # Project away shore-normal motion at the resolved edge of the actual land polygons.
-    dry = geo.intersects_xy(land.surface, *grid.points())
-    nx, ny = unit(*gradient(dry.astype(float), wraps=wraps))
-    crossing = flow.east * nx + flow.north * ny
-
-    return Drift(divert(flow.east - nx * crossing), divert(flow.north - ny * crossing))
-
-
-def currents(
-    land: Continents,
-    planet: Scale,
-    sites: Forcing,
-    wind: Wind,
-    controls: CurrentControls,
-    parent: Ocean | None,
+def ocean(
+    sea: SeaInputs, controls: CurrentControls = DEFAULT_CURRENT, parent: Ocean | None = None
 ) -> Ocean:
-    grid, wraps = wind.grid, wind.wraps
-    terrain = sites.native
-    coast = sites.coast
-    world = PlanetaryGrid(planet, grid, coast)
-    basin = Basin(world, wind.surface, wraps)
+    grid, wraps, height = sea.stations.grid, sea.stations.wraps, sea.stations.height_m
+    land, force = sea.land, sea.force
+    world = PlanetaryGrid(sea.chart, grid, sea.stations.coast)
+    basin = Basin(world, sea.wind.surface, wraps)
     base = background(basin, controls, parent)
-    height = sites.elevation
-    domain = land.domain
-    if wraps:
-        a, b, c, e = land.scale.bounds
-        domain = geo.box(a - land.scale.width, b, c + land.scale.width, e)
-    chart = MarineChart(
-        land.scale,
-        wind,
-        domain,
-        land.ground,
-        land.seed,
-        interiors(terrain, sites.shoreline, grid.step, land.scale),
-        coast,
-        height,
-    )
-    routes = chart.routes(controls, sites.origins, parent, world.chart)
+    chart = sea.marine_chart()
+    routes = chart.routes(controls, force.origins, parent, sea.chart)
     if parent is None:
         storms = tuple(
             s for p in routes if p.source and (s := chart.storm(p, controls.storm_frequency))
         )
     else:
         storms = (
-            local_routes(parent.storms, world.chart, land.scale) if parent.wraps else parent.storms
+            local_routes(parent.storms, sea.chart, land.scale) if parent.wraps else parent.storms
         )
-    pushed = sites.push(basin.drift(base, controls))
-    current = boundary(chart.apply(pushed, routes), land, grid, sites.transport, wraps=wraps)
-    sea = coast <= 0
-    flow = Drift(np.where(sea, current.east, 0.0), np.where(sea, current.north, 0.0))
-    power = sites.ask(WAVES)
-    lift = sites.ask(LIFT)
-    forcing = sites.ask(STORM)
-    # Carry the realized current after routes, Pressure, and boundaries.
+    flow = sea.along_shore(chart.apply(force.push(basin.drift(base, controls)), routes))
+    # Carry heat on the realized current, after routes, Pressure and shores.
     if parent is None:
         carried = basin.carried(flow)
     else:
         inherited = parent.grid.linear(parent.carried_c, *grid.points(), wraps=parent.wraps)
         carried = basin.advect(flow, inherited)
+    lift = force.lift(height)
     poleward = smooth(flow.north * np.sign(world.latitudes()) / 0.9)
     # Wind cannot draw much colder deep water from a shallow, well-mixed shelf.
     deep_fraction = 1 - np.exp(np.minimum(height, 0.0) / MIXED_LAYER_M)
     rising = np.clip(deep_fraction * basin.rising() * (1 - 0.85 * poleward) + 0.65 * lift, 0.0, 1.0)
-    temperature = carried + upwelling_c(rising) + sites.ask(SEA_HEAT)
-    temperature = np.maximum(FREEZING_C, temperature)
     return Ocean(
         grid,
         wraps,
         base,
         carried,
         flow,
-        temperature,
+        carried + upwelling_c(rising),
         exposure(basin, flow, lift, controls),
         rising,
-        storm_field(chart, storms, power, forcing, controls.storm_frequency),
+        storm_field(chart, storms, force.power, force.storms(height), controls.storm_frequency),
         routes,
         storms,
     )

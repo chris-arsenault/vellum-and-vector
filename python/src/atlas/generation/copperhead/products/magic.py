@@ -1,7 +1,8 @@
 """Realized magical occurrences and their contributions at terrain resolution."""
 
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
 from math import ceil
 from typing import override
 from uuid import UUID
@@ -9,10 +10,10 @@ from uuid import UUID
 import numpy as np
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.arrays import XY, Field
-from atlas.generation.copperhead.catalogues.interactions import Locations, Sources
+from atlas.generation.copperhead.arrays import XY, Field, Mask
 from atlas.generation.copperhead.catalogues.magic.fields import Aurora, Locus, Pressure
 from atlas.generation.copperhead.catalogues.magic.fire import FireSystem, geothermal
+from atlas.generation.copperhead.catalogues.magic.hallowed import Shell, Wall, flank_width, wall
 from atlas.generation.copperhead.catalogues.magic.medium import (
     Influence,
     Model,
@@ -24,6 +25,9 @@ from atlas.generation.copperhead.catalogues.magic.veil import Opening
 from atlas.generation.copperhead.displacement import Flow
 from atlas.generation.copperhead.families.resolution import Family, Subject
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.patches import Window
+from atlas.generation.copperhead.products.landforms import Landforms
+from atlas.generation.copperhead.products.terrain import Surface
 
 
 @dataclass(frozen=True)
@@ -152,55 +156,72 @@ class VeilLayer(Layer):
 
 
 @dataclass(frozen=True)
-class Magic:
-    fire: FireLayer
-    greenwood: Layer
-    salt: Layer
-    hallowed: Layer
-    aurora: Aurora
-    pressure: Pressure
-    veil: VeilLayer
+class GreenwoodLayer(Layer):
+    def displacement(self, grid: Grid, ids: Collection[UUID]) -> Field:
+        """Living roots dissolve the ground beneath them."""
+        return -self.sample(grid, "dissolution_m", ids=ids)
 
-    @property
-    def locations(self) -> Locations:
-        return {"pressure.sources": self.pressure.origins}
 
-    def fields(
-        self, grid: Grid, material: Callable[[Field], Field], movement: Flow | None
-    ) -> Sources:
-        fields: dict[str, Callable[[], Field]] = {
-            "fire.energy": lambda: self.fire.sample(grid, "energy"),
-            "fire.energy.active": lambda: self.fire.active(grid),
-            "aurora.incident": lambda: self.aurora.incident,
-            "greenwood.vitality": lambda: self.greenwood.sample(grid, "vitality"),
-            "salt.deposit": lambda: self.salt.sample(grid, "deposit"),
-            "hallowed.sanctity": lambda: self.hallowed.sample(grid, "sanctity"),
-            "aurora.retained": lambda: self.aurora.retained,
-            "pressure.intensity": lambda: self.pressure.intensity,
-            "veil.tear": lambda: self.veil.sample(grid, "tear"),
-            "fire.hardening": lambda: material(self.fire.sample(grid, "hardening")),
-            "aurora.crystal": lambda: material(self.aurora.crystal),
-            "salt.deposit.material": lambda: material(self.salt.sample(grid, "deposit")),
-            "salt.dissolved": lambda: self.salt.sample(grid, "dissolved"),
-            "pressure.flux.east": lambda: self.pressure.flux_x,
-            "pressure.flux.north": lambda: self.pressure.flux_y,
-            "veil.residual": lambda: self.veil.sample(grid, "residual"),
-        }
-        if movement:
-            fields["veil.displacement.east"] = lambda: movement.forward.east
-            fields["veil.displacement.north"] = lambda: movement.forward.north
-        return fields
+@dataclass(frozen=True)
+class SaltLayer(Layer):
+    def displacement(self, grid: Grid, ids: Collection[UUID]) -> Field:
+        """Beds swell as they crystallize."""
+        return self.sample(grid, "expansion_m", ids=ids)
+
+
+@dataclass(frozen=True)
+class Sanctuaries(Layer):
+    """Hallowed ground on one terrain grid, and which of it the parent map already held."""
+
+    ground: Grid
+    dry: Mask
+    inherited: frozenset[UUID]
+
+    @cached_property
+    def shell(self) -> Shell:
+        grid = self.ground
+        dry = Surface(grid, self.dry.astype(float))
+        walls: list[Wall] = []
+        for uid, item in self.items():
+            width = flank_width(item.extent_m, grid.step)
+            pad = 4 * width * grid.step
+            west, _, east, _ = bounds = item.grid.centres
+            wraps = self.period is not None and (
+                west - pad < grid.x.item(0) or east + pad > grid.x.item(-1)
+            )
+            window = Window(grid) if wraps else dry.window(bounds, pad)
+            if window is None:
+                continue
+            sanctity = self.sample(window.grid, "sanctity", ids=(uid,))
+            spread = (width, wraps, uid in self.inherited)
+            walls.append(wall(window, sanctity, dry.heights, spread))
+        return Shell(tuple(walls), dry.heights)
+
+
+@dataclass(frozen=True)
+class Dislocation:
+    """Where Veil left the landforms, and how far it carried the ground."""
+
+    forms: Landforms
+    movement: Flow | None
+
+    def material(self, values: Field) -> Field:
+        """Follow a property of the rock from where it formed to where it now lies."""
+        return self.movement.reverse.sample(values) if self.movement else values
 
 
 __all__ = [
     "Aurora",
+    "Dislocation",
     "FireLayer",
+    "GreenwoodLayer",
     "Layer",
     "Locus",
-    "Magic",
     "Occurrence",
     "Opening",
     "Pressure",
+    "SaltLayer",
+    "Sanctuaries",
     "Source",
     "VeilLayer",
 ]

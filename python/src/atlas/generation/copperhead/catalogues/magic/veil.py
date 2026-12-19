@@ -1,5 +1,6 @@
 """Tears propagate along the strained contact between two realized influences."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from math import atan2, ceil, cos, hypot, pi, sin, sqrt
 from uuid import UUID
@@ -8,6 +9,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import XY, Field, key
+from atlas.generation.copperhead.catalogues.fields import Door
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
 from atlas.generation.copperhead.scale import Scale
@@ -313,3 +315,18 @@ def pair(stable: list[Opening], scale: Scale) -> tuple[Opening, ...]:
                 continue
         result.append(a)
     return tuple(result)
+
+
+def doors(openings: tuple[Opening, ...], pressure_at: Callable[[XY], float]) -> tuple[Door, ...]:
+    """Air falls through each pair of openings from high pressure to low."""
+    mouths = {o.id: o for o in openings}
+    found: list[Door] = []
+    for a in openings:
+        b = mouths.get(a.partner) if a.partner else None
+        if b is None or a.id > b.id:
+            continue
+        if pressure_at(a.point) < pressure_at(b.point):
+            found.append(Door(b.point, a.point))
+        else:
+            found.append(Door(a.point, b.point))
+    return tuple(found)

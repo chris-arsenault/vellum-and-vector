@@ -4,6 +4,12 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- In new Copperhead worlds, sanctuaries turn aside eruptions, impacts and the ground changes
+  of every other magic as well as mountain building. Heat and cold pile up at their edges the
+  same way. Paired Veil doors carry sea air between the places they join. Copperhead maps made
+  before this change stay viewable but cannot be refined or rerun, so generate a new world.
+  [Copperhead](docs/design/copperhead.md#world-state-and-interactions)
+
 - A refined map's Generation sidebar names what its parent map has changed or gained since
   the map was drawn, and **Refresh from parent** takes it up while keeping the map's pins,
   instructions and settings. [Using the atlas](docs/using-the-atlas.md#working-through-stages-on-the-lan)

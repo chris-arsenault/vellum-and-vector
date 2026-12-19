@@ -68,11 +68,6 @@ def main():
 
     from . import continents, geology, impact, landforms, magic, provinces, wind
 
-    if sys.argv[1:2] != ["--v2"]:
-        from .impact import inspect
-
-        inspect.register(sub, DEFAULT_OUT / "inspect")
-        impact.register(sub, DEFAULT_OUT / "impact")
     continents.register(sub, DEFAULT_OUT / "continents")
     provinces.register(sub, DEFAULT_OUT / "provinces")
     landforms.register(sub, DEFAULT_OUT / "landforms")
@@ -141,14 +136,7 @@ def main():
         register_v2(sub)
     args = parser.parse_args()
     t0 = time.time()
-    if args.cmd == "impact":
-        raise SystemExit(impact.run(args))
-    if args.cmd == "inspect":
-        try:
-            paths = inspect.run(args)
-        except (OSError, ValueError, TypeError) as error:
-            parser.error(str(error))
-    elif args.cmd == "profiles":
+    if args.cmd == "profiles":
         try:
             paths = commands.run(args)
         except (OSError, ValueError, KeyError, TypeError) as error:

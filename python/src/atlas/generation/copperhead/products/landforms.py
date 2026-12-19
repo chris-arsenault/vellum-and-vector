@@ -1,7 +1,9 @@
 """One physical definition per formation. Embedded parts share their host's relief."""
 
 from dataclasses import dataclass
+from uuid import UUID
 
+from atlas.generation.copperhead.arrays import Indices
 from atlas.generation.copperhead.catalogues.landforms.definition import (
     Feature,
     Formation,
@@ -12,7 +14,7 @@ from atlas.generation.copperhead.controls import Landforms as Controls
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.scale import Scale
 
-__all__ = ["Feature", "Formation", "Group", "Landforms", "Section"]
+__all__ = ["Feature", "Formation", "Group", "Landforms", "Raised", "Section"]
 
 
 @dataclass(frozen=True)
@@ -34,3 +36,13 @@ class Landforms:
         return tuple(
             s for family in self.families.values() for s in family.resolved if s.parent is not None
         )
+
+
+@dataclass(frozen=True)
+class Raised:
+    """The terrain cells each landform lifted, so a summit can be traced to its host."""
+
+    cells: dict[UUID, Indices]
+
+    def including(self, cells: dict[UUID, Indices]) -> "Raised":
+        return Raised(self.cells | cells)

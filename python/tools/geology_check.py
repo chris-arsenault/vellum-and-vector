@@ -12,6 +12,7 @@ from atlas.contracts import MapRef
 from atlas.generation import copperhead
 from atlas.generation.candidates import Saved, restore
 from atlas.generation.copperhead.families.resolution import Subject
+from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.magic import Source
 from atlas.generation.packs import Disk, manifest_key
 from atlas.generation.worker import Event, Worker
@@ -89,12 +90,12 @@ def published_gis(lan: Application, hosted: Application, store: Disk, parent: Ma
 def offscreen_crop(saved: Saved, wire: Record, space: UUID) -> tuple[Subject[Source], Record]:
     # Crop through a real source just beyond its centre. Its contribution must
     # survive the parent checkpoint and clipped child publication.
-    fire = saved.geology.magic.fire
+    fire = saved.world.fire
     source = max(fire.values(), key=lambda v: v.subject.geometry.area).subject
     x, y = source.centre.x, source.centre.y
     span = 500000
-    west = x + 100 if x + span + 100 < saved.settings.scale.width else x - span - 100
-    south = max(0, min(y - span / 2, saved.settings.scale.height - span))
+    west = x + 100 if x + span + 100 < saved.world.scale.width else x - span - 100
+    south = max(0, min(y - span / 2, saved.world.scale.height - span))
     shape = geo.box(west, south, west + span, south + span)
     assert not shape.covers(source.centre)
     assert shape.intersects(source.geometry)
@@ -109,7 +110,7 @@ def offscreen_crop(saved: Saved, wire: Record, space: UUID) -> tuple[Subject[Sou
 
 
 def verify_height(lan: Application, mcp: Tools, saved: Saved, view: Record) -> None:
-    terrain = saved.geology.terrain
+    terrain = saved.world.terrain
     row, col = divmod(int(terrain.heights.argmax()), len(terrain.grid.x))
     point: list[JsonValue] = [terrain.grid.x.item(col), terrain.grid.y.item(row)]
     changed_height = geology(
@@ -127,16 +128,10 @@ def verify_height(lan: Application, mcp: Tools, saved: Saved, view: Record) -> N
     lan.geology({"action": "discard", "candidates": [changed_height["candidate"]]})
 
 
-def check_air(saved: Saved, regional: Saved) -> None:
-    assert saved.atmosphere is not None
-    assert regional.atmosphere is not None
-    assert regional.atmosphere.past == saved.atmosphere.past
+def check_climate(world: World, regional: World) -> None:
+    assert regional.atmosphere.past == world.atmosphere.past
     assert regional.atmosphere.wind.surface.speed.max() > 0
-    assert saved.ocean is not None
-    assert regional.ocean is not None
-    assert saved.ocean.surface.speed.max() > 0
-    assert saved.thermal is not None
-    assert regional.thermal is not None
+    assert world.ocean.surface.speed.max() > 0
     assert regional.thermal.seasonal_range_c.max() > 0
 
 
@@ -178,11 +173,11 @@ def check(root: Path) -> None:
             geology(mcp, "accept", candidate=child["candidate"], name="Region")
         )
         regional = restore(store, ref)
-        assert regional.settings.parent == parent
-        check_air(saved, regional)
-        layer = regional.geology.magic.fire
+        assert regional.place.parent == parent
+        check_climate(saved.world, regional.world)
+        layer = regional.world.fire
         assert source.id in layer
-        assert layer.sample(regional.geology.terrain.grid, "energy", ids=[source.id]).max() > 0
+        assert layer.sample(regional.world.terrain.grid, "energy", ids=[source.id]).max() > 0
         print("Child inherited offscreen Fire", source.id, flush=True)
         view = geology(mcp, "start", map=wire, viewer=True)
         verify_height(lan, mcp, saved, view)
@@ -190,7 +185,7 @@ def check(root: Path) -> None:
             mcp,
             "vary",
             candidate=view["candidate"],
-            change={"kind": "pin", "feature": str(saved.geology.land.land[0].id)},
+            change={"kind": "pin", "feature": str(saved.world.land.land[0].id)},
         )
         lan.geology({"action": "discard", "candidates": [view["candidate"]]})
         changed = geology(
@@ -203,7 +198,7 @@ def check(root: Path) -> None:
         revised = MapRef.model_validate(changed["published"])
         assert revised.map_id == parent.map_id
         assert revised.revision != parent.revision
-        assert restore(store, revised).settings.edits.coasts.pins
+        assert restore(store, revised).world.run.edits.coasts.pins
         document = find(hosted.maps, parent.map_id)
         assert document
         assert document.reference == revised

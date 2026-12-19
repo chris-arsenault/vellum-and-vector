@@ -93,16 +93,14 @@ class MarineChart:
                     uid = identity(self.seed, f"strait/{self.scale.bounds}/{i}/{j}")
                     yield Passage(uid, path, min(width, path.length * 0.28), vigor * 0.6 * 0.86)
 
-    def beam(self, provider: str, origin: BeamOrigin) -> Iterator[Passage]:
+    def beam(self, origin: BeamOrigin) -> Iterator[Passage]:
         if origin.power < MIN_BEAM:
             return
         step = self.wind.grid.step
         line = geo.LineString(
             np.array(origin.launch) + np.arange(-3, 13)[:, None] * step * np.array(origin.direction)
         )
-        route = Passage(
-            identity(origin.id, "marine"), line, 1.4 * step, origin.power, origin.id, provider
-        )
+        route = Passage(identity(origin.id, "marine"), line, 1.4 * step, origin.power, origin.id)
         yield from cut(route, self.domain, self.ground)
 
     def refine(self, passage: Passage) -> Passage:
@@ -125,11 +123,11 @@ class MarineChart:
     def routes(
         self,
         controls: CurrentControls,
-        origins: tuple[tuple[str, BeamOrigin], ...],
+        origins: tuple[BeamOrigin, ...],
         parent: Ocean | None,
         chart: Scale,
     ) -> tuple[Passage, ...]:
-        proposed = (route for provider, origin in origins for route in self.beam(provider, origin))
+        proposed = (route for origin in origins for route in self.beam(origin))
         found: list[Passage] = []
         if parent is None:
             found.extend(proposed)
@@ -141,7 +139,7 @@ class MarineChart:
             )
             # A newly resolved source has its own local beam. Preserve inherited
             # routes from outside the crop even when the source itself is absent.
-            local = {s.id for _, s in origins if self.domain.covers(geo.Point(s.centre))}
+            local = {s.id for s in origins if self.domain.covers(geo.Point(s.centre))}
             found.extend(route for route in proposed if route.source in local)
             for route in inherited:
                 if route.source in local:
@@ -203,7 +201,6 @@ class MarineChart:
             2 * step,
             1.0,
             route.source,
-            route.provider,
         )
 
     def apply(self, base: Drift, routes: tuple[Passage, ...]) -> Drift:

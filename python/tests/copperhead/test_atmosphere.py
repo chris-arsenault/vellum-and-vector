@@ -1,10 +1,11 @@
 """Climate behavior on supplied ground, without generating a map."""
 
 import numpy as np
+from worlds import calm
 
 from atlas.generation import checkpoint
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.magic import fire
+from atlas.generation.copperhead.catalogues.magic import aurora, fire
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.planet import Planet
 from atlas.generation.copperhead.processes import climate
@@ -16,7 +17,6 @@ from atlas.generation.copperhead.products.climate import (
     Wind,
     WindControls,
 )
-from atlas.generation.copperhead.products.questions import Book, Sites
 from atlas.generation.copperhead.scale import Scale
 
 
@@ -69,7 +69,7 @@ def test_opposing_magic_cells_and_finite_fire_stock() -> None:
     c = WindControls()
     plain = domain.pressure(7, c, np.zeros_like(x))
     low = domain.pressure(7, c, fire.pressure_change(charge))
-    high = domain.pressure(7, c, 2 * charge)
+    high = domain.pressure(7, c, aurora.planetary_pressure_change(charge))
     assert low.surface[29, 40] < plain.surface[29, 40] - 0.5
     assert low.forcing.min() > -2.0
     assert high.surface[29, 40] > plain.surface[29, 40] + 0.5
@@ -127,20 +127,7 @@ def test_bearings_cross_the_chart_join_and_refine_locally() -> None:
     anchor = Bearing(center=(0.0, 1.5e6), radius_metres=400000, value=90)
     c = WindControls(bearing_degrees=0, bearings=(anchor,))
     s = climate.Stations(grid, x * 0, -x, wraps=True, period=chart.width)
-    w, _ = climate.world_wind(
-        s,
-        chart,
-        4,
-        c,
-        Sites(
-            grid,
-            grid,
-            wraps=True,
-            native_fields={"coast.distance": lambda: -x},
-            book=Book(()),
-            locations={},
-        ),
-    )
+    w, _ = climate.world_wind(calm(s, chart), 4, c)
     assert w.surface.north[30, 0] > 0.5
     assert w.surface.north[30, -1] > 0.5
     assert w.surface.east[30, 60] > 0.5

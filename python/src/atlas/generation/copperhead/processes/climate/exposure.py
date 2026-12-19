@@ -1,17 +1,18 @@
 """Turn and accelerate air over dry ground, using immediate-parent exterior support."""
 
 from dataclasses import dataclass, replace
-from math import cos, radians, sin
+from math import ceil, cos, radians, sin
 from math import pow as power
 
 import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.interactions import CANOPY, MOBILITY, PRESSURE
+from atlas.generation.copperhead.catalogues.fields import Carry
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import Circulation, Flow, Wind, WindControls
-from atlas.generation.copperhead.products.questions import Forcing
+from atlas.generation.copperhead.products.terrain import Surface
+from atlas.generation.copperhead.scale import Scale
 
 from .planetary import gradient, smooth, unit
 
@@ -127,27 +128,59 @@ class Stations:
         )
 
 
-def surface_wind(sites: Forcing, wind: Wind, strength: float) -> Wind:
-    """Apply local surface influences once, after inheriting the background."""
-    dx, dy = gradient(sites.ask(PRESSURE), wraps=wind.wraps)
-    # Drag persists in the wake downwind, including over a nearby sea.
-    grid = wind.grid
-    x, y = grid.points()
-    cover = sites.ask(CANOPY)
-    incoming = wind.surface
-    reach = 60000 / (1 + 60000 / (grid.step * min(len(grid.x), len(grid.y))))
-    shadow = grid.linear(
-        cover, x - reach * incoming.east, y - reach * incoming.north, wraps=wind.wraps
-    )
-    canopy = np.maximum(cover, shadow * 0.7)
-    drag = (1 - canopy) * sites.ask(MOBILITY)
+@dataclass(frozen=True)
+class AirInputs:
+    """What the atmosphere reads from the world, on its own stations."""
 
-    east = sites.transport(drag * (incoming.east - strength * np.tanh(dx)))
-    north = sites.transport(drag * (incoming.north - strength * np.tanh(dy)))
-    shelter = 1 - (1 - wind.shelter) * (1 - canopy)
-    return replace(
-        wind,
-        surface=Flow(east, north, np.hypot(east, north)),
-        shelter=shelter,
-        terrain_shelter=wind.shelter,
+    stations: Stations
+    chart: Scale
+    planetary_pressure: Field
+    local_pressure: Field
+    canopy: Field
+    mobility: Field
+    carry: Carry
+
+    def surface_wind(self, wind: Wind, strength: float) -> Wind:
+        """Apply local surface influences once, after inheriting the background."""
+        dx, dy = gradient(self.local_pressure, wraps=wind.wraps)
+        # Drag persists in the wake downwind, including over a nearby sea.
+        grid = wind.grid
+        x, y = grid.points()
+        incoming = wind.surface
+        reach = 60000 / (1 + 60000 / (grid.step * min(len(grid.x), len(grid.y))))
+        shadow = grid.linear(
+            self.canopy, x - reach * incoming.east, y - reach * incoming.north, wraps=wind.wraps
+        )
+        canopy = np.maximum(self.canopy, shadow * 0.7)
+        drag = (1 - canopy) * self.mobility
+        east = self.carry(drag * (incoming.east - strength * np.tanh(dx)))
+        north = self.carry(drag * (incoming.north - strength * np.tanh(dy)))
+        return replace(
+            wind,
+            surface=Flow(east, north, np.hypot(east, north)),
+            shelter=1 - (1 - wind.shelter) * (1 - canopy),
+            terrain_shelter=wind.shelter,
+        )
+
+
+def station_grid(scale: Scale) -> Grid:
+    # Same physical budget as V2. Fit the longitude seam and centre the last half-row.
+    density = scale.stations_across
+    step = scale.width / ceil(scale.width * density / min(scale.width, scale.height))
+    rows = round(scale.height / step)
+    a, b, c, _ = scale.bounds
+    bottom = b + (scale.height - rows * step) / 2
+    return Grid.cover((a, bottom, c, bottom + rows * step), step)
+
+
+def survey(terrain: Surface, shore: Field, scale: Scale, chart: Scale) -> Stations:
+    """Reduce finished ground to the climate stations."""
+    grid, wraps = station_grid(scale), scale.cylindrical
+    points = grid.points()
+    return Stations(
+        grid,
+        terrain.sample(*points, wraps=wraps),
+        terrain.grid.linear(shore, *points, wraps=wraps),
+        wraps,
+        chart.width if chart.cylindrical else None,
     )

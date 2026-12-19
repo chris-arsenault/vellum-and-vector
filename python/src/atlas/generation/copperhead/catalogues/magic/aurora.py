@@ -7,7 +7,6 @@ from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field, key
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS, Samples
-from atlas.generation.copperhead.catalogues.interactions import DEEP, HEAT, PRESSURE
 from atlas.generation.copperhead.catalogues.magic.fields import Aurora
 from atlas.generation.copperhead.catalogues.substrate import Spectra
 from atlas.generation.copperhead.chance import draws
@@ -177,8 +176,10 @@ def cooling_c(incident: Field) -> Field:
     return 3 * np.clip(incident, 0.0, 1.0)
 
 
-RESPONSES = (
-    HEAT.response("aurora.cooling", lambda s: -cooling_c(s.peak("aurora.incident"))),
-    PRESSURE.response("aurora.high", lambda s: 2 * s.peak("aurora.incident")),
-    DEEP.response("aurora.circulation", lambda s: 2 * np.clip(s.peak("aurora.incident"), 0, 1)),
-)
+def pressure_change(incident: Field) -> Field:
+    """Cold air sinks beneath a bright sky and builds a local high."""
+    return 2 * incident
+
+
+def planetary_pressure_change(incident: Field) -> Field:
+    return 2 * np.clip(incident, 0, 1)

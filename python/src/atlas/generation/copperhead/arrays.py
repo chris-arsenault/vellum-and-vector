@@ -10,6 +10,7 @@ from numpy.typing import NDArray
 
 type Indices = NDArray[np.int64]
 type Field = NDArray[np.float64]
+type Mask = NDArray[np.bool_]
 type XY = tuple[float, float]
 
 

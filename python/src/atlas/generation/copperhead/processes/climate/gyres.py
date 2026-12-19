@@ -7,7 +7,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import spsolve
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.products.climate import CurrentControls, Drift, Flow
+from atlas.generation.copperhead.products.climate import FREEZING_C, CurrentControls, Drift, Flow
 
 from .planetary import PlanetaryGrid, gradient, smooth, unit
 
@@ -15,7 +15,6 @@ BOUNDARY_DEGREES = 3.0
 WIND_DRIFT = 0.2
 HEAT_REACH_DEGREES = 25.0
 MIXING_DEGREES = 2.0
-FREEZING_C = -1.8
 EPSILON = 1e-6
 
 

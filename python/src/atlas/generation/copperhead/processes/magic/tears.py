@@ -12,7 +12,7 @@ from shapely.affinity import translate
 from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.magic import veil
 from atlas.generation.copperhead.catalogues.magic.medium import Influence
-from atlas.generation.copperhead.displacement import Displacement, Flow, flow
+from atlas.generation.copperhead.displacement import Displacement, flow
 from atlas.generation.copperhead.families.magic import Occurrence, Source, compose
 from atlas.generation.copperhead.families.resolution import (
     Articulation,
@@ -23,9 +23,13 @@ from atlas.generation.copperhead.families.resolution import (
     resolve,
 )
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes.landforms import Support
 from atlas.generation.copperhead.products.landforms import Feature, Landforms
-from atlas.generation.copperhead.products.magic import Layer, Opening, VeilLayer
+from atlas.generation.copperhead.products.magic import (
+    Dislocation,
+    Layer,
+    Opening,
+    VeilLayer,
+)
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import area
@@ -206,15 +210,15 @@ def move_forms(forms: Landforms, shift: Displacement) -> Landforms:
 
 
 def dislocate(
-    layer: VeilLayer, surface: Surface, shore: Field, forms: Landforms, support: Support
-) -> tuple[Surface, Landforms, Flow | None]:
+    layer: VeilLayer, surface: Surface, shore: Field, forms: Landforms
+) -> tuple[Dislocation, Surface]:
     grid = surface.grid
     if not layer:
-        return surface, forms, None
+        return Dislocation(forms, None), surface
     east, north = layer.signed(grid, "east"), layer.signed(grid, "north")
     weight = veil.mobility(shore, grid.step)
     motion = flow(grid, east * weight, north * weight, wraps=forms.scale.cylindrical)
-    forward, reverse = motion
+    reverse = motion.reverse
     # Keep the two sides of the established shoreline independent.
     z = surface.heights
     warped = reverse.sample(z)
@@ -223,11 +227,4 @@ def dislocate(
     # Material and summit queries must use the same source cell as the grade.
     reverse.east[fixed] = 0
     reverse.north[fixed] = 0
-    if support:
-        cells = reverse.indices().ravel()
-        changed = np.flatnonzero(np.not_equal(cells, np.arange(len(cells))))
-        for uid, parts in support.items():
-            original = np.concatenate(parts)
-            moved = changed[np.isin(cells[changed], original)]
-            support[uid] = [np.concatenate((original[cells[original] == original], moved))]
-    return Surface(grid, warped), move_forms(forms, forward), motion
+    return Dislocation(move_forms(forms, motion.forward), motion), Surface(grid, warped)

@@ -8,17 +8,8 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field, Indices, identity, key
+from atlas.generation.copperhead.catalogues.fields import MarineForce
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS, Continents, Surface
-from atlas.generation.copperhead.catalogues.interactions import (
-    BEAMS,
-    LIFT,
-    MOBILITY,
-    SEA_HEAT,
-    STORM,
-    WAVES,
-    Beams,
-    Inputs,
-)
 from atlas.generation.copperhead.catalogues.magic.fields import Locus, Pressure
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import Grid, gradient, smoothstep
@@ -269,41 +260,18 @@ def resistance(intensity: Field) -> Field:
     return 1.0 / (1.0 + 1.5 * intensity)
 
 
-def marine_power(s: Inputs) -> Field:
-    wet = s.native_fields["coast.distance"]() <= 0
-    power = np.where(wet, s.native_fields["pressure.intensity"](), 0.0)
-    peak = s.grid.strongest(s.native, power, wraps=s.wraps)
-    return np.where(s.coast <= 0, peak, 0.0)
-
-
-def marine_lift(s: Inputs) -> Field:
-    return s.value(POWER) / (1 + np.abs(s.elevation) / 450)
-
-
-def beams(s: Inputs) -> Beams:
+def marine_force(
+    layer: Pressure, terrain: Grid, shore: Field, stations: Grid, coast: Field
+) -> MarineForce:
     """Keep direction and magnitude together when reducing a coastal footprint."""
-    wet = s.native_fields["coast.distance"]() <= 0
-    east, north = s.grid.strongest_vector(
-        s.native,
-        np.where(wet, s.native_fields["pressure.flux.east"](), 0.0),
-        np.where(wet, s.native_fields["pressure.flux.north"](), 0.0),
-        wraps=s.wraps,
+    wet = shore <= 0
+    wraps = layer.arrivals.wraps
+
+    def at_sea(values: Field) -> Field:
+        return np.where(wet, values, 0.0)
+
+    peak = stations.strongest(terrain, at_sea(layer.intensity), wraps=wraps)
+    east, north = stations.strongest_vector(
+        terrain, at_sea(layer.flux_x), at_sea(layer.flux_y), wraps=wraps
     )
-    return Beams(
-        s.locations["pressure.sources"](s.native_fields["coast.distance"]()),
-        s.value(POWER),
-        east,
-        north,
-    )
-
-
-POWER = WAVES.response("pressure.power", marine_power)
-
-RESPONSES = (
-    BEAMS.response("pressure.beams", beams),
-    POWER,
-    MOBILITY.response("pressure.resistance", lambda s: resistance(s.peak("pressure.intensity"))),
-    SEA_HEAT.response("pressure.warming", lambda s: 6 * s.value(POWER)),
-    LIFT.response("pressure.lift", marine_lift),
-    STORM.response("pressure.storms", lambda s: 0.35 * s.value(POWER) + 0.65 * marine_lift(s)),
-)
+    return MarineForce(layer.origins(shore), np.where(coast <= 0, peak, 0.0), east, north)

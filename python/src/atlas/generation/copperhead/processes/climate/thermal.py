@@ -6,12 +6,12 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.interactions import Transport
+from atlas.generation.copperhead.catalogues.fields import Carry
 from atlas.generation.copperhead.products.climate import Thermal, ThermalControls, Wind
 from atlas.generation.copperhead.scale import Scale
 
 from .exposure import PAD, Stations, relief
-from .maritime import marine_air, maritime_cost
+from .maritime import Links, marine_air, maritime_path
 from .planetary import PlanetaryGrid, gradient, smooth
 
 MASSIF_M = 150_000.0
@@ -38,12 +38,15 @@ class TerrainEffects:
 
 @dataclass(frozen=True)
 class ThermalModel:
+    """What air temperature reads from the world. The result holds no magic."""
+
     stations: Stations
     chart: Scale
     wind: Wind
-    source_c: Field
+    water_c: Field
     controls: ThermalControls
-    transport: Transport
+    links: Links
+    carry: Carry
 
     def terrain_effects(self, latitude: Field, exterior: Wind | None) -> TerrainEffects:
         """Lapse cooling, sunny slopes, cold pools, and lee warming."""
@@ -119,8 +122,8 @@ class ThermalModel:
         def read(field: Field) -> Field:
             return parent.grid.linear(field, x, y, wraps=parent.wraps)
 
-        # Only the seasonal contrast blends at the edge. Terrain and magic
-        # already include offscreen support and are resolved across the whole crop.
+        # Only the seasonal contrast blends at the edge. Terrain already includes
+        # offscreen support and is resolved across the whole crop.
         edge = np.minimum(
             np.minimum(x - grid.x.item(0), grid.x.item(-1) - x),
             np.minimum(y - grid.y.item(0), grid.y.item(-1) - y),
@@ -141,16 +144,17 @@ class ThermalModel:
         return read(parent.background_c) + marine - prior, np.maximum(0.0, seasonal), marine
 
     def solve(
-        self, seed: int, water_c: Field, parent: Thermal | None = None, exterior: Wind | None = None
+        self, seed: int, parent: Thermal | None = None, exterior: Wind | None = None
     ) -> Thermal:
         s = self.stations
         world = PlanetaryGrid(self.chart, s.grid, s.coast)
         latitude = world.latitudes()
-        cost = maritime_cost(s, self.wind, parent)
-        local = self.source_c + self.terrain_effects(latitude, exterior).total_c
+        path = maritime_path(s, self.wind, parent, self.links)
+        cost = path.cost_m
+        local = self.terrain_effects(latitude, exterior).total_c
         reach = self.controls.maritime_reach_metres
-        marine = marine_air(world, self.wind, water_c, reach) * np.exp(-cost / reach)
-        marine = self.transport(marine)
+        air = path.through_doors(marine_air(world, self.wind, self.water_c, reach))
+        marine = self.carry(air * np.exp(-cost / reach))
         if parent is None:
             base, seasonal = self.macro(world, seed, marine, cost)
         else:

@@ -1,175 +1,350 @@
-"""Current Copperhead products, their native samples and composed physical answers."""
+"""The current state of a map. Processes add products to it and magic bends its rules.
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+Each product is stored whole, as the process that made it left it. Ground,
+temperature and pressure are questions, answered from the products present now.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from functools import cached_property
-from math import ceil
 
 import numpy as np
-import shapely as geo
 
-from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.interactions import Question, Sources
-from atlas.generation.copperhead.catalogues.magic import RESPONSES
-from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes.geology import Geology
-from atlas.generation.copperhead.products.climate import Atmosphere, Climate, Ocean, Thermal, Wind
+from atlas.generation.copperhead.arrays import XY, Field
+from atlas.generation.copperhead.catalogues.fields import Door, MarineForce
+from atlas.generation.copperhead.catalogues.magic import (
+    aurora,
+    fire,
+    greenwood,
+    hallowed,
+    pressure,
+    salt,
+    veil,
+)
+from atlas.generation.copperhead.catalogues.magic.hallowed import Diversion
+from atlas.generation.copperhead.controls import Controls
+from atlas.generation.copperhead.patches import Deformation
+from atlas.generation.copperhead.products.climate import (
+    FREEZING_C,
+    Atmosphere,
+    CurrentControls,
+    Ocean,
+    Temperature,
+    Thermal,
+    ThermalControls,
+    WindControls,
+)
 from atlas.generation.copperhead.products.continents import Continents
-from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS
-from atlas.generation.copperhead.products.questions import Book, Sites
+from atlas.generation.copperhead.products.landforms import Feature, Landforms, Raised
+from atlas.generation.copperhead.products.magic import (
+    Aurora,
+    Dislocation,
+    FireLayer,
+    GreenwoodLayer,
+    Pressure,
+    SaltLayer,
+    Sanctuaries,
+    VeilLayer,
+)
+from atlas.generation.copperhead.products.provinces import Structure, Substrate
+from atlas.generation.copperhead.products.terrain import Elevation, Surface
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.materials.crust import CRUSTS
-from atlas.generation.materials.rock import ROCKS
+from atlas.generation.copperhead.spatial import Geometry
 
-PHYSICS = Book(RESPONSES)
-XY_DIMENSIONS = 2
-
-
-def station_grid(scale: Scale) -> Grid:
-    # Same physical budget as V2. Fit the longitude seam and centre the last half-row.
-    density = scale.stations_across
-    step = scale.width / ceil(scale.width * density / min(scale.width, scale.height))
-    rows = round(scale.height / step)
-    a, b, c, _ = scale.bounds
-    bottom = b + (scale.height - rows * step) / 2
-    return Grid.cover((a, bottom, c, bottom + rows * step), step)
+from . import continents, provinces
+from .climate.exposure import Stations, survey
+from .coherence import Constraints, Summits
+from .continents import Coast
 
 
-@dataclass
+@dataclass(frozen=True)
+class Instructions:
+    coasts: continents.Instructions = field(default_factory=continents.Instructions)
+    structure: provinces.Instructions = field(default_factory=provinces.Instructions)
+    formations: tuple[Feature, ...] = ()
+    rolls: tuple[int, int, int, int] = (0, 0, 0, 0)
+    footprint: Geometry | None = None
+
+
+@dataclass(frozen=True)
+class Run:
+    """Everything the author chose for one map."""
+
+    seed: int
+    scale: Scale
+    controls: Controls = field(default_factory=Controls.standard)
+    constraints: Constraints = field(default_factory=Constraints)
+    edits: Instructions = field(default_factory=Instructions)
+    roll: int = 0
+    wind: WindControls = field(default_factory=WindControls)
+    currents: CurrentControls = field(default_factory=CurrentControls)
+    thermal: ThermalControls = field(default_factory=ThermalControls)
+
+
+def total(causes: Mapping[str, Field]) -> Field:
+    return np.sum(list(causes.values()), axis=0)
+
+
+@dataclass(frozen=True)
 class World:
-    """One run. Climate stages populate their products in order on a common surface."""
+    run: Run
+    products: tuple[object, ...] = ()
 
-    geology: Geology
-    atmosphere: Atmosphere | None = None
-    ocean: Ocean | None = None
-    thermal: Thermal | None = None
-    book: Book = PHYSICS
+    def find[T](self, kind: type[T]) -> T | None:
+        return next((p for p in self.products if isinstance(p, kind)), None)
 
-    @property
-    def seed(self) -> int:
-        return self.geology.seed
+    def read[T](self, kind: type[T]) -> T:
+        product = self.find(kind)
+        if product is None:
+            raise ValueError(f"{kind.__name__} has not been generated yet")
+        return product
+
+    def adding(self, *products: object) -> "World":
+        """The next state. A new product replaces the earlier one of its type."""
+        fresh = {type(p) for p in products}
+        kept = tuple(p for p in self.products if type(p) not in fresh)
+        return replace(self, products=(*kept, *products))
+
+    # What each process made.
 
     @property
     def land(self) -> Continents:
-        return self.geology.land
+        return self.read(Continents)
+
+    @property
+    def coast(self) -> Coast:
+        return self.read(Coast)
+
+    @property
+    def structure(self) -> Structure:
+        return self.read(Structure)
+
+    @property
+    def substrate(self) -> Substrate:
+        return self.read(Substrate)
+
+    @property
+    def placed(self) -> Landforms:
+        """Landforms where they formed, before Veil moved any ground."""
+        return self.read(Landforms)
+
+    @property
+    def forms(self) -> Landforms:
+        """Landforms where they lie now."""
+        shift = self.find(Dislocation)
+        return shift.forms if shift else self.placed
+
+    @property
+    def raised(self) -> Raised:
+        return self.read(Raised)
+
+    @property
+    def fire(self) -> FireLayer:
+        return self.read(FireLayer)
+
+    @property
+    def hallowed(self) -> Sanctuaries:
+        return self.read(Sanctuaries)
+
+    @property
+    def aurora(self) -> Aurora:
+        return self.read(Aurora)
+
+    @property
+    def greenwood(self) -> GreenwoodLayer:
+        return self.read(GreenwoodLayer)
+
+    @property
+    def salt(self) -> SaltLayer:
+        return self.read(SaltLayer)
+
+    @property
+    def pressure(self) -> Pressure:
+        return self.read(Pressure)
+
+    @property
+    def veil(self) -> VeilLayer:
+        return self.read(VeilLayer)
+
+    @property
+    def dislocation(self) -> Dislocation:
+        return self.read(Dislocation)
+
+    @property
+    def summits(self) -> Summits:
+        return self.read(Summits)
+
+    @property
+    def atmosphere(self) -> Atmosphere:
+        return self.read(Atmosphere)
+
+    @property
+    def ocean(self) -> Ocean:
+        return self.read(Ocean)
+
+    @property
+    def thermal(self) -> Thermal:
+        return self.read(Thermal)
+
+    # Where the map is.
+
+    @property
+    def seed(self) -> int:
+        return self.run.seed
+
+    @property
+    def scale(self) -> Scale:
+        return self.land.scale
 
     @property
     def chart(self) -> Scale:
-        return self.geology.structure.chart
+        """The whole world's chart, also on a regional map."""
+        return self.structure.chart
 
     @property
-    def wind(self) -> Wind:
-        if self.atmosphere is None:
-            raise ValueError("Wind requires a completed atmosphere")
-        return self.atmosphere.wind
+    def domain(self) -> Geometry:
+        return self.land.domain
 
-    @classmethod
-    def realized(cls, g: Geology, climate: Climate) -> "World":
-        return cls(g, climate.atmosphere, climate.ocean, climate.thermal)
+    @property
+    def wraps(self) -> bool:
+        return self.scale.cylindrical
+
+    @property
+    def period(self) -> float | None:
+        return self.scale.width if self.wraps else None
+
+    # Ground.
+
+    @property
+    def elevation(self) -> Elevation:
+        return self.read(Elevation)
+
+    @property
+    def terrain(self) -> Surface:
+        return self.elevation.surface
+
+    def reference(self) -> Surface:
+        """The ground as it lay before Veil tore it, with later corrections carried back."""
+        elevation = self.elevation
+        shift = self.find(Dislocation)
+        if shift is None or shift.movement is None:
+            return elevation.surface
+        before = elevation.before(frozenset({"veil"})).surface
+        after = shift.movement.forward.sample(elevation.change("coherence"))
+        return before.raised(after)
+
+    def deform(self, stage: str, cause: str, change: Deformation) -> "World":
+        """Move the ground. Hallowed ground stays still and piles the change on its rim."""
+        surface = self.terrain
+        moved = surface.raised(change.metres)
+        elevation = self.elevation.to(stage, cause, moved)
+        if wards := self.find(Sanctuaries):
+            turned = wards.shell.turn(moved.heights, surface.step, change)
+            if turned is not None:
+                elevation = elevation.to(stage, "hallowed", moved.raised(turned))
+        return self.adding(elevation)
+
+    def settle(self, stage: str, cause: str, surface: Surface) -> "World":
+        """Record ground an author placed or a correction finished. No magic turns it."""
+        return self.adding(self.elevation.to(stage, cause, surface))
+
+    # Magic on the climate stations.
 
     @cached_property
-    def _native_fields(self) -> Sources:
-        return sources(self.geology)
+    def stations(self) -> Stations:
+        return survey(self.terrain, self.coast.distance, self.scale, self.chart)
+
+    def strongest(self, values: Field) -> Field:
+        """The strongest value of a terrain field around each climate station."""
+        return self.stations.grid.strongest(self.terrain.grid, values, wraps=self.wraps)
 
     @cached_property
-    def surface(self) -> Sites:
-        # The realized terrain stays fixed throughout climate. Share only its grid responses.
-        grid = self.wind.grid if self.atmosphere else station_grid(self.geology.scale)
-        return self._sites(grid)
+    def heat_at_surface(self) -> Field:
+        """Geothermal Fire reaching the air. Water smothers it."""
+        active = self.fire.active(self.terrain.grid)
+        return self.strongest(np.where(self.terrain.heights >= 0, active, 0.0))
 
-    def on(self, grid: Grid) -> Sites:
-        return self.surface if grid is self.surface.grid else self._sites(grid)
+    @cached_property
+    def curtains(self) -> Field:
+        return self.strongest(self.aurora.incident)
 
-    def _sites(self, grid: Grid) -> Sites:
-        g = self.geology
-        return Sites(
-            grid,
-            g.terrain.grid,
-            g.scale.cylindrical,
-            self._native_fields,
-            self.book,
-            g.magic.locations,
-            g.terrain,
-        )
+    @cached_property
+    def barrier(self) -> Diversion:
+        sanctity = self.hallowed.sample(self.terrain.grid, "sanctity")
+        return hallowed.barrier(self.strongest(sanctity), wraps=self.wraps)
 
-    def ask(self, question: Question, grid: Grid) -> Field:
-        return self.on(grid).ask(question)
+    def carry(self, incident: Field) -> Field:
+        """Move wind, water or warmth across the stations. Sanctuaries turn it aside."""
+        return self.barrier(incident)
 
-    def sample(
-        self, points: Field, *questions: Question, grid: Grid | None = None
-    ) -> dict[str, Field]:
-        xy = np.asarray(points, dtype=float)
-        if xy.ndim != XY_DIMENSIONS or xy.shape[1] != XY_DIMENSIONS:
-            raise ValueError("Expected an array of (x, y) points")
-        x, y = xy[:, 0], xy[:, 1]
-        g = self.geology
-        if not geo.intersects_xy(g.domain, x, y).all():
-            raise ValueError("Point outside realized map")
-        wraps = g.scale.cylindrical
-        dry = geo.intersects_xy(self.land.surface, x, y)
-        if questions:
-            target = grid or self.surface.grid
-            sites = self.on(target)
-            answers: dict[str, Field] = {}
-            for question in questions:
-                value = target.linear(sites.ask(question), x, y, wraps=wraps)
-                answers[question.name] = np.where(dry, np.nan, value) if question.marine else value
-            return answers
-        terrain = g.terrain
-        values: dict[str, Field] = {
-            "land": dry.astype(float),
-            "terrain": terrain.sample(x, y, wraps=wraps),
-            "coast.distance": terrain.grid.linear(g.coast.distance, x, y, wraps=wraps),
+    @cached_property
+    def marine_force(self) -> MarineForce:
+        s = self.stations
+        shore = self.coast.distance
+        return pressure.marine_force(self.pressure, self.terrain.grid, shore, s.grid, s.coast)
+
+    @cached_property
+    def canopy(self) -> Field:
+        vitality = self.greenwood.sample(self.terrain.grid, "vitality")
+        return greenwood.canopy_drag(self.strongest(vitality))
+
+    @cached_property
+    def wind_mobility(self) -> Field:
+        """The share of the wind that crosses standing Pressure."""
+        return pressure.resistance(self.strongest(self.pressure.intensity))
+
+    def local_pressure(self) -> dict[str, Field]:
+        """Highs and lows magic builds above its own ground, by cause."""
+        return {
+            "fire": fire.pressure_change(self.heat_at_surface),
+            "aurora": aurora.pressure_change(self.curtains),
         }
-        values.update((key, samples) for key, samples, _ in sample_geology(g, x, y))
-        values.update(self.climate_fields(x, y))
-        return values
 
-    def climate_fields(self, x: Field, y: Field) -> dict[str, Field]:
-        values: dict[str, Field] = {}
-        if self.atmosphere:
-            values.update(self.atmosphere.values(x, y))
-        if self.ocean:
-            dry = geo.intersects_xy(self.land.surface, x, y)
-            marine = self.ocean.values(x, y)
-            values.update({key: np.where(dry, np.nan, field) for key, field in marine.items()})
-        if self.thermal:
-            values.update(self.thermal.fields(x, y))
-        return values
+    def planetary_pressure(self) -> dict[str, Field]:
+        return {
+            "fire": fire.pressure_change(self.heat_at_surface),
+            "aurora": aurora.planetary_pressure_change(self.curtains),
+        }
 
-    def state_at(
-        self, x: float, y: float, *questions: Question, grid: Grid | None = None
-    ) -> dict[str, float | None]:
-        fields = self.sample(np.array([[x, y]]), *questions, grid=grid)
-        return {k: float(v.item()) if np.isfinite(v.item()) else None for k, v in fields.items()}
+    def doors(self) -> tuple[Door, ...]:
+        wind = self.atmosphere.wind
 
+        def pressure_at(point: XY) -> float:
+            x, y = (np.array([v], dtype=np.float64) for v in point)
+            deep = wind.circulation.deep_pressure
+            return wind.grid.linear(deep, x, y, wraps=wind.wraps).item()
 
-def sources(g: Geology) -> Sources:
-    """Resolve only fields needed on this pass, on their original lattice."""
-    return {
-        "terrain": lambda: g.terrain.heights,
-        "coast.distance": lambda: g.coast.distance,
-        **g.magic.fields(g.terrain.grid, g.material, g.movement),
-    }
+        return veil.doors(self.veil.openings, pressure_at)
 
+    # Temperature.
 
-def geology_fields(g: Geology) -> Iterator[tuple[str, Field, tuple[str, ...]]]:
-    """Fields on the native terrain lattice, including material transported by Veil."""
-    samples, movement = g.materials, g.movement
-    heights = g.terrain.heights
-    indices = (
-        movement.reverse.indices() if movement else np.arange(heights.size).reshape(heights.shape)
-    )
-    yield "rock", samples.rock[indices].astype(float), tuple(ROCKS[k].name for k in ROCK_KEYS)
-    yield "crust", samples.crust[indices].astype(float), tuple(CRUSTS[k].name for k in CRUST_KEYS)
-    for key, read in sources(g).items():
-        if key not in ("terrain", "coast.distance"):
-            yield key, read(), ()
+    def air_changes(self) -> dict[str, Field]:
+        """Degrees each magic adds to the air, as turned aside by any sanctuary."""
+        deposit = self.strongest(self.salt.sample(self.terrain.grid, "deposit"))
+        return {
+            "fire": self.carry(fire.warming_c(self.heat_at_surface)),
+            "aurora": self.carry(-aurora.cooling_c(self.curtains)),
+            "salt": self.carry(salt.albedo_c(deposit)),
+        }
 
+    def sea_changes(self) -> dict[str, Field]:
+        dissolved = self.strongest(self.salt.sample(self.terrain.grid, "dissolved"))
+        return {
+            "salt": self.carry(salt.brine_c(dissolved)),
+            "pressure": self.carry(self.marine_force.warming_c),
+        }
 
-def sample_geology(g: Geology, x: Field, y: Field) -> Iterator[tuple[str, Field, tuple[str, ...]]]:
-    """Stream the same categorical and continuous samples to points and GIS tiles."""
-    grid = g.terrain.grid
-    for key, data, labels in geology_fields(g):
-        sampler = grid.nearest if labels else grid.linear
-        yield key, sampler(data, x, y, wraps=g.scale.cylindrical), labels
+    @cached_property
+    def sea_c(self) -> Field:
+        """Sea temperature on the stations. Salt water freezes before it gets colder."""
+        return np.maximum(FREEZING_C, self.ocean.temperature_c + total(self.sea_changes()))
+
+    @cached_property
+    def air_change_c(self) -> Field:
+        return total(self.air_changes())
+
+    def air_temperature(self, x: Field, y: Field) -> Temperature:
+        return self.thermal.sample(x, y, self.air_change_c)
+
+    def sea_temperature(self, x: Field, y: Field) -> Field:
+        return self.ocean.read(self.sea_c, x, y)

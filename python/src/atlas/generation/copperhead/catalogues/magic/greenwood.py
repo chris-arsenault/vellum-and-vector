@@ -8,7 +8,6 @@ from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.geography import Structure
-from atlas.generation.copperhead.catalogues.interactions import CANOPY
 from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import gaussian, smoothstep
@@ -229,8 +228,3 @@ def filaments(f: Frame, substrate: Field, start: Field, open_ground: Field) -> F
 def canopy_drag(vitality: Field) -> Field:
     """Shelter grows with the fraction of air intercepted by living canopy."""
     return 1 - np.exp(-1.4 * vitality)
-
-
-RESPONSES = (
-    CANOPY.response("greenwood.drag", lambda s: canopy_drag(s.peak("greenwood.vitality"))),
-)

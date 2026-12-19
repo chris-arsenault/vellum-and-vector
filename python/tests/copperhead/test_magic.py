@@ -2,6 +2,7 @@
 
 import numpy as np
 from scipy.ndimage import distance_transform_edt
+from worlds import sanctuaries
 
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues import magic
@@ -15,10 +16,9 @@ from atlas.generation.copperhead.families.magic import (
     establish,
     refine,
 )
-from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes.magic import Protection, square
-from atlas.generation.copperhead.products.magic import Layer
+from atlas.generation.copperhead.patches import Deformation
+from atlas.generation.copperhead.processes.magic import square
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 
@@ -162,24 +162,25 @@ def test_hallowed_diverts_incident_force_to_the_flanks() -> None:
 def test_a_crossing_ridge_feeds_the_exposed_perimeter_even_on_refinement() -> None:
 
     sanctuary = site("hallowed")
-    wards = Layer(Family(subjects=(sanctuary.subject,)), {sanctuary.subject.id: sanctuary}, None)
     distance = distance_transform_edt(sanctuary.pattern.fields["sanctity"] < 0.1)
     rim = (distance > 0) & (distance < 4)
     ridge = 200 * np.exp(-(((Y - 900) / 2700) ** 2))
-    grade = Surface(GRID, 1500 + ridge)
     quiet = np.zeros_like(ridge)
-    fresh = Protection(wards, grade, grade.heights)
-    fresh(grade, quiet, (ridge, 7000.0))
-    assert not np.any(fresh.change)
-    for prior in (None, (ridge, 7000.0)):
-        protection = Protection(wards, grade, grade.heights, wards)
-        protection(grade, ridge if prior is None else quiet, prior)
-        rise = protection.change[rim]
+    grade = Surface(GRID, 1500 + ridge)
+    inherited = Deformation(quiet, ridge, 7000.0)
+    fresh = sanctuaries(grade, sanctuary).shell
+    # A sanctuary first found on this map leaves the parent's ridge alone.
+    assert fresh.turn(grade.heights, GRID.step, inherited) is None
+    old = sanctuaries(grade, sanctuary, established=True).shell
+    for shell, change in ((fresh, Deformation(ridge)), (old, inherited)):
+        turned = shell.turn(grade.heights, GRID.step, change)
+        assert turned is not None
+        rise = turned[rim]
         # Most of the blocked ridge should reappear along a band of open
         # ground. A lone spike or a diffuse halo cannot satisfy both checks.
-        assert rise.sum() > 0.55 * (ridge * protection.strength).sum()
+        assert rise.sum() > 0.55 * (ridge * shell.whole[0]).sum()
         assert np.median(rise) > 20
-        assert protection.change[distance > 9].max() < 10
+        assert turned[distance > 9].max() < 10
 
 
 def test_partial_sanctuary_keeps_the_inside_of_an_offscreen_circuit() -> None:

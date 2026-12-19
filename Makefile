@@ -18,10 +18,6 @@ export UV_PROJECT_ENVIRONMENT := $(CURDIR)/python/.venv
 .PHONY: lint lint-python format format-check typecheck test-architecture test-rust rust-check test-perf local-topo
 ci check check-python check-fast: lint format-check typecheck test
 
-.PHONY: check-impact
-check-impact: build
-	scripts/science impact
-
 build native-wheel science: python/.venv/.kernels
 
 # Python is installed editable. Only shared native sources can invalidate the wheel.

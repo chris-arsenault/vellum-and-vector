@@ -6,13 +6,14 @@ from uuid import UUID
 import numpy as np
 import pytest
 import shapely as geo
+from worlds import calm
 
 from atlas.generation import checkpoint
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.magic.fields import Locus, Pressure
+from atlas.generation.copperhead.catalogues.magic.pressure import marine_force
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes import climate, continents
-from atlas.generation.copperhead.processes.world import PHYSICS
 from atlas.generation.copperhead.products.climate import (
     CurrentControls,
     Ocean,
@@ -21,7 +22,6 @@ from atlas.generation.copperhead.products.climate import (
     WindControls,
 )
 from atlas.generation.copperhead.products.continents import Continents, Landmass
-from atlas.generation.copperhead.products.questions import Book, Sites
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.transport import Arrivals
@@ -40,25 +40,17 @@ def circulate(
     controls: CurrentControls = DEFAULT_CURRENT,
     parent: Ocean | None = None,
 ) -> Ocean:
-    zero = np.zeros_like(shore.distance)
-    fields = {
-        "terrain": lambda: shore.surface.heights,
-        "coast.distance": lambda: shore.distance,
-        "pressure.intensity": lambda: layer.intensity,
-        "pressure.flux.east": lambda: layer.flux_x,
-        "pressure.flux.north": lambda: layer.flux_y,
-        "salt.dissolved": lambda: zero,
-        "hallowed.sanctity": lambda: zero,
-    }
-    sites = Sites(
+    grid = shore.surface.grid
+    s = climate.Stations(
         wind.grid,
-        shore.surface.grid,
-        wind.wraps,
-        fields,
-        PHYSICS,
-        {"pressure.sources": layer.origins},
+        shore.surface.sample(*wind.grid.points()),
+        grid.linear(shore.distance, *wind.grid.points()),
+        wraps=False,
+        period=None,
     )
-    return climate.currents(land, chart, sites, wind, controls, parent)
+    force = marine_force(layer, grid, shore.distance, s.grid, s.coast)
+    sea = climate.SeaInputs(land, chart, grid, shore.distance, s, wind, force, lambda flow: flow)
+    return climate.ocean(sea, controls, parent)
 
 
 def pressure(grid: Grid, energy: Field) -> Pressure:
@@ -75,20 +67,7 @@ def pressure(grid: Grid, energy: Field) -> Pressure:
 def air(grid: Grid, coast: Field) -> Wind:
     heights = np.where(coast > 0, 200.0, -4000.0)
     stations = climate.Stations(grid, heights, coast, wraps=False, period=None)
-    return climate.world_wind(
-        stations,
-        PLANET,
-        3,
-        WindControls(),
-        Sites(
-            grid,
-            grid,
-            wraps=False,
-            native_fields={"coast.distance": lambda: coast},
-            book=Book(()),
-            locations={},
-        ),
-    )[0]
+    return climate.world_wind(calm(stations, PLANET), 3, WindControls())[0]
 
 
 def test_western_boundary_current_transports_heat_and_eastern_coast_upwells() -> None:
@@ -163,7 +142,7 @@ def test_narrow_exchange_needs_connected_water() -> None:
                 circulate(land, PLANET, shore, wind, layer, controls)
 
 
-def test_pressure_storm_enters_child_without_reapplying_parent_heat() -> None:
+def test_pressure_storm_enters_child_and_leaves_no_heat_in_the_natural_sea() -> None:
     grid = Grid.cover(PLANET.bounds, 100000)
     x, y = grid.points()
     coast = np.full_like(x, -1e6)
@@ -174,7 +153,7 @@ def test_pressure_storm_enters_child_without_reapplying_parent_heat() -> None:
     energy = np.exp(-((x - 1.05e6) ** 2 + (y - 1.55e6) ** 2) / 1e10)
     land = Continents(3, PLANET, ())
     ocean = circulate(land, PLANET, shore, wind, pressure(grid, energy))
-    assert ocean.temperature_c[15, 10] > ocean.carried_c[15, 10] + 4
+    assert ocean.temperature_c[15, 10] < ocean.carried_c[15, 10]
     assert ocean.storms
     assert ocean.storms[0].source == SOURCE
     parent = checkpoint.decode(checkpoint.encode(ocean))
@@ -199,7 +178,7 @@ def test_pressure_storm_enters_child_without_reapplying_parent_heat() -> None:
         cropped = continents.Coast(Surface(fine, local.height_m), sea, a * 0)
         region = circulate(child, PLANET, cropped, local, layer, parent=parent)
         if frame.frame.contains(geo.Point(1.05e6, 1.55e6)):
-            assert 4 < (region.temperature_c - region.carried_c).max() < 7
+            assert (region.temperature_c - region.carried_c).max() < 0.01
         elif frame.frame.intersects(parent.passages[0].path):
             # The source lies outside this crop. Remove it at the parent,
             # keeping the child's local field and the parent flux unchanged.

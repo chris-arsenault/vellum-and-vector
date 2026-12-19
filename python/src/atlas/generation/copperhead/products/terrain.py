@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from math import sqrt
+from itertools import takewhile
 
 import atlas_native
 import numpy as np
-from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field, buffer, unpack
-from atlas.generation.copperhead.grid import Grid, accommodate, talus
+from atlas.generation.copperhead.grid import Grid, accommodate, finer, talus
 from atlas.generation.copperhead.patches import Edit, Operation, Packed, Patch, Window
 from atlas.generation.copperhead.scale import Bounds
 
@@ -39,6 +38,9 @@ class Surface:
         if j <= i or end <= k:
             return None
         return Window(Grid(x[i:j], y[k:end], self.grid.step), k, i)
+
+    def raised(self, metres: Field) -> Surface:
+        return Surface(self.grid, self.heights + metres)
 
     def apply(self, edits: Iterable[Edit]) -> Surface:
         batch = [edit.packed() for edit in edits]
@@ -103,19 +105,48 @@ class Surface:
         return unpack(raw, 2)
 
 
-def finer(values: Field, step: float, parent_step: float, coverage: Field) -> Field:
-    """Retain only detail below the immediate parent's sampling footprint."""
-    if step >= parent_step:
-        return np.zeros_like(values)
-    sigma = sqrt((parent_step / step) ** 2 - 1.0) * 0.5
-    background = ndi.gaussian_filter(values, sigma, mode="nearest")
-    # Values already include coverage. Normalize the background over the
-    # same support, then give it exactly the same feather as the detail.
-    weight = ndi.gaussian_filter(coverage, sigma, mode="nearest")
-    background = coverage * np.divide(
-        background, weight, out=np.zeros_like(values), where=weight > 0
-    )
-    return values - background
+@dataclass(frozen=True)
+class Change:
+    """Metres added to the ground during one stage, and what caused it."""
+
+    stage: str
+    cause: str
+    metres: Field
 
 
-__all__ = ["Edit", "Operation", "Packed", "Patch", "Surface", "Window", "accommodate", "finer"]
+@dataclass(frozen=True)
+class Elevation:
+    """The current ground and the changes that made it, in the order they happened."""
+
+    foundation: Field
+    surface: Surface
+    changes: tuple[Change, ...] = ()
+
+    def to(self, stage: str, cause: str, surface: Surface) -> Elevation:
+        metres = surface.heights - self.surface.heights
+        kept = list(self.changes)
+        for i, old in enumerate(kept):
+            if (old.stage, old.cause) == (stage, cause):
+                kept[i] = Change(stage, cause, old.metres + metres)
+                break
+        else:
+            kept.append(Change(stage, cause, metres))
+        return Elevation(self.foundation, surface, tuple(kept))
+
+    def change(self, cause: str) -> Field:
+        total = np.zeros_like(self.foundation)
+        for change in self.changes:
+            if change.cause == cause:
+                total += change.metres
+        return total
+
+    def before(self, stages: frozenset[str]) -> Elevation:
+        """The ground as it stood when the first of these stages began."""
+        kept = tuple(takewhile(lambda c: c.stage not in stages, self.changes))
+        if len(kept) == len(self.changes):
+            return self
+        heights = self.foundation + sum(c.metres for c in kept)
+        return Elevation(self.foundation, Surface(self.surface.grid, heights), kept)
+
+
+__all__ = ["Change", "Edit", "Elevation", "Operation", "Packed", "Patch", "Surface", "Window"]

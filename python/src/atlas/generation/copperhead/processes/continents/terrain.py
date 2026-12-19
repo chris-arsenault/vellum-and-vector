@@ -1,6 +1,6 @@
 """Build signed coastal ground using the same banks and reaches that shaped the map."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import cos, sin
 from math import pow as power
 
@@ -23,6 +23,18 @@ class Coast:
 
     def distance_on(self, grid: Grid, *, wraps: bool) -> Field:
         return self.surface.grid.linear(self.distance, *grid.points(), wraps=wraps)
+
+    def retention(self, parent: "Coast", *, wraps: bool) -> Field:
+        """How far to keep the parent's grade, falling to nothing at a new waterline."""
+        old = parent.distance_on(self.surface.grid, wraps=wraps)
+        return smoothstep(0.0, np.maximum(parent.surface.step, np.abs(old)), np.abs(self.distance))
+
+    def inheriting(self, parent: "Coast", *, wraps: bool) -> "Coast":
+        # A newly resolved island can put a beach in a formerly deep cell.
+        # Restore the inherited grade as the old offshore distance is reached.
+        weight = self.retention(parent, wraps=wraps)
+        surface = parent.surface.refine(self.surface, self.distance, wraps=wraps, weight=weight)
+        return replace(self, surface=surface)
 
     def blend_substrate(self, target: Field) -> Surface:
         """Coastal banks and reaches retain their own relief at the interface."""

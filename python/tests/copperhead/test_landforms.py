@@ -6,6 +6,7 @@ from math import pi
 
 import numpy as np
 from shapely import LineString, MultiPolygon, Point, Polygon, box, maximum_inscribed_circle
+from worlds import relief
 
 from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.landforms import settings, volcanics
@@ -35,11 +36,6 @@ from atlas.generation.copperhead.families.resolution import (
 from atlas.generation.copperhead.families.systems import PathSystem, route
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes import landforms, magic
-from atlas.generation.copperhead.processes.landforms.terrain import (
-    InheritedRelief,
-    TerrainEffects,
-    build,
-)
 from atlas.generation.copperhead.products.continents import Continents, Landmass
 from atlas.generation.copperhead.products.landforms import (
     Feature,
@@ -48,7 +44,7 @@ from atlas.generation.copperhead.products.landforms import (
     Landforms,
     Section,
 )
-from atlas.generation.copperhead.products.magic import FireLayer, Layer, Source
+from atlas.generation.copperhead.products.magic import FireLayer, SaltLayer, Source
 from atlas.generation.copperhead.products.provinces import Structure
 from atlas.generation.copperhead.products.relief import Relief
 from atlas.generation.copperhead.products.terrain import Surface
@@ -471,16 +467,15 @@ def test_greenwood_needs_living_exchange_and_soluble_ground_to_lower_terrain() -
     assert other.pattern.fields["vitality"].max() > 0.5
     assert not np.any(other.pattern.fields["dissolution_m"])
 
-    lowered = magic.displace(ground, ground.heights, colonies, "dissolution_m", -1)
+    ids = colonies.keys()
+    lowered = ground.raised(magic.displacement(colonies, ids, ground, ground.heights).metres)
     assert (ground.heights - lowered.heights).max() > 5
     # The parent grade already includes this cut. With no finer resolution
     # there is no new material to remove.
-    held = magic.displace(
-        lowered, ground.heights, colonies, "dissolution_m", -1, colonies, ground.grid.step
-    )
-    assert np.max(np.abs(held.heights - lowered.heights)) < 1
-    ocean = magic.displace(ground, -ground.heights, colonies, "dissolution_m", -1)
-    assert not np.any(ocean.heights < ground.heights)
+    held = magic.displacement(colonies, ids, lowered, ground.heights, ground.step)
+    assert np.max(np.abs(held.metres)) < 1
+    ocean = magic.displacement(colonies, ids, ground, -ground.heights)
+    assert not np.any(ocean.metres)
 
 
 def test_greenwood_refines_a_living_front_without_its_spring() -> None:
@@ -543,7 +538,7 @@ def test_parent_neighbourhood_biases_new_sources_on_the_same_ground() -> None:
         assert quiet.count(0) > close.count(0) + 12
 
 
-def salt_basin() -> tuple[Structure, Surface, Layer]:
+def salt_basin() -> tuple[Structure, Surface, SaltLayer]:
     _, st = plain(WORLD, Crust.SEDIMENTARY)
     st = replace(st, seed=7)
     ground = flat_ground(WORLD, 500)
@@ -575,12 +570,11 @@ def test_only_confined_solid_salt_expands_the_grade_once() -> None:
     assert vented.pattern.fields["deposit"].max() > 0.5
     assert not np.any(vented.pattern.fields["expansion_m"])
 
-    raised = magic.displace(ground, ground.heights, deposits, "expansion_m", 1)
+    ids = deposits.keys()
+    raised = ground.raised(magic.displacement(deposits, ids, ground, ground.heights).metres)
     assert (raised.heights - ground.heights).max() > 10
-    inherited = magic.displace(
-        raised, ground.heights, deposits, "expansion_m", 1, deposits, ground.grid.step
-    )
-    assert np.max(np.abs(inherited.heights - raised.heights)) < 1
+    inherited = magic.displacement(deposits, ids, raised, ground.heights, ground.step)
+    assert np.max(np.abs(inherited.metres)) < 1
 
 
 def test_salt_refines_a_seep_outside_the_bed_without_the_basin() -> None:
@@ -614,36 +608,28 @@ def test_sanctuary_redirects_only_new_tectonic_load_into_exposed_flanks() -> Non
 
     land, st = plain(WORLD)
     ground = flat_ground(WORLD, 500)
-    wards = magic.hallowed_layer(st, Landforms(1, WORLD, EMPTY, {}), ground)
-    protection = magic.Protection(wards, ground, ground.heights)
-    k = int(protection.strength.argmax())
-    assert protection.strength.item(k) > 0.6
-    assert protection(ground, np.zeros_like(ground.heights)) is ground
+    wards = magic.hallowed_layer(st, Landforms(1, WORLD, EMPTY, {}), ground, ground.heights)
+    strength, _ = wards.shell.whole
+    k = int(strength.argmax())
+    assert strength.item(k) > 0.6
 
     x, y = ground.grid.points()
     ridge = fold_belt(Point(x.item(k), y.item(k)))
     # Supply the position, then allow tectonic deformation as for a generated range.
     pinned = landforms.world(7, land, st, EMPTY, pins=(ridge,)).formations[0]
+    authored = relief(ground, None, (pinned,), wards)
+    assert not np.any(authored.elevation.change("hallowed"))
     sites = (replace(pinned, pinned=False),)
-    plain_grade = build(ground, ground.heights, sites, support={})
-    formed = build(
-        ground, ground.heights, sites, support={}, effects=TerrainEffects(deform=protection)
-    )
-    uplift = plain_grade.heights - ground.heights
+    formed = relief(ground, None, sites, wards)
+    uplift = formed.elevation.change("relief")
+    rim = formed.elevation.change("hallowed")
     assert uplift.item(k) > 100
-    assert (formed.heights - ground.heights).item(k) < 0.5 * uplift.item(k)
-    assert 50 < protection.change[protection.strength < 0.1].max() < uplift.max()
+    assert (formed.terrain.heights - ground.heights).item(k) < 0.5 * uplift.item(k)
+    assert 50 < rim[strength < 0.1].max() < uplift.max()
     # At unchanged resolution the inherited grade already contains this response.
-    inherited = magic.Protection(wards, formed, ground.heights, wards)
-    build(
-        formed,
-        ground.heights,
-        sites,
-        support={},
-        effects=TerrainEffects(deform=inherited),
-        inherited=InheritedRelief(frozenset({ridge.id}), ground.grid.step),
-    )
-    assert not np.any(inherited.change)
+    held = replace(wards, inherited=frozenset(wards.keys()))
+    again = relief(formed.terrain, ground.heights, sites, held, parent=formed)
+    assert not np.any(again.elevation.change("hallowed"))
 
 
 def test_relabelling_a_range_does_not_change_its_subordinate_relief() -> None:

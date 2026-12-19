@@ -36,16 +36,17 @@ from atlas.generation.copperhead.products.provinces import ROCK_KEYS, Structure
 from atlas.generation.copperhead.spatial import parts
 
 from .outline import shape
-from .terrain import InheritedRelief, Support, TerrainEffects
-from .terrain import build as apply_relief
+from .terrain import Batch, InheritedRelief, Proposal, ReliefInputs, batches, propose
 
 __all__ = [
     "DEFAULT",
+    "Batch",
     "InheritedRelief",
-    "Support",
-    "TerrainEffects",
-    "apply_relief",
+    "Proposal",
+    "ReliefInputs",
+    "batches",
     "build",
+    "propose",
     "region",
     "structural",
     "world",

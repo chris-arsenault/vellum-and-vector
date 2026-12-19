@@ -1,5 +1,6 @@
 """Develop physical occurrences after source terrain is known, before it weathers."""
 
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
 from math import ceil
 from uuid import UUID
@@ -11,12 +12,7 @@ from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.magic import aurora, pressure
 from atlas.generation.copperhead.catalogues.magic.fire import DEPOSITS, systems
 from atlas.generation.copperhead.catalogues.magic.greenwood import AQUIFERS
-from atlas.generation.copperhead.catalogues.magic.hallowed import (
-    SANCTUARIES,
-    Diversion,
-    flank_width,
-    obstacle_strength,
-)
+from atlas.generation.copperhead.catalogues.magic.hallowed import SANCTUARIES
 from atlas.generation.copperhead.catalogues.magic.medium import Habitat, bedrock
 from atlas.generation.copperhead.catalogues.magic.salt import BASINS
 from atlas.generation.copperhead.families.magic import (
@@ -35,12 +31,21 @@ from atlas.generation.copperhead.families.resolution import (
     Subject,
     resolve,
 )
-from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.grid import Grid, accommodate, finer
+from atlas.generation.copperhead.patches import Deformation
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.landforms import Landforms
-from atlas.generation.copperhead.products.magic import Aurora, FireLayer, Layer, Pressure
+from atlas.generation.copperhead.products.magic import (
+    Aurora,
+    FireLayer,
+    GreenwoodLayer,
+    Layer,
+    Pressure,
+    SaltLayer,
+    Sanctuaries,
+)
 from atlas.generation.copperhead.products.provinces import Indices, Samples, Structure
-from atlas.generation.copperhead.products.terrain import Surface, Window, accommodate, finer
+from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 
 
@@ -167,23 +172,34 @@ def fire_layer(st: Structure, forms: Landforms, parent: FireLayer | None = None)
 
 def greenwood_layer(
     st: Structure, forms: Landforms, ground: Surface, parent: Layer | None = None
-) -> Layer:
-    return layer(Population(st, forms, AQUIFERS, ground), parent)
+) -> GreenwoodLayer:
+    made = layer(Population(st, forms, AQUIFERS, ground), parent)
+    return GreenwoodLayer(made.family, made.occurrences, made.period)
 
 
 def salt_layer(
     st: Structure, forms: Landforms, ground: Surface, parent: Layer | None = None
-) -> Layer:
-    return layer(Population(st, forms, BASINS, ground), parent)
+) -> SaltLayer:
+    made = layer(Population(st, forms, BASINS, ground), parent)
+    return SaltLayer(made.family, made.occurrences, made.period)
+
+
+def hallowed_layer(
+    st: Structure, forms: Landforms, ground: Surface, shore: Field, parent: Layer | None = None
+) -> Sanctuaries:
+    made = layer(Population(st, forms, SANCTUARIES, ground), parent)
+    held = frozenset(parent.keys()) if parent is not None else frozenset[UUID]()
+    return Sanctuaries(
+        made.family, made.occurrences, made.period, ground.grid, np.greater(shore, 0), held
+    )
 
 
 def crystallize(
     seed: int, chart: Scale, samples: Samples, surface: Surface, shore: Field, parent: Aurora | None
-) -> tuple[Aurora, Surface]:
-    grid = surface.grid
-    layer = aurora.deposit(seed, chart, grid, samples, parent)
+) -> tuple[Aurora, Deformation]:
+    layer = aurora.deposit(seed, chart, surface.grid, samples, parent)
     change, coverage = aurora.cleave(layer, surface.heights, shore)
-    return layer, apply_field(surface, change, coverage, parent.grid if parent else None)
+    return layer, deformation(surface, change, coverage, parent.grid.step if parent else None)
 
 
 def crush(
@@ -193,131 +209,37 @@ def crush(
     surface: Surface,
     shore: Field,
     parent: Pressure | None,
-) -> tuple[Pressure, Surface]:
+) -> tuple[Pressure, Deformation]:
     sites = parent.sources if parent else pressure.sources(land, surface, shore, members)
     period = chart.width if chart.cylindrical else None
     layer = pressure.propagate(land, surface, rock, sites, period, parent)
     change, coverage = pressure.excavate(layer, surface, rock, shore)
-    return layer, apply_field(surface, change, coverage, parent.arrivals.grid if parent else None)
+    step = parent.arrivals.grid.step if parent else None
+    return layer, deformation(surface, change, coverage, step)
 
 
-def apply_field(surface: Surface, change: Field, coverage: Field, prior: Grid | None) -> Surface:
-    if prior is not None:
-        change = finer(change, surface.grid.step, prior.step, coverage)
-    edit = Window(surface.grid).edit("add", accommodate(surface.heights, change))
-    return surface.apply([edit])
+def deformation(
+    surface: Surface, change: Field, coverage: Field, parent_step: float | None
+) -> Deformation:
+    """Add a whole change to new ground, or only its finer part to inherited ground."""
+    if parent_step is None:
+        return Deformation(accommodate(surface.heights, change))
+    finest = finer(change, surface.grid.step, parent_step, coverage)
+    return Deformation(accommodate(surface.heights, finest), change, parent_step)
 
 
-def displace(
+def displacement(
+    sources: GreenwoodLayer | SaltLayer,
+    ids: AbstractSet[UUID],
     surface: Surface,
     shore: Field,
-    sources: Layer,
-    channel: str,
-    direction: float,
-    parent: Layer | None = None,
     parent_step: float | None = None,
-) -> Surface:
-    """Apply a new contribution once. The parent grade already contains the broad inherited change."""
-    if not sources:
-        return surface
-    grid = surface.grid
-    carried: set[UUID] = sources.keys() & parent.keys() if parent is not None else set()
-    fresh = sources.sample(grid, channel, ids=sources.keys() - carried)
-    change = direction * fresh
-    if carried:
-        if parent_step is None:
-            raise ValueError("Inherited displacement needs the parent grid spacing")
-        depth = sources.sample(grid, channel, ids=carried)
-        coverage = (depth > 0).astype(float)
-        change += finer(direction * depth, grid.step, parent_step, coverage)
-    change[shore <= 0] = 0
-    return surface.apply([Window(grid).edit("add", accommodate(surface.heights, change))])
-
-
-def hallowed_layer(
-    st: Structure, forms: Landforms, ground: Surface, parent: Layer | None = None
-) -> Layer:
-    return layer(Population(st, forms, SANCTUARIES, ground), parent)
-
-
-class Protection:
-    """Redirect only the signed displacement introduced by the current tectonic pass."""
-
-    def __init__(
-        self, wards: Layer, base: Surface, distance: Field, parent: Layer | None = None
-    ) -> None:
-        grid = base.grid
-        self.incoming = np.zeros_like(base.heights)
-        self.change = np.zeros_like(base.heights)
-        self.land = (distance > 0).astype(float)
-        self.patches: list[tuple[Window, Field, float, bool, bool]] = []
-        for uid, item in wards.items():
-            width = flank_width(item.extent_m, grid.step)
-            pad = 4 * width * grid.step
-            bounds = item.grid.centres
-            wraps = wards.period is not None and (
-                bounds[0] - pad < grid.x.item(0) or bounds[2] + pad > grid.x.item(-1)
-            )
-            w = Window(grid) if wraps else base.window(bounds, pad)
-            if w is None:
-                continue
-            sanctity = wards.sample(w.grid, "sanctity", ids=(uid,))
-            local = obstacle_strength(sanctity, width, wraps=wraps) * w.read(self.land)
-            self.patches.append((w, local, width, wraps, parent is not None and uid in parent))
-        self.strength, self.share = self.coverage(inherited_only=False)
-        self.established = self.coverage(inherited_only=True) if parent else None
-
-    def coverage(self, *, inherited_only: bool) -> tuple[Field, Field]:
-        """Overlapping circuits share a single load at the strongest local sanctity."""
-        strength = np.zeros_like(self.land)
-        total = np.zeros_like(self.land)
-        for w, local, _, _, inherited in self.patches:
-            if inherited_only and not inherited:
-                continue
-            np.maximum(w.read(strength), local, out=w.read(strength))
-            w.read(total)[:] += local
-        np.divide(strength, total, out=total, where=total > 0)
-        return strength, total
-
-    def __call__(
-        self,
-        after: Surface,
-        incoming: Field,
-        prior: tuple[Field, float] | None = None,
-    ) -> Surface:
-        full = incoming if prior is None else prior[0]
-        self.incoming += full
-        blocked = np.zeros_like(incoming)
-        received = np.zeros_like(incoming)
-        carried = None
-        for w, local, width, wraps, inherited in self.patches:
-            # Only an established sanctuary can refine an earlier diversion.
-            # A newly discovered one sees the movement added on this map.
-            refine = inherited and prior is not None
-            # New anchors cannot close an outlet for the parent's broad load.
-            strength, share = (
-                self.established
-                if refine and self.established is not None
-                else (self.strength, self.share)
-            )
-            barrier = Diversion(w.read(strength), w.read(self.land), width, wraps)
-            load, diverted = barrier.split(
-                w.read(full if refine else incoming), local * w.read(share)
-            )
-            if not np.any(load):
-                continue
-            if refine:
-                if carried is None:
-                    carried = np.zeros_like(incoming)
-                w.read(carried)[:] += diverted - load
-            else:
-                w.read(blocked)[:] += load
-                w.read(received)[:] += diverted
-        if carried is not None and prior is not None:
-            # Filter after diversion so a broad ridge can resolve a fine rim.
-            received += finer(carried, after.grid.step, prior[1], self.land)
-        if not np.any(received) and not np.any(blocked):
-            return after
-        change = accommodate(after.heights - blocked, received) - blocked
-        self.change += change
-        return Surface(after.grid, after.heights + change)
+) -> Deformation:
+    """Metres some occurrences add ashore. Inherited ones add only finer detail."""
+    ashore = shore > 0
+    change = np.where(ashore, sources.displacement(surface.grid, ids), 0.0)
+    if parent_step is None:
+        return Deformation(accommodate(surface.heights, change))
+    detail = finer(change, surface.step, parent_step, np.not_equal(change, 0).astype(float))
+    metres = accommodate(surface.heights, np.where(ashore, detail, 0.0))
+    return Deformation(metres, change, parent_step)

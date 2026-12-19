@@ -15,6 +15,8 @@ from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.planet import Planet
 from atlas.generation.copperhead.spatial import Geometry
 
+FREEZING_C = -1.8
+
 
 @dataclass(frozen=True)
 class Episode:
@@ -104,17 +106,6 @@ class Atmosphere:
     wind: Wind
     controls: WindControls
 
-    def values(self, x: Field, y: Field) -> dict[str, Field]:
-        v = self.wind.sample(x, y)
-        return {**self.fields(x, y), "wind.east": v.east, "wind.north": v.north}
-
-    def fields(self, x: Field, y: Field) -> dict[str, Field]:
-        wind = self.wind
-        return {
-            "wind.speed": wind.grid.linear(wind.surface.speed, x, y, wraps=wind.wraps),
-            "wind.shelter": wind.grid.linear(wind.shelter, x, y, wraps=wind.wraps),
-        }
-
 
 class PinnedCurrent(BaseModel):
     model_config = ConfigDict(
@@ -142,12 +133,14 @@ class Passage:
     path: Geometry
     width_m: float
     strength: float
+    # The Pressure source that drives it. Ordinary currents have none.
     source: UUID | None = None
-    provider: str | None = None
 
 
 @dataclass(frozen=True)
 class Ocean:
+    """Natural sea temperature. The world adds magic heat and the freezing limit."""
+
     grid: Grid
     wraps: bool
     background: Drift
@@ -162,19 +155,6 @@ class Ocean:
 
     def read(self, data: Field, x: Field, y: Field) -> Field:
         return self.grid.linear(data, x, y, wraps=self.wraps)
-
-    def fields(self, x: Field, y: Field) -> dict[str, Field]:
-        return {"ocean.temperature_c": self.read(self.temperature_c, x, y)}
-
-    def values(self, x: Field, y: Field) -> dict[str, Field]:
-        v = self.sample(x, y)
-        return {
-            **self.fields(x, y),
-            "ocean.surface.east": v.east,
-            "ocean.surface.north": v.north,
-            "ocean.surface.speed": v.speed,
-            "ocean.carried_c": self.read(self.carried_c, x, y),
-        }
 
     def sample(self, x: Field, y: Field) -> Drift:
         return Drift(self.read(self.surface.east, x, y), self.read(self.surface.north, x, y))
@@ -205,7 +185,7 @@ class Temperature:
 
 @dataclass(frozen=True)
 class Thermal:
-    """Local relief and source effects are replaced when finer ground resolves them."""
+    """Natural air temperature. Local relief is replaced when finer ground resolves it."""
 
     grid: Grid
     wraps: bool
@@ -217,22 +197,13 @@ class Thermal:
     anchors: tuple[Bearing, ...]
     marine_c: Field | None = None
 
-    def fields(self, x: Field, y: Field) -> dict[str, Field]:
-        air = self.sample(x, y)
-        return {"thermal.mean_c": air.mean_c, "thermal.seasonal_range_c": air.seasonal_range_c}
+    def sample(self, x: Field, y: Field, change_c: Field) -> Temperature:
+        """Add the world's magic change on these stations, then any authored temperature."""
 
-    def sample(self, x: Field, y: Field) -> Temperature:
         def read(values: Field) -> Field:
             return self.grid.linear(values, x, y, wraps=self.wraps)
 
-        mean = read(self.background_c + self.adjustment_c)
+        mean = read(self.background_c + self.adjustment_c + change_c)
         for anchor in self.anchors:
             mean += anchor.weight(x, y, self.period) * (anchor.value - mean)
         return Temperature(mean, read(self.seasonal_range_c))
-
-
-@dataclass(frozen=True)
-class Climate:
-    atmosphere: Atmosphere
-    ocean: Ocean
-    thermal: Thermal

@@ -1,5 +1,7 @@
 """Develop the substrate on established coastal ground."""
 
+from dataclasses import dataclass
+
 import numpy as np
 import shapely as geo
 from scipy import ndimage as ndi
@@ -9,14 +11,39 @@ from atlas.generation.copperhead.catalogues.substrate import Spectra
 from atlas.generation.copperhead.catalogues.tectonics import Role
 from atlas.generation.copperhead.grid import smoothstep
 from atlas.generation.copperhead.processes.continents import Coast
-from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS, Samples, Structure
+from atlas.generation.copperhead.products.provinces import (
+    CRUST_KEYS,
+    ROCK_KEYS,
+    Structure,
+    Substrate,
+)
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.spatial import copies
 from atlas.generation.materials.crust import CRUSTS, Crust
 from atlas.generation.materials.rock import ROCKS
 
 
-def develop(coast: Coast, st: Structure, seed: int, roughness: float) -> tuple[Surface, Samples]:
+@dataclass(frozen=True)
+class InheritedGround:
+    """The parent's bare rock and finished ground, and how far this map keeps them."""
+
+    rock: Surface
+    finished: Surface
+    weight: Field
+    wraps: bool
+
+    def under(self, bare: Surface, shore: Field) -> tuple[Surface, Surface]:
+        """Add the same newly resolved rock detail to the parent's two grades."""
+        points = bare.grid.points()
+        detail = bare.detail(shore, self.rock.step)
+
+        def carry(source: Surface) -> Surface:
+            return bare.over(source.sample(*points, wraps=self.wraps), shore, detail, self.weight)
+
+        return carry(self.rock), carry(self.finished)
+
+
+def develop(coast: Coast, st: Structure, seed: int, roughness: float) -> Substrate:
     grid = coast.surface.grid
     fields = Spectra(seed, st.chart, grid)
     xy = np.column_stack((fields.x.ravel(), fields.y.ravel()))
@@ -82,5 +109,4 @@ def develop(coast: Coast, st: Structure, seed: int, roughness: float) -> tuple[S
         to_break,
     )
     target = np.where(shore > 0, land * smoothstep(0.0, wavelength * 0.02, shore), sea)
-    surface = coast.blend_substrate(target)
-    return surface, samples
+    return Substrate(coast.blend_substrate(target), samples)

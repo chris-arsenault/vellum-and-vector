@@ -12,9 +12,8 @@ from pydantic import JsonValue
 
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.processes.climate import streamlines
-from atlas.generation.copperhead.processes.geology import Geology
-from atlas.generation.copperhead.products.climate import Climate, Ocean, Passage, Wind
-from atlas.generation.copperhead.products.effects import VECTOR_GROUPS, vector_owner
+from atlas.generation.copperhead.processes.world import World
+from atlas.generation.copperhead.products.climate import Passage
 from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.spatial import Geometry, copies
 from atlas.gis.database import Record
@@ -64,38 +63,22 @@ class GroupedMark(Mark):
         return [layer, self.group, label]
 
 
-def projections(g: Geology, climate: Climate) -> Iterator[tuple[str, Mark]]:
-    for stream in (
-        physical(g),
-        magical(g),
-        airflow(g, climate.atmosphere.wind),
-        currents(g, climate.ocean),
-    ):
-        for mark in stream:
-            yield vector_owner(mark.layer, mark.group), mark
+def projections(w: World) -> Iterator[Mark]:
+    yield from physical(w)
+    yield from magical(w)
+    yield from airflow(w)
+    yield from currents(w)
 
 
-def features_at(g: Geology, climate: Climate, x: float, y: float) -> dict[str, list[UUID]]:
-    """Addressable features at a point, grouped by their public effect."""
-    hits: dict[str, list[UUID]] = defaultdict(list)
-    point = geo.Point(x, y)
-    if not g.domain.covers(point):
-        raise ValueError("Point outside realized map")
-    for key, mark in projections(g, climate):
-        if any(image.covers(point) for image in copies(mark.geometry, g.scale)):
-            hits[key].append(mark.id)
-    return dict(hits)
+def physical(w: World) -> Iterator[Mark]:
+    yield from coastlines(w)
+    yield from structure(w)
+    yield from formations(w)
 
 
-def physical(g: Geology) -> Iterator[Mark]:
-    yield from coastlines(g)
-    yield from structure(g)
-    yield from formations(g)
-
-
-def coastlines(g: Geology) -> Iterator[Mark]:
+def coastlines(w: World) -> Iterator[Mark]:
     chains: dict[UUID, list[Geometry]] = defaultdict(list)
-    for m in g.land.land:
+    for m in w.land.land:
         o = m.origin
         attrs: Record = {"origin": o.kind, "form": o.form}
         if o.chain_id:
@@ -125,15 +108,15 @@ def coastlines(g: Geology) -> Iterator[Mark]:
         yield Mark(
             uid, "landmasses", "island-chain", "Land", geo.union_all(parts), {"members": len(parts)}
         )
-    yield Mark(identity(g.land.seed, "coast"), "landmasses", "coastline", "Coasts", g.land.coast)
-    for water in g.land.waters:
+    yield Mark(identity(w.land.seed, "coast"), "landmasses", "coastline", "Coasts", w.land.coast)
+    for water in w.land.waters:
         yield Mark(
             water.id, "oceans", "ocean" if water.open else "inland-sea", "Water", water.geometry
         )
 
 
-def structure(g: Geology) -> Iterator[Mark]:
-    for block in g.structure.blocks:
+def structure(w: World) -> Iterator[Mark]:
+    for block in w.structure.blocks:
         yield GroupedMark(
             block.id,
             "provinces",
@@ -142,7 +125,7 @@ def structure(g: Geology) -> Iterator[Mark]:
             block.geometry,
             {"crust": block.domain.crust, "strike": block.domain.strike},
         )
-    for trace in g.structure.paths:
+    for trace in w.structure.paths:
         route = trace.domain
         yield GroupedMark(
             trace.id,
@@ -156,8 +139,8 @@ def structure(g: Geology) -> Iterator[Mark]:
         )
 
 
-def formations(g: Geology) -> Iterator[Mark]:
-    for feature in g.forms.formations:
+def formations(w: World) -> Iterator[Mark]:
+    for feature in w.forms.formations:
         f = feature.domain
         yield Mark(
             feature.id,
@@ -175,7 +158,7 @@ def formations(g: Geology) -> Iterator[Mark]:
             (f.source,),
             (("Source", f.source),),
         )
-    for ids, (x, y, z, p) in g.summits.established():
+    for ids, (x, y, z, p) in w.summits.established():
         yield Mark(
             identity(min(ids), "summit"),
             "geology",
@@ -188,9 +171,8 @@ def formations(g: Geology) -> Iterator[Mark]:
         )
 
 
-def magical(g: Geology) -> Iterator[Mark]:
-    m = g.magic
-    for system in m.fire.systems:
+def magical(w: World) -> Iterator[Mark]:
+    for system in w.fire.systems:
         yield GroupedMark(
             system.id,
             "magic",
@@ -200,18 +182,17 @@ def magical(g: Geology) -> Iterator[Mark]:
             {"width": system.width},
             (system.host,),
         )
-    yield from magic_bodies(g)
-    yield from magic_sites(g)
+    yield from magic_bodies(w)
+    yield from magic_sites(w)
 
 
-def magic_bodies(g: Geology) -> Iterator[Mark]:
-    m = g.magic
+def magic_bodies(w: World) -> Iterator[Mark]:
     for layer, name, course in (
-        (m.fire, "fire-core", "active-vein"),
-        (m.greenwood, "greenwood-colony", "greenwood-course"),
-        (m.salt, "salt-body", "salt-course"),
-        (m.hallowed, "hallowed-ground", "hallowed-boundary"),
-        (m.veil, "tear", "veil-seam"),
+        (w.fire, "fire-core", "active-vein"),
+        (w.greenwood, "greenwood-colony", "greenwood-course"),
+        (w.salt, "salt-body", "salt-course"),
+        (w.hallowed, "hallowed-ground", "hallowed-boundary"),
+        (w.veil, "tear", "veil-seam"),
     ):
         for uid, occ in layer.items():
             site = occ.subject
@@ -266,9 +247,8 @@ def courses(occ: Occurrence, uid: UUID, course: str, group: str) -> Iterator[Mar
         )
 
 
-def magic_sites(g: Geology) -> Iterator[Mark]:
-    m = g.magic
-    for locus in m.pressure.sources:
+def magic_sites(w: World) -> Iterator[Mark]:
+    for locus in w.pressure.sources:
         yield GroupedMark(
             locus.id,
             "magic",
@@ -277,7 +257,7 @@ def magic_sites(g: Geology) -> Iterator[Mark]:
             geo.Point(locus.centre),
             {"strength": locus.strength, "width": locus.width_m},
         )
-    for opening in m.veil.openings:
+    for opening in w.veil.openings:
         links = (("Tear", opening.tear),)
         if opening.partner:
             links = (*links, ("Paired opening", opening.partner))
@@ -293,18 +273,18 @@ def magic_sites(g: Geology) -> Iterator[Mark]:
         )
 
 
-def clipped(g: Geology, shape: Geometry) -> Geometry:
-    domain = g.land.domain
+def clipped(w: World, shape: Geometry) -> Geometry:
+    domain = w.land.domain
     if domain.covers(shape):
         return shape
     images = [
-        part.intersection(domain) for part in copies(shape, g.land.scale) if part.intersects(domain)
+        part.intersection(domain) for part in copies(shape, w.land.scale) if part.intersects(domain)
     ]
     return geo.union_all(images)
 
 
-def airflow(g: Geology, wind: Wind) -> Iterator[Mark]:
-    for i, line in enumerate(streamlines(wind, g.scale.bounds, g.seed)):
+def airflow(w: World) -> Iterator[Mark]:
+    for i, line in enumerate(streamlines(w.atmosphere.wind, w.scale.bounds, w.seed)):
         points = line.points
         x, y = points.item(-2), points.item(-1)
         back = atan2(points.item(-3) - y, points.item(-4) - x)
@@ -313,7 +293,7 @@ def airflow(g: Geology, wind: Wind) -> Iterator[Mark]:
             for turn in (0.45, -0.45)
         ]
         yield Mark(
-            identity(g.seed, f"wind/{g.scale.bounds}/{i}"),
+            identity(w.seed, f"wind/{w.scale.bounds}/{i}"),
             "climate",
             "wind-streamline",
             "Wind",
@@ -322,13 +302,13 @@ def airflow(g: Geology, wind: Wind) -> Iterator[Mark]:
         )
 
 
-def currents(g: Geology, ocean: Ocean) -> Iterator[Mark]:
-    ground = g.land.ground
-    for i, line in enumerate(streamlines(ocean, g.scale.bounds, g.seed)):
+def currents(w: World) -> Iterator[Mark]:
+    ground, ocean = w.land.ground, w.ocean
+    for i, line in enumerate(streamlines(ocean, w.scale.bounds, w.seed)):
         path = ground.offshore(geo.LineString(line.points))
         if path.length:
             yield Mark(
-                identity(g.seed, f"current/{g.scale.bounds}/{i}"),
+                identity(w.seed, f"current/{w.scale.bounds}/{i}"),
                 "oceans",
                 "surface-current",
                 "Currents",
@@ -342,22 +322,18 @@ def currents(g: Geology, ocean: Ocean) -> Iterator[Mark]:
 
 
 def marine_mark(p: Passage, layer: str, kind: str, group: str) -> Mark:
+    """Travelling Pressure drives some currents and storms. The rest are ordinary water."""
     attrs: Record = {"widthMetres": p.width_m, "relativeStrength": p.strength}
-    if p.source and not p.provider:
-        raise ValueError("A sourced passage must identify its provider")
-    if p.source and p.provider:
-        if (layer, p.provider.title()) in VECTOR_GROUPS and vector_owner(
-            layer, p.provider.title()
-        ) == vector_owner(layer, group):
-            group = p.provider.title()
-        attrs[f"{p.provider}Source"] = str(p.source)
+    if p.source is None:
+        return Mark(p.id, layer, f"surface-{kind}", group, p.path, attrs)
+    attrs["pressureSource"] = str(p.source)
     return Mark(
         p.id,
         layer,
-        f"{p.provider or 'surface'}-{kind}",
-        group,
+        f"pressure-{kind}",
+        "Pressure",
         p.path,
         attrs,
-        causes=(p.source,) if p.source else (),
-        links=((f"{p.provider.title()} source", p.source),) if p.source and p.provider else (),
+        causes=(p.source,),
+        links=(("Pressure source", p.source),),
     )

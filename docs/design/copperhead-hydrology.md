@@ -54,7 +54,7 @@ claim end-to-end hydrology. Keep the supplied cases in the harness.
 
 ### What owns what
 
-Use [finished geology](../../python/src/atlas/generation/copperhead/processes/geology.py)
+Use the [World](../../python/src/atlas/generation/copperhead/processes/world.py)
 for the initial bed in metres, connected marine water, coast distance,
 substrate, existing landforms and protected sites. Preserve V2's extent,
 persistence, tongue reach, density, marine and shaping controls, exact
