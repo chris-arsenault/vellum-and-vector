@@ -12,7 +12,7 @@ from atlas.generation.drafts import Draft
 from atlas.generation.manifest import live_head
 from atlas.generation.packs import Disk
 from atlas.generation.processes import PROCESSES, Owner
-from atlas.generation.requests import Coasts, Landforms, Source, Structure
+from atlas.generation.requests import Coasts, Landforms, Source, Tectonics
 from atlas.generation.schedule import BY_OWNER, STAGES, Schedule
 
 
@@ -148,7 +148,7 @@ def _manifest_dict(parent: str | None, owners: list[str]) -> dict[str, object]:
             "seed": 42,
             "rolls": [0, 0, 0, 0],
             "coasts": Coasts().model_dump(mode="json"),
-            "structure": Structure().model_dump(mode="json"),
+            "structure": Tectonics().model_dump(mode="json"),
             "landforms": Landforms().model_dump(mode="json"),
             "roughness": 0.65,
             "instructions": {

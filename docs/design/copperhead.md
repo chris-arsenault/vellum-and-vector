@@ -793,6 +793,7 @@ file, and World calls them by name.
 | `wind_mobility`, `canopy` | Pressure and Aurora hold wind back, Salt flats let it run, Greenwood adds drag |
 | `breath`, `thirst` | Living Greenwood wets the passing air, Salt crust dries it |
 | `doors` | Veil joins two distant places |
+| `rainfall` | None on reading. The wind, sea, storms, wood and salt that made the rain already held their magic |
 
 Stored temperatures are natural. The magical change is added when the World
 answers, so it appears once at every scale and each share can be read by name.
@@ -818,7 +819,10 @@ answer it changes.
 ### World history and atmospheric circulation
 
 Wind-only studies call `climate.atmosphere` with the air inputs from
-`stages.air(world)` and an optional parent atmosphere.
+`stages.air_inputs(world, parent)` and an optional parent atmosphere. Every climate
+process has this form: a function over its inputs, the seed where it draws,
+the controls and the parent product. They share one set of
+[stations](../../python/src/atlas/generation/copperhead/processes/climate/stations.py).
 The world draws a warm high stand, a glacial maximum and a pluvial once.
 Each records age, summer cooling, rainfall relative to today and sea level.
 Geological formation and the glacial maximum share the cooling rule on
@@ -854,7 +858,7 @@ interpolated separately so converging vectors preserve their strength.
 ### Ocean circulation
 
 Call [climate.ocean](../../python/src/atlas/generation/copperhead/processes/climate/ocean.py)
-with the marine inputs from `stages.sea(world)`. A region also supplies its
+with the marine inputs from `stages.sea_inputs(world, parent)`. A region also supplies its
 immediate parent ocean. The [basin solve](../../python/src/atlas/generation/copperhead/processes/climate/gyres.py)
 balances wind curl against friction and rotation on wet stations. The
 streamfunction vanishes on land and wraps in longitude on a cylinder.
@@ -945,7 +949,8 @@ from wet ground, seasonal contrast, fog and the vapour the air still carries.
 The sea, wind, storms and air it reads already hold their magic, so it is
 stored whole. A child takes its parent's vapour where air enters the map.
 It keeps the parent's rain and demand over the same country and lets finer
-ground move them about within it. Rainfall anchors act at sampling time.
+ground move them about within it. `World.rainfall` answers with annual rain and
+aridity, after any rainfall anchor. Seasonal contrast and fog stay on the product.
 
 ### Climate publication
 

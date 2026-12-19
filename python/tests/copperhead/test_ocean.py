@@ -47,14 +47,12 @@ def circulate(
         shore.surface.sample(*wind.grid.points()),
         grid.linear(shore.distance, *wind.grid.points()),
         wraps=False,
-        period=None,
+        chart=PLANET,
     )
     force = marine_force(layer, grid, shore.distance, s.grid, s.coast)
     still = np.zeros_like(s.coast)
     sky = sky or climate.StormGround(still, still, still)
-    sea = climate.SeaInputs(
-        land, PLANET, grid, shore.distance, s, wind, force, lambda flow, _: flow, sky
-    )
+    sea = climate.SeaInputs(land, grid, shore.distance, s, wind, force, lambda flow, _: flow, sky)
     return climate.ocean(sea, controls, parent)
 
 
@@ -71,8 +69,8 @@ def pressure(grid: Grid, energy: Field) -> Pressure:
 
 def air(grid: Grid, coast: Field) -> Wind:
     heights = np.where(coast > 0, 200.0, -4000.0)
-    stations = climate.Stations(grid, heights, coast, wraps=False, period=None)
-    return climate.world_wind(calm(stations, PLANET), 3, WindControls())[0]
+    stations = climate.Stations(grid, heights, coast, wraps=False, chart=PLANET)
+    return climate.world_wind(calm(stations), 3, WindControls())[0]
 
 
 def test_western_boundary_current_transports_heat_and_eastern_coast_upwells() -> None:
@@ -90,7 +88,8 @@ def test_western_boundary_current_transports_heat_and_eastern_coast_upwells() ->
     w = air(grid, coast)
     # Hold trade winds and westerlies steady. An equatorward coastal wind
     # drives offshore transport on the eastern side of both gyres.
-    angle = np.radians(climate.PlanetaryGrid(PLANET, grid, coast).latitudes())
+    stations = climate.Stations(grid, w.height_m, coast, wraps=False, chart=PLANET)
+    angle = np.radians(stations.latitudes())
     east = -np.cos(3.6 * angle) + x * 0
     north = -np.sin(3 * angle) * np.exp(-(((x - 4.5e6) / 4e5) ** 2))
     w = replace(w, surface=replace(w.surface, east=east, north=north, speed=np.hypot(east, north)))
@@ -100,7 +99,7 @@ def test_western_boundary_current_transports_heat_and_eastern_coast_upwells() ->
     # leaves less cold water for offshore winds to bring to the surface.
     shallow = replace(shore, surface=Surface(grid, np.maximum(w.height_m, -10.0)))
     shelf = circulate(land, shallow, w, pressure(grid, x * 0))
-    lat = climate.PlanetaryGrid(PLANET, grid, coast).latitudes()[:, 0]
+    lat = stations.latitudes()[:, 0]
     for sign in (1, -1):
         band = (sign * lat > 24) & (sign * lat < 34)
         poleward = sign * ocean.surface.north[band]

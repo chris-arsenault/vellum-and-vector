@@ -7,10 +7,11 @@ temperature and pressure are questions, answered from the products present now.
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
+from uuid import UUID
 
 import numpy as np
 
-from atlas.generation.copperhead.arrays import XY, Field
+from atlas.generation.copperhead.arrays import XY, Field, identity
 from atlas.generation.copperhead.catalogues.fields import WAKE_C, Door, MarineForce, StormGround
 from atlas.generation.copperhead.catalogues.magic import (
     aurora,
@@ -28,9 +29,11 @@ from atlas.generation.copperhead.products.climate import (
     FREEZING_C,
     Atmosphere,
     CurrentControls,
+    Flow,
     Moisture,
     MoistureControls,
     Ocean,
+    Rainfall,
     Temperature,
     Thermal,
     ThermalControls,
@@ -54,8 +57,7 @@ from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 
 from . import continents, provinces
-from .climate.exposure import Stations, survey
-from .climate.planetary import PlanetaryGrid
+from .climate import Stations, survey
 from .coherence import Constraints, Summits
 from .continents import Coast
 
@@ -82,6 +84,10 @@ class Run:
     currents: CurrentControls = field(default_factory=CurrentControls)
     thermal: ThermalControls = field(default_factory=ThermalControls)
     moisture: MoistureControls = field(default_factory=MoistureControls)
+
+    def throw(self, process: str, i: int) -> UUID:
+        """Which throw of a geological process the author settled on."""
+        return identity(self.seed, f"{process}/{self.edits.rolls[i]}")
 
 
 def total(causes: Mapping[str, Field]) -> Field:
@@ -237,8 +243,7 @@ class World:
         if shift is None or shift.movement is None:
             return elevation.surface
         before = elevation.before(frozenset({"veil"})).surface
-        after = shift.movement.forward.sample(elevation.change("coherence"))
-        return before.raised(after)
+        return before.raised(shift.unmoved(elevation.change("coherence")))
 
     def deform(self, stage: str, change: Deformation) -> "World":
         """Move the ground. Hallowed ground stays still and piles the change on its rim."""
@@ -291,7 +296,7 @@ class World:
             return Parting(ward, 0, self.wraps)
         margin = max(len(self.stations.grid.x), len(self.stations.grid.y)) // 2
         points = self.stations.beyond(margin).points()
-        around = parent.stations.grid.linear(parent.barrier.protected, *points, wraps=parent.wraps)
+        around = parent.stations.read(parent.barrier.protected, *points)
         around[margin:-margin, margin:-margin] = ward
         return Parting(around, margin, wraps=False)
 
@@ -339,8 +344,7 @@ class World:
     @property
     def storm_ground(self) -> StormGround:
         """Storms rise under cold air, grow over Fire and are pinned by Aurora."""
-        latitude = PlanetaryGrid(self.chart, self.stations.grid, self.stations.coast).latitudes()
-        air = self.chart.planet.sea_level_air(latitude) + self.air_change_c
+        air = self.stations.sea_level_air() + self.air_change_c
         return StormGround(air, self.heat_at_surface, self.curtains)
 
     @property
@@ -365,7 +369,10 @@ class World:
 
         return veil.doors(self.veil.openings, pressure_at)
 
-    # Temperature.
+    # Weather.
+
+    def wind(self, x: Field, y: Field) -> Flow:
+        return self.atmosphere.wind.sample(x, y)
 
     def air_changes(self) -> dict[str, Field]:
         """Degrees each magic adds to the air, as turned aside by any sanctuary."""
@@ -396,3 +403,7 @@ class World:
 
     def sea_temperature(self, x: Field, y: Field) -> Field:
         return self.ocean.read(self.sea_c, x, y)
+
+    def rainfall(self, x: Field, y: Field) -> Rainfall:
+        """Rain and how dry it leaves the ground. Magic acted while the air gathered it."""
+        return self.moisture.sample(x, y)

@@ -13,11 +13,11 @@ from scipy import ndimage as ndi
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.fields import Door
 from atlas.generation.copperhead.products.climate import Moisture, MoistureControls, Wind
-from atlas.generation.copperhead.scale import Scale
 
-from .exposure import Stations
-from .planetary import PlanetaryGrid, smooth, unit
+from .stations import Stations
+from .vectors import smooth, unit
 
+DEFAULT_MOISTURE = MoistureControls()
 # Air reaching land from beyond any sea, against air off the warmest sea.
 REMOTE_SUPPLY = 0.42
 # Evaporation rises some five percent with each degree of the water.
@@ -41,14 +41,30 @@ MIN_SUPPORT = 1e-6
 
 
 @dataclass(frozen=True)
+class Exchange:
+    """Water the ground breathes into passing air, and water it drinks from it."""
+
+    breath: Field
+    thirst: Field
+
+    def along(self, s: Stations, x: Field, y: Field, moving: Field) -> "Exchange":
+        """What the air meets here, and nothing where it has already reached its source."""
+        return Exchange(moving * s.read(self.breath, x, y), moving * s.read(self.thirst, x, y))
+
+    def after(self, vapour: Field, length_m: Field) -> Field:
+        wetted = 1 - np.exp(-length_m * self.breath / EXCHANGE_M)
+        vapour = vapour + np.maximum(0.0, 1 - vapour) * wetted
+        return vapour * np.exp(-length_m * self.thirst / EXCHANGE_M)
+
+
+@dataclass(frozen=True)
 class Leg:
     """One step of the air on its way here, as it arrives at the near end."""
 
     length_m: Field
     height_m: Field
     distance_m: Field
-    breath: Field
-    thirst: Field
+    exchange: Exchange
 
 
 @dataclass(frozen=True)
@@ -56,9 +72,15 @@ class Journey:
     """What the air took up at its source and every leg since, the latest first."""
 
     supply: Field
-    legs: list[Leg]
+    legs: tuple[Leg, ...]
     overland_m: Field
     source_height_m: Field
+
+    @property
+    def directness(self) -> Field:
+        """The share of the path that carried air onward rather than round a loop."""
+        path = np.sum([leg.length_m for leg in self.legs], axis=0)
+        return np.divide(self.overland_m, path, out=np.zeros_like(path), where=path > 0)
 
 
 @dataclass(frozen=True)
@@ -68,22 +90,25 @@ class Arrival:
     vapour: Field
     windward_m: Field
 
+    def lift(self, contrast: float) -> Field:
+        climb = self.windward_m / (LIFT_RELIEF_M * LIFT_GAIN)
+        return 1 + contrast * LIFT_GAIN * np.tanh(climb)
+
 
 @dataclass(frozen=True)
-class MoistureModel:
+class MoistureInputs:
     """What rain reads from the world."""
 
     stations: Stations
-    chart: Scale
     wind: Wind
     water_c: Field
     air_c: Field
     storms: Field
     upwelling: Field
-    breath: Field
-    thirst: Field
+    exchange: Exchange
     doors: tuple[Door, ...]
-    controls: MoistureControls
+    # The parent map's wind and ground, on a regional map.
+    exterior: Wind | None = None
 
     def aloft(self) -> tuple[Field, Field]:
         """Direction of the moving column, which surface calm does not stop."""
@@ -95,22 +120,18 @@ class MoistureModel:
         s = self.stations
         grid, ground = s.grid, s.ground
         east, north = self.aloft()
-        x, y = grid.points()
+        x, y = s.points()
         start_x, start_y = x.copy(), y.copy()
         a, b, c, d = grid.centres
         half = grid.step / 2
         a, b, c, d = a - half, b - half, c + half, d + half
-
-        def read(field: Field) -> Field:
-            return grid.linear(field, x, y, wraps=s.wraps)
-
         supply = np.full_like(x, REMOTE_SUPPLY)
         active = np.ones_like(x, dtype=bool)
         travelled, height = np.zeros_like(x), ground
         legs: list[Leg] = []
         for n in range(TRACE_STEPS):
             length = grid.step * (1 + 0.11 * n)
-            u, v = unit(read(east), read(north))
+            u, v = unit(s.read(east, x, y), s.read(north, x, y))
             px, py = x - length * u, y - length * v
             outside = (py < b) | (py > d)
             if not s.wraps:
@@ -118,77 +139,68 @@ class MoistureModel:
             leaving = active & outside
             if parent is not None and leaving.any():
                 # Beyond the edge the parent already knows what the air holds.
-                held = parent.grid.linear(parent.vapour, x, y, wraps=parent.wraps)
-                supply = np.where(leaving, held, supply)
+                supply = np.where(leaving, parent.read(parent.vapour, x, y), supply)
             active = active & ~outside
             if not active.any():
                 break
             x, y = np.where(active, px, x), np.where(active, py, y)
-            wet = read(s.coast) <= 0
+            wet = s.read(s.coast, x, y) <= 0
             arrived = active & wet
-            evaporated = np.exp(SUPPLY_PER_C * (read(self.water_c) - WARMEST_SEA_C))
-            supply = np.where(arrived, evaporated, supply)
+            taken = np.exp(SUPPLY_PER_C * (s.read(self.water_c, x, y) - WARMEST_SEA_C))
+            supply = np.where(arrived, taken, supply)
+            moving = active.astype(float)
             legs.append(
-                Leg(
-                    np.where(active, length, 0.0),
-                    height,
-                    travelled,
-                    np.where(active, read(self.breath), 0.0),
-                    np.where(active, read(self.thirst), 0.0),
-                )
+                Leg(moving * length, height, travelled, self.exchange.along(s, x, y, moving))
             )
-            travelled = travelled + np.where(active, length, 0.0)
-            height = np.where(active, np.where(wet, 0.0, read(ground)), height)
+            travelled = travelled + moving * length
+            height = np.where(active, np.where(wet, 0.0, s.read(ground, x, y)), height)
             active = active & ~arrived
         dx = x - start_x
         if s.period is not None and s.wraps:
             dx -= s.period * np.rint(dx / s.period)
         # Air that circles mixes with the air beside it, so its loops add no drying.
-        return Journey(supply, legs, np.minimum(travelled, np.hypot(dx, y - start_y)), height)
+        direct = np.hypot(dx, y - start_y)
+        return Journey(supply, tuple(legs), np.minimum(travelled, direct), height)
 
-    def arrival(self, journey: Journey) -> Arrival:
+    def arrival(self, journey: Journey, controls: MoistureControls) -> Arrival:
         """Follow the air forward. Each new height strips it and every descent behind a ridge dries it."""
-        c = self.controls
         site = self.stations.ground
-        path = np.sum([leg.length_m for leg in journey.legs], axis=0)
-        direct = np.divide(journey.overland_m, path, out=np.zeros_like(path), where=path > 0)
+        contrast = controls.orographic_contrast
+        directness = journey.directness
         vapour, top = journey.supply, journey.source_height_m
         last, windward = journey.source_height_m, np.zeros_like(site)
         for leg in reversed(journey.legs):
             near = np.exp(-leg.distance_m / LIFT_M)
-            length = leg.length_m * direct
+            length = leg.length_m * directness
             climbed = np.maximum(0.0, leg.height_m - top) * (1 - near)
             windward += near * (leg.height_m - last)
             vapour = vapour * np.exp(
-                -length / c.drying_reach_metres
-                - STRIPPED * climbed * c.orographic_contrast / SHADOW_M
+                -length / controls.drying_reach_metres - STRIPPED * climbed * contrast / SHADOW_M
             )
-            wetted = 1 - np.exp(-length * leg.breath / EXCHANGE_M)
-            vapour = vapour + np.maximum(0.0, 1 - vapour) * wetted
-            vapour = vapour * np.exp(-length * leg.thirst / EXCHANGE_M)
+            vapour = leg.exchange.after(vapour, length)
             top, last = np.maximum(top, leg.height_m), leg.height_m
         sunk = (1 - STRIPPED) * np.maximum(0.0, top - site)
-        vapour = vapour * np.exp(-sunk * c.orographic_contrast / SHADOW_M)
+        vapour = vapour * np.exp(-sunk * contrast / SHADOW_M)
         return Arrival(self.through_doors(vapour), np.maximum(0.0, windward))
 
     def through_doors(self, vapour: Field) -> Field:
         """Air leaving a door is as damp as the place it entered."""
-        grid = self.stations.grid
-        x, y = grid.points()
+        s = self.stations
+        x, y = s.points()
         result = vapour
         for door in self.doors:
             entry = np.array([door.entry[0]]), np.array([door.entry[1]])
-            damp = grid.linear(vapour, *entry, wraps=self.stations.wraps).item()
+            damp = s.read(vapour, *entry).item()
             dx = x - door.exit[0]
-            if self.stations.period is not None:
-                dx -= self.stations.period * np.rint(dx / self.stations.period)
-            share = np.exp(-(dx**2 + (y - door.exit[1]) ** 2) / (1.5 * grid.step) ** 2)
+            if s.period is not None:
+                dx -= s.period * np.rint(dx / s.period)
+            share = np.exp(-(dx**2 + (y - door.exit[1]) ** 2) / (1.5 * s.grid.step) ** 2)
             result = result + share * (damp - result)
         return result
 
-    def ascent(self, latitude: Field) -> Field:
+    def ascent(self) -> Field:
         """Air rises into a low and as it moves poleward. Under a high it sinks and holds its water."""
-        poleward = self.wind.surface.north * np.sign(latitude)
+        poleward = self.wind.surface.north * np.sign(self.stations.latitudes())
         rising = poleward - self.wind.circulation.deep_pressure
         return ASCENT_LIMIT / (1 + (ASCENT_LIMIT - 1) * np.exp(-rising))
 
@@ -210,57 +222,67 @@ class MoistureModel:
         trapped = 0.52 * hollow * (0.4 + 0.6 * shelter) * smooth((rain_mm - 60) / 220)
         return np.clip(coastal + trapped, 0.0, 1.0)
 
-    def solve(
-        self, seed: int, parent: Moisture | None = None, exterior: Wind | None = None
-    ) -> Moisture:
-        s, c = self.stations, self.controls
-        world = PlanetaryGrid(self.chart, s.grid, s.coast)
-        arrival = self.arrival(self.journey(parent))
-        monsoon = self.wind.circulation.seasonal_reversal
-        climb = arrival.windward_m / (LIFT_RELIEF_M * LIFT_GAIN)
-        lift = 1 + c.orographic_contrast * LIFT_GAIN * np.tanh(climb)
-        yielded = arrival.vapour * self.ascent(world.latitudes()) * lift
-        storms = 480 * self.storms * c.storm_contribution
-        rain = c.wetness * (95 + 1500 * yielded + storms + 190 * monsoon)
-        hollow = s.hollows(exterior)
-        fog = self.fog(hollow, rain)
-        rain += c.wetness * 140 * fog
+    def demand(self, hollow: Field, fog: Field) -> Field:
+        """Water the air would take from wet ground over a year. Warm open country asks most."""
         warmth = np.clip((self.air_c + 10) / 43, 0.0, 1.4)
         breeze = 1 + 0.2 * np.maximum(0.0, self.wind.surface.speed - 1)
-        demand = (350 + 1050 * warmth) * (1 - 0.28 * hollow - 0.16 * fog) * breeze
+        return (350 + 1050 * warmth) * (1 - 0.28 * hollow - 0.16 * fog) * breeze
+
+    def season(self) -> Field:
+        """How much of the year's rain comes in one season."""
+        monsoon = self.wind.circulation.seasonal_reversal
         _, north = self.aloft()
-        season = 0.18 + 0.58 * monsoon + 0.12 * self.storms + 0.09 * np.abs(north)
-        season = np.clip(season, 0.0, 1.0)
-        if parent is None:
-            rain *= 1 + 0.07 * world.noise(
-                seed, "climate.moisture.mixing", self.chart.span * 0.18, 2
-            )
-            return Moisture(
-                s.grid, s.wraps, s.period, arrival.vapour, rain, demand, season, fog, c.anchors
-            )
-        return Moisture(
-            s.grid,
-            s.wraps,
-            s.period,
-            arrival.vapour,
-            self.share(parent, parent.annual_mm, rain),
-            self.share(parent, parent.demand_mm, demand),
-            self.difference(parent, parent.seasonal_contrast, season),
-            self.difference(parent, parent.fog, fog),
-            c.anchors,
-        )
+        contrast = 0.18 + 0.58 * monsoon + 0.12 * self.storms + 0.09 * np.abs(north)
+        return np.clip(contrast, 0.0, 1.0)
 
-    def broad(self, parent: Moisture, local: Field) -> Field:
+
+@dataclass(frozen=True)
+class Inheritance:
+    """How a finer map keeps its parent's climate while its own ground redistributes it."""
+
+    parent: Moisture
+    stations: Stations
+
+    def broad(self, local: Field) -> Field:
         """What the parent's stations would hold of a field this map has worked out."""
-        return ndi.gaussian_filter(local, parent.grid.step / self.stations.grid.step / sqrt(6))
+        step = self.parent.grid.step / self.stations.grid.step
+        return ndi.gaussian_filter(local, step / sqrt(6))
 
-    def inherit(self, parent: Moisture, field: Field) -> Field:
-        return parent.grid.linear(field, *self.stations.grid.points(), wraps=parent.wraps)
+    def held(self, field: Field) -> Field:
+        return self.parent.read(field, *self.stations.points())
 
-    def share(self, parent: Moisture, old: Field, local: Field) -> Field:
+    def share(self, old: Field, local: Field) -> Field:
         """Finer hills move the parent's water about within the country it fell on."""
-        return self.inherit(parent, old) * local / self.broad(parent, local)
+        return self.held(old) * local / self.broad(local)
 
-    def difference(self, parent: Moisture, old: Field, local: Field) -> Field:
-        change = local - self.broad(parent, local)
-        return np.clip(self.inherit(parent, old) + change, 0.0, 1.0)
+    def difference(self, old: Field, local: Field) -> Field:
+        return np.clip(self.held(old) + local - self.broad(local), 0.0, 1.0)
+
+
+def moisture(
+    air: MoistureInputs,
+    seed: int,
+    controls: MoistureControls = DEFAULT_MOISTURE,
+    parent: Moisture | None = None,
+) -> Moisture:
+    s = air.stations
+    arrival = air.arrival(air.journey(parent), controls)
+    yielded = arrival.vapour * air.ascent() * arrival.lift(controls.orographic_contrast)
+    storms = 480 * air.storms * controls.storm_contribution
+    monsoon = 190 * air.wind.circulation.seasonal_reversal
+    rain = controls.wetness * (95 + 1500 * yielded + storms + monsoon)
+    hollow = s.hollows(air.exterior)
+    fog = air.fog(hollow, rain)
+    rain += controls.wetness * 140 * fog
+    demand, season = air.demand(hollow, fog), air.season()
+    if parent is None:
+        rain *= 1 + 0.07 * s.noise(seed, "climate.moisture.mixing", s.chart.span * 0.18, 2)
+    else:
+        prior = Inheritance(parent, s)
+        rain = prior.share(parent.annual_mm, rain)
+        demand = prior.share(parent.demand_mm, demand)
+        season = prior.difference(parent.seasonal_contrast, season)
+        fog = prior.difference(parent.fog, fog)
+    return Moisture(
+        s.grid, s.wraps, s.period, arrival.vapour, rain, demand, season, fog, controls.anchors
+    )

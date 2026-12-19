@@ -28,7 +28,7 @@ from atlas.generation.copperhead.products.terrain import Elevation
 from atlas.generation.copperhead.scale import Bounds, Scale
 
 from . import climate, coherence, continents, landforms, magic, provinces
-from .climate import AirInputs, MoistureModel, SeaInputs, ThermalModel
+from .climate import AirInputs, MoistureInputs, SeaInputs, ThermalInputs
 from .coherence import Summits
 from .continents import Coast
 from .magic.tears import Contacts, dislocate, tears
@@ -54,7 +54,7 @@ def rerolled(run: Run, inherited: int, purpose: str, roll: int) -> int:
 
 def make_continents(w: World, parent: World | None) -> World:
     run, scale = w.run, w.run.scale
-    controls = continents.Controls.model_validate(run.controls.coasts.model_dump(by_alias=False))
+    controls = run.controls.coasts
     heights = tuple(
         (a.point, a.height) for a in run.constraints.anchors if scale.frame.covers(a.point)
     )
@@ -85,7 +85,7 @@ def make_coast(w: World, parent: World | None) -> World:
 
 def make_provinces(w: World, parent: World | None) -> World:
     run = w.run
-    controls = provinces.Controls.model_validate(run.controls.structure.model_dump(by_alias=False))
+    controls = run.controls.structure
     roll, edits = run.edits.rolls[1], run.edits.structure
     if parent is None:
         return w.adding(provinces.world(run.seed, w.land, controls, edits, roll=roll))
@@ -196,7 +196,7 @@ def displace(
 
 def make_pressure(w: World, parent: World | None) -> World:
     terrain = w.terrain
-    rock = w.substrate.samples.rock.reshape(terrain.heights.shape)
+    rock = w.substrate.rock
     prior = parent.pressure if parent else None
     layer, change = magic.crush(w.land, w.chart, rock, terrain, w.coast.distance, prior)
     return w.adding(layer).deform("pressure", change)
@@ -218,8 +218,7 @@ def make_veil(w: World, parent: World | None) -> World:
 def make_coherence(w: World, parent: World | None) -> World:
     edge, weight = None, 1.0
     if parent:
-        points = w.terrain.grid.points()
-        edge = parent.terrain.sample(*points, wraps=parent.wraps)
+        edge = parent.terrain.heights_on(w.terrain.grid, wraps=parent.wraps)
         weight = w.coast.retention(parent.coast, wraps=parent.wraps)
     finished = coherence.finish(
         w.terrain,
@@ -234,15 +233,13 @@ def make_coherence(w: World, parent: World | None) -> World:
     return w.settle("coherence", finished).adding(summits)
 
 
-def air(w: World, parent: World | None) -> AirInputs:
+def air_inputs(w: World, parent: World | None) -> AirInputs:
     pressure = total(w.pressure_changes())
     settled = pressure
     if parent:
-        grid, broad = parent.stations.grid, total(parent.pressure_changes())
-        settled = grid.linear(broad, *w.stations.grid.points(), wraps=parent.wraps)
+        settled = parent.stations.read(total(parent.pressure_changes()), *w.stations.points())
     return AirInputs(
         w.stations,
-        w.chart,
         pressure,
         settled,
         w.canopy,
@@ -253,13 +250,12 @@ def air(w: World, parent: World | None) -> AirInputs:
 
 def make_wind(w: World, parent: World | None) -> World:
     prior = parent.atmosphere if parent else None
-    return w.adding(climate.atmosphere(air(w, parent), w.seed, w.run.wind, prior))
+    return w.adding(climate.atmosphere(air_inputs(w, parent), w.seed, w.run.wind, prior))
 
 
-def sea(w: World, parent: World | None) -> SeaInputs:
+def sea_inputs(w: World, parent: World | None) -> SeaInputs:
     return SeaInputs(
         w.land,
-        w.chart,
         w.terrain.grid,
         w.coast.distance,
         w.stations,
@@ -271,51 +267,45 @@ def sea(w: World, parent: World | None) -> SeaInputs:
 
 
 def make_ocean(w: World, parent: World | None) -> World:
-    return w.adding(climate.ocean(sea(w, parent), w.run.currents, parent.ocean if parent else None))
+    prior = parent.ocean if parent else None
+    return w.adding(climate.ocean(sea_inputs(w, parent), w.run.currents, prior))
 
 
-def thermal_model(w: World) -> ThermalModel:
+def thermal_inputs(w: World, parent: World | None) -> ThermalInputs:
     mouths = tuple(o.point for o in w.veil.openings if o.partner)
-    return ThermalModel(
+    return ThermalInputs(
         w.stations,
-        w.chart,
         w.atmosphere.wind,
         w.sea_c,
-        w.run.thermal,
         climate.Links(w.doors(), mouths),
         w.carry,
+        parent.atmosphere.wind if parent else None,
     )
 
 
 def make_temperature(w: World, parent: World | None) -> World:
-    model = thermal_model(w)
-    if parent is None:
-        return w.adding(model.solve(w.seed))
-    return w.adding(model.solve(w.seed, parent.thermal, parent.atmosphere.wind))
+    prior = parent.thermal if parent else None
+    return w.adding(climate.temperature(thermal_inputs(w, parent), w.seed, w.run.thermal, prior))
 
 
-def moisture_model(w: World) -> MoistureModel:
-    air = w.air_temperature(*w.stations.grid.points())
-    return MoistureModel(
+def moisture_inputs(w: World, parent: World | None) -> MoistureInputs:
+    air = w.air_temperature(*w.stations.points())
+    return MoistureInputs(
         w.stations,
-        w.chart,
         w.atmosphere.wind,
         w.sea_c,
         air.mean_c,
         w.storminess,
         w.ocean.upwelling,
-        w.breath,
-        w.thirst,
+        climate.Exchange(w.breath, w.thirst),
         w.doors(),
-        w.run.moisture,
+        parent.atmosphere.wind if parent else None,
     )
 
 
 def make_moisture(w: World, parent: World | None) -> World:
-    model = moisture_model(w)
-    if parent is None:
-        return w.adding(model.solve(w.seed))
-    return w.adding(model.solve(w.seed, parent.moisture, parent.atmosphere.wind))
+    prior = parent.moisture if parent else None
+    return w.adding(climate.moisture(moisture_inputs(w, parent), w.seed, w.run.moisture, prior))
 
 
 @dataclass(frozen=True)

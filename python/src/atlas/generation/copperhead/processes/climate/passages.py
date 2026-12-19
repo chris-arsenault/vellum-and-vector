@@ -32,7 +32,7 @@ from atlas.generation.copperhead.spatial import (
     segments,
 )
 
-from .planetary import unit
+from .vectors import unit
 
 CALM = 0.08
 # A climb of this height costs a storm most of its power.

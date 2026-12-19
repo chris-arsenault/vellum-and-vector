@@ -10,7 +10,7 @@ from uuid import UUID
 import numpy as np
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.arrays import XY, Field, Mask
+from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask
 from atlas.generation.copperhead.catalogues.magic.fields import Aurora, Locus, Pressure
 from atlas.generation.copperhead.catalogues.magic.fire import FireSystem, geothermal
 from atlas.generation.copperhead.catalogues.magic.hallowed import Shell, Wall, flank_width, wall
@@ -208,6 +208,14 @@ class Dislocation:
     def material(self, values: Field) -> Field:
         """Follow a property of the rock from where it formed to where it now lies."""
         return self.movement.reverse.sample(values) if self.movement else values
+
+    def kinds(self, cells: Indices) -> Indices:
+        """Follow a kind of rock the same way, without blending neighbouring kinds."""
+        return cells.ravel()[self.movement.reverse.indices()] if self.movement else cells
+
+    def unmoved(self, change: Field) -> Field:
+        """A change to the ground as it lies now, carried back to where that ground came from."""
+        return self.movement.forward.sample(change) if self.movement else change
 
 
 __all__ = [

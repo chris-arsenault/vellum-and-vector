@@ -1,29 +1,37 @@
-"""Atmospheric and ocean circulation on finished terrain."""
+"""Atmospheric and ocean circulation, air temperature and rain on finished terrain."""
 
 from atlas.generation.copperhead.catalogues.fields import StormGround
 from atlas.generation.copperhead.products.climate import Atmosphere, Wind, WindControls
 
-from .exposure import AirInputs, Stations
+from .exposure import AirInputs, expose
 from .lines import streamlines
 from .maritime import Links
-from .moisture import MoistureModel
+from .moisture import Exchange, MoistureInputs, moisture
 from .ocean import SeaInputs, ocean, upwelling_c
-from .planetary import PlanetaryGrid, Pressure, history
-from .thermal import ThermalModel
+from .planetary import Pressure, circulation, history, planetary_pressure, pressure_response
+from .stations import Stations, survey
+from .thermal import ThermalInputs, temperature
 
 __all__ = [
     "AirInputs",
+    "Exchange",
     "Links",
-    "MoistureModel",
-    "PlanetaryGrid",
+    "MoistureInputs",
     "SeaInputs",
     "Stations",
     "StormGround",
-    "ThermalModel",
+    "ThermalInputs",
     "atmosphere",
+    "circulation",
+    "expose",
     "history",
+    "moisture",
     "ocean",
+    "planetary_pressure",
+    "pressure_response",
     "streamlines",
+    "survey",
+    "temperature",
     "upwelling_c",
     "world_wind",
 ]
@@ -33,18 +41,18 @@ DEFAULT = WindControls()
 
 def world_wind(air: AirInputs, seed: int, controls: WindControls) -> tuple[Wind, Pressure]:
     s = air.stations
-    domain = PlanetaryGrid(air.chart, s.grid, s.coast)
-    pressure = domain.pressure(seed, controls, air.pressure)
-    wind = s.expose(domain.circulation(pressure, controls), controls, None)
+    pressure = planetary_pressure(s, seed, controls, air.pressure)
+    wind = expose(s, circulation(s, pressure, controls), controls, None)
     return air.surface_wind(wind, controls.strength), pressure
 
 
 def atmosphere(
     air: AirInputs, seed: int, controls: WindControls = DEFAULT, parent: Atmosphere | None = None
 ) -> Atmosphere:
+    s = air.stations
     if parent:
-        s, kept = air.stations, parent.controls
-        wind = s.expose(s.inherit(parent.wind), kept, parent.wind)
+        kept, outer = parent.controls, parent.wind
+        wind = expose(s, outer.broad(*s.points()), kept, outer)
         return Atmosphere(parent.past, air.surface_wind(wind, kept.strength), kept)
     wind, _ = world_wind(air, seed, controls)
-    return Atmosphere(history(seed, air.chart.planet), wind, controls)
+    return Atmosphere(history(seed, s.planet), wind, controls)

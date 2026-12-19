@@ -38,9 +38,7 @@ class Band:
 
 def material(w: World, cells: Indices) -> Field:
     """A kind of rock, carried with the ground wherever Veil moved it."""
-    shape = w.terrain.heights.shape
-    shift = w.dislocation.movement
-    return (cells[shift.reverse.indices()] if shift else cells.reshape(shape)).astype(float)
+    return w.dislocation.kinds(cells).astype(float)
 
 
 def moved(w: World, *, east: bool) -> Field | None:
@@ -54,14 +52,14 @@ BANDS = (
     Band(
         "raster:rock",
         "Host rock",
-        lambda w: material(w, w.substrate.samples.rock),
+        lambda w: material(w, w.substrate.rock),
         "category",
         tuple(ROCKS[k].name for k in ROCK_KEYS),
     ),
     Band(
         "raster:crust",
         "Crust",
-        lambda w: material(w, w.substrate.samples.crust),
+        lambda w: material(w, w.substrate.crust),
         "category",
         tuple(CRUSTS[k].name for k in CRUST_KEYS),
     ),
@@ -208,7 +206,7 @@ class Weather:
 
 
 def weather(w: World, x: Field, y: Field) -> tuple[Weather, ...]:
-    wind = w.atmosphere.wind.sample(x, y)
+    wind = w.wind(x, y)
     air = w.air_temperature(x, y)
     return (
         Weather("raster:wind-speed", "Wind speed", "relative", "Wind", wind.speed),
@@ -229,7 +227,7 @@ def weather(w: World, x: Field, y: Field) -> tuple[Weather, ...]:
             "Annual precipitation",
             "mm/year",
             "Moisture",
-            w.moisture.sample(x, y).annual_mm,
+            w.rainfall(x, y).annual_mm,
         ),
     )
 
@@ -241,7 +239,7 @@ def climate_rasters(writer: Publisher, header: PackedDescriptor, w: World) -> No
     step = min(east - west, north - south) / 256
     width, height = round((east - west) / step), round((north - south) / step)
     if w.wraps:
-        width, height = atlas_native.wrapping_grid(bounds, len(w.atmosphere.wind.grid.x))
+        width, height = atlas_native.wrapping_grid(bounds, w.stations.columns)
     x, y = np.meshgrid(
         west + (np.arange(width) + 0.5) * (east - west) / width,
         south + (np.arange(height) + 0.5) * (north - south) / height,

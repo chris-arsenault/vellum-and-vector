@@ -13,8 +13,8 @@ from atlas.generation.copperhead.catalogues.fields import Door
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import Thermal, Wind
 
-from .exposure import Stations
-from .planetary import PlanetaryGrid, unit
+from .stations import Stations
+from .vectors import unit
 
 ONSHORE = 0.7
 ASCENT_COST = 110.0
@@ -127,13 +127,13 @@ def maritime_path(
     return MarinePath(cost, door.reshape(height, width), tuple(a for a, _ in doors))
 
 
-def marine_air(world: PlanetaryGrid, wind: Wind, water_c: Field, reach: float) -> Field:
+def marine_air(s: Stations, wind: Wind, water_c: Field, reach: float) -> Field:
     """Trace upwind to the sea, falling back to a wet-weighted neighbourhood."""
-    grid = world.grid
-    wet = world.coast <= 0
-    delta = water_c - SEA_AIR_OFFSET_C - world.chart.planet.sea_level_air(world.latitudes())
+    grid = s.grid
+    wet = s.coast <= 0
+    delta = water_c - SEA_AIR_OFFSET_C - s.sea_level_air()
     sigma = max(1.0, min(max(len(grid.x), len(grid.y)), reach * 0.5 / grid.step))
-    mode = ("nearest", "wrap" if wind.wraps else "nearest")
+    mode = ("nearest", "wrap" if s.wraps else "nearest")
     mask = ndi.gaussian_filter(wet.astype(float), sigma, mode=mode)
     total = ndi.gaussian_filter(np.where(wet, delta, 0.0), sigma, mode=mode)
     air = np.divide(total, mask, out=np.zeros_like(total), where=mask > MIN_SUPPORT)
@@ -143,7 +143,7 @@ def marine_air(world: PlanetaryGrid, wind: Wind, water_c: Field, reach: float) -
     a, b, c, d = grid.centres
     half = grid.step / 2
     a, b, c, d = a - half, b - half, c + half, d + half
-    x, y = grid.points()
+    x, y = s.points()
     active = ~wet
     for _ in range(ceil(3 * reach / grid.step)):
         if not active.any():
@@ -152,11 +152,11 @@ def marine_air(world: PlanetaryGrid, wind: Wind, water_c: Field, reach: float) -
         v = wind.sample(px, py)
         u, w = unit(v.east, v.north)
         px, py = px - grid.step * u, py - grid.step * w
-        if wind.wraps:
+        if s.wraps:
             px = a + (px - a) % (c - a)
         valid = (np.hypot(u, w) > 0) & (px >= a) & (px <= c) & (py >= b) & (py <= d)
-        arrived = valid & (grid.linear(world.coast, px, py, wraps=wind.wraps) <= 0)
-        air[active] = np.where(arrived, grid.linear(delta, px, py, wraps=wind.wraps), air[active])
+        arrived = valid & (s.read(s.coast, px, py) <= 0)
+        air[active] = np.where(arrived, s.read(delta, px, py), air[active])
         x[active], y[active] = px, py
         active[active] = valid & ~arrived
     return air

@@ -44,6 +44,15 @@ class Substrate:
     surface: Surface
     samples: Samples
 
+    @property
+    def rock(self) -> Indices:
+        """The kind of rock under each terrain cell."""
+        return self.samples.rock.reshape(self.surface.heights.shape)
+
+    @property
+    def crust(self) -> Indices:
+        return self.samples.crust.reshape(self.surface.heights.shape)
+
 
 @dataclass(frozen=True)
 class Edge:

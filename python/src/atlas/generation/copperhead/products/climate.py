@@ -92,8 +92,24 @@ class Wind:
     # Child stations inherit unresolved terrain shelter. The canopy is evaluated afresh.
     terrain_shelter: Field
 
+    def read(self, values: Field, x: Field, y: Field) -> Field:
+        return self.grid.linear(values, x, y, wraps=self.wraps)
+
     def inherited_shelter(self, x: Field, y: Field) -> Field:
-        return self.grid.linear(self.terrain_shelter, x, y, wraps=self.wraps)
+        return self.read(self.terrain_shelter, x, y)
+
+    def ground(self, x: Field, y: Field) -> Field:
+        """The height of the land this air blows over, with the sea at zero."""
+        return self.read(np.maximum(self.height_m, 0.0), x, y)
+
+    def broad(self, x: Field, y: Field) -> Circulation:
+        """The circulation over the ground, as a finer map inherits it."""
+        air = self.circulation
+        return Circulation(
+            self.read(air.deep_pressure, x, y),
+            self.read(air.seasonal_reversal, x, y),
+            air.background.sample(self.grid, x, y, wraps=self.wraps),
+        )
 
     def sample(self, x: Field, y: Field) -> Flow:
         return self.surface.sample(self.grid, x, y, wraps=self.wraps)
@@ -195,16 +211,15 @@ class Thermal:
     anchors: tuple[Bearing, ...]
     marine_c: Field
 
+    def read(self, values: Field, x: Field, y: Field) -> Field:
+        return self.grid.linear(values, x, y, wraps=self.wraps)
+
     def sample(self, x: Field, y: Field, change_c: Field, swing: Field) -> Temperature:
         """Apply the world's magic on these stations, then any authored temperature."""
-
-        def read(values: Field) -> Field:
-            return self.grid.linear(values, x, y, wraps=self.wraps)
-
-        mean = read(self.background_c + self.adjustment_c + change_c)
+        mean = self.read(self.background_c + self.adjustment_c + change_c, x, y)
         for anchor in self.anchors:
             mean += anchor.weight(x, y, self.period) * (anchor.value - mean)
-        return Temperature(mean, read(self.seasonal_range_c * swing))
+        return Temperature(mean, self.read(self.seasonal_range_c * swing, x, y))
 
 
 class MoistureControls(BaseModel):
@@ -220,14 +235,8 @@ class MoistureControls(BaseModel):
 @dataclass(frozen=True)
 class Rainfall:
     annual_mm: Field
-    # Water the air would take from wet ground over a year.
-    demand_mm: Field
-    seasonal_contrast: Field
-    fog: Field
-
-    @property
-    def aridity(self) -> Field:
-        return np.clip(1 - self.annual_mm / np.maximum(self.demand_mm, 1.0), 0.0, 1.0)
+    # From wet ground at nought to ground the air strips of every drop at one.
+    aridity: Field
 
 
 @dataclass(frozen=True)
@@ -240,16 +249,19 @@ class Moisture:
     # What the air still holds, against air off the warmest sea.
     vapour: Field
     annual_mm: Field
+    # Water the air would take from wet ground over a year.
     demand_mm: Field
     seasonal_contrast: Field
     fog: Field
     anchors: tuple[Bearing, ...]
 
-    def sample(self, x: Field, y: Field) -> Rainfall:
-        def read(values: Field) -> Field:
-            return self.grid.linear(values, x, y, wraps=self.wraps)
+    def read(self, values: Field, x: Field, y: Field) -> Field:
+        return self.grid.linear(values, x, y, wraps=self.wraps)
 
-        rain = read(self.annual_mm)
+    def sample(self, x: Field, y: Field) -> Rainfall:
+        """Rain here after any authored rainfall, and how far it falls short of the air's thirst."""
+        rain = self.read(self.annual_mm, x, y)
         for anchor in self.anchors:
             rain += anchor.weight(x, y, self.period) * (anchor.value - rain)
-        return Rainfall(rain, read(self.demand_mm), read(self.seasonal_contrast), read(self.fog))
+        demand = np.maximum(self.read(self.demand_mm, x, y), 1.0)
+        return Rainfall(rain, np.clip(1 - rain / demand, 0.0, 1.0))

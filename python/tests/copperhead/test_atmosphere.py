@@ -41,11 +41,11 @@ def test_ocean_trades_westerlies_and_seasonal_coasts() -> None:
     grid = Grid.cover(chart.bounds, 50000)
     x, _ = grid.points()
     coast = np.maximum(1.5e6 - x, x - 4.5e6)
-    domain = climate.PlanetaryGrid(chart, grid, coast)
-    lat = domain.latitudes()
+    s = climate.Stations(grid, np.zeros_like(x), coast, wraps=True, chart=chart)
+    lat = s.latitudes()
     controls = WindControls()
-    pressure = domain.pressure(3, controls, np.zeros_like(x))
-    circulation = domain.circulation(pressure, controls)
+    pressure = climate.planetary_pressure(s, 3, controls, np.zeros_like(x))
+    circulation = climate.circulation(s, pressure, controls)
     wind = circulation.background
     assert wind.east[np.abs(lat[:, 0]) < 18].mean() < -0.25
     assert wind.east[np.abs(lat[:, 0]) > 40].mean() > 0.25
@@ -63,13 +63,13 @@ def test_opposing_magic_cells_and_finite_fire_stock() -> None:
     chart = Scale()
     grid = Grid.cover(chart.bounds, 50000)
     x, _ = grid.points()
-    domain = climate.PlanetaryGrid(chart, grid, x)
+    s = climate.Stations(grid, np.zeros_like(x), x, wraps=True, chart=chart)
     charge = np.zeros_like(x)
     charge[27:32, 38:43] = 1.0
     c = WindControls()
-    plain = domain.pressure(7, c, np.zeros_like(x))
-    low = domain.pressure(7, c, fire.pressure_change(charge))
-    high = domain.pressure(7, c, aurora.pressure_change(charge))
+    plain = climate.planetary_pressure(s, 7, c, np.zeros_like(x))
+    low = climate.planetary_pressure(s, 7, c, fire.pressure_change(charge))
+    high = climate.planetary_pressure(s, 7, c, aurora.pressure_change(charge))
     assert low.surface[29, 40] < plain.surface[29, 40] - 0.5
     assert low.forcing.min() > -2.0
     assert high.surface[29, 40] > plain.surface[29, 40] + 0.5
@@ -79,13 +79,13 @@ def test_opposing_magic_cells_and_finite_fire_stock() -> None:
 
 
 def eastward(grid: Grid, z: Field, parent: Wind | None = None) -> Wind:
-    s = climate.Stations(grid, z, np.ones_like(z), wraps=False, period=None)
+    s = climate.Stations(grid, z, np.ones_like(z), wraps=False, chart=Scale(cylindrical=False))
     air = (
-        s.inherit(parent)
+        parent.broad(*grid.points())
         if parent
         else Circulation(z * 0, z * 0, Flow(z * 0 + 1, z * 0, z * 0 + 1))
     )
-    return s.expose(air, WindControls(), parent)
+    return climate.expose(s, air, WindControls(), parent)
 
 
 def test_ridge_outside_both_crops_still_shelters_without_repeated_drag() -> None:
@@ -126,8 +126,8 @@ def test_bearings_cross_the_chart_join_and_refine_locally() -> None:
     x, _ = grid.points()
     anchor = Bearing(center=(0.0, 1.5e6), radius_metres=400000, value=90)
     c = WindControls(bearing_degrees=0, bearings=(anchor,))
-    s = climate.Stations(grid, x * 0, -x, wraps=True, period=chart.width)
-    w, _ = climate.world_wind(calm(s, chart), 4, c)
+    s = climate.Stations(grid, x * 0, -x, wraps=True, chart=chart)
+    w, _ = climate.world_wind(calm(s), 4, c)
     assert w.surface.north[30, 0] > 0.5
     assert w.surface.north[30, -1] > 0.5
     assert w.surface.east[30, 60] > 0.5

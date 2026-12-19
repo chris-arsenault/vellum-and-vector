@@ -12,7 +12,6 @@ from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes import climate
 from atlas.generation.copperhead.products.climate import (
     Bearing,
-    Moisture,
     MoistureControls,
     WindControls,
 )
@@ -36,24 +35,22 @@ def mean(values: Field, latitude: float, west: float, east: float) -> float:
     return float(span[(GRID.x > west) & (GRID.x < east)].mean())
 
 
-def model(
+def weather(
     coast: Field,
     heights: Field,
     controls: WindControls | None = None,
     pressure: Field | None = None,
     grid: Grid = GRID,
-) -> climate.MoistureModel:
-    s = climate.Stations(grid, heights, coast, wraps=False, period=None)
-    air = calm(s, PLANET)
+) -> climate.MoistureInputs:
+    s = climate.Stations(grid, heights, coast, wraps=False, chart=PLANET)
+    air = calm(s)
     if pressure is not None:
         air = replace(air, pressure=pressure, settled=pressure)
     wind, _ = climate.world_wind(air, 3, controls or WindControls())
-    latitude = climate.PlanetaryGrid(PLANET, grid, coast).latitudes() + coast * 0
-    warmth = PLANET.planet.sea_level_air(latitude)
+    warmth = s.sea_level_air() + coast * 0
     quiet = np.zeros_like(coast)
-    return climate.MoistureModel(
-        s, PLANET, wind, warmth, warmth, quiet, quiet, quiet, quiet, (), MoistureControls()
-    )
+    ground = climate.Exchange(quiet, quiet)
+    return climate.MoistureInputs(s, wind, warmth, warmth, quiet, quiet, ground, ())
 
 
 def shore(at: float, height_m: float = 200.0) -> tuple[Field, Field]:
@@ -63,13 +60,13 @@ def shore(at: float, height_m: float = 200.0) -> tuple[Field, Field]:
 
 
 def test_rain_falls_where_air_rises_and_over_warm_water() -> None:
-    def rain(made: climate.MoistureModel, latitude: float) -> float:
-        return mean(made.solve(3).annual_mm, latitude, 0, 6e6)
+    def rain(air: climate.MoistureInputs, latitude: float) -> float:
+        return mean(climate.moisture(air, 3).annual_mm, latitude, 0, 6e6)
 
-    sea = model(X * 0 - 1e6, X * 0 - 4000)
+    sea = weather(X * 0 - 1e6, X * 0 - 4000)
     assert rain(sea, 56) > 1.2 * rain(sea, 30)
-    poleward = model(X * 0 - 1e6, X * 0 - 4000, WindControls(bearing_degrees=90))
-    equatorward = model(X * 0 - 1e6, X * 0 - 4000, WindControls(bearing_degrees=270))
+    poleward = weather(X * 0 - 1e6, X * 0 - 4000, WindControls(bearing_degrees=90))
+    equatorward = weather(X * 0 - 1e6, X * 0 - 4000, WindControls(bearing_degrees=270))
     assert rain(poleward, 40) > 1.5 * rain(equatorward, 40)
     assert rain(sea, 40) > 1.2 * rain(replace(sea, water_c=sea.water_c - 8), 40)
 
@@ -79,13 +76,14 @@ def test_the_windward_side_of_a_ridge_is_wet_and_turning_the_wind_swaps_it() -> 
     heights = np.where(coast > 0, 100 + 2600 * np.exp(-(((X - 3e6) / 1.2e5) ** 2)), -4000.0)
     west, east = (2.7e6, 2.9e6), (3.2e6, 3.4e6)
     for bearing, wet, dry in ((0, west, east), (180, east, west)):
-        rain = model(coast, heights, WindControls(bearing_degrees=bearing)).solve(3).annual_mm
+        air = weather(coast, heights, WindControls(bearing_degrees=bearing))
+        rain = climate.moisture(air, 3).annual_mm
         assert mean(rain, 45, *wet) > 1.5 * mean(rain, 45, *dry)
 
 
 def test_interiors_take_the_rain_of_the_air_above_them() -> None:
     coast = np.minimum(X - 1.5e6, 4.5e6 - X)
-    made = model(coast, np.where(coast > 0, 20 + coast * 2e-4, -4000.0)).solve(3)
+    made = climate.moisture(weather(coast, np.where(coast > 0, 20 + coast * 2e-4, -4000.0)), 3)
     dryness = made.sample(X, Y).aridity
     humid, desert = (mean(dryness, latitude, 2.8e6, 3.2e6) for latitude in (4, 26))
     assert desert > 0.5
@@ -97,7 +95,7 @@ def test_fire_country_draws_rain_and_aurora_holds_a_dry_high() -> None:
     site = np.where(np.hypot(X - 1.5e6, Y - GRID.y.item(row(20))) < 2.5e5, 1.0, 0.0)
 
     def rain(pressure: Field) -> float:
-        made = model(coast, heights, pressure=pressure).solve(3)
+        made = climate.moisture(weather(coast, heights, pressure=pressure), 3)
         return mean(made.annual_mm, 20, 1.3e6, 1.7e6)
 
     plain = rain(0 * site)
@@ -109,20 +107,21 @@ def test_living_wood_wets_the_air_beyond_it_and_salt_dries_it() -> None:
     coast, heights = shore(1e6)
     belt = np.where(np.abs(X - 2.5e6) < 3e5, 1.0, 0.0)
 
-    def rain(made: climate.MoistureModel) -> float:
-        return mean(made.solve(3).annual_mm, 45, 3e6, 3.4e6)
+    def rain(air: climate.MoistureInputs) -> float:
+        return mean(climate.moisture(air, 3).annual_mm, 45, 3e6, 3.4e6)
 
-    plain = model(coast, heights, WEST)
-    assert rain(replace(plain, breath=belt)) > 1.1 * rain(plain)
-    assert rain(replace(plain, thirst=belt)) < 0.7 * rain(plain)
+    plain = weather(coast, heights, WEST)
+    wood, salt = climate.Exchange(belt, 0 * belt), climate.Exchange(0 * belt, belt)
+    assert rain(replace(plain, exchange=wood)) > 1.1 * rain(plain)
+    assert rain(replace(plain, exchange=salt)) < 0.7 * rain(plain)
 
 
 def test_a_door_lets_sea_air_rain_on_a_desert() -> None:
     coast, heights = shore(1e6, 1200.0)
-    plain = model(coast, heights, WEST)
+    plain = weather(coast, heights, WEST)
     far = (GRID.x.item(80), GRID.y.item(row(45)))
     opened = replace(plain, doors=(Door((8e5, far[1]), far),))
-    before, after = plain.solve(3).annual_mm, opened.solve(3).annual_mm
+    before, after = (climate.moisture(air, 3).annual_mm for air in (plain, opened))
     assert mean(after, 45, far[0] - 1e4, far[0] + 1e4) > 1.3 * mean(
         before, 45, far[0] - 1e4, far[0] + 1e4
     )
@@ -131,13 +130,13 @@ def test_a_door_lets_sea_air_rain_on_a_desert() -> None:
 
 def test_a_refined_map_is_as_wet_as_its_parent_and_its_hills_move_the_rain() -> None:
     coast, heights = shore(1e6)
-    world = model(coast, heights, WEST)
-    parent = world.solve(3)
+    world = weather(coast, heights, WEST)
+    parent = climate.moisture(world, 3)
     fine = Grid.cover((2.4e6, 2.0e6, 3.0e6, 2.6e6), 15000)
     x, y = fine.points()
     hills = 200 + 500 * np.sin(x / 4e4) * np.sin(y / 5e4)
-    local = model(x - 1e6, hills, WEST, grid=fine)
-    child = local.solve(3, parent, world.wind)
+    local = replace(weather(x - 1e6, hills, WEST, grid=fine), exterior=world.wind)
+    child = climate.moisture(local, 3, parent=parent)
     inherited = parent.sample(x, y).annual_mm
     assert abs(child.annual_mm.mean() / inherited.mean() - 1) < 0.05
     varied = child.annual_mm / inherited
@@ -151,7 +150,6 @@ def test_a_refined_map_is_as_wet_as_its_parent_and_its_hills_move_the_rain() -> 
 def test_an_authored_rainfall_holds() -> None:
     coast, heights = shore(1e6)
     place = Bearing(center=(3e6, 1.5e6), radius_metres=4e5, value=40)
-    dry = replace(model(coast, heights), controls=MoistureControls(anchors=(place,))).solve(3)
+    dry = climate.moisture(weather(coast, heights), 3, MoistureControls(anchors=(place,)))
     point = np.array([3e6]), np.array([1.5e6])
-    assert isinstance(dry, Moisture)
     assert abs(dry.sample(*point).annual_mm.item() - 40) < 5

@@ -14,7 +14,6 @@ from shapely.affinity import translate
 
 from atlas.contracts import MapRef
 from atlas.generation.controls import Moisture, OceanCirculation, Temperature, Wind, WorldPast
-from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.landforms.mountains import Crests
 from atlas.generation.copperhead.families.landforms import feature, outline
 from atlas.generation.copperhead.families.resolution import Subject
@@ -48,6 +47,7 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
     if draft.progress.empty:
         raise ValueError("Compute the geology before previewing it")
     w = draft.world
+    run = w.run
     features: list[JsonValue] = []
 
     def add(
@@ -97,10 +97,9 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
         "coherence",
     )
     for i, owner in enumerate(GEOLOGY_OWNERS):
-        uid = str(identity(w.seed, f"{owner}/{w.run.edits.rolls[i]}"))
         lineage.append(
             {
-                "id": uid,
+                "id": str(run.throw(owner, i)),
                 "origin": {
                     "owner": str(owner),
                     "producer": "Copperhead",
@@ -115,8 +114,8 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
     return RECORD.validate_python(
         {
             "generatorVersion": 3,
-            "seed": w.seed,
-            "controls": w.run.controls.model_dump(mode="json"),
+            "seed": run.seed,
+            "controls": run.controls.model_dump(mode="json"),
             "published": published.model_dump(mode="json") if published else None,
             "stages": draft.schedule.stages(0),
             "scale": {"quality": s.quality, "level": place.level, "adaptive": s.adaptive},

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from atlas.contracts import Contract, GeneratorVersion, MapId, MapRef
-from atlas.generation.copperhead.controls import Coasts, Controls, Landforms, Structure
+from atlas.generation.copperhead.controls import Coasts, Controls, Landforms, Tectonics
 from atlas.gis.database import Record
 from atlas.gis.layout import Outline
 from atlas.gis.navigation import Region
@@ -25,7 +25,7 @@ __all__ = [
     "Progress",
     "Selection",
     "Source",
-    "Structure",
+    "Tectonics",
 ]
 
 

@@ -226,10 +226,10 @@ def panels(count):
 def planetary(args, g, controls, stats):
     import matplotlib.pyplot as plt
     from atlas.generation.copperhead.processes import climate
-    from atlas.generation.copperhead.processes.stages import air
+    from atlas.generation.copperhead.processes.stages import air_inputs
 
     w = g.atmosphere.wind
-    inputs = air(g, None)
+    inputs = air_inputs(g, None)
     s = inputs.stations
 
     def solve():
@@ -287,8 +287,9 @@ def planetary(args, g, controls, stats):
         palette="magma",
     )
     yield save(fig, args.out / "circulation.png")
-    planet = climate.PlanetaryGrid(g.scale, s.grid, s.coast)
-    terms = {k: planet.pressure_change(v) for k, v in g.pressure_changes().items()}
+    terms = {
+        k: climate.pressure_response(s, v) for k, v in g.pressure_changes().items()
+    }
     fig, axes = panels(2 + len(terms))
     fig.suptitle(
         "Magical forcing    /    identical terrain and planetary draws", fontsize=16
@@ -490,7 +491,7 @@ def thermal_effects(path, g, wind, terrain, forcing):
 def temperature(args):
     import matplotlib.pyplot as plt
     from atlas.generation.copperhead.processes import climate
-    from atlas.generation.copperhead.processes.stages import thermal_model
+    from atlas.generation.copperhead.processes.stages import thermal_inputs
     from atlas.generation.copperhead.products.climate import WindControls
 
     if args.repeat < 1:
@@ -503,13 +504,12 @@ def temperature(args):
         ("world", "region", "nested"), levels(args, controls, stats), strict=True
     ):
         wind, result = g.atmosphere.wind, g.thermal
-        exterior = parent.atmosphere.wind if parent else None
-        model = thermal_model(g)
+        terrain = thermal_inputs(g, parent).terrain_effects(
+            g.run.thermal.lapse_c_per_km
+        )
         forcing = g.air_changes()
         air = g.air_temperature(*result.grid.points())
         parent = g
-        world = climate.PlanetaryGrid(model.chart, result.grid, model.stations.coast)
-        terrain = model.terrain_effects(world.latitudes(), exterior)
         path = args.out / f"{name}.npz"
         np.savez_compressed(
             path,
@@ -590,7 +590,7 @@ def moisture(args):
         ("world", "region", "nested"), levels(args, controls, stats), strict=True
     ):
         wind, made = g.atmosphere.wind, g.moisture
-        rain = made.sample(*made.grid.points())
+        rain = g.rainfall(*made.grid.points())
         land = g.stations.coast > 0
         if land.any():
             stats[name]["land_rain_mm"] = [
@@ -602,8 +602,8 @@ def moisture(args):
             (
                 ("Annual rain · mm", rain.annual_mm, "YlGnBu", (0, 2500), True),
                 ("Aridity", rain.aridity, "YlOrBr", (0, 1), False),
-                ("Seasonal contrast", rain.seasonal_contrast, "magma", (0, 1), False),
-                ("Fog", rain.fog, "Greys_r", (0, 1), False),
+                ("Seasonal contrast", made.seasonal_contrast, "magma", (0, 1), False),
+                ("Fog", made.fog, "Greys_r", (0, 1), False),
             ),
             strict=True,
         ):

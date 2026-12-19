@@ -63,11 +63,14 @@ class Surface:
             land, sample(np.where(dry, self.heights, 0.0)), sample(np.where(dry, 0.0, self.heights))
         )
 
+    def heights_on(self, grid: Grid, *, wraps: bool) -> Field:
+        return self.sample(*grid.points(), wraps=wraps)
+
     def refine(
         self, local: Surface, distance: Field, *, wraps: bool = False, weight: Field | float = 1.0
     ) -> Surface:
         """Inherit the existing grade except where the waterline has changed."""
-        old = self.sample(*local.grid.points(), wraps=wraps)
+        old = self.heights_on(local.grid, wraps=wraps)
         return local.over(old, distance, local.detail(distance, self.grid.step), weight)
 
     def detail(self, distance: Field, parent_step: float) -> Field:

@@ -1,19 +1,10 @@
 from dataclasses import dataclass
-from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
 from shapely import Point
 
-type Fraction = Annotated[float, Field(ge=0, le=1)]
+from atlas.generation.copperhead.controls import Coasts as Controls
 
-
-class Controls(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    count: int = Field(default=5, gt=0)
-    size_variation: Fraction = 0.65
-    land_fraction: Fraction = 0.46
-    fragmentation: Fraction = 0.36
-    roughness: Fraction = 0.55
+__all__ = ["Conditions", "Controls"]
 
 
 @dataclass(frozen=True)
