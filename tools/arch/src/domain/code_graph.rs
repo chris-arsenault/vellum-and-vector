@@ -40,6 +40,7 @@ pub struct FileUnit {
     pub call_sites: Vec<CallOrAttrSite>,
     pub attribute_chains: Vec<AttributeChainSite>,
     pub catalogue_instantiations: Vec<CatalogueEntryLiteral>,
+    pub stated_records: Vec<StatedRecord>,
     pub identifiers: BTreeSet<String>,
 }
 
@@ -152,6 +153,13 @@ pub struct CatalogueEntryLiteral {
     pub type_name: String,
     pub key_literal: String,
     pub line: usize,
+}
+
+/// A constructor call which only states values: what it builds, and its first and last lines.
+#[derive(Debug, Clone, Serialize)]
+pub struct StatedRecord {
+    pub builds: String,
+    pub lines: (usize, usize),
 }
 
 #[derive(Debug, Default)]

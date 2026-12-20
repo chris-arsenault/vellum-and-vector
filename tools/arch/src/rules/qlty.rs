@@ -256,7 +256,7 @@ fn build_duplication_violation(
         principle: "DRY — Code Duplication Requiring SOLID Extraction".to_string(),
         file: rel_path.to_string(),
         line: start,
-        subject: f.properties.structural_hash.clone(),
+        subject: duplicated_subject(ctx, (rel_path, start, end), &siblings, &f.properties),
         summary: format!(
             "YOU HAVE CODE DUPLICATION ({kind_label}, {lines} lines at {rel_path}:{start}-{end} <-> {:?}) — extract a SOLID abstraction",
             sibling_labels
@@ -270,6 +270,28 @@ fn build_duplication_violation(
         remedy: extraction,
         authority,
     }
+}
+
+/// What an exemption names this duplication by. Rows which all state the same kind of record
+/// go by that record, so editing a row leaves them recognised. Anything else goes by its hash.
+fn duplicated_subject(
+    ctx: &EvaluationContext<'_>,
+    (file, start, end): (&str, usize, usize),
+    siblings: &[(String, usize, usize)],
+    props: &QltyProps,
+) -> Option<String> {
+    let stated = |file: &str, start: usize, end: usize| {
+        let records = &ctx.graph.files.get(file)?.stated_records;
+        let record = records.iter().find(|r| r.lines == (start, end))?;
+        Some(record.builds.clone())
+    };
+    stated(file, start, end)
+        .filter(|record| {
+            siblings
+                .iter()
+                .all(|(p, s, e)| stated(p, *s, *e).as_ref() == Some(record))
+        })
+        .or_else(|| props.structural_hash.clone())
 }
 
 fn classify_solid_extraction(

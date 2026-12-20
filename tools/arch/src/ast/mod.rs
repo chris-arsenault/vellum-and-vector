@@ -3,6 +3,7 @@ pub mod contract;
 pub mod python;
 pub mod python_expr;
 pub mod python_methods;
+mod python_records;
 pub mod python_types;
 pub mod rust;
 pub mod typescript;

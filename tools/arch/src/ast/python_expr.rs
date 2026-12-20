@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 use crate::ast::comments::parse_comment_metadata;
+use crate::ast::python_records::collect_stated_record;
 use crate::domain::code_graph::{
     AttributeChainSite, CallOrAttrSite, CatalogueEntryLiteral, DiscriminatorBranchSite, FileUnit,
     RegistryLookupSite, TagSwitchSite, TypeCheckSite,
@@ -128,7 +129,10 @@ fn inspect_python_expr_node(
                 unit.identifiers.insert(txt.to_string());
             }
         }
-        "call" => inspect_python_call(node, bytes, unit),
+        "call" => {
+            inspect_python_call(node, bytes, unit);
+            collect_stated_record(node, bytes, unit);
+        }
         "subscript" => inspect_python_subscript(node, bytes, tables, unit),
         "attribute" => inspect_python_attribute(node, bytes, unit),
         "if_statement" => inspect_python_if_tag_switch(node, bytes, &mut unit.tag_switches),
