@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/atlas-spatial", "crates/atlas-raster", "crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-publication", "crates/atlas-generation-v2", "crates/atlas-names", "crates/atlas-materials", "crates/atlas-catalogue"]
+members = ["crates/atlas-spatial", "crates/atlas-raster", "crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-publication", "crates/atlas-generation-v2", "crates/atlas-names", "crates/atlas-catalogue"]
 # V2 is kept for comparison only. Commands run from here leave it out.
-default-members = ["crates/atlas-spatial", "crates/atlas-raster", "crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-publication", "crates/atlas-names", "crates/atlas-materials", "crates/atlas-catalogue"]
+default-members = ["crates/atlas-spatial", "crates/atlas-raster", "crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-publication", "crates/atlas-names", "crates/atlas-catalogue"]
 resolver = "2"
 
 [workspace.package]
@@ -17,7 +17,6 @@ atlas-chance = { path = "crates/atlas-chance" }
 atlas-map = { path = "crates/atlas-map" }
 atlas-publication = { path = "crates/atlas-publication" }
 atlas-names = { path = "crates/atlas-names" }
-atlas-materials = { path = "crates/atlas-materials" }
 atlas-catalogue = { path = "crates/atlas-catalogue" }
 schemars = "1.2"
 serde = { version = "1", features = ["derive", "rc"] }

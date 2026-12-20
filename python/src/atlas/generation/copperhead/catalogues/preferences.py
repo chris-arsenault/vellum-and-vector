@@ -4,7 +4,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from itertools import pairwise
 
+from pydantic import GetJsonSchemaHandler, JsonValue, TypeAdapter
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema
+
 from atlas.generation.copperhead.arrays import XY
+
+NAMED = TypeAdapter(dict[str, dict[str, JsonValue]])
 
 
 @dataclass(frozen=True)
@@ -50,6 +56,20 @@ class Preference:
     @property
     def stated(self) -> bool:
         return bool(self.points)
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, core: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        """Say where each named ground lies, so a reader can place the weights."""
+        shown = handler(core)
+        record = handler.resolve_ref_schema(shown)
+        named = NAMED.validate_python(record["properties"])
+        record["properties"] = {
+            name: {**weight, "description": f"Weight at {ground.metadata['at']:,g}."}
+            for ground, (name, weight) in zip(fields(cls), named.items(), strict=True)
+        }
+        return shown
 
     def value_at(self, measure: float | None) -> float:
         """The weight at any measure. A cause nobody has measured changes nothing."""

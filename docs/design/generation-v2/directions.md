@@ -52,7 +52,7 @@ How the owner wants generation processes built. Read before changing any process
 ## How the code is shaped
 
 - **Facts live in catalogues.** Material facts live with their kinds in catalogues
-  (`crates/atlas-materials`: rocks, crusts, deposits, soils). Processes ask a kind for
+  (`python/src/atlas/generation/materials`: rocks and crusts). Processes ask a kind for
   its facts or call its functions, and keep no tables of their own over those kinds.
 - **Keep valid mechanisms and extend them.** Name the specific reasoning failure before
   replacing anything. Fix at the source a measurement shows, never by adjusting numbers

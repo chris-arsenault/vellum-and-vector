@@ -74,11 +74,12 @@ make test-browser
 
 V2 is kept to compare its worlds with Copperhead's. It is neither tested nor linted, and
 no shared code depends on it. `make ENGINE=v2` builds and runs it: `native-wheel`,
-`build-hosts`, `science`, `processes` and the `local-*` targets. Its wheel and Python
+`build-hosts`, `science`, `materials`, `processes` and the `local-*` targets. Its wheel and Python
 environment live in `.artifacts/v2`. See [V2 comparisons](local-atlas.md#v2-comparisons).
 
 `make ENGINE=v2 processes` regenerates the Rust projection of the process catalogue in
-`python/src/atlas/generation/processes.py`.
+`python/src/atlas/generation/processes.py`. `make ENGINE=v2 materials` does the same for the
+rock and crust values in `python/src/atlas/generation/materials/`.
 
 The unit suite generates no world. The unit test setup, ESLint restricted imports and
 `frontend/src/testPolicy.test.ts` keep generator workloads out of routine tests.
@@ -178,7 +179,4 @@ share `atlas.generation.drafts.Session`. See [architecture](architecture.md#nati
 
 Edit the facts and physical rules in `python/src/atlas/generation/materials/`.
 Keep the enum order and serialized keys stable because saved products use them.
-Run `make contracts` to regenerate `crates/atlas-materials/src/bedrock_data.rs`
-and rebuild the wheel. Commit the generated file with the Python change so
-standalone Rust builds use the same values. `make lint` checks for stale
-values. Run `make test-host` to check the catalogue service and references.
+Run `make test-host` to check the catalogue service and references.

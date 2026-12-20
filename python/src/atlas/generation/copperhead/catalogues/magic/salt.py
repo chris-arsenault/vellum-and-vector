@@ -16,7 +16,7 @@ from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
 from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.rock import ROCKS, Rock
 
-from .medium import Frame, Habitat, Model, Pattern, Style
+from .medium import Axis, Frame, Habitat, Model, Pattern, Style
 
 # The original pool, pockets and pan were drawn across a 32 km reference site.
 REFERENCE_M = 32_000.0
@@ -255,9 +255,9 @@ SALT = Model(
     "Salt",
     "deposit",
     (
-        ("Pool", "Pockets", "Pan"),
-        ("Tight pores", "Seepage", "Open fissures"),
-        ("First drying", "Three cycles", "Five cycles"),
+        Axis("Basin", ("Pool", "Pockets", "Pan")),
+        Axis("Passage", ("Tight pores", "Seepage", "Open fissures")),
+        Axis("History", ("First drying", "Three cycles", "Five cycles")),
     ),
     salt,
     0.065,

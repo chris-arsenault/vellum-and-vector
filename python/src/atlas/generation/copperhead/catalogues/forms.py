@@ -12,6 +12,7 @@ from atlas.generation.copperhead.forms import Batch, Outline
 from .chains import CHAINS, ChainForm
 from .coasts import BY_KEY as COAST_BY_KEY
 from .coasts import COASTS, Causes
+from .kinds import CoastKind
 from .plans import PLANS, Ground, Plan
 from .selection import choose
 
@@ -41,7 +42,7 @@ def body(
     area: float,
     mesh: GrowthMesh,
 ) -> Body:
-    plan = choose(seed, "continent.plan", PLANS, [Ground(seed, *causes)], Plan.weight)[0]
+    plan = choose(seed, "continent.plan", PLANS, [(seed, Ground(*causes))], Plan.weight)[0]
     if plan is None:
         raise ValueError("No eligible body plan")
     scores, reach, limbs = native.grow_skeleton(
@@ -54,10 +55,10 @@ def body(
     return Body(plan.key, np.frombuffer(scores), np.frombuffer(reach), unpack(limbs, 6))
 
 
-def coasts(seed: int, causes: list[Causes]) -> list[str | None]:
+def coasts(seed: int, shores: list[tuple[int, Causes]]) -> list[CoastKind | None]:
     return [
         item.key if item else None
-        for item in choose(seed, "coast.reach", COASTS, causes, lambda item, c: item.weight(c))
+        for item in choose(seed, "coast.reach", COASTS, shores, lambda item, c: item.weight(c))
     ]
 
 
@@ -65,7 +66,8 @@ def coasts(seed: int, causes: list[Causes]) -> list[str | None]:
 class Reach:
     start: float
     end: float
-    form: str
+    form: CoastKind
+    key: int
     causes: Causes
     centre: XY
     line: LineString
@@ -97,7 +99,7 @@ def shores(
             c.points,
             c.closed,
             [
-                (r.start, r.end, index[r.form, c.detached], r.causes.key, r.causes.grain)
+                (r.start, r.end, index[r.form, c.detached], r.key, r.causes.grain_rad)
                 for r in c.runs
             ],
         )
@@ -154,7 +156,7 @@ class Placement:
 
 
 def lay(seed: int, strength: float, placements: list[Placement]) -> list[Field]:
-    index = {c.key: i for i, c in enumerate(CHAINS)}
+    index: dict[str, int] = {c.key: i for i, c in enumerate(CHAINS)}
     groups = native.lay_bodies(
         seed,
         "island.satellites",

@@ -16,7 +16,7 @@ from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
 
-from .medium import Frame, Habitat, Model, Pattern, Style
+from .medium import Axis, Frame, Habitat, Model, Pattern, Style
 
 ALIGNED_SPRINGS = 3
 CONTACT_FLOOR = 0.045
@@ -139,9 +139,9 @@ GREENWOOD = Model(
     "Greenwood",
     "vitality",
     (
-        ("One spring", "Spring line", "Scattered wells"),
-        ("Open beds", "Broken beds", "Bare barriers"),
-        ("Exploring", "Spreading", "Mature"),
+        Axis("Springs", ("One spring", "Spring line", "Scattered wells")),
+        Axis("Ground", ("Open beds", "Broken beds", "Bare barriers")),
+        Axis("Growth", ("Exploring", "Spreading", "Mature")),
     ),
     greenwood,
     0.14,

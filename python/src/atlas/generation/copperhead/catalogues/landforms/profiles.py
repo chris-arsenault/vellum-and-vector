@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field, replace
 from enum import StrEnum, auto
 from math import exp
+from typing import Annotated
 
 from atlas.generation.copperhead.catalogues.preferences import (
     Age,
@@ -14,12 +15,14 @@ from atlas.generation.copperhead.catalogues.preferences import (
     Relief,
     Strain,
 )
+from atlas.generation.copperhead.catalogues.selection import BEHAVIOUR, Entry
 from atlas.generation.copperhead.shapes import (
     ONE,
     ZERO,
     Bodies,
     BySize,
     Character,
+    Facet,
     Motif,
     Roughness,
 )
@@ -37,32 +40,46 @@ WHOLE = Bodies(
 )
 
 
-class Situation(StrEnum):
-    """Ground a margin was calibrated on."""
+class RangeSetting(StrEnum):
+    """Where a range stands."""
 
     RANGE = auto()
     SPREADING_RIDGE = auto()
     SUBDUCTION_TRENCH = auto()
+
+
+class PlatformSetting(StrEnum):
+    """The ground whose edge a rim is."""
+
     PLATEAU = auto()
     LAVA_PLATEAU = auto()
     BASIN = auto()
+
+
+class Vent(StrEnum):
+    """What a volcano has built around its vent."""
+
     SHIELD = auto()
     STRATOCONE = auto()
     CALDERA = auto()
     SCORIA_CONE = auto()
-    PIT = auto()
+
+
+class Target(StrEnum):
+    """What an impact struck."""
+
     DRY = auto()
     WET = auto()
 
 
-@dataclass(frozen=True)
-class Profile:
+@dataclass(frozen=True, kw_only=True)
+class Profile(Entry):
     """The outline of a landform's foot or rim, and the ground it was calibrated on."""
 
-    key: str
     shape: Character
-    settings: dict[Situation, float]
+    """The figures its outline is drawn from."""
     teachers: str
+    """The ground its figures were measured from or written after."""
 
     def coarsest(self, width: float) -> float:
         """A motif length is its mouth width. Keep its expected depth within the flank."""
@@ -80,37 +97,50 @@ class Profile:
 class Upland:
     """What raised a range, and the air about its summits."""
 
-    relief: float
+    relief_m: float
+    """Height of the range above its foot."""
     compression: float
+    """How hard the ground was squeezed, from 0 to 1."""
     extension: float
+    """How hard the ground was stretched, from 0 to 1."""
     bedding: float
-    cold: float
+    """How strongly its rock is layered, from 0 to 1."""
+    cold_c: float
+    """Air at the summits in the world's last great cold."""
+    setting: RangeSetting = RangeSetting.RANGE
 
 
-@dataclass(frozen=True)
+TYPICAL_UPLAND = Upland(relief_m=1800.0, compression=0.7, extension=0.2, bedding=0.35, cold_c=-8.0)
+
+
+@dataclass(frozen=True, kw_only=True)
 class RangeFoot(Profile):
     """The foot of a mountain range, as its rock, its making and its climate have cut it."""
 
+    settings: dict[RangeSetting, float]
+    """How each setting favours it, by weight."""
     relief: Relief = field(default_factory=Relief)
     compression: Strain = field(default_factory=Strain)
     extension: Strain = field(default_factory=Strain)
     bedding: Bedding = field(default_factory=Bedding)
     cold: Cold = field(default_factory=Cold)
 
-    def weight(self, situation: Situation, at: Upland) -> float:
+    def weight(self, at: Upland) -> float:
         return (
-            self.settings[situation]
-            * self.relief.value_at(at.relief)
+            self.settings[at.setting]
+            * self.relief.value_at(at.relief_m)
             * self.compression.value_at(at.compression)
             * self.extension.value_at(at.extension)
             * self.bedding.value_at(at.bedding)
-            * self.cold.value_at(at.cold)
+            * self.cold.value_at(at.cold_c)
         )
 
 
 ALPINE = RangeFoot(
-    "alpine-glaciated",
-    Character(
+    key="alpine-glaciated",
+    name="Glaciated alpine massif",
+    about="A high or cold collision massif carved by valley and cirque glaciers: deep amphitheatre cirques and trough valleys bitten into the range between sharp cusped arête spurs, with glaciated bastion knolls beyond the mouths.",
+    shape=Character(
         roughness=Roughness(
             amplitude=BySize.across(fine=0.13, middling=0.16, broad=0.08, grand=0.04),
             cusp=0.85,
@@ -147,7 +177,11 @@ ALPINE = RangeFoot(
         spread=0.3,
         coupling=0.6,
     ),
-    {Situation.RANGE: 1.0, Situation.SPREADING_RIDGE: 0.0, Situation.SUBDUCTION_TRENCH: 0.0},
+    settings={
+        RangeSetting.RANGE: 1.0,
+        RangeSetting.SPREADING_RIDGE: 0.0,
+        RangeSetting.SUBDUCTION_TRENCH: 0.0,
+    },
     teachers="Synthetic: nested cirque bowls at short lengths and U-shaped glacial troughs with sharp horn spurs at regional lengths (shape_forms teach); written after the Mont Blanc massif, Southern Alps, and Coast Mountains; fitted with shape_forms fit",
     relief=Relief(hilly=0.05, high=0.41, alpine=1.25),
     compression=Strain(slack=0.3, moderate=0.88, strong=1.3),
@@ -156,8 +190,10 @@ ALPINE = RangeFoot(
 )
 # The same high range cut by rivers where the other was cut by ice.
 CORDILLERAN = RangeFoot(
-    "cordilleran-dissected",
-    replace(
+    key="cordilleran-dissected",
+    name="Canyon-dissected cordillera",
+    about="An unglaciated compressional mountain belt deeply incised by headward river canyons: long branching V-valleys separated by dendritic tapering ridge spurs and piedmont foothill outliers.",
+    shape=replace(
         ALPINE.shape,
         roughness=replace(
             ALPINE.shape.roughness,
@@ -194,7 +230,11 @@ CORDILLERAN = RangeFoot(
             parallel=0.4,
         ),
     ),
-    {Situation.RANGE: 1.0, Situation.SPREADING_RIDGE: 0.0, Situation.SUBDUCTION_TRENCH: 0.0},
+    settings={
+        RangeSetting.RANGE: 1.0,
+        RangeSetting.SPREADING_RIDGE: 0.0,
+        RangeSetting.SUBDUCTION_TRENCH: 0.0,
+    },
     teachers="Synthetic: branching tapering V-canyons cutting headward between dendritic ridge spurs (shape_forms teach); written after the Andes eastern front, San Gabriel Mountains, and Taiwan Central Range; fitted with shape_forms fit",
     relief=Relief(low=0.3, hilly=0.38, high=0.84, alpine=1.08),
     compression=Strain(slack=0.25, moderate=1.0, strong=1.35),
@@ -203,15 +243,21 @@ CORDILLERAN = RangeFoot(
     cold=Cold(frozen=0.15, cool=0.85, mild=1.14, warm=1.2),
 )
 FAULT_BLOCK = RangeFoot(
-    "fault-block-front",
-    Character(
+    key="fault-block-front",
+    name="Faceted fault-block front",
+    about="A horst block raised along range-bounding normal faults: a straight faceted escarpment front notched at regular intervals by short steep wineglass canyons, with small fault-sliver blocks stepped along strike.",
+    shape=Character(
         roughness=Roughness(
             amplitude=BySize.across(fine=0.035, middling=0.045, broad=0.035),
             cusp=0.62,
             patchiness=0.28,
             grain=2.4,
             facet=BySize.across(fine=0.78, broad=0.88),
-            facets=(0.0, 0.55, -0.55),
+            facets=(
+                Facet(0.0),
+                Facet(0.55),
+                Facet(-0.55),
+            ),
         ),
         inlets=Motif(
             rate=BySize.across(fine=0.18, middling=0.22, broad=0.03),
@@ -240,15 +286,21 @@ FAULT_BLOCK = RangeFoot(
         spread=0.25,
         coupling=0.55,
     ),
-    {Situation.RANGE: 1.0, Situation.SPREADING_RIDGE: 0.0, Situation.SUBDUCTION_TRENCH: 0.0},
+    settings={
+        RangeSetting.RANGE: 1.0,
+        RangeSetting.SPREADING_RIDGE: 0.0,
+        RangeSetting.SUBDUCTION_TRENCH: 0.0,
+    },
     teachers="Synthetic: fault-faceted segments stepped en echelon and notched by short wineglass canyons (shape_forms teach); written after the Wasatch Front, Tetons, and Basin-and-Range horsts; fitted with shape_forms fit",
     relief=Relief(low=0.4, hilly=0.48, high=0.94, alpine=1.1),
     compression=Strain(slack=1.1, moderate=0.56, strong=0.35),
     extension=Strain(slack=0.08, moderate=1.0, strong=1.5),
 )
 FOLD_THRUST = RangeFoot(
-    "fold-thrust-belt",
-    Character(
+    key="fold-thrust-belt",
+    name="Fold-and-thrust belt",
+    about="Compressed sedimentary strata buckled into en-echelon anticlinal ridges and synclinal valleys: plunging fold noses, narrow cross-strike water gaps, and long parallel hogback ridges standing apart before the thrust front.",
+    shape=Character(
         roughness=Roughness(
             amplitude=BySize.across(fine=0.05, middling=0.08, broad=0.07, grand=0.04),
             cusp=0.2,
@@ -285,7 +337,11 @@ FOLD_THRUST = RangeFoot(
         spread=0.28,
         coupling=0.6,
     ),
-    {Situation.RANGE: 1.0, Situation.SPREADING_RIDGE: 0.0, Situation.SUBDUCTION_TRENCH: 0.0},
+    settings={
+        RangeSetting.RANGE: 1.0,
+        RangeSetting.SPREADING_RIDGE: 0.0,
+        RangeSetting.SUBDUCTION_TRENCH: 0.0,
+    },
     teachers="Synthetic: plunging strike-aligned anticlinal noses, synclinal coves, water-gap breaches, and detached hogback bars (shape_forms teach); written after the Valley-and-Ridge Appalachians, Jura, and Zagros; fitted with shape_forms fit",
     relief=Relief(low=0.5, hilly=0.61, high=1.03, alpine=0.82),
     compression=Strain(slack=0.15, moderate=0.99, strong=1.4),
@@ -293,8 +349,10 @@ FOLD_THRUST = RangeFoot(
     bedding=Bedding(massive=0.05, bedded=0.71, laminated=1.5),
 )
 WORN = RangeFoot(
-    "worn-massif",
-    Character(
+    key="worn-massif",
+    name="Worn upland massif",
+    about="An ancient shield or crystalline dome softened by long erosion: broad, gently curving embayments and low rounded lobes, with residual tors and monadnock hills standing off the piedmont.",
+    shape=Character(
         roughness=Roughness(
             amplitude=BySize.across(fine=0.035, middling=0.055, broad=0.065),
             cusp=0.08,
@@ -326,7 +384,11 @@ WORN = RangeFoot(
         spread=0.25,
         coupling=0.5,
     ),
-    {Situation.RANGE: 1.0, Situation.SPREADING_RIDGE: 0.0, Situation.SUBDUCTION_TRENCH: 0.0},
+    settings={
+        RangeSetting.RANGE: 1.0,
+        RangeSetting.SPREADING_RIDGE: 0.0,
+        RangeSetting.SUBDUCTION_TRENCH: 0.0,
+    },
     teachers="Synthetic: broad shallow drainage bights, rounded swells, and scattered monadnock outliers (shape_forms teach); written after the Massif Central, Black Forest, and Adirondacks; fitted with shape_forms fit",
     relief=Relief(low=1.2, hilly=1.08, high=0.77, alpine=0.25),
     compression=Strain(slack=1.3, moderate=0.45, strong=0.1),
@@ -334,15 +396,20 @@ WORN = RangeFoot(
     bedding=Bedding(massive=1.2, bedded=0.74, laminated=0.4),
 )
 SPREADING_RIDGE = RangeFoot(
-    "spreading-ridge",
-    Character(
+    key="spreading-ridge",
+    name="Submarine spreading ridge",
+    about="A divergent mid-ocean ridge axis segmented at right angles by transform fracture zones and flanked by strike-parallel abyssal-hill fault blocks.",
+    shape=Character(
         roughness=Roughness(
             amplitude=BySize.across(fine=0.05, middling=0.08, broad=0.09),
             cusp=0.35,
             patchiness=0.4,
             grain=2.4,
             facet=BySize.across(middling=0.7, broad=0.85),
-            facets=(0.0, 1.5707963267948966),
+            facets=(
+                Facet(0.0),
+                Facet(1.5707963267948966),
+            ),
         ),
         inlets=Motif(
             rate=BySize.across(fine=0.06, middling=0.1, broad=0.07, grand=0.025),
@@ -372,12 +439,18 @@ SPREADING_RIDGE = RangeFoot(
         spread=0.25,
         coupling=0.55,
     ),
-    {Situation.RANGE: 0.0, Situation.SPREADING_RIDGE: 1.5, Situation.SUBDUCTION_TRENCH: 0.0},
+    settings={
+        RangeSetting.RANGE: 0.0,
+        RangeSetting.SPREADING_RIDGE: 1.5,
+        RangeSetting.SUBDUCTION_TRENCH: 0.0,
+    },
     teachers="Synthetic: ridge-parallel blocks stepped across orthogonal transform notches with abyssal fault slivers (shape_forms teach); written after the Mid-Atlantic and Reykjanes Ridges; fitted with shape_forms fit",
 )
 SUBDUCTION_TRENCH = RangeFoot(
-    "subduction-trench",
-    Character(
+    key="subduction-trench",
+    name="Subduction trench",
+    about="A deep arcuate oceanic trench where a bending slab sinks: a sweeping margin bitten by occasional seamount-collision scars and flanked by narrow outer-rise normal-fault slivers.",
+    shape=Character(
         roughness=Roughness(
             amplitude=BySize.across(fine=0.03, middling=0.04, broad=0.03),
             cusp=0.55,
@@ -411,7 +484,11 @@ SUBDUCTION_TRENCH = RangeFoot(
         spread=0.2,
         coupling=0.5,
     ),
-    {Situation.RANGE: 0.0, Situation.SPREADING_RIDGE: 0.0, Situation.SUBDUCTION_TRENCH: 1.5},
+    settings={
+        RangeSetting.RANGE: 0.0,
+        RangeSetting.SPREADING_RIDGE: 0.0,
+        RangeSetting.SUBDUCTION_TRENCH: 1.5,
+    },
     teachers="Synthetic: smooth arcuate trench wall indented by seamount-subduction embayments and narrow outer-rise horst slivers (shape_forms teach); written after the Mariana, Peru-Chile, and Japan Trenches; fitted with shape_forms fit",
 )
 MOUNTAINS = (
@@ -426,19 +503,35 @@ MOUNTAINS = (
 
 
 @dataclass(frozen=True)
+class Platform:
+    """The high or sunken ground which a rim bounds."""
+
+    setting: PlatformSetting
+    relief_m: float
+    """How far it stands above or sinks below the ground around it."""
+
+
+TYPICAL_PLATFORM = Platform(PlatformSetting.PLATEAU, relief_m=800.0)
+
+
+@dataclass(frozen=True, kw_only=True)
 class Rim(Profile):
     """The edge of a plateau or basin."""
 
+    settings: dict[PlatformSetting, float]
+    """How each kind of ground favours it, by weight."""
     relief: Relief = field(default_factory=Relief)
 
-    def weight(self, situation: Situation, relief: float) -> float:
-        return self.settings[situation] * self.relief.value_at(relief)
+    def weight(self, at: Platform) -> float:
+        return self.settings[at.setting] * self.relief.value_at(at.relief_m)
 
 
 RIMS = (
     Rim(
-        "canyon-cut",
-        Character(
+        key="canyon-cut",
+        name="Canyon-cut escarpment",
+        about="Streams falling off a high plateau cut back into it headward: long, narrowing, branching canyons with sharp spurs between them, and here and there a butte cut off where two canyons met.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.06, broad=0.05),
                 cusp=0.4,
@@ -475,13 +568,19 @@ RIMS = (
             spread=0.3,
             coupling=0.6,
         ),
-        {Situation.PLATEAU: 1.0, Situation.LAVA_PLATEAU: 0.4, Situation.BASIN: 0.2},
+        settings={
+            PlatformSetting.PLATEAU: 1.0,
+            PlatformSetting.LAVA_PLATEAU: 0.4,
+            PlatformSetting.BASIN: 0.2,
+        },
         teachers="Synthetic: canyons cut headward from a straight scarp, branching as they go (shape_forms teach); written after the Colorado Plateau's rims",
         relief=Relief(low=0.2, hilly=0.37, high=0.79, alpine=1.0),
     ),
     Rim(
-        "mesa-and-butte",
-        Character(
+        key="mesa-and-butte",
+        name="Mesa-and-butte breakaway",
+        about="A cap-rock scarp retreating unevenly: broad amphitheatres and blunt promontories, with mesas and buttes left standing apart before it.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.surveyed(
                     near=(0.4199, 0.2314, 0.1263, 0.0929), far=(0.05, 0.05, 0.05)
@@ -524,13 +623,19 @@ RIMS = (
             spread=0.35,
             coupling=0.5,
         ),
-        {Situation.PLATEAU: 0.8, Situation.LAVA_PLATEAU: 0.3, Situation.BASIN: 0.0},
+        settings={
+            PlatformSetting.PLATEAU: 0.8,
+            PlatformSetting.LAVA_PLATEAU: 0.3,
+            PlatformSetting.BASIN: 0.0,
+        },
         teachers="Synthetic: a scarp retreated by unequal amounts, leaving the remnants it passed (shape_forms teach); written after Monument Valley and the Tuwaiq escarpment",
         relief=Relief(low=0.5, hilly=0.67, high=0.93, alpine=0.6),
     ),
     Rim(
-        "lobate-flow-front",
-        Character(
+        key="lobate-flow-front",
+        name="Lobate flow front",
+        about="A lava plateau ends where its last flows stopped: a chain of broad rounded lobes, swollen at their tips, with narrow re-entrants between them.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.surveyed(
                     near=(0.052, 0.0857, 0.1413, 0.1815), far=(0.0668, 0.0668, 0.0668)
@@ -563,12 +668,18 @@ RIMS = (
             spread=0.25,
             coupling=0.6,
         ),
-        {Situation.PLATEAU: 0.0, Situation.LAVA_PLATEAU: 1.5, Situation.BASIN: 0.0},
+        settings={
+            PlatformSetting.PLATEAU: 0.0,
+            PlatformSetting.LAVA_PLATEAU: 1.5,
+            PlatformSetting.BASIN: 0.0,
+        },
         teachers="Synthetic: a front of flow lobes, each a run of overlapping discs swelling to its tip (shape_forms teach); written after the edges of the Columbia River and Deccan basalts",
     ),
     Rim(
-        "sag-rim",
-        Character(
+        key="sag-rim",
+        name="Sag-basin rim",
+        about="A basin sunk under its own load: a broad, gently curving rim, crossed by the valleys of the streams that drain into it.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.04, broad=0.04),
                 cusp=0.2,
@@ -594,23 +705,47 @@ RIMS = (
             spread=0.25,
             coupling=0.5,
         ),
-        {Situation.PLATEAU: 0.3, Situation.LAVA_PLATEAU: 0.2, Situation.BASIN: 1.0},
+        settings={
+            PlatformSetting.PLATEAU: 0.3,
+            PlatformSetting.LAVA_PLATEAU: 0.2,
+            PlatformSetting.BASIN: 1.0,
+        },
         teachers="Synthetic: a smooth rim crossed by valleys reaching out from the basin (shape_forms teach); written after the Paris and Michigan basins",
     ),
 )
 
 
 @dataclass(frozen=True)
+class Edifice:
+    """What an eruption left standing."""
+
+    vent: Vent
+    years: float
+    """Years since the last eruption."""
+    elongation: float
+    """Length of its foot as a multiple of the breadth."""
+
+
+TYPICAL_EDIFICE = Edifice(Vent.STRATOCONE, years=5000.0, elongation=1.1)
+
+
+@dataclass(frozen=True, kw_only=True)
 class Skirt(Profile):
     """The foot of a volcano. Its outline can show how the volcano erupted or failed."""
 
+    settings: dict[Vent, float]
+    """How each kind of volcano favours it, by weight."""
     elongation: Elongation = field(default_factory=Elongation)
     age: Age = field(default_factory=Age)
-    build: Build | None = None
-    collapse: Collapse | None = None
+    build: Annotated[Build | None, BEHAVIOUR] = None
+    collapse: Annotated[Collapse | None, BEHAVIOUR] = None
 
-    def weight(self, vent: Situation, years: float, elongation: float) -> float:
-        return self.settings[vent] * self.age.value_at(years) * self.elongation.value_at(elongation)
+    def weight(self, at: Edifice) -> float:
+        return (
+            self.settings[at.vent]
+            * self.age.value_at(at.years)
+            * self.elongation.value_at(at.elongation)
+        )
 
     def explain(self, build: Build, collapse: Collapse) -> tuple[Build, Collapse]:
         """What stands above this foot. A summit which has already failed keeps its failure."""
@@ -620,8 +755,10 @@ class Skirt(Profile):
 
 EDIFICES = (
     Skirt(
-        "lobate-shield",
-        Character(
+        key="lobate-shield",
+        name="Lobate flow-fed shield",
+        about="A shield grows by fluid basalt flows that spill from its rifts and summit and run out over the plain: its foot is a fringe of long sinuous flow tongues, each ending in rounded lobes, with narrow re-entrants of older ground between them.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.surveyed(
                     near=(0.1486, 0.1486, 0.1486, 0.1486),
@@ -658,20 +795,21 @@ EDIFICES = (
             spread=0.3,
             coupling=0.6,
         ),
-        {
-            Situation.SHIELD: 1.5,
-            Situation.STRATOCONE: 0.3,
-            Situation.CALDERA: 0.4,
-            Situation.SCORIA_CONE: 0.3,
-            Situation.PIT: 0.0,
+        settings={
+            Vent.SHIELD: 1.5,
+            Vent.STRATOCONE: 0.3,
+            Vent.CALDERA: 0.4,
+            Vent.SCORIA_CONE: 0.3,
         },
         teachers="Synthetic: flows spilling from the margin as runs of discs that wander and fork near their tips, broad fields at the broadest lengths and single lobes at the finest (shape_forms teach); written after the flow fields of Mauna Loa, Kilauea and Piton de la Fournaise and the Icelandic lava shields; rates and roughness fitted to it",
         elongation=Elongation(round=1.0, oval=0.73, drawn_out=0.6),
         age=Age(fresh=1.0, mature=0.95, old=0.4),
     ),
     Skirt(
-        "gullied-cone",
-        Character(
+        key="gullied-cone",
+        name="Radially gullied cone",
+        about="A steep cone of lava, ash and lahar deposits, near round, cut by narrowing gullies that run down its flanks; lahars spread low fans from their mouths, and a debris avalanche left hummocks beyond the foot.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.12, broad=0.08),
                 cusp=0.2,
@@ -702,20 +840,21 @@ EDIFICES = (
             spread=0.3,
             coupling=0.5,
         ),
-        {
-            Situation.SHIELD: 0.4,
-            Situation.STRATOCONE: 1.2,
-            Situation.CALDERA: 0.8,
-            Situation.SCORIA_CONE: 0.3,
-            Situation.PIT: 0.0,
+        settings={
+            Vent.SHIELD: 0.4,
+            Vent.STRATOCONE: 1.2,
+            Vent.CALDERA: 0.8,
+            Vent.SCORIA_CONE: 0.3,
         },
         teachers="Synthetic: straight narrowing gullies cut back into the cone at every length, a lahar fan spread from the mouth of some, and one sector collapse with a hummock field beyond it at the broadest length (shape_forms teach); written after Taranaki's ring plain, Mayon, Fuji and Mount St Helens; figures written, as a fit to it spread its hummocks into a halo of islets",
         elongation=Elongation(round=1.0, oval=0.67, drawn_out=0.5),
         age=Age(fresh=0.6, mature=1.0, old=1.6),
     ),
     Skirt(
-        "collapse-scalloped",
-        Character(
+        key="collapse-scalloped",
+        name="Collapse-scalloped rim",
+        about="Ground that collapsed into a hollow: the rim of a caldera or pit crater, or the flank of an old edifice that slid away, bitten by arcuate scallops meeting at sharp spurs, with slump blocks left standing below the wall.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.02, broad=0.02),
                 cusp=0.6,
@@ -746,19 +885,20 @@ EDIFICES = (
             spread=0.25,
             coupling=0.5,
         ),
-        {
-            Situation.SHIELD: 0.15,
-            Situation.STRATOCONE: 0.15,
-            Situation.CALDERA: 0.4,
-            Situation.SCORIA_CONE: 0.0,
-            Situation.PIT: 1.5,
+        settings={
+            Vent.SHIELD: 0.15,
+            Vent.STRATOCONE: 0.15,
+            Vent.CALDERA: 0.4,
+            Vent.SCORIA_CONE: 0.0,
         },
         teachers="Synthetic: arcs bitten from the wall, contiguous at the broadest lengths and fewer at the finest, with slump blocks set down inside some (shape_forms teach); written after Kilauea's caldera and pit craters, Crater Lake, Aso and the giant landslide embayments of El Hierro; figures written, as its shallow arcs do not read as inlets",
         collapse=SECTOR_BREACH,
     ),
     Skirt(
-        "fissure-row",
-        Character(
+        key="fissure-row",
+        name="Fissure row",
+        about="An edifice fed along a fissure: long, its sides beaded by the spatter ramparts and cones of the row and spilled by short flows, with en-echelon segments of the fissure standing apart along its trend.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.03, broad=0.03),
                 cusp=0.3,
@@ -790,20 +930,21 @@ EDIFICES = (
             spread=0.3,
             coupling=0.5,
         ),
-        {
-            Situation.SHIELD: 0.5,
-            Situation.STRATOCONE: 0.3,
-            Situation.CALDERA: 0.2,
-            Situation.SCORIA_CONE: 0.6,
-            Situation.PIT: 0.2,
+        settings={
+            Vent.SHIELD: 0.5,
+            Vent.STRATOCONE: 0.3,
+            Vent.CALDERA: 0.2,
+            Vent.SCORIA_CONE: 0.6,
         },
         teachers="Synthetic: a margin along the fissure beaded by overlapping rampart discs, short flows spilled across it, and en-echelon segments set beside it along the trend (shape_forms teach); written after Laki, Eldgjá and the Krafla fissure swarm; figures written, as a fit to it ran the finest roughness away",
         elongation=Elongation(round=0.0, oval=2.0, drawn_out=3.0),
         build=FISSURE,
     ),
     Skirt(
-        "scoria-cone",
-        Character(
+        key="scoria-cone",
+        name="Breached scoria cone",
+        about="A small cone of loose scoria standing at its angle of repose: a smooth, near-round foot, broken where a lava flow breached the cone and ran out as a long tongue lobed at its front.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.015, broad=0.015),
                 patchiness=0.3,
@@ -828,12 +969,11 @@ EDIFICES = (
             spread=0.3,
             coupling=0.5,
         ),
-        {
-            Situation.SHIELD: 0.0,
-            Situation.STRATOCONE: 0.1,
-            Situation.CALDERA: 0.0,
-            Situation.SCORIA_CONE: 1.5,
-            Situation.PIT: 0.0,
+        settings={
+            Vent.SHIELD: 0.0,
+            Vent.STRATOCONE: 0.1,
+            Vent.CALDERA: 0.0,
+            Vent.SCORIA_CONE: 1.5,
         },
         teachers="Synthetic: a smooth margin with a long flow tongue at the broadest lengths and a few lobes on its front at the finer (shape_forms teach); written after Parícutin, Sunset Crater and the cones of the Chaîne des Puys; figures written, as a fit to it notched the foot more than a gullied cone's",
         elongation=Elongation(round=1.0, oval=0.4),
@@ -844,19 +984,35 @@ COMPLEX_DIAMETER_M = 4800
 
 
 @dataclass(frozen=True)
+class Scar:
+    """What is left of an impact."""
+
+    target: Target
+    diameter_m: float
+    preservation: float
+    """Share of the crater which time has left standing."""
+
+
+TYPICAL_SCAR = Scar(Target.DRY, diameter_m=14000.0, preservation=0.6)
+
+
+@dataclass(frozen=True, kw_only=True)
 class Crater(Profile):
     """The rim of an impact crater, which time wears and fills."""
 
+    settings: dict[Target, float]
+    """How the ground that was struck favours it, by weight."""
     depth_scale: float
-    mature_form: CraterForm | None
+    """Depth as a multiple of what its diameter alone would give."""
+    mature_form: Annotated[CraterForm | None, BEHAVIOUR]
     diameter: Diameter
     preservation: Preservation
 
-    def weight(self, situation: Situation, diameter: float, preservation: float) -> float:
+    def weight(self, at: Scar) -> float:
         return (
-            self.settings[situation]
-            * self.diameter.value_at(diameter)
-            * self.preservation.value_at(preservation)
+            self.settings[at.target]
+            * self.diameter.value_at(at.diameter_m)
+            * self.preservation.value_at(at.preservation)
         )
 
     def cavity(self, diameter: float) -> CraterForm:
@@ -867,8 +1023,10 @@ class Crater(Profile):
 
 CRATERS = (
     Crater(
-        "fresh-ejecta",
-        Character(
+        key="fresh-ejecta",
+        name="Fresh ejecta-blanket crater",
+        about="A young impact structure whose raised rim and continuous ejecta apron remain intact: radial fluidized ejecta lobes reaching out over the plain and small secondary-impact and boulder clusters beyond the blanket edge.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.07, middling=0.08, broad=0.04),
                 cusp=0.35,
@@ -900,16 +1058,18 @@ CRATERS = (
             spread=0.25,
             coupling=0.55,
         ),
-        {Situation.DRY: 1.0, Situation.WET: 0.7},
-        teachers="Synthetic: radial ejecta-flow tongueslobed at their fronts and small secondary-impact discs beyond the apron (shape_forms teach); written after Barringer (Meteor Crater), Lonar, and fresh simple-to-transitional craters; fitted with shape_forms fit",
+        settings={Target.DRY: 1.0, Target.WET: 0.7},
+        teachers="Synthetic: radial ejecta-flow tongues lobed at their fronts and small secondary-impact discs beyond the apron (shape_forms teach); written after Barringer (Meteor Crater), Lonar, and fresh simple-to-transitional craters; fitted with shape_forms fit",
         diameter=Diameter(small=1.28, medium=1.04, broad=0.9, large=0.76, giant=0.65),
         preservation=Preservation(ruined=0.0, worn=0.1, weathered=0.62, crisp=1.3, pristine=1.6),
         depth_scale=1.05,
         mature_form=None,
     ),
     Crater(
-        "terraced-complex",
-        Character(
+        key="terraced-complex",
+        name="Terraced complex crater",
+        about="A large impact cavity whose steep rim collapsed inward along arcuate listric faults and radial gullies: scalloped rim cusps, stepped terrace blocks, and worn ejecta remnants.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.04, middling=0.05, broad=0.03),
                 cusp=0.78,
@@ -941,7 +1101,7 @@ CRATERS = (
             spread=0.25,
             coupling=0.5,
         ),
-        {Situation.DRY: 1.0, Situation.WET: 1.0},
+        settings={Target.DRY: 1.0, Target.WET: 1.0},
         teachers="Synthetic: arcuate listric slump scallops, radial rim gullies, and concentric terrace blocks (shape_forms teach); written after Bosumtwi, Ries, and Clearwater Lakes; fitted with shape_forms fit",
         diameter=Diameter(small=0.0, medium=0.58, broad=1.23, large=1.34, giant=1.5),
         preservation=Preservation(ruined=0.02, worn=0.34, weathered=1.1, crisp=1.19, pristine=0.85),
@@ -949,8 +1109,10 @@ CRATERS = (
         mature_form=TERRACED,
     ),
     Crater(
-        "peak-ring-basin",
-        Character(
+        key="peak-ring-basin",
+        name="Peak-ring impact basin",
+        about="A great multi-ring or peak-ring impact basin whose central uplift collapsed outward into a ragged inner ring of craggy massifs within a slump-terraced outer wall.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.05, middling=0.06, broad=0.04),
                 cusp=0.72,
@@ -982,7 +1144,7 @@ CRATERS = (
             spread=0.28,
             coupling=0.52,
         ),
-        {Situation.DRY: 1.0, Situation.WET: 1.0},
+        settings={Target.DRY: 1.0, Target.WET: 1.0},
         teachers="Synthetic: terraced outer basin rim enclosing an inner broken peak-ring collar (Chicxulub, Schrödinger, Manicouagan)",
         diameter=Diameter(medium=0.0, broad=0.07, large=0.91, giant=1.76),
         preservation=Preservation(ruined=0.08, worn=0.5, weathered=1.25, crisp=1.21, pristine=0.9),
@@ -990,8 +1152,10 @@ CRATERS = (
         mature_form=PEAK_RING,
     ),
     Crater(
-        "eroded-astrobleme",
-        Character(
+        key="eroded-astrobleme",
+        name="Eroded astrobleme ring",
+        about="An ancient impact scar stripped of its ejecta and breached by drainage, surviving as a broken ring of shock-hardened ridges and arcuate outlier hills.",
+        shape=Character(
             roughness=Roughness(
                 amplitude=BySize.across(fine=0.09, middling=0.11, broad=0.07),
                 cusp=0.42,
@@ -1024,7 +1188,7 @@ CRATERS = (
             spread=0.35,
             coupling=0.55,
         ),
-        {Situation.DRY: 1.0, Situation.WET: 0.85},
+        settings={Target.DRY: 1.0, Target.WET: 0.85},
         teachers="Synthetic: drainage breaches cutting deep across the margin and leaving arcuate ring-remnant hills standing apart (shape_forms teach); written after Manicouagan, Vredefort, and Gosses Bluff; fitted with shape_forms fit",
         diameter=Diameter(small=0.4, medium=0.91, broad=1.07, large=1.17, giant=1.4),
         preservation=Preservation(ruined=1.6, worn=1.21, weathered=0.32, crisp=0.0),

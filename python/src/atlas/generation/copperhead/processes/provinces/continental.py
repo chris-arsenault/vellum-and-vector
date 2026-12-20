@@ -51,7 +51,7 @@ def compose(m: Landmass, seed: int, s: Scale, c: Controls) -> tuple[list[Block],
         setting = settings.deform(strain)
         axis = bearing + 1.8 * strain
         reach = span * sqrt(c.spacing) * (0.038 + 0.034 * r.item(1))
-        arms = Walk(reach, setting.steps, local).system(rest, Root(start, axis))
+        arms = Walk(reach, setting.steps.counts, local).system(rest, Root(start, axis))
         if not arms:
             continue
         breadth = setting.width(reach, r.item(2))

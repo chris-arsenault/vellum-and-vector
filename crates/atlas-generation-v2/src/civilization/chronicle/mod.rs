@@ -45,7 +45,7 @@ use atlas_map::{
     spatial::{Overlay, Predicate, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
-use atlas_materials::Commodity;
+use crate::materials::Commodity;
 use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

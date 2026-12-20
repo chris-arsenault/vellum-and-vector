@@ -19,6 +19,7 @@ pub mod intent;
 pub mod landforms;
 pub mod languages;
 pub mod magic_foundations;
+pub mod materials;
 pub mod notables;
 pub mod past;
 pub mod processes;

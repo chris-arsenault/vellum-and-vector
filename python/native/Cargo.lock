@@ -34,7 +34,6 @@ dependencies = [
  "atlas-chance",
  "atlas-hpc",
  "atlas-map",
- "atlas-materials",
  "atlas-names",
  "atlas-publication",
  "ciborium",
@@ -64,15 +63,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atlas-materials"
-version = "0.1.0"
-dependencies = [
- "atlas-catalogue",
- "schemars",
- "serde",
-]
-
-[[package]]
 name = "atlas-names"
 version = "0.1.0"
 dependencies = [
@@ -91,7 +81,6 @@ dependencies = [
  "atlas-generation-v2",
  "atlas-hpc",
  "atlas-map",
- "atlas-materials",
  "atlas-names",
  "atlas-publication",
  "atlas-raster",

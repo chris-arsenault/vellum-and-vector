@@ -153,7 +153,7 @@ fn burned(k: &NativeGeos) -> CraftProduct {
         water: &water,
         ice: &ice,
         wind: &|_| Some([1., 0.]),
-        rock: &|_| Ok(Some(atlas_materials::Rock::Basalt)),
+        rock: &|_| Ok(Some(crate::materials::Rock::Basalt)),
         faults: &fault,
     };
     burn(&g, &inputs, &CraftControls::default()).unwrap()

@@ -223,7 +223,7 @@ impl ProvinceField {
         let mut relief = vec![[0.0_f32; 4]; n];
         let mut strike = vec![[0.0_f32; 2]; n];
         let mut crust = vec![Crust::Sedimentary; n];
-        let pack_relief = |r: atlas_materials::SettingRelief| {
+        let pack_relief = |r: crate::materials::SettingRelief| {
             [
                 r.base_m as f32,
                 r.swells_m as f32,
@@ -341,7 +341,7 @@ impl ProvinceField {
         }
     }
 
-    fn sample(&self, p: Point) -> (atlas_materials::SettingRelief, Crust, f64) {
+    fn sample(&self, p: Point) -> (crate::materials::SettingRelief, Crust, f64) {
         let (i, i_next, fx, ni) = if let Some(w) = self.wrap_x {
             let u = ((p[0] - self.bounds.0).rem_euclid(w) / w.max(1e-9)) * self.cols as f64;
             let i0 = (u.floor() as usize) % self.cols;
@@ -408,7 +408,7 @@ impl ProvinceField {
         let bearing = 0.5 * sy.atan2(sx);
         let nj = v.round().clamp(0., (self.rows - 1) as f64) as usize;
         (
-            atlas_materials::SettingRelief {
+            crate::materials::SettingRelief {
                 base_m: rel[0],
                 swells_m: rel[1],
                 hills_m: rel[2],
@@ -2643,7 +2643,7 @@ mod tests {
     use crate::detail::DetailTrigger;
     use crate::structure::Province;
     use atlas_map::regions::rectangle;
-    use atlas_materials::Crust;
+    use crate::materials::Crust;
     use atlas_spatial::geometry::NativeGeos;
 
     #[test]

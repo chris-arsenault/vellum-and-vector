@@ -11,7 +11,7 @@ use atlas_map::{
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::PI, sync::Arc};
 
-pub use atlas_materials::Crust;
+pub use crate::materials::Crust;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Corridor {
     Fault,

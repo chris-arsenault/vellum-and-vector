@@ -10,6 +10,7 @@ import {
   backLinks,
   byKey,
   defsOf,
+  label,
   type BackLink,
   type ItemRef,
   type Schema,
@@ -19,13 +20,12 @@ import "./catalogues.css";
 
 const GROUPS: { group: CatalogueGroup; title: string }[] = [
   { group: "ground", title: "Ground" },
-  { group: "generation", title: "Generation" },
-  { group: "life", title: "Life" },
-  { group: "peoples", title: "Peoples" },
-  { group: "cities", title: "Cities" },
-  { group: "streets", title: "Streets" },
+  { group: "continents", title: "Continents and coasts" },
+  { group: "landforms", title: "Landforms" },
+  { group: "magic", title: "Magic" },
   { group: "towns", title: "Towns" },
   { group: "maps", title: "Maps" },
+  { group: "v2", title: "V2, for comparison" },
 ];
 
 export function CatalogueExplorer({
@@ -243,7 +243,7 @@ function ReferredBy({ links, ctx }: { links: BackLink[]; ctx: FactContext }) {
                 {item ? itemName(item) : link.item}
               </button>{" "}
               <span className="catalogue-quiet">
-                {from?.name ?? link.catalogue}, {link.field}
+                {from?.name ?? link.catalogue}, {label(link.field)}
               </span>
             </li>
           );

@@ -10,6 +10,7 @@ from shapely import Point, box
 
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues import forms
+from atlas.generation.copperhead.catalogues.coasts import Wonders
 from atlas.generation.copperhead.families.resolution import Family, Radii, Subject
 from atlas.generation.copperhead.processes.continents import (
     CoastContext,
@@ -90,7 +91,7 @@ def test_refinement_obeys_causes_and_preserves_parent_crossings() -> None:
         parent,
         parent.scale.window((210000, 180000, 290000, 220000)),
         context=CoastContext(
-            conditions=(Conditions(Point(245000, 200000), 350, 0.0, (1.0, 0.0, 0.0)),)
+            conditions=(Conditions(Point(245000, 200000), 350, 0.0, Wonders(steam=1.0)),)
         ),
     )
     assert child.land[0].id == MAIN
@@ -121,7 +122,7 @@ def test_child_shapes_wavelengths_just_below_parent_resolution(
         parent,
         parent.scale.window((2800000.0, 1300000.0, 3200000.0, 1700000.0)),
         context=CoastContext(
-            conditions=(Conditions(Point(2900000.0, 1500000.0), 350, 0.0, (1.0, 0.0, 0.0)),)
+            conditions=(Conditions(Point(2900000.0, 1500000.0), 350, 0.0, Wonders(steam=1.0)),)
         ),
     )
     main = next(m for m in child.land if m.id == MAIN)

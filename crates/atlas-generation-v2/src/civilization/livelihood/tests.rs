@@ -22,7 +22,7 @@ use crate::{
 };
 use atlas_catalogue::Closed;
 use atlas_map::regions::rectangle;
-use atlas_materials::Commodity;
+use crate::materials::Commodity;
 use atlas_spatial::geometry::NativeGeos;
 
 fn make_ways(gov: Governance, seafaring: f64, crafts: Vec<Practice>) -> Ways {

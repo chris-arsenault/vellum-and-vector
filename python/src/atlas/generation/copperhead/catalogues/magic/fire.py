@@ -25,7 +25,7 @@ from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
 
-from .medium import Frame, Habitat, Model, Path, Pattern, Style, belt, path
+from .medium import Axis, Frame, Habitat, Model, Path, Pattern, Style, belt, path
 
 IMPACT_FAN = 2
 SPENT_STAGE = 2
@@ -218,9 +218,9 @@ FIRE = Model(
     "Fire",
     "energy",
     (
-        ("Single core", "Fissure swarm", "Impact fan"),
-        ("Tight rock", "Jointed beds", "Shattered rock"),
-        ("Open", "Sealing", "Spent"),
+        Axis("Source", ("Single core", "Fissure swarm", "Impact fan")),
+        Axis("Host rock", ("Tight rock", "Jointed beds", "Shattered rock")),
+        Axis("Age", ("Open", "Sealing", "Spent")),
     ),
     fire,
     0.095,

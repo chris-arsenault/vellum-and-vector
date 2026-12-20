@@ -1,6 +1,6 @@
 //! Soils: the properties of a rooting ground, the kinds those properties make and how
 //! each kind is told from them.
-use crate::{deposit::Deposit, Rock};
+use super::{deposit::Deposit, Rock};
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

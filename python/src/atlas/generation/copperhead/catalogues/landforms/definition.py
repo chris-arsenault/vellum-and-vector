@@ -15,7 +15,7 @@ from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
 from atlas.generation.copperhead.catalogues.landforms.mountains import MountainStyle
 from atlas.generation.copperhead.catalogues.landforms.plateaus import PlateauStyle
-from atlas.generation.copperhead.catalogues.landforms.profiles import Profile, Situation
+from atlas.generation.copperhead.catalogues.landforms.profiles import PlatformSetting, Profile
 from atlas.generation.copperhead.catalogues.landforms.volcanics import VolcanicStyle
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import Spectrum, fractal2d, smoothstep
@@ -185,14 +185,14 @@ class ReliefForm(StrEnum):
     """Select flanks and margin together. The stored display label never drives refinement."""
 
     flanks: Flanks | None
-    margin: Situation
+    margin: PlatformSetting
     section: Section | None
 
     def __new__(
         cls,
         label: str,
         flanks: Flanks | None = None,
-        margin: Situation = Situation.PLATEAU,
+        margin: PlatformSetting = PlatformSetting.PLATEAU,
         section: Section | None = None,
     ) -> Self:
         entry = str.__new__(cls, label)
@@ -207,13 +207,13 @@ class ReliefForm(StrEnum):
     FAULT_BLOCK = "fault block", SPURS
     UPLAND_DOME = "upland dome"
     SPUR = "foothill spur"
-    BASIN = "basin", None, Situation.BASIN, Section.BASIN
+    BASIN = "basin", None, PlatformSetting.BASIN, Section.BASIN
     TABLELAND = "tableland", BUTTES
     RIM_SCARP = "rim scarp", SCARP_BUTTES
     MESA = "mesa", BUTTES
     OUTCROP = "outcrop"
     CUESTA = "cuesta", SCARP_BUTTES
-    LAVA_PLATEAU = "lava plateau", BUTTES, Situation.LAVA_PLATEAU
+    LAVA_PLATEAU = "lava plateau", BUTTES, PlatformSetting.LAVA_PLATEAU
     BUTTE = "butte", BUTTES
 
 

@@ -15,7 +15,7 @@ from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.skeletons import sample_grid
 
-from .medium import Frame, Influence, Model, Path, Pattern, Style, belt, path
+from .medium import Axis, Frame, Influence, Model, Path, Pattern, Style, belt, path
 from .pressure import WIDTH_M
 
 STRONG_CONTACT = 0.10
@@ -270,9 +270,9 @@ VEIL = Model(
     "Veil",
     "tear",
     (
-        ("Diffuse contact", "Mixed edge", "Abrupt change"),
-        ("Fragile", "Resisting", "Tough"),
-        ("Brief", "Sustained", "Persistent"),
+        Axis("Contact", ("Diffuse contact", "Mixed edge", "Abrupt change")),
+        Axis("Ground", ("Fragile", "Resisting", "Tough")),
+        Axis("Duration", ("Brief", "Sustained", "Persistent")),
     ),
     veil,
     0.16,

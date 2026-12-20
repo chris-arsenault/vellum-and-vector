@@ -157,7 +157,6 @@ TypeScript owns the UI, drawing and HTTP clients.
 | `python/native`                                      | Typed Rust bindings for numerical and spatial kernels                                                        |
 | `tools/arch`, `architecture.toml`                    | AST-backed architecture manifest, SOLID OOP verifier and agent briefing CLI (`.agents/skills/arch/SKILL.md`) |
 | `crates/atlas-names`                                 | Name generation (PolyForm Noncommercial license)                                                             |
-| `crates/atlas-materials`                             | Craft, commodity, rock, crust, deposit and soil catalogues                                                   |
 | `crates/atlas-catalogue`                             | The catalogue contract every authored catalogue is declared in                                               |
 | `infrastructure/terraform`                           | Frontend and serverless hosting                                                                              |
 
@@ -175,7 +174,7 @@ TypeScript owns the UI, drawing and HTTP clients.
 | `make rust-check`                                                         | Shared crates: tests, format and Clippy                                             |
 | `make test-postgis`, `make test-python-hosts`                             | Publication, edits, refinement and hosts on disposable PostGIS                      |
 | `make test-browser`                                                       | Browser scenarios                                                                   |
-| `make contracts`                                                          | Regenerate TypeScript contracts and the Rust rock values                            |
+| `make contracts`                                                          | Regenerate TypeScript contracts                                                     |
 | `make test-perf`                                                          | Collection benchmarks                                                               |
 | `pnpm build`                                                              | Production frontend build                                                           |
 | `pnpm --dir frontend test <file>`                                         | One frontend unit test file                                                         |

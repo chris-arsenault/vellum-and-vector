@@ -1,9 +1,10 @@
 //! A catalogue and its typed inputs cross the Python boundary together.
 //! One registration drives both discovery and weight evaluation. The tables here describe
-//! maps, places and materials for every host.
-use atlas_catalogue::{schema_of, Catalogue, CatalogueItem, Inputs, Weighed};
+//! maps and places for every host.
+use atlas_catalogue::{schema_of, Catalogue, CatalogueItem};
+#[cfg(feature = "v2")]
+use atlas_catalogue::{Inputs, Weighed};
 use atlas_map::town::{BUILDING_FUNCTIONS, SIZES, STREET_CLASSES, USES};
-use atlas_materials::{OpenCrafts, COMMODITIES, CRAFTS, DEPOSITS, SETTINGS, SOIL_KINDS};
 use atlas_publication::{
     catalogue::{FEATURE_KINDS, LANDMARKS},
     layers::{LAYERS, VIEW_PRESETS},
@@ -35,6 +36,7 @@ pub fn describe<I: CatalogueItem>(
     }))
 }
 
+#[cfg(feature = "v2")]
 pub fn inputs<T: Inputs>() -> Result<Value, String> {
     let schema = schema_of::<T>();
     let positional = atlas_catalogue::positional_numbers(&schema);
@@ -47,6 +49,7 @@ pub fn inputs<T: Inputs>() -> Result<Value, String> {
     Ok(json!({"id": T::schema_name(), "schema": schema, "typical": T::typical()}))
 }
 
+#[cfg(feature = "v2")]
 pub fn weigh<T: Inputs, I: Weighed<T>>(
     table: &Catalogue<I>,
     values: &str,
@@ -72,15 +75,11 @@ macro_rules! bind {
         }
     };
 }
+#[cfg(feature = "v2")]
 pub(crate) use bind;
 
 pub fn shared() -> Vec<Binding> {
     vec![
-        bind!("ground", DEPOSITS),
-        bind!("ground", SOIL_KINDS),
-        bind!("ground", SETTINGS),
-        bind!("ground", COMMODITIES),
-        bind!("ground", CRAFTS, OpenCrafts),
         bind!("towns", SIZES),
         bind!("towns", STREET_CLASSES),
         bind!("towns", USES),

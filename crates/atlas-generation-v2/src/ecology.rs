@@ -131,8 +131,8 @@ pub enum SupportKind {
 }
 impl SupportKind {
     /// The deposit a support of this kind lays on the ground it covers.
-    pub fn laid(self) -> Option<atlas_materials::Deposit> {
-        use atlas_materials::Deposit;
+    pub fn laid(self) -> Option<crate::materials::Deposit> {
+        use crate::materials::Deposit;
         match self {
             Self::Floodplain | Self::Alluvium => Some(Deposit::Alluvium),
             Self::GlacialTill => Some(Deposit::Till),

@@ -89,7 +89,7 @@ def subdivide(
             break
         roll = draws(local, "contact", 4)
         strike = source.strike + orientation + 1.3 * (roll.item(0) - 0.5)
-        walk = Walk(length * (0.55 + activity) / 12, kind.steps, local)
+        walk = Walk(length * (0.55 + activity) / 12, kind.steps.counts, local)
         arms = walk.system(host, Root(centre, strike))
         if not arms:
             continue

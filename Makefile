@@ -21,7 +21,7 @@ ci check check-python check-fast: lint format-check typecheck test
 build native-wheel science: python/.venv/.kernels
 
 # Python is installed editable. Only shared native sources can invalidate the wheel.
-KERNEL_INPUTS = $(shell find crates/atlas-chance crates/atlas-hpc crates/atlas-map crates/atlas-catalogue crates/atlas-publication crates/atlas-materials crates/atlas-names crates/atlas-spatial crates/atlas-raster -type f)
+KERNEL_INPUTS = $(shell find crates/atlas-chance crates/atlas-hpc crates/atlas-map crates/atlas-catalogue crates/atlas-publication crates/atlas-names crates/atlas-spatial crates/atlas-raster -type f)
 # An exact uv sync may remove packages installed outside the lockfile.
 ifeq ($(wildcard python/.venv/lib/python*/site-packages/atlas_native/__init__.py),)
 .PHONY: python/.venv/.kernels
@@ -46,7 +46,6 @@ lint: test-architecture lint-python
 lint-python: python/.venv/.dependencies
 	cd python && .venv/bin/ruff check
 	cd python && .venv/bin/python -m tools.boundaries
-	cd python && .venv/bin/python -m tools.materials --check
 
 test-architecture:
 	scripts/arch check
@@ -123,9 +122,8 @@ build-hosts:
 	bash python/tools/build-wheel.sh --release
 	bash python/tools/package.sh
 
-# Regenerate the TypeScript contracts and the rock values used by the Rust crates.
+# Regenerate the TypeScript contracts.
 contracts: build
-	cd python && .venv/bin/python -m tools.materials
 	cd python && .venv/bin/python tools/contracts.py
 
 check-web: build

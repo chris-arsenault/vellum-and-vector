@@ -11,14 +11,14 @@ export type CatalogueInputs = {
   typical: JsonValue;
 };
 export type CatalogueGroup =
-  "ground" | "generation" | "life" | "peoples" | "cities" | "streets" | "towns" | "maps";
+  "ground" | "continents" | "landforms" | "magic" | "towns" | "maps" | "v2";
 export type CatalogueListing = {
   id: string;
   name: string;
   about: string;
   group: CatalogueGroup;
-  /** A schema definition with this name refers to keys of this catalogue. */
-  key: string;
+  /** The name of a schema definition which refers to keys of this catalogue, if any do. */
+  key: string | null;
   /** The items' JSON schema, including named definitions under $defs. */
   schema: JsonValue;
   /** Items in key order. */

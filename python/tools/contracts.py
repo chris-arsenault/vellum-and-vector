@@ -9,10 +9,11 @@ from tempfile import TemporaryDirectory
 import atlas_native
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from atlas.generation.catalogues import CatalogueListing, ItemOdds, OddsRequest
+from atlas.generation.catalogues import OddsRequest
 from atlas.generation.copperhead.scale import Quality
 from atlas.generation.requests import Geography
 from atlas.generation.schedule import StageStatus
+from atlas.generation.tables import CatalogueListing, ItemOdds
 from atlas.gis.authored import NewMapRequest
 from atlas.gis.painting import Edit, TerrainOutcome
 from atlas.gis.service import COMMAND

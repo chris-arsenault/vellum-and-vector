@@ -31,7 +31,7 @@ use atlas_map::{
     spatial::{Overlay, SpatialKernel},
     Geometry, Id, Position,
 };
-use atlas_materials::Craft;
+use crate::materials::Craft;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::f64::consts::PI;

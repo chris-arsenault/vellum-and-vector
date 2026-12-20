@@ -2,7 +2,7 @@
 
 **Status:** Accepted  
 **Date:** 2026-12-11  
-**Governs:** `atlas-catalogue`, and every crate that authors a catalogue: `atlas-materials`, `atlas-generation-v2`, `atlas-publication`, `atlas-map`, `atlas-names`; catalogue draws in `atlas-chance`
+**Governs:** `atlas-catalogue`, and every crate that authors a catalogue: `atlas-generation-v2`, `atlas-publication`, `atlas-map`, `atlas-names`; catalogue draws in `atlas-chance`
 
 ## Context
 

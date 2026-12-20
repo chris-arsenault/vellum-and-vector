@@ -8,7 +8,7 @@ use atlas_map::{
     spatial::{AreaMask, SpatialKernel},
     Bounds, Geometry, Position,
 };
-pub use atlas_materials::Deposit;
+pub use crate::materials::Deposit;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 

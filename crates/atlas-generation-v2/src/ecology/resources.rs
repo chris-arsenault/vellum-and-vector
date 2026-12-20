@@ -63,8 +63,8 @@ impl ResourceKind {
         )
     }
 }
-pub use atlas_materials::Commodity;
-use atlas_materials::Setting;
+pub use crate::materials::Commodity;
+use crate::materials::Setting;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceSite {

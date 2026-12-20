@@ -4,7 +4,7 @@
 //! value, sector, staple flag, and Veil-door safety — replacing scattered `match` arms.
 use crate::ecology::ResourceKind;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
-use atlas_materials::Commodity;
+use crate::materials::Commodity;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

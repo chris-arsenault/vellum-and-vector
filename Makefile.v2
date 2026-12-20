@@ -2,12 +2,16 @@
 # It is neither tested nor linted. Checks of shared code are in the default Makefile.
 export UV_PROJECT_ENVIRONMENT := $(CURDIR)/.artifacts/v2/.venv
 
-.PHONY: native-wheel science processes build build-hosts build-lan local-up local-down local-world local-region local-rerun local-profile
+.PHONY: native-wheel science materials processes build build-hosts build-lan local-up local-down local-world local-region local-rerun local-profile
 native-wheel:
 	bash python/tools/build-wheel.sh --v2
 
 science: native-wheel
 	cd python && uv sync --locked --group v2 --inexact --group science
+
+# Regenerate the Rust projection of the rock and crust values.
+materials:
+	cd python && uv run --no-sync python -m tools.materials
 
 # Regenerate the Rust projection of the process catalogue.
 processes: native-wheel

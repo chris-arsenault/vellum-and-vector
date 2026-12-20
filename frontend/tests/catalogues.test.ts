@@ -22,19 +22,29 @@ test("catalogues show each fact's meaning, follow references and give odds for s
     .getByRole("region", { name: "Salt glass", exact: true })
     .getByRole("button", { name: "Salt", exact: true })
     .click();
-  const crafts = page.getByRole("article", { name: "Magical crafts" });
-  const salt = crafts.getByRole("region", { name: "Salt", exact: true });
+  const magic = page.getByRole("article", { name: "Magic systems" });
+  const salt = magic.getByRole("region", { name: "Salt", exact: true });
   await expect(salt.getByRole("button", { name: "Salt glass", exact: true })).toBeVisible();
 
-  // Odds follow the inputs a reader sets: a craft the city is opened to can be drawn.
-  await nav.getByRole("button", { name: /^Magical crafts/ }).click();
-  const odds = crafts.getByRole("region", { name: "Odds", exact: true });
-  const veil = odds
+  // A table of weights names the items it weighs, and each leads to its own entry.
+  await nav.getByRole("button", { name: /^Coasts/ }).click();
+  const coasts = page.getByRole("article", { name: "Coasts" });
+  await coasts
+    .getByRole("region", { name: "Fjord coast", exact: true })
+    .getByRole("button", { name: "Skerry coast", exact: true })
+    .first()
+    .click();
+  await expect(coasts.getByRole("region", { name: /^Skerry/ })).toBeVisible();
+
+  // Odds follow the causes a reader sets, by the rule the generator draws with.
+  await nav.getByRole("button", { name: /^Coasts/ }).click();
+  const odds = coasts.getByRole("region", { name: "Odds", exact: true });
+  const reef = odds
     .getByRole("listitem")
-    .filter({ has: page.getByRole("button", { name: "Veil", exact: true }) })
+    .filter({ has: page.getByRole("button", { name: "Reef-fringed coast", exact: true }) })
     .locator(".catalogue-number");
-  await expect(veil).toHaveText("0.0%");
-  await odds.getByRole("spinbutton", { name: "veil", exact: true }).fill("9");
-  await expect.poll(async () => parseFloat((await veil.textContent()) ?? "0")).toBeGreaterThan(40);
+  await expect(reef).toHaveText("0.0%");
+  await odds.getByRole("spinbutton", { name: /^cold/ }).fill("16");
+  await expect.poll(async () => parseFloat((await reef.textContent()) ?? "0")).toBeGreaterThan(10);
   expect(errors).toEqual([]);
 });

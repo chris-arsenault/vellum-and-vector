@@ -145,8 +145,8 @@ def cleave(layer: Aurora, heights: Field, shore: Field) -> tuple[Field, Field]:
     rows, cols = np.nonzero(active)
     x, y = grid.x[cols], grid.y[rows]
     face = z.copy()
-    for offset in CRYSTAL_CLEAVAGE:
-        angle = layer.axis[active] + offset
+    for cleavage in CRYSTAL_CLEAVAGE:
+        angle = layer.axis[active] + cleavage.bearing_rad
         dx, dy = np.cos(angle) * grid.step, np.sin(angle) * grid.step
         origin = face[active]
         envelope = origin

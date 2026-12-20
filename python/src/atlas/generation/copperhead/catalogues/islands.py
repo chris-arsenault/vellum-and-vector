@@ -20,6 +20,7 @@ from .island_bank import (
     outlines,
 )
 from .island_relief import MESA_ATOLL, RIDGE_OROGEN, VOLCANIC_CONE
+from .kinds import ChainKind, IslandKind
 from .selection import Entry, unit
 
 RING_POINTS = 3
@@ -36,13 +37,30 @@ def side(roll: float) -> float:
 
 @dataclass(frozen=True)
 class Setting:
-    key: int
+    """What is known where an island stands. Every measure runs from 0 to 1."""
+
     ruggedness: float
+    """How rugged the shores nearby are."""
     offshore_share: float
+    """Distance offshore as a share of the way across the shelf."""
     volcanic_track: float
+    """How much volcanic activity the sea floor carries here."""
     warmth: float
+    """How well the sea suits reefs."""
     great: float
+    """Size, from the least islet towards the greatest island."""
     cape_curvature: float
+    """How sharply the nearest shore juts out to sea."""
+
+
+TYPICAL = Setting(
+    ruggedness=0.5,
+    offshore_share=0.55,
+    volcanic_track=0.15,
+    warmth=0.4,
+    great=0.45,
+    cape_curvature=0.25,
+)
 
 
 @dataclass(frozen=True)
@@ -66,10 +84,15 @@ def develop(plans: list[Outline]) -> list[Developed]:
 
 @dataclass(frozen=True)
 class Island(Entry):
+    key: IslandKind
     oceanic_margin: bool
-    satellite_chain: str | None
+    """Whether it rises from the deep sea floor rather than the shelf."""
+    satellite_chain: ChainKind | None
+    """The chain of lesser islands about it."""
     elongation: float
+    """Length as a multiple of breadth."""
     jitter: float = 0.45
+    """How far it turns from the grain of the sea floor, in radians."""
 
     def weight(self, g: Setting) -> float:
         raise NotImplementedError
@@ -131,7 +154,9 @@ class Foreland(Parallel):
     """A long foreland, sometimes notched between two spits."""
 
     notch_ruggedness: float = 0.58
+    """The ruggedness beyond which it has no notch."""
     notch_chance: float = 0.72
+    """How often one on a gentler shore is notched."""
 
     @override
     def weight(self, g: Setting) -> float:
@@ -262,9 +287,14 @@ PEAKS = Peaks(4, 4, lead=0.4, reach=0.88)
 
 @dataclass(frozen=True)
 class Keys(Parallel):
+    """A bowed line of keys, built as bars, shoals or drowned peaks."""
+
     bar_warmth: float = 0.52
+    """The warmth above which coral builds it as bars."""
     bar_ruggedness: float = 0.62
+    """The ruggedness beyond which no bars form."""
     shoal_ruggedness: float = 0.52
+    """The ruggedness beyond which its keys are peaks rather than shoals."""
 
     @override
     def weight(self, g: Setting) -> float:
@@ -339,49 +369,49 @@ class Outer(Island):
 
 ISLANDS: tuple[Island, ...] = (
     Continental(
-        key="continentalIsle",
+        key=IslandKind.CONTINENTAL,
         name="Continental shelf island",
         about="A detached crustal block or drowned ridge summit standing out on the continental shelf beyond the mainland surf and skerry belt.",
         elongation=1.72,
         oceanic_margin=False,
-        satellite_chain="drowned-archipelago",
+        satellite_chain=ChainKind.DROWNED,
     ),
     Foreland(
-        key="soundForelandIsle",
+        key=IslandKind.FORELAND,
         name="Sound-enclosing foreland island",
         about="An elongated shore-parallel moraine or cordilleran island hugging close off a mainland bight to enclose a broad inland sound, with forked tail spits or inner gulf islets and outer barrier bars.",
         elongation=4.85,
         oceanic_margin=False,
-        satellite_chain="barrier-chain",
+        satellite_chain=ChainKind.BARRIER,
         jitter=0.14,
     ),
     Keys(
-        key="peninsulaKeyChain",
+        key=IslandKind.KEYS,
         name="Peninsula-tip key chain",
         about="A sweeping bowed arc of stepping-stone coral keys, moraine shoal islands, or plunging ridge peaks trailing seaward off a mainland cape or peninsula tip.",
         elongation=3.6,
         oceanic_margin=False,
-        satellite_chain="barrier-chain",
+        satellite_chain=ChainKind.BARRIER,
         jitter=0.24,
     ),
     Volcanic(
-        key="volcanicIsle",
+        key=IslandKind.VOLCANIC,
         name="Volcanic island",
         about="A steep oceanic or back-arc volcanic island emerging from deep water, flanked by satellite vents along its trend.",
         elongation=1.25,
         oceanic_margin=True,
-        satellite_chain="volcanic-arc",
+        satellite_chain=ChainKind.ARC,
     ),
     Atoll(
-        key="coralAtollIsle",
+        key=IslandKind.ATOLL,
         name="Coral reef island",
         about="A low carbonate island or reef-rimmed cay in warm seas, surrounded by a ring of reef motus and passes.",
         elongation=1.85,
         oceanic_margin=True,
-        satellite_chain="atoll-ring",
+        satellite_chain=ChainKind.ATOLL,
     ),
     Outer(
-        key="outerIslet",
+        key=IslandKind.OUTER,
         name="Outer shelf islet",
         about="A solitary offshore rocky islet, outer bank cay, or satellite island flanking a larger offshore island group.",
         elongation=1.52,
@@ -389,4 +419,4 @@ ISLANDS: tuple[Island, ...] = (
         satellite_chain=None,
     ),
 )
-BY_KEY = {item.key: item for item in ISLANDS}
+BY_KEY: dict[str, Island] = {item.key: item for item in ISLANDS}

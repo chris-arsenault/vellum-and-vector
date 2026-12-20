@@ -1762,7 +1762,7 @@ fn an_arcs_districts_lie_along_it_and_none_form_without_one() {
     let of_arc = |sites: &[ResourceSite]| -> Vec<ResourceSite> {
         sites
             .iter()
-            .filter(|s| s.setting == Some(atlas_materials::Setting::VolcanicArc))
+            .filter(|s| s.setting == Some(atlas_generation_v2::materials::Setting::VolcanicArc))
             .cloned()
             .collect()
     };

@@ -128,7 +128,28 @@ export function about(schema: Schema | undefined): string | undefined {
 
 /** Catalogues by the name of the key type their items are named by. */
 export function byKey(listings: CatalogueListing[]): Map<string, CatalogueListing> {
-  return new Map(listings.map((listing) => [listing.key, listing]));
+  return new Map(
+    listings.flatMap((listing) => (listing.key === null ? [] : [[listing.key, listing]]))
+  );
+}
+
+/** The schema of one field of a record. A table of weights describes all its fields alike. */
+export function fieldOf(schema: Schema, field: string): Schema {
+  const properties = (schema.properties ?? {}) as Record<string, Schema>;
+  if (field in properties) return properties[field];
+  return typeof schema.additionalProperties === "object"
+    ? (schema.additionalProperties as Schema)
+    : {};
+}
+
+/** The catalogue whose items a record's fields are named for, if they are. */
+export function namedFor(
+  schema: Schema,
+  defs: Defs,
+  keys: Map<string, CatalogueListing>
+): CatalogueListing | undefined {
+  const { name } = resolve((schema.propertyNames ?? {}) as Schema, defs);
+  return name ? keys.get(name) : undefined;
 }
 
 /** Every reference an item's facts make to another catalogue's items. */
@@ -147,10 +168,11 @@ export function referencesOf(
     return facts.flatMap((entry) => referencesOf(entry, items, defs, keys, field));
   }
   if (facts === null || typeof facts !== "object") return [];
-  const properties = (target.properties ?? {}) as Record<string, Schema>;
-  return Object.entries(facts).flatMap(([key, value]) =>
-    key in properties ? referencesOf(value, properties[key], defs, keys, field || key) : []
-  );
+  const named = namedFor(target, defs, keys);
+  return Object.entries(facts).flatMap(([key, value]) => [
+    ...(named ? [{ catalogue: named.id, item: key, field }] : []),
+    ...referencesOf(value, fieldOf(target, key), defs, keys, field || key),
+  ]);
 }
 
 /** For each item, the items of other catalogues that refer to it. */
@@ -162,7 +184,7 @@ export function backLinks(listings: CatalogueListing[]): Map<string, BackLink[]>
     const root = { ...(listing.schema as Schema), $defs: undefined };
     for (const item of listing.items) {
       for (const ref of referencesOf(item.facts, root, defs, keys)) {
-        if (ref.field === "key") continue;
+        if (ref.catalogue === listing.id && ref.item === item.id) continue;
         const target = `${ref.catalogue}/${ref.item}`;
         const from = { catalogue: listing.id, item: item.id, field: ref.field };
         links.set(target, [...(links.get(target) ?? []), from]);

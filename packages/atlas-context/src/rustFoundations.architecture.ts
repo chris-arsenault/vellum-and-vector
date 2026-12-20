@@ -120,8 +120,6 @@ const allowedDependencies: Record<string, string[]> = {
   // rstar: in-memory bounds index; no host capability.
   "atlas-map": ["atlas-catalogue", "schemars", "serde", "serde_json", "ts-rs", "rstar"],
   "atlas-names": ["atlas-catalogue", "schemars", "serde", "serde_json"],
-  // Rock, deposit and soil catalogues: facts only, read by any generator.
-  "atlas-materials": ["atlas-catalogue", "schemars", "serde"],
   // What a generator publishes through depends on the map values and on no generator.
   "atlas-publication": [
     "atlas-catalogue",

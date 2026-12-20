@@ -152,10 +152,10 @@ class Fitting:
         ground = support.survey(body, margin_grid(count), bearing)
         if not (ground.min() < 0 < ground.max()):
             return None
-        grain = None if causes.grain is None else causes.grain - bearing
-        terrain = model.build(causes.key, count, ground=ground, grain=grain)
+        grain = None if causes.grain_rad is None else causes.grain_rad - bearing
+        terrain = model.build(reach.key, count, ground=ground, grain=grain)
         return CoastalReach(
-            causes.key, reach.form, reach.centre, bearing, support.span, model, terrain
+            reach.key, reach.form, reach.centre, bearing, support.span, model, terrain
         )
 
     def develop(self, mass: Landmass, obstacles: geo.STRtree) -> Landmass:
@@ -163,7 +163,7 @@ class Fitting:
         sites = list(mass.margins)
         body = mass.geometry
         breadth = sqrt(body.area)
-        rolls = keyed(0, "coastal systems", [r.causes.key for r in mass.reaches])
+        rolls = keyed(0, "coastal systems", [r.key for r in mass.reaches])
         for i, reach in enumerate(mass.reaches):
             support = self.support(reach, breadth)
             if support is None or any(support.crowds(other) for other in sites):

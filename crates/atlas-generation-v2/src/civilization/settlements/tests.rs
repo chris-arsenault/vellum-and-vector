@@ -23,7 +23,7 @@ use crate::{
     languages::{self, Voice},
 };
 use atlas_map::regions::rectangle;
-use atlas_materials::Commodity;
+use crate::materials::Commodity;
 use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 

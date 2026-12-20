@@ -1,4 +1,4 @@
-//! Compositional resolution primitives bridging catalogued material facts (`atlas_materials::Rock`),
+//! Compositional resolution primitives bridging catalogued material facts (`crate::materials::Rock`),
 //! orthogonal [`atlas_catalogue::Weighed`] morphology catalogues, and physical corridor/terrain
 //! shapers. A composition follows from its carrier's width and relief alone, so a fall is the
 //! same fall on whichever map first shapes it and on every map after.
@@ -14,7 +14,7 @@ use crate::{chance::Chance, spatial::Point};
 use atlas_catalogue::{Catalogue, Inputs, Weighed};
 use atlas_hpc::PrefixProfile;
 use atlas_map::{spatial::SpatialKernel, Geometry, Id, Position};
-use atlas_materials::Rock;
+use crate::materials::Rock;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

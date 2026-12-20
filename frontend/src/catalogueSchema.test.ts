@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogueListing, JsonValue } from "@atlas/map";
-import { backLinks, branchFor, idOf, label, options, type Schema } from "./catalogueSchema";
+import { backLinks, branchFor, byKey, idOf, label, options, type Schema } from "./catalogueSchema";
 
 const craftKey = {
   oneOf: [
@@ -8,12 +8,17 @@ const craftKey = {
     { const: "fire", description: "Flame and forge." },
   ],
 };
-function listing(id: string, key: string, schema: Schema, items: JsonValue[]): CatalogueListing {
+function listing(
+  id: string,
+  key: string | null,
+  schema: Schema,
+  items: JsonValue[]
+): CatalogueListing {
   return {
     id,
     name: id,
     about: "",
-    group: "peoples",
+    group: "v2",
     key,
     schema: schema as JsonValue,
     items: items.map((facts) => ({ id: idOf((facts as { key: JsonValue }).key), facts })),
@@ -59,6 +64,29 @@ const rites = listing(
   ]
 );
 
+const coasts = listing(
+  "coast",
+  null,
+  {
+    anyOf: [{ $ref: "#/$defs/Coast" }, { $ref: "#/$defs/WonderCoast" }],
+    $defs: {
+      Craft: craftKey,
+      Coast: { properties: { key: { type: "string" } } },
+      WonderCoast: {
+        properties: {
+          key: { type: "string" },
+          madeBy: {
+            type: "object",
+            propertyNames: { $ref: "#/$defs/Craft" },
+            additionalProperties: { type: "number" },
+          },
+        },
+      },
+    },
+  },
+  [{ key: "cliffed" }, { key: "crystalline", madeBy: { salt: 0.4 } }]
+);
+
 describe("catalogue schema", () => {
   it("labels a field with its unit", () => {
     expect(label("heightM")).toBe("height (m)");
@@ -87,5 +115,11 @@ describe("catalogue schema", () => {
     ]);
     expect(links.get("craft/fire")).toBeUndefined();
     expect(links.get("rite/pyre")).toBeUndefined();
+  });
+  it("links a table of weights to the items its fields are named for", () => {
+    expect(backLinks([crafts, coasts]).get("craft/salt")).toEqual([
+      { catalogue: "coast", item: "crystalline", field: "madeBy" },
+    ]);
+    expect([...byKey([crafts, coasts]).keys()]).toEqual(["Craft"]);
   });
 });

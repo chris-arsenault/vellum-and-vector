@@ -7,7 +7,7 @@ use crate::{
     ecology::RangeKind,
 };
 use atlas_catalogue::Closed;
-use atlas_materials::{OpenCrafts, CRAFTS};
+use crate::materials::{OpenCrafts, CRAFTS};
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,

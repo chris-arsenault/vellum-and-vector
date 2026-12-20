@@ -1,13 +1,13 @@
 """Behavior of the physical libraries shared with native generation."""
 
 from atlas.generation.materials.crust import CRUSTS, Crust, LandCrust, Share
-from atlas.generation.materials.rock import ROCKS, Craft, Rock
+from atlas.generation.materials.rock import ROCKS, MagicSystem, Rock
 
 
 def test_rock_identities_and_transformations() -> None:
     assert list(ROCKS) == list(Rock)
     assert list(CRUSTS) == list(Crust)
-    assert {r.made_by for r in ROCKS.values() if r.made_by} == set(Craft)
+    assert {r.made_by for r in ROCKS.values() if r.made_by} == set(MagicSystem)
     assert ROCKS[Rock.SANDSTONE].under_heat == Rock.QUARTZITE
     assert ROCKS[Rock.LIMESTONE].under_heat == Rock.MARBLE
 

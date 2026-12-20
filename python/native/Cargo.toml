@@ -18,7 +18,6 @@ v2 = ["dep:atlas-generation-v2"]
 
 [dependencies]
 atlas-generation-v2 = { path = "../../crates/atlas-generation-v2", optional = true }
-atlas-materials = { path = "../../crates/atlas-materials" }
 schemars = "1.2"
 atlas-names = { path = "../../crates/atlas-names" }
 atlas-catalogue = { path = "../../crates/atlas-catalogue" }

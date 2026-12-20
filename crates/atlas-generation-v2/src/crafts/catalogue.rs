@@ -6,7 +6,7 @@
 use crate::spatial::Point;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs, Weighed};
 use atlas_map::{Geometry, Id};
-use atlas_materials::Craft;
+use crate::materials::Craft;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

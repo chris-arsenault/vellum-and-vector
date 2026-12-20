@@ -392,7 +392,9 @@ class Opportunity(ABC):
     """A place where a chain of islands could stand, and the ground that would carry it."""
 
     founding: Founding
+    key: int
     site: chains.Site
+    length: float
 
     @abstractmethod
     def plan(self, form: chains.ChainForm, water: OpenWater) -> Planned | None:
@@ -415,12 +417,12 @@ class ShelfEdge(Opportunity):
         middle = edge.interpolate((start + 0.5 * length) % edge.length)
         uid = identity(m.id, "shelf fragments")
         margin = m.origin.margin if isinstance(m.origin, Mainland) else Margin.CONTINENTAL
-        site = chains.Site(key(uid, "chain"), margin, s.glacial_air(middle.y), 2 * spacing, length)
-        return cls(Fragments(uid, m.id), site, edge, start)
+        site = chains.Site(margin, s.glacial_air(middle.y), 2 * spacing, s.detail)
+        return cls(Fragments(uid, m.id), key(uid, "chain"), site, length, edge, start)
 
     @override
     def plan(self, form: chains.ChainForm, water: OpenWater) -> Planned | None:
-        size, length = self.site.size, self.site.length * form.track.reach
+        size, length = self.site.size_m, self.length * form.track.reach
         points = offshore(self.edge, self.start, length, min(size / 4, length / 32))
         middle = len(points) // 2
         centre = points[middle : middle + 1, :2]
@@ -429,7 +431,7 @@ class ShelfEdge(Opportunity):
             if water.occupied.covers(Point(centre - outward)):
                 return None
             points[:, 2:] *= -1
-        return Planned(self.founding, forms.CoursePlan(form, self.site.key, size, length, points))
+        return Planned(self.founding, forms.CoursePlan(form, self.key, size, length, points))
 
 
 @dataclass(frozen=True)
@@ -442,14 +444,14 @@ class Plume(Opportunity):
 
     @override
     def plan(self, form: chains.ChainForm, water: OpenWater) -> Planned | None:
-        site, head = self.site, self.head
+        size, head = self.site.size_m, self.head
         founding = self.founding
         if form.closed:
-            end = (head.x + site.size * cos(self.heading), head.y + site.size * sin(self.heading))
+            end = (head.x + size * cos(self.heading), head.y + size * sin(self.heading))
             track = LineString([(head.x, head.y), end])
             founding = replace(founding, track=track)
         points = np.array([head.x, head.y, self.heading])
-        return Planned(founding, forms.CoursePlan(form, site.key, site.size, site.length, points))
+        return Planned(founding, forms.CoursePlan(form, self.key, size, self.length, points))
 
 
 def shelf_edges(seed: int, s: Scale, c: Controls, land: list[Landmass]) -> list[Opportunity]:
@@ -476,10 +478,9 @@ def plumes(seed: int, c: Controls, water: OpenWater) -> list[Opportunity]:
         if water.room(head, heads) <= 6 * radius:
             continue
         heads.append(head)
-        site = chains.Site(
-            roll, Margin.OCEANIC, s.glacial_air(head.y), 2 * radius, 8 * 2.8 * radius
-        )
-        found.append(Plume(HotSpot(uid, radius), site, head, params.item(1) * tau))
+        site = chains.Site(Margin.OCEANIC, s.glacial_air(head.y), 2 * radius, s.detail)
+        bearing = params.item(1) * tau
+        found.append(Plume(HotSpot(uid, radius), roll, site, 8 * 2.8 * radius, head, bearing))
     return found
 
 
@@ -489,7 +490,7 @@ def archipelagos(seed: int, c: Controls, land: list[Landmass], water: OpenWater)
         return []
     detail = water.scale.detail
     places = [*shelf_edges(seed, water.scale, c, land), *plumes(seed, c, water)]
-    chosen = chains.select(seed, detail, [place.site for place in places])
+    chosen = chains.select(seed, [(place.key, place.site) for place in places])
     planned = [
         plan
         for place, form in zip(places, chosen, strict=True)

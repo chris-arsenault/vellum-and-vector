@@ -2798,7 +2798,7 @@ mod tests {
                     parent: Id::NIL,
                     geometry: cover,
                     center: [800., 0.],
-                    crust: atlas_materials::Crust::Shield,
+                    crust: crate::materials::Crust::Shield,
                     bearing: 0.,
                     length: 6_000.,
                     corridors: crate::spatial::Graph::default(),

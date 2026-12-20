@@ -1,13 +1,13 @@
-"""Project immutable bedrock inputs for the standalone Rust kernels and native wheel."""
+"""Project immutable bedrock inputs for the V2 generator."""
 
-import argparse
 import json
 from pathlib import Path
 
 from atlas.generation.materials.crust import CRUSTS, Bands, Crust, CrustFacts
 from atlas.generation.materials.rock import ROCKS, Rock, RockFacts
 
-SOURCE = Path(__file__).resolve().parents[2] / "crates/atlas-materials/src/bedrock_data.rs"
+CRATE = Path(__file__).resolve().parents[2] / "crates/atlas-generation-v2"
+SOURCE = CRATE / "src/materials/bedrock_data.rs"
 
 
 def variant(key: Rock | Crust) -> str:
@@ -71,16 +71,5 @@ static CONTACTS: [[(f64, f64); {len(Rock)}]; {len(Rock)}] = [
 """
 
 
-class Arguments(argparse.Namespace):
-    check: bool = False
-
-
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true")
-    data = projection()
-    args = parser.parse_args(namespace=Arguments())
-    if not SOURCE.exists() or SOURCE.read_text() != data:
-        if args.check:
-            raise SystemExit("Stale bedrock inputs. Run python -m tools.materials.")
-        SOURCE.write_text(data)
+    SOURCE.write_text(projection())

@@ -194,7 +194,7 @@ changes the terrain. Deterministic draws continue through `atlas-chance`.
 
 ### Soils
 
-The [soil catalogue](../../../crates/atlas-materials/src/soil.rs) owns
+The [soil catalogue](../../../crates/atlas-generation-v2/src/materials/soil.rs) owns
 classification thresholds, precedence and the properties implied by an
 authored soil kind. The [hillslope process](../../../crates/atlas-generation-v2/src/ecology/soils/hillslope.rs)
 combines parent material, moisture, temperature, slope position and other

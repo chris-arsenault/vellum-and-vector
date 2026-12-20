@@ -6,7 +6,7 @@
 //! identity and strike, so a refined region reads the same rock as the world beneath it.
 use super::*;
 use crate::chance::{Noise, Patches};
-use atlas_materials::{Arrangement, Rock};
+use crate::materials::{Arrangement, Rock};
 
 /// Octaves of the fields that lay rock: their finest swells are a few hundred times
 /// smaller than their broadest, so contacts stay ragged at any map's spacing.

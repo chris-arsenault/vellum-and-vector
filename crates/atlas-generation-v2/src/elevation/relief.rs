@@ -10,7 +10,7 @@
 //! sedimentary swells.
 use super::*;
 use crate::chance::{Cellular, Gabor, GaborControl};
-use atlas_materials::SettingRelief;
+use crate::materials::SettingRelief;
 
 /// Typical spreads of the rolling fractals, measured; they hold at any sampling
 /// distance because every octave averages nought.

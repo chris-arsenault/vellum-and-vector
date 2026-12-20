@@ -275,7 +275,7 @@ fn child_map_biomes_adapt_when_refined_terrain_rises_above_treeline() {
         spatial::Graph,
         structure::{Province, Structure},
     };
-    use atlas_materials::Crust;
+    use crate::materials::Crust;
     use atlas_spatial::geometry::NativeGeos;
     use std::sync::Arc;
 

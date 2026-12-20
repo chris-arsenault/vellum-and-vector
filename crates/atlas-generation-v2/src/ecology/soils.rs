@@ -19,8 +19,8 @@
 //! ground.
 use super::*;
 use atlas_map::spatial::Overlay;
-pub use atlas_materials::{Deposit, SlopePosition, Soil, SoilKind, WaterSource};
-use atlas_materials::{Parent, Rock};
+pub use crate::materials::{Deposit, SlopePosition, Soil, SoilKind, WaterSource};
+use crate::materials::{Parent, Rock};
 use hillslope::{Ground, Hillslope};
 
 mod catena;

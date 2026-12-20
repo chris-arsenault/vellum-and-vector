@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
-from functools import cached_property
+from functools import cached_property, reduce
 from itertools import islice
 from math import atan2, cos, exp, sin
 
@@ -14,6 +14,8 @@ from shapely.ops import substring
 
 from atlas.generation.copperhead.arrays import XY, Field, key
 from atlas.generation.copperhead.catalogues import forms
+from atlas.generation.copperhead.catalogues.coasts import Wonders
+from atlas.generation.copperhead.catalogues.kinds import CoastKind
 from atlas.generation.copperhead.chance import bands, fields, keyed
 from atlas.generation.copperhead.products.continents import Landmass
 from atlas.generation.copperhead.scale import Scale
@@ -125,12 +127,11 @@ class CoastContext:
             self.nearest(p).wonders
             for p in (stretch.at(stretch.start), stretch.centre, stretch.at(stretch.end))
         ]
-        steam, breach, crystal = zip(*wonders, strict=True)
         return Conditions(
             stretch.centre,
             max((h for h in reliefs if h is not None), default=None),
             self.nearest(stretch.inland(1)).grain,
-            (max(steam), max(breach), max(crystal)),
+            reduce(Wonders.joined, wonders),
         )
 
     def along(self, stretches: list[Stretch]) -> list[Conditions]:
@@ -150,6 +151,7 @@ class Arc:
     start: float
     end: float
     centre: XY
+    key: int
     causes: forms.Causes
 
     def within(self, offset: float, length: float) -> "Arc | None":
@@ -178,8 +180,8 @@ class Rim:
             p = stretch.centre
             parent = min(self.mass.reaches, key=lambda r: p.distance(r.line), default=None)
             grain = seen.grain
+            uid = key(self.mass.id, f"coast/{band}/{self.number}/{k}")
             causes = forms.Causes(
-                key(self.mass.id, f"coast/{band}/{self.number}/{k}"),
                 s.planet.glacial_air(s.latitude(p.y)),
                 self.mass.origin.margin,
                 parent.form if parent else None,
@@ -188,7 +190,7 @@ class Rim:
                 grain,
                 seen.wonders,
             )
-            arcs.append(Arc(stretch.start, stretch.end, (p.x, p.y), causes))
+            arcs.append(Arc(stretch.start, stretch.end, (p.x, p.y), uid, causes))
         return arcs
 
     def on(self, run: LineString, arcs: list[Arc]) -> list[Arc]:
@@ -288,7 +290,7 @@ class Shores:
             body = area(geo.disjoint_subset_union_all([body, *rocks]))
         if body.is_empty:
             return None
-        reaches = {r.causes.key: r for d in drawn if d.resolved for r in d.course.runs}
+        reaches = {r.key: r for d in drawn if d.resolved for r in d.course.runs}
         return replace(
             self.mass,
             geometry=body,
@@ -434,7 +436,9 @@ class Draughtsman:
         for (rim, band), ends in zip(rims, endings, strict=True):
             arcs = rim.arcs(ends, band, self.scale, self.context)
             runs.extend((rim, run, rim.on(run, arcs)) for run in rim.runs)
-        chosen = iter(forms.coasts(self.seed, [a.causes for _, _, arcs in runs for a in arcs]))
+        chosen = iter(
+            forms.coasts(self.seed, [(a.key, a.causes) for _, _, arcs in runs for a in arcs])
+        )
         return [
             forms.Course(
                 coords(run),
@@ -446,12 +450,14 @@ class Draughtsman:
         ]
 
 
-def reaches(run: LineString, chosen: Iterable[tuple[Arc, str | None]]) -> tuple[forms.Reach, ...]:
+def reaches(
+    run: LineString, chosen: Iterable[tuple[Arc, CoastKind | None]]
+) -> tuple[forms.Reach, ...]:
     found: list[forms.Reach] = []
     for arc, form in chosen:
         if form is None:
             continue
         piece = substring(run, arc.start, arc.end)
         line = piece if isinstance(piece, LineString) else run
-        found.append(forms.Reach(arc.start, arc.end, form, arc.causes, arc.centre, line))
+        found.append(forms.Reach(arc.start, arc.end, form, arc.key, arc.causes, arc.centre, line))
     return tuple(found)

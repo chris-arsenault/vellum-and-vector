@@ -29,7 +29,7 @@ from atlas.generation.copperhead.subjects import Distribution
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS, Rock
 
-from .medium import Frame, Habitat, Model, Path, Pattern, Style, path
+from .medium import Axis, Frame, Habitat, Model, Path, Pattern, Style, path
 
 REFERENCE_M = 32_000.0
 REFERENCE_SAMPLES = 192
@@ -430,9 +430,9 @@ HALLOWED = Model(
     "Hallowed",
     "sanctity",
     (
-        ("Scattered anchors", "Clustered anchors", "Crowded anchors"),
-        ("Local links", "Long links", "Far links"),
-        ("Intact", "Weak links", "Breached"),
+        Axis("Anchors", ("Scattered anchors", "Clustered anchors", "Crowded anchors")),
+        Axis("Reach", ("Local links", "Long links", "Far links")),
+        Axis("Condition", ("Intact", "Weak links", "Breached")),
     ),
     hallowed,
     0.18,

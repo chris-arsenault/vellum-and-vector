@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from math import ceil, cos, sin
+from typing import Annotated
 from uuid import UUID
 
 import numpy as np
@@ -20,6 +21,7 @@ from atlas.generation.copperhead.catalogues.geography import (
     Surface,
 )
 from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms
+from atlas.generation.copperhead.catalogues.selection import BEHAVIOUR
 from atlas.generation.copperhead.grid import Grid, Spectrum, fractal2d, smoothstep
 from atlas.generation.copperhead.skeletons import Segment, rasterize_segments
 from atlas.generation.copperhead.spatial import parts
@@ -31,7 +33,15 @@ MIN_PATH_POINTS = 2
 BED_DEPTH_SHARE = 0.0018
 
 type Style = tuple[int, int, int]
-type Axis = tuple[str, str, str]
+
+
+@dataclass(frozen=True)
+class Axis:
+    """One way in which sites of a magic differ."""
+
+    name: str
+    choices: tuple[str, str, str]
+    """What it can be. A site's style names one by its place."""
 
 
 @dataclass(frozen=True)
@@ -77,15 +87,20 @@ class Influence:
 
 @dataclass(frozen=True)
 class Model:
+    """How one site of a magic grows."""
+
     name: str
     quantity: str
+    """What it spreads through the ground."""
     axes: tuple[Axis, Axis, Axis]
-    develop: Callable[[Frame], Pattern]
-    # Interior and reach of the occurrence in the model's own quantity.
+    """The ways in which its sites differ."""
+    develop: Annotated[Callable[[Frame], Pattern], BEHAVIOUR]
     boundary: float
+    """Amount at which the body of a site begins."""
     reach: float
-    # Dormant stores can survive beyond the active body.
+    """The least amount still felt beyond that body."""
     retained: tuple[str, ...] = ()
+    """Stores which survive beyond it."""
 
 
 @dataclass(frozen=True)

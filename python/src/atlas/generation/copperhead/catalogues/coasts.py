@@ -1,7 +1,8 @@
 """Calibrated coast profiles and the conditional mix of finer reaches."""
 
 from dataclasses import dataclass, field, replace
-from typing import override
+from enum import StrEnum
+from typing import Annotated, override
 
 from atlas.generation.copperhead.shapes import (
     CRYSTAL_CLEAVAGE,
@@ -9,6 +10,7 @@ from atlas.generation.copperhead.shapes import (
     Bodies,
     BySize,
     Character,
+    Facet,
     Motif,
     Roughness,
 )
@@ -34,8 +36,9 @@ from .coastal_margins import (
 )
 from .coastal_settings import CARBONATE_PLAIN, GLACIAL_HILLY, TECTONIC_HIGH
 from .coastal_systems import BOTTLENECK_BAY, KEY_ARC, SOUND_ISLAND, CoastalSystemStyle
+from .kinds import CoastKind
 from .preferences import Cold, Concordance, Relief
-from .selection import Entry
+from .selection import BEHAVIOUR, Entry
 from .tectonics import Margin
 
 type Construction = CoastStyle4D | CoastalSystemStyle
@@ -50,16 +53,64 @@ def coastal(roughness: Roughness, bodies: Bodies, *, inlets: Motif, capes: Motif
     return Character(roughness, bodies, 0.3, 0.6, inlets, capes)
 
 
+class Wonder(StrEnum):
+    """What magic does to a shore where two systems meet."""
+
+    STEAM = "steam"
+    BREACH = "breach"
+    CRYSTAL = "crystal"
+
+
+@dataclass(frozen=True)
+class Wonders:
+    """How strongly each wonder works on a shore, from 0 to 1."""
+
+    steam: float = 0.0
+    """Fire meeting Pressure's sea."""
+    breach: float = 0.0
+    """Aurora meeting Pressure's sea."""
+    crystal: float = 0.0
+    """Aurora growing crystal in the rock."""
+
+    def strength(self, wonder: Wonder) -> float:
+        return {
+            Wonder.STEAM: self.steam,
+            Wonder.BREACH: self.breach,
+            Wonder.CRYSTAL: self.crystal,
+        }[wonder]
+
+    @property
+    def strongest(self) -> float:
+        return max(self.steam, self.breach, self.crystal)
+
+    def joined(self, other: "Wonders") -> "Wonders":
+        """Each wonder as strong as it is at either of two places."""
+        return Wonders(
+            max(self.steam, other.steam),
+            max(self.breach, other.breach),
+            max(self.crystal, other.crystal),
+        )
+
+
 @dataclass(frozen=True)
 class Causes:
-    key: int
-    cold: float | None
+    """What is known where a stretch of coast is drawn."""
+
+    cold_c: float | None
+    """Sea-level air in the world's last great cold, where the map lies on a globe."""
     margin: Margin
-    parent: str | None = None
-    relief: float | None = None
+    parent: CoastKind | None = None
+    """The kind of the coarser stretch which this one refines."""
+    relief_m: float | None = None
+    """Height of the ground close behind the shore."""
     concordance: float | None = None
-    grain: float | None = None
-    wonders: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    """How closely the grain of the rock runs along the shore, from 0 to 1."""
+    grain_rad: float | None = None
+    """Bearing of the grain of the rock. It turns the outline and favours no kind."""
+    wonders: Wonders = Wonders()
+
+
+TYPICAL = Causes(cold_c=-23.0, margin=Margin.CONTINENTAL, relief_m=300.0, concordance=0.5)
 
 
 @dataclass(frozen=True)
@@ -70,7 +121,7 @@ class Development:
     def __call__(self, g: Causes, fragmentation: float, roll: float) -> Construction | None:
         """Break up a suitable reach with a coupled system, or develop its margin."""
         if self.system is not None and roll < fragmentation:
-            if g.cold is not None and roll < fragmentation * GLACIAL_COLD.value_at(g.cold):
+            if g.cold_c is not None and roll < fragmentation * GLACIAL_COLD.value_at(g.cold_c):
                 return replace(self.system, margin=GLACIAL_HILLY)
             return self.system
         return self.terrain
@@ -78,48 +129,39 @@ class Development:
 
 @dataclass(frozen=True)
 class Coast(Entry):
+    key: CoastKind
     teachers: str
+    """The shores its outline was measured from."""
     lowland: float
+    """How far low ground reaches inland, as a multiple of a plain shore's."""
     character: Character
-    children: dict[str, float]
+    children: dict[CoastKind, float]
+    """The kinds its finer stretches take, by weight."""
     margin: dict[Margin, float]
+    """How each margin favours it, by weight."""
     cold: Cold = field(default_factory=Cold)
     relief: Relief = field(default_factory=Relief)
     concordance: Concordance = field(default_factory=Concordance)
     glacial: bool = False
-    construction: Development = Development()
+    """Whether only ice cuts it."""
+    construction: Annotated[Development, BEHAVIOUR] = Development()
 
     def weight(self, g: Causes) -> float:
         """Ordinary coasts inherit from their parent reach and give way to any wonder."""
         parent = BY_KEY[g.parent].children.get(self.key, 0.0) if g.parent else 1.0
-        return self.suitability(g) * parent * (1.0 - max(g.wonders))
+        return self.suitability(g) * parent * (1.0 - g.wonders.strongest)
 
     def suitability(self, g: Causes) -> float:
-        if self.glacial and g.cold is None:
+        if self.glacial and g.cold_c is None:
             return 0.0
         if self.concordance.stated and g.concordance is None:
             return 0.0
         return (
-            self.cold.value_at(g.cold)
+            self.cold.value_at(g.cold_c)
             * self.margin[g.margin]
-            * self.relief.value_at(g.relief)
+            * self.relief.value_at(g.relief_m)
             * self.concordance.value_at(g.concordance)
         )
-
-
-@dataclass(frozen=True)
-class Wonder:
-    """A magical influence on the shore, by its place among those each reach records."""
-
-    channel: int
-
-    def strength(self, g: Causes) -> float:
-        return g.wonders[self.channel]
-
-
-STEAM = Wonder(0)
-BREACH = Wonder(1)
-CRYSTAL = Wonder(2)
 
 
 @dataclass(frozen=True)
@@ -127,15 +169,16 @@ class WonderCoast(Coast):
     """A coast which only its own wonder makes, whatever reach it interrupts."""
 
     wonder: Wonder = field(kw_only=True)
+    """The wonder which makes it."""
 
     @override
     def weight(self, g: Causes) -> float:
-        return self.suitability(g) * self.wonder.strength(g)
+        return self.suitability(g) * g.wonders.strength(self.wonder)
 
 
 COASTS: tuple[Coast, ...] = (
     Coast(
-        key="fjord",
+        key=CoastKind.FJORD,
         name="Fjord coast",
         about="Ice-carved troughs drowned by the sea: long, narrow, steep-sided inlets with side branches, skerries off their mouths, and few beaches.",
         teachers="Western Norway at Sognefjord (OSM coastline, 50 km); Norwegian coast (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -187,7 +230,7 @@ COASTS: tuple[Coast, ...] = (
             ),
         ),
         lowland=0.25,
-        children={"fjord": 0.6, "skerry-strandflat": 0.25, "headland-and-bay": 0.15},
+        children={CoastKind.FJORD: 0.6, CoastKind.SKERRY: 0.25, CoastKind.HEADLAND: 0.15},
         margin={
             Margin.CONTINENTAL: 1.0,
             Margin.OCEANIC: 0.3,
@@ -199,7 +242,7 @@ COASTS: tuple[Coast, ...] = (
         relief=Relief(low=0.05, hilly=0.5, high=1.0),
     ),
     Coast(
-        key="skerry-strandflat",
+        key=CoastKind.SKERRY,
         name="Skerry coast",
         about="A low platform scoured by ice and risen from the sea, its edge broken into a belt of thousands of rocky islets and crossing channels.",
         teachers="Stockholm outer archipelago (OSM coastline, 50 km); Bohuslän to Stockholm (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -251,7 +294,7 @@ COASTS: tuple[Coast, ...] = (
             ),
         ),
         lowland=2.0,
-        children={"skerry-strandflat": 0.75, "fjord": 0.25},
+        children={CoastKind.SKERRY: 0.75, CoastKind.FJORD: 0.25},
         margin={
             Margin.CONTINENTAL: 1.0,
             Margin.OCEANIC: 0.2,
@@ -263,7 +306,7 @@ COASTS: tuple[Coast, ...] = (
         relief=Relief(flat=1.0, low=0.9, hilly=0.33, high=0.05),
     ),
     Coast(
-        key="ria",
+        key=CoastKind.RIA,
         name="Ria coast",
         about="River valleys drowned by a rising sea, never glaciated: funnel-shaped inlets that branch like the drainage they were, between ridges whose drowned hilltops stand as islands.",
         teachers="Rías de Arousa and Pontevedra, Galicia (OSM coastline, 50 km); Galicia (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -308,7 +351,7 @@ COASTS: tuple[Coast, ...] = (
             ),
         ),
         lowland=0.6,
-        children={"ria": 0.7, "headland-and-bay": 0.3},
+        children={CoastKind.RIA: 0.7, CoastKind.HEADLAND: 0.3},
         margin={
             Margin.CONTINENTAL: 1.0,
             Margin.OCEANIC: 0.3,
@@ -320,7 +363,7 @@ COASTS: tuple[Coast, ...] = (
         concordance=Concordance(across=1.0, oblique=0.65, along=0.3),
     ),
     Coast(
-        key="dalmatian",
+        key=CoastKind.DALMATIAN,
         name="Dalmatian coast",
         about="Folded ridges running along the coast, drowned: long narrow islands and inlets parallel to the shore, separated by straight sounds.",
         teachers="Zadar and Dugi Otok, Croatia (OSM coastline, 50 km); Croatian coast (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -367,7 +410,7 @@ COASTS: tuple[Coast, ...] = (
             ),
         ),
         lowland=0.5,
-        children={"dalmatian": 0.7, "headland-and-bay": 0.3},
+        children={CoastKind.DALMATIAN: 0.7, CoastKind.HEADLAND: 0.3},
         margin={
             Margin.CONTINENTAL: 1.0,
             Margin.OCEANIC: 0.0,
@@ -379,7 +422,7 @@ COASTS: tuple[Coast, ...] = (
         concordance=Concordance(oblique=0.0, along=1.0),
     ),
     Coast(
-        key="headland-and-bay",
+        key=CoastKind.HEADLAND,
         name="Headland and bay coast",
         about="Rock coast worn by waves: sharp headlands of hard rock between rounded bays in softer ground, with stacks and coves.",
         teachers="West Cornwall and Brittany (OSM coastline, 50 km; Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -426,11 +469,11 @@ COASTS: tuple[Coast, ...] = (
         ),
         lowland=0.5,
         children={
-            "headland-and-bay": 0.5,
-            "ria": 0.15,
-            "dalmatian": 0.15,
-            "cliffed": 0.1,
-            "barrier-and-lagoon": 0.1,
+            CoastKind.HEADLAND: 0.5,
+            CoastKind.RIA: 0.15,
+            CoastKind.DALMATIAN: 0.15,
+            CoastKind.CLIFFED: 0.1,
+            CoastKind.BARRIER: 0.1,
         },
         margin={
             Margin.CONTINENTAL: 1.0,
@@ -442,7 +485,7 @@ COASTS: tuple[Coast, ...] = (
         relief=Relief(flat=0.2, low=0.67, hilly=1.0),
     ),
     Coast(
-        key="cliffed",
+        key=CoastKind.CLIFFED,
         name="Cliffed coast",
         about="A rising coast meeting deep water: a long, nearly straight line of cliffs with few bays, small pocket coves, stacks and raised terraces.",
         teachers="Big Sur, central California (OSM coastline, 50 km); central California (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -488,7 +531,7 @@ COASTS: tuple[Coast, ...] = (
             ),
         ),
         lowland=0.15,
-        children={"cliffed": 0.7, "headland-and-bay": 0.3},
+        children={CoastKind.CLIFFED: 0.7, CoastKind.HEADLAND: 0.3},
         margin={
             Margin.CONTINENTAL: 0.8,
             Margin.OCEANIC: 0.8,
@@ -499,7 +542,7 @@ COASTS: tuple[Coast, ...] = (
         relief=Relief(low=0.0, hilly=0.3, high=0.87, alpine=1.0),
     ),
     Coast(
-        key="barrier-and-lagoon",
+        key=CoastKind.BARRIER,
         name="Barrier and lagoon coast",
         about="Low sandy coast fronted by long thin barrier islands parallel to the shore, with tidal inlets between them and lagoons behind.",
         teachers="Outer Banks at Cape Hatteras (OSM coastline, 50 km); Carolinas (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -532,7 +575,7 @@ COASTS: tuple[Coast, ...] = (
             capes=Motif(taper=0.5),
         ),
         lowland=3.0,
-        children={"headland-and-bay": 0.2, "barrier-and-lagoon": 0.8},
+        children={CoastKind.HEADLAND: 0.2, CoastKind.BARRIER: 0.8},
         margin={
             Margin.CONTINENTAL: 0.6,
             Margin.OCEANIC: 0.2,
@@ -543,7 +586,7 @@ COASTS: tuple[Coast, ...] = (
         relief=Relief(flat=0.94, low=0.54, hilly=0.07, high=0.02),
     ),
     Coast(
-        key="reef-fringed",
+        key=CoastKind.REEF,
         name="Reef-fringed coast",
         about="A warm coast ringed by reef: a rim of reef and islets offshore with a lagoon between it and the beach, broken by passes.",
         teachers="Bora Bora, Society Islands (OSM coastline, 50 km); Society Islands (Natural Earth 10 m land); see docs/shape-profiles.md",
@@ -586,7 +629,7 @@ COASTS: tuple[Coast, ...] = (
             ),
         ),
         lowland=1.5,
-        children={"reef-fringed": 0.8, "barrier-and-lagoon": 0.2},
+        children={CoastKind.REEF: 0.8, CoastKind.BARRIER: 0.2},
         margin={
             Margin.CONTINENTAL: 0.3,
             Margin.OCEANIC: 3.0,
@@ -596,7 +639,7 @@ COASTS: tuple[Coast, ...] = (
         cold=Cold(cool=0.0, mild=1.0),
     ),
     WonderCoast(
-        key="steam-fractured",
+        key=CoastKind.STEAM,
         name="Steam-fractured coast",
         about="Where Fire's heat meets Pressure's sea the rock steams apart along two or three families of fractures: an angular coast of straight-walled channels and bays, shattered into archipelagos of blocks.",
         teachers="Synthetic: a margin cut along three fracture families at every length into channels, angular bays and blocks (shape_forms teach); see docs/shape-profiles.md",
@@ -609,7 +652,11 @@ COASTS: tuple[Coast, ...] = (
                 patchiness=0.5,
                 grain=1.0,
                 facet=BySize.steady(0.85),
-                facets=(0.0, 1.1, 2.2),
+                facets=(
+                    Facet(0.0),
+                    Facet(1.1),
+                    Facet(2.2),
+                ),
             ),
             Bodies(
                 rate=BySize.surveyed(
@@ -641,17 +688,17 @@ COASTS: tuple[Coast, ...] = (
             ),
         ),
         lowland=0.5,
-        children={"steam-fractured": 0.8, "cliffed": 0.2},
+        children={CoastKind.STEAM: 0.8, CoastKind.CLIFFED: 0.2},
         margin={
             Margin.CONTINENTAL: 1.0,
             Margin.OCEANIC: 1.0,
             Margin.RIFTED: 1.0,
             Margin.SHELF: 1.0,
         },
-        wonder=STEAM,
+        wonder=Wonder.STEAM,
     ),
     WonderCoast(
-        key="breached",
+        key=CoastKind.BREACHED,
         name="Breached coast",
         about="Where Aurora's ice meets Pressure's sea, bowls are punched through the margin: rounded enclosed seas joined to the ocean and to each other by narrow throats, their seaward rims left as arcs of islets.",
         teachers="Synthetic: a margin punched by chains of round bowls at every length, joined by throats, their seaward rims left as islets (shape_forms teach); see docs/shape-profiles.md",
@@ -693,17 +740,17 @@ COASTS: tuple[Coast, ...] = (
             ),
         ),
         lowland=0.4,
-        children={"breached": 0.8, "headland-and-bay": 0.2},
+        children={CoastKind.BREACHED: 0.8, CoastKind.HEADLAND: 0.2},
         margin={
             Margin.CONTINENTAL: 1.0,
             Margin.OCEANIC: 1.0,
             Margin.RIFTED: 1.0,
             Margin.SHELF: 1.0,
         },
-        wonder=BREACH,
+        wonder=Wonder.BREACH,
     ),
     WonderCoast(
-        key="crystalline",
+        key=CoastKind.CRYSTALLINE,
         name="Crystalline coast",
         about="Where Aurora's charged ice rests on the shore the rock grows and splits as crystal: a faceted coast whose bays and capes repeat two cleavage angles at every length, with prismatic headlands and needle islets along the cleavage.",
         teachers="Synthetic: a margin built and cut by prisms along two cleavage bearings at every length (shape_forms teach); see docs/shape-profiles.md",
@@ -748,14 +795,14 @@ COASTS: tuple[Coast, ...] = (
             ),
         ),
         lowland=0.3,
-        children={"crystalline": 0.8, "cliffed": 0.2},
+        children={CoastKind.CRYSTALLINE: 0.8, CoastKind.CLIFFED: 0.2},
         margin={
             Margin.CONTINENTAL: 1.0,
             Margin.OCEANIC: 1.0,
             Margin.RIFTED: 1.0,
             Margin.SHELF: 1.0,
         },
-        wonder=CRYSTAL,
+        wonder=Wonder.CRYSTAL,
     ),
 )
-BY_KEY = {item.key: item for item in COASTS}
+BY_KEY: dict[str, Coast] = {item.key: item for item in COASTS}

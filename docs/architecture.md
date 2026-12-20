@@ -40,7 +40,6 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-generation-v2`  | The V2 generator, kept for comparison. It is neither tested nor linted        |
 | `crates/atlas-chance`         | Chance and noise                                                              |
 | `crates/atlas-hpc`            | Packed collections and reusable numerical work buffers                        |
-| `crates/atlas-materials`      | Craft, commodity, setting, deposit and soil catalogues, native bedrock inputs |
 | `crates/atlas-names`          | Naming                                                                        |
 | `python/src/atlas/generation` | Rock and crust, drafts, edits, schedules, manifests and publication           |
 | `python/src/atlas/hosts`      | LAN, hosted API, job submission, the stage worker and MCP transports          |
@@ -128,17 +127,21 @@ in disposable PostGIS.
 The [process catalogue](../python/src/atlas/generation/processes.py) is authored
 in Python and [projected into Rust](development.md#process-catalogue).
 [Rock and crust](../python/src/atlas/generation/materials/) use Pydantic models
-for their facts, item schemas and physical rules. [The build](development.md#rock-and-crust)
-exports the keys and computed values needed by native generation in stored key order.
+for their facts, item schemas and physical rules.
 [ADR 0035](adr/0035-generation-domain-ownership.md) defines how to separate
 domain rules from the computations that consume them.
 
-Native catalogues currently use `Catalogue` from `atlas-catalogue`
-([ADR 0027](adr/0027-catalogue-contract.md)). The native tables live in five crates.
+Copperhead's [catalogues](../python/src/atlas/generation/copperhead/catalogues/) are typed
+dataclasses: tectonic settings, continent plans, coasts, islands and island chains, the
+outlines of mountains, plateaus, volcanoes and craters, and the seven magics. An item's
+facts are its fields, and the text under a field is its meaning. An item also holds the
+behaviour that builds it, which is marked so that listings leave it out. A catalogue the
+generator draws from has a weight rule on its items. The rule takes one typed record of
+causes, and each module states a typical case.
 
-- `atlas-materials` exposes crafts, commodities, geological settings, deposits and soils.
-- `atlas-generation-v2` exposes processes, climate bands, the bestiary, prominence,
-  base voices and the civilization, urban and street catalogues.
+The catalogues of maps and places are native and use `Catalogue` from `atlas-catalogue`
+([ADR 0027](adr/0027-catalogue-contract.md)).
+
 - `atlas-publication` exposes feature kinds, landmarks, layers, view presets,
   map profiles and hex sizes.
 - `atlas-map` exposes settlement sizes, street classes and building uses.
@@ -147,27 +150,24 @@ Native catalogues currently use `Catalogue` from `atlas-catalogue`
 Rust stores these tables as statics. It loads feature kinds and landmarks from
 the embedded `catalogue.json` and cultures from `vocabulary.json` on first use.
 A closed key reads its item with `key.item()`. Text keys use `get` or `find`.
-Draws over a catalogue go through `atlas-chance`.
+Draws over a native catalogue go through `atlas-chance`.
 
-An item's facts are named fields described by its JSON schema, which `schemars` derives
-from the Rust declarations and their doc comments
-([ADR 0028](adr/0028-catalogue-facts-and-draws-as-named-data.md)). `Catalogue::check`
-rejects any number held by position. A weighed catalogue's draw is item data, a typed
-record per catalogue such as `RiteDraw`, which its `Weighed` implementation interprets.
-Its inputs are an owned `Inputs` value with a typical case.
+In both languages an item's facts are named fields described by its JSON schema
+([ADR 0028](adr/0028-catalogue-facts-and-draws-as-named-data.md)). No fact is a number
+known only by its place. Rust derives the schema with `schemars` from declarations and doc
+comments, and `Catalogue::check` rejects a number held by position. Pydantic derives it
+from the Python types and their text.
 
-[The native registry](../python/native/src/catalogues.rs) binds each shared Rust catalogue
-once with its group and the input types it accepts. The same registration provides
-item schemas, example inputs and access to the catalogue's weight function.
-A V2 build adds that generator's own tables from `python/native/src/v2`.
-[The Python service](../python/src/atlas/generation/catalogues.py) owns the request
-and result types. It lists rock and crust directly, appends the native listings
-and caches the combined definitions. It delegates odds requests to the native
-weight functions. Both backends serve `POST /api/catalogues`. The frontend
+[The Python service](../python/src/atlas/generation/catalogues.py) declares each Python
+table once, with its group and weight rule, and lists the rows the generator draws on. It
+works out their odds with the same rules. [The native registry](../python/native/src/catalogues.rs)
+binds each Rust table, and the service appends those listings. A V2 build adds that
+generator's own tables from `python/native/src/v2` in a group of their own, with their odds.
+Both backends serve `POST /api/catalogues`. The frontend
 reads it as `ContextServices.catalogues` on the Catalogues page. `make contracts` exports
-the listing types to `packages/map`. The registry tests check every catalogue's contract,
-that no two catalogues share an id or a key type name, and that every weighing takes
-named inputs and gives odds.
+the listing types to `packages/map`. The service tests check every catalogue's contract,
+that no two catalogues share an id or a key type name, that no number is known by its
+place, and that every weighing takes named inputs and gives odds.
 The architecture suite rejects a free `*_spec` lookup or an unwrapped row scan in a
 module that declares a catalogue.
 

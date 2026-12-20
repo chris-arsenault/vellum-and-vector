@@ -8,7 +8,7 @@ import type {
   JsonValue,
 } from "@atlas/map";
 import { InputFields } from "./CatalogueInputs";
-import { about, defsOf, label, number, type Schema } from "./catalogueSchema";
+import { about, branchFor, defsOf, label, number, type Schema } from "./catalogueSchema";
 
 /** The odds a weighed catalogue gives for inputs a reader sets, for each of its inputs. */
 export function CatalogueOdds({
@@ -65,11 +65,13 @@ function Weighing({
     placeholderData: (previous) => previous,
   });
   const schema = inputs.schema as Schema;
+  const defs = defsOf(schema);
+  const meaning = about(branchFor(schema, inputs.typical, defs).schema);
   return (
     <div className="catalogue-weighing">
       <form onSubmit={(event) => event.preventDefault()}>
-        {about(schema) && <p className="catalogue-weighing-about">{about(schema)}</p>}
-        <InputFields value={values} schema={schema} defs={defsOf(schema)} onChange={setValues} />
+        {meaning && <p className="catalogue-weighing-about">{meaning}</p>}
+        <InputFields value={values} schema={schema} defs={defs} onChange={setValues} />
         <button type="button" className="quiet" onClick={() => setValues(inputs.typical)}>
           Reset to typical
         </button>

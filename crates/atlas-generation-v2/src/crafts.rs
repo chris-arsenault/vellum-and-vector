@@ -11,7 +11,7 @@ use crate::{
 use atlas_catalogue::Closed;
 use atlas_map::{Geometry, Id};
 /// The seven crafts are the materials catalogue's, read by every process.
-pub use atlas_materials::Craft;
+pub use crate::materials::Craft;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 mod aurora;

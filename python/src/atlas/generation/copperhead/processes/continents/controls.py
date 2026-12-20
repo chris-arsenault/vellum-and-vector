@@ -1,7 +1,8 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from shapely import Point
 
+from atlas.generation.copperhead.catalogues.coasts import Wonders
 from atlas.generation.copperhead.controls import Coasts as Controls
 
 __all__ = ["Conditions", "Controls"]
@@ -12,4 +13,4 @@ class Conditions:
     point: Point
     relief: float | None = None
     grain: float | None = None
-    wonders: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    wonders: Wonders = field(default_factory=Wonders)

@@ -2,8 +2,10 @@ import type { CatalogueListing, JsonValue } from "@atlas/map";
 import {
   about,
   branchFor,
+  fieldOf,
   idOf,
   label,
+  namedFor,
   number,
   options,
   type Defs,
@@ -34,7 +36,8 @@ export function CatalogueFacts({
     ([field]) => !HEADING.has(field)
   );
   if (shown.length === 0) return <p className="catalogue-quiet">No further facts.</p>;
-  return <Fields entries={shown} schema={schema} ctx={ctx} />;
+  const { schema: target } = branchFor(schema, facts, ctx.defs);
+  return <Fields entries={shown} schema={target} ctx={ctx} />;
 }
 
 function Fields({
@@ -46,15 +49,18 @@ function Fields({
   schema: Schema;
   ctx: FactContext;
 }) {
-  const properties = (schema.properties ?? {}) as Record<string, Schema>;
+  const named = namedFor(schema, ctx.defs, ctx.keys);
   return (
     <dl className="catalogue-fields">
       {entries.map(([field, value]) => {
-        const property = properties[field] ?? {};
-        const meaning = about(property);
+        const property = fieldOf(schema, field);
+        // A field without a meaning of its own has the meaning of what it holds.
+        const meaning = about(property) ?? about(recordFor(property, value, ctx.defs));
         return (
           <div key={field} className="catalogue-field">
-            <dt title={meaning}>{label(field)}</dt>
+            <dt title={meaning}>
+              {named ? <Reference listing={named} id={field} ctx={ctx} /> : label(field)}
+            </dt>
             <dd>
               <Value value={value} schema={property} ctx={ctx} />
             </dd>
@@ -64,6 +70,12 @@ function Fields({
       })}
     </dl>
   );
+}
+
+/** The schema of a value that is itself a record. */
+function recordFor(schema: Schema, value: JsonValue, defs: Defs): Schema | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return branchFor(schema, value, defs).schema;
 }
 
 /** One value as its schema describes it: a reference links to its item. */
@@ -97,13 +109,18 @@ function Scalar({
 }) {
   if (typeof value === "number") return <span className="catalogue-number">{number(value)}</span>;
   if (typeof value === "boolean") return <span>{value ? "yes" : "no"}</span>;
-  const meaning = options(schema, defs).find((option) => option.value === value)?.about;
+  const choices = options(schema, defs);
+  if (choices.length === 0) return <span>{value}</span>;
+  const meaning = choices.find((option) => option.value === value)?.about;
   return <span title={meaning}>{label(value)}</span>;
 }
 
 function List({ values, schema, ctx }: { values: JsonValue[]; schema: Schema; ctx: FactContext }) {
   if (values.length === 0) return <span className="catalogue-quiet">none</span>;
   const items = (schema.items ?? {}) as Schema;
+  if (values.length > 1 && values.every(isMeasured)) {
+    return <Measures records={values} schema={branchFor(items, values[0], ctx.defs).schema} />;
+  }
   return (
     <ul className="catalogue-list">
       {values.map((value, at) => (
@@ -112,6 +129,39 @@ function List({ values, schema, ctx }: { values: JsonValue[]; schema: Schema; ct
         </li>
       ))}
     </ul>
+  );
+}
+
+type Measured = Record<string, number>;
+
+function isMeasured(value: JsonValue): value is Measured {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const held = Object.values(value);
+  return held.length > 0 && held.every((entry) => typeof entry === "number");
+}
+
+/** Records of numbers alone, such as a trait over a range of sizes: a row to each field. */
+function Measures({ records, schema }: { records: Measured[]; schema: Schema }) {
+  const fields = [...new Set(records.flatMap((record) => Object.keys(record)))];
+  return (
+    <div className="catalogue-measures">
+      <table>
+        <tbody>
+          {fields.map((field) => (
+            <tr key={field}>
+              <th scope="row" title={about(fieldOf(schema, field))}>
+                {label(field)}
+              </th>
+              {records.map((record, at) => (
+                <td key={at} className="catalogue-number">
+                  {field in record && number(record[field])}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -126,9 +176,10 @@ function Variant({
   ctx: FactContext;
 }) {
   const entries = Object.entries(value);
+  if (entries.length === 0) return <span className="catalogue-quiet">none</span>;
   const properties = (schema.properties ?? {}) as Record<string, Schema>;
   // A variant holding data is the one field of a closed object (serde's external tag).
-  if (entries.length === 1 && schema.additionalProperties === false) {
+  if (schema.additionalProperties === false && Object.keys(properties).length === 1) {
     const [variant, inner] = entries[0];
     const meaning = about(schema) ?? about(properties[variant]);
     return (

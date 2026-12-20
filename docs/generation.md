@@ -113,7 +113,7 @@ water's and ice's fields its deposit, and exact overlays its lakes, floodplains,
 closed hollows and craft landscapes. Regions are linked where they meet, each link
 with the lowest point of the shared edge, its pass. A question at a point finds the
 place holding it. Native code reads the derived rock properties and the deposit
-and soil catalogues through `atlas-materials`.
+and soil catalogues in its `materials` module.
 
 - **Rock** is the lithology's (`structure::Lithology`): each province lays its crust's
   suite of rocks, each its share of the ground — bands repeating every 90 km across a
@@ -413,7 +413,7 @@ and soil catalogues through `atlas-materials`.
 - **Resources and hazards** (`ecology/resources/`) are formations. Each names where it
   can arise — its settings, places earlier processes made — how rich it comes to be
   there, the ground it holds by the form its cause gives it, and what it records with
-  its setting. Adding a kind is one formation and its facts in `atlas-materials`, whose
+  its setting. Adding a kind is one formation and its facts in the `materials` module, whose
   commodity catalogue lists the settings each commodity forms in and with what share,
   the shape its districts take, how far its grains travel down rivers and how deep it
   lies.
@@ -558,7 +558,7 @@ station lattice, mirroring `world-past`:
 - **World chronicle** extracts latent candidate loci from published upstream features
   (distinct-landmass straits, fixed-scale natural harbours, navigable river mouths and
   confluences, landform passes on `NaturalRegions::links`, far-carried mineral provinces
-  from `atlas-materials`, magic hearts, paired Veil doors, exact 3-craft overlaps and
+  from the `materials` module, magic hearts, paired Veil doors, exact 3-craft overlaps and
   authored requests), merges same-landmass loci within a day's walk, and builds a sparse
   multimodal locus graph. Four explicit eras (`peoples`, `upheaval`, `rivalry`, `wonders`)
   co-evolve founding peoples by off-lattice folk affinities (recording deep language

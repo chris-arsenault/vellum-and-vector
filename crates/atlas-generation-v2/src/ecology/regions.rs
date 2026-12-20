@@ -24,7 +24,7 @@ use crate::geography::Upstream;
 use crate::hydrology::{IceGeography, WaterNetwork};
 use crate::landforms::Shape;
 use atlas_map::spatial::Overlay;
-use atlas_materials::Crust;
+use crate::materials::Crust;
 
 mod bodies;
 mod conditions;

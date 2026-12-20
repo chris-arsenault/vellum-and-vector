@@ -1,17 +1,20 @@
 """Read the same authored data and weight functions as generation and naming."""
 
 import json
-from collections.abc import Mapping
-from enum import StrEnum
 from functools import cache
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 
 import atlas_native
 from pydantic import Field, JsonValue, TypeAdapter
 
-from atlas.contracts import RECORD, Contract, Record
+from atlas.contracts import Contract, Record
 
-from .materials import MaterialFacts, crust, rock
+from .copperhead.catalogues import chains, coasts, islands, plans, tectonics
+from .copperhead.catalogues.kinds import ChainKind, CoastKind, IslandKind
+from .copperhead.catalogues.landforms import profiles, settings
+from .copperhead.catalogues.magic import systems
+from .materials import crust, rock
+from .tables import Catalogue, ItemOdds, Table, Weighing
 
 
 class ListCatalogues(Contract):
@@ -29,93 +32,149 @@ class Weigh(Contract):
     request: OddsRequest
 
 
-class ListedItem(Contract):
-    id: str = Field(description="The item's id in the form used by references.")
-    facts: Record = Field(description="The item's key, name, description and authored facts.")
-
-
-class CatalogueInputs(Contract):
-    id: str = Field(description="The name of the input type, unique within this catalogue.")
-    definition: Record = Field(
-        alias="schema", description="The inputs' JSON schema and field descriptions."
-    )
-    typical: JsonValue = Field(description="A typical case for a reader to start with.")
-
-
-class CatalogueListing(Contract):
-    id: str
-    name: str
-    about: str
-    group: Literal["ground", "generation", "life", "peoples", "cities", "streets", "towns", "maps"]
-    key: str = Field(
-        description="A schema definition with this name refers to keys of this catalogue."
-    )
-    definition: Record = Field(
-        alias="schema",
-        description="The items' JSON schema, including named definitions under $defs.",
-    )
-    items: list[ListedItem] = Field(description="Items in key order.")
-    weighed_by: list[CatalogueInputs] = Field(
-        description="Inputs that a reader can supply to explore the odds."
-    )
-
-
-class Catalogue(CatalogueListing):
-    key_schema: Record = Field(exclude=True)
-
-
-class ItemOdds(Contract):
-    id: str
-    weight: float
-    share: float = Field(description="The item's fraction of the total weight for these inputs.")
-
-
 COMMAND = TypeAdapter(Annotated[ListCatalogues | Weigh, Field(discriminator="method")])
 CATALOGUES = TypeAdapter(list[Catalogue])
 
 
-def ground_catalogue[K: StrEnum](
-    key: type[K],
-    model: type[MaterialFacts[K]],
-    name: str,
-    about: str,
-    rows: Mapping[K, MaterialFacts[K]],
-) -> Catalogue:
-    return Catalogue(
-        id=key.__name__.lower(),
-        name=name,
-        about=about,
+class Listed(Protocol):
+    """A table of any kind of item."""
+
+    @property
+    def id(self) -> str: ...
+    def listing(self) -> Catalogue: ...
+    def weigh(self, inputs: str, values: JsonValue, /) -> list[ItemOdds]: ...
+
+
+TABLES: tuple[Listed, ...] = (
+    Table(
+        id="rock",
+        name=rock.NAME,
+        about=rock.ABOUT,
         group="ground",
-        key=key.__name__,
-        key_schema=RECORD.validate_python(TypeAdapter(key).json_schema()),
-        schema=RECORD.validate_python(model.model_json_schema(mode="serialization")),
-        items=[
-            ListedItem(id=k.value, facts=RECORD.validate_python(rows[k].model_dump(mode="json")))
-            for k in key
-        ],
-        weighed_by=[],
-    )
+        rows=tuple(rock.ROCKS.values()),
+        key=rock.Rock,
+    ),
+    Table(
+        id="crust",
+        name=crust.NAME,
+        about=crust.ABOUT,
+        group="ground",
+        rows=tuple(crust.CRUSTS.values()),
+        key=crust.Crust,
+    ),
+    Table(
+        id="tectonics",
+        name="Tectonic settings",
+        about="How plates meet, part or slide past one another, and the crust and lines each leaves. Strain picks the setting inside a continent. Its margins and the sea floor set the rest.",
+        group="ground",
+        rows=tectonics.SETTINGS,
+    ),
+    Table(
+        id="continent",
+        name="Continent plans",
+        about="How a continent is put together before any coast is drawn. Lengths are in half-widths of its first block.",
+        group="continents",
+        rows=plans.PLANS,
+        odds=Weighing(plans.TYPICAL, plans.Plan.weight),
+    ),
+    Table(
+        id="coast",
+        name="Coasts",
+        about="The kinds of shore. A coarse stretch of coast is drawn as one of these, and each finer stretch within it as one of that kind's own mix.",
+        group="continents",
+        rows=coasts.COASTS,
+        key=CoastKind,
+        odds=Weighing(coasts.TYPICAL, lambda item, at: item.weight(at)),
+    ),
+    Table(
+        id="island",
+        name="Islands",
+        about="The kinds of single island raised on the shelf or the deep sea floor.",
+        group="continents",
+        rows=islands.ISLANDS,
+        key=IslandKind,
+        odds=Weighing(islands.TYPICAL, lambda item, at: item.weight(at)),
+    ),
+    Table(
+        id="chain",
+        name="Island chains",
+        about="How a line or ring of islands runs and how its islands are laid along it.",
+        group="continents",
+        rows=chains.CHAINS,
+        key=ChainKind,
+        odds=Weighing(chains.TYPICAL, chains.ChainForm.weight),
+    ),
+    Table(
+        id="mountain-foot",
+        name="Mountain feet",
+        about="The outline of a range's foot. Each kind of range draws from two of these by the odds below. The two sea-floor forms are not drawn yet.",
+        group="landforms",
+        rows=profiles.MOUNTAINS,
+        odds=Weighing(profiles.TYPICAL_UPLAND, profiles.RangeFoot.weight),
+    ),
+    Table(
+        id="plateau-rim",
+        name="Plateau rims",
+        about="The outline of the edge of a plateau, lava field or basin.",
+        group="landforms",
+        rows=profiles.RIMS,
+        odds=Weighing(profiles.TYPICAL_PLATFORM, profiles.Rim.weight),
+    ),
+    Table(
+        id="volcano",
+        name="Volcanoes",
+        about="The kinds of volcano. Great centres build cones, shields and calderas, lone vents cinder cones, and vents on the sea floor seamounts.",
+        group="landforms",
+        rows=settings.VOLCANOES,
+    ),
+    Table(
+        id="volcano-foot",
+        name="Volcano feet",
+        about="The outline of a volcano's foot, which shows how it erupted or failed.",
+        group="landforms",
+        rows=profiles.EDIFICES,
+        odds=Weighing(profiles.TYPICAL_EDIFICE, profiles.Skirt.weight),
+    ),
+    Table(
+        id="crater",
+        name="Impact craters",
+        about="The rim an impact leaves, by its breadth and by how much of it time has spared.",
+        group="landforms",
+        rows=profiles.CRATERS,
+        odds=Weighing(profiles.TYPICAL_SCAR, profiles.Crater.weight),
+    ),
+    Table(
+        id="magic",
+        name="Magic systems",
+        about="The seven magics. Each acts through its own medium, and where two meet their interference changes the landscape.",
+        group="magic",
+        rows=systems.SYSTEMS,
+        key=rock.MagicSystem,
+    ),
+)
 
 
 @cache
 def catalogues() -> list[Catalogue]:
-    """Preserve listing order and reference schemas across both languages."""
+    """Copperhead's own tables, then those the native library declares."""
     return [
-        ground_catalogue(rock.Rock, rock.RockFacts, rock.NAME, rock.ABOUT, rock.ROCKS),
-        ground_catalogue(crust.Crust, crust.CrustFacts, crust.NAME, crust.ABOUT, crust.CRUSTS),
+        *(table.listing() for table in TABLES),
         *CATALOGUES.validate_json(atlas_native.catalogue_items(), strict=True),
     ]
+
+
+def odds(request: OddsRequest) -> list[ItemOdds]:
+    for table in TABLES:
+        if table.id == request.catalogue:
+            return table.weigh(request.inputs, request.values)
+    weights = atlas_native.catalogue_weights(
+        request.catalogue, request.inputs, json.dumps(request.values)
+    )
+    return [ItemOdds(id=key, weight=weight, share=share) for key, weight, share in weights]
 
 
 def query(payload: Record) -> JsonValue:
     command = COMMAND.validate_python(payload)
     if isinstance(command, Weigh):
-        request = command.request
-        weights = atlas_native.catalogue_weights(
-            request.catalogue, request.inputs, json.dumps(request.values)
-        )
-        return [
-            ItemOdds(id=key, weight=weight, share=share).model_dump(mode="json")
-            for key, weight, share in weights
-        ]
+        return [row.model_dump(mode="json") for row in odds(command.request)]
     return [row.model_dump(mode="json") for row in catalogues()]

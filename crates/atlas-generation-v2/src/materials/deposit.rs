@@ -1,5 +1,5 @@
 //! What water, ice, wind and the sea laid over the rock.
-use crate::soil::SoilKind;
+use super::soil::SoilKind;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

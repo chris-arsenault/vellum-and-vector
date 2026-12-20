@@ -1,7 +1,7 @@
 use super::*;
 use crate::chance::{Stride, Walker, Whims};
 use crate::continents::{polygons, Landmass};
-use atlas_materials as materials;
+use crate::materials;
 
 // Cut a belt from the still-unassigned rock, retaining both sides of the contact.
 fn carve(

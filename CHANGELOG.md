@@ -4,9 +4,13 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
-- The Catalogues page lists soils, deposits, commodities, crafts, towns, map layers, feature
-  kinds and naming cultures on every server. It showed only rocks and crusts unless the
-  server included the V2 generator. [Architecture](docs/architecture.md)
+- The Catalogues page shows what Copperhead worlds are made from: tectonic settings, continent
+  plans, coasts, islands, island chains, the feet and rims of mountains, plateaus, volcanoes
+  and craters, and the seven magics. Set the climate, relief and other causes of a coast,
+  island or landform to see its odds. Towns, map layers, feature kinds and naming cultures
+  are listed on every server. Copperhead maps made before this change stay viewable but
+  cannot be refined or rerun, so generate a new world.
+  [Using the atlas](docs/using-the-atlas.md)
 
 - New worlds order the rocks of a metamorphic belt by how deeply each was buried. In new
   Copperhead worlds, coasts, mountain fronts and island chains answer temperature, relief

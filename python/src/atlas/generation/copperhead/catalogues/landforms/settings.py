@@ -3,12 +3,14 @@
 from dataclasses import dataclass
 from math import log, pi, sqrt
 from math import pow as power
+from typing import Annotated
 from uuid import UUID
 
-from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.selection import BEHAVIOUR, Entry, unit
 from atlas.generation.copperhead.catalogues.tectonics import Role
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.controls import Landforms as Controls
+from atlas.generation.copperhead.shapes import Span
 from atlas.generation.materials.crust import CRUSTS, Crust
 from atlas.generation.materials.rock import ROCKS, Rock
 
@@ -18,7 +20,7 @@ from .impacts import INFILLED, ImpactStyle
 from .mountains import MountainStyle
 from .plans import Folds, Massif, Spine
 from .plateaus import FRIABLE, MASSIVE, STEPPED, Cuesta, Hogback, PlateauStyle, Tableland
-from .profiles import Situation, Upland
+from .profiles import Edifice, Platform, Scar, Target, Upland, Vent
 from .volcanics import (
     CALDERA,
     INTACT,
@@ -166,7 +168,7 @@ def orogen(g: Ground, c: Controls, rng: Stream) -> Formation:
     length, width = g.dimensions(1 + (ratio - 1) * 0.64 / (0.32 + c.width))
     relief = uplift(width, wall, c) * gain
     upland = Upland(relief, a, d, b, g.cold - 0.0055 * relief)
-    profile = pick(rng, [(p, p.weight(Situation.RANGE, upland)) for p in possible])
+    profile = pick(rng, [(p, p.weight(upland)) for p in possible])
     style = MountainStyle(
         unit(c.asymmetry * (0.4 + d)),
         unit(1 - wall + 0.24 * (1 - ROCKS[g.bed.rock].hardness)),
@@ -226,7 +228,8 @@ def platform(g: Ground, c: Controls, rng: Stream) -> Formation:
     )
     length, width = g.dimensions(ratio, 0.68 + c.width)
     relief = uplift(width, wall, c) * gain
-    profile = pick(rng, [(p, p.weight(kind.margin, relief)) for p in profiles.RIMS])
+    platform = Platform(kind.margin, relief)
+    profile = pick(rng, [(p, p.weight(platform)) for p in profiles.RIMS])
     beds = (
         FRIABLE
         if rock.competence < FRIABLE_COMPETENCE
@@ -272,10 +275,8 @@ def impact(g: Ground, c: Controls, rng: Stream) -> Formation:
     kept = SURVIVAL[g.bed.crust]
     preservation = g.tectonics.preservation(rng.uniform(kept.least, kept.most))
     diameter = sqrt(4 * g.area / pi)
-    situation = Situation.WET if g.bed.marine else Situation.DRY
-    profile = pick(
-        rng, [(p, p.weight(situation, diameter, preservation)) for p in profiles.CRATERS]
-    )
+    scar = Scar(Target.WET if g.bed.marine else Target.DRY, diameter, preservation)
+    profile = pick(rng, [(p, p.weight(scar)) for p in profiles.CRATERS])
     form = profile.cavity(diameter)
     buried = g.bed.marine or preservation < INFILL_PRESERVATION
     rim = INFILLED if buried else form.rim
@@ -303,34 +304,92 @@ def impact(g: Ground, c: Controls, rng: Stream) -> Formation:
     )
 
 
-@dataclass(frozen=True)
-class Edifice:
-    """One kind of volcano. The vent names the setting its foot was calibrated in."""
+@dataclass(frozen=True, kw_only=True)
+class Volcano(Entry):
+    """One kind of volcano."""
 
-    key: str
-    vent: Situation
-    build: Build
-    collapse: Collapse
+    vent: Vent
+    """The setting its foot is chosen for."""
+    build: Annotated[Build, BEHAVIOUR]
+    collapse: Annotated[Collapse, BEHAVIOUR]
     elongation: float
+    """Length of its foot as a multiple of the breadth, away from a rift."""
     relief: float
-    ages: tuple[float, float]
+    """Height as a multiple of what its breadth alone would give."""
+    ages: Span
+    """Years since it last erupted."""
     heat: float
+    """Heat at its vent while it is active."""
     reach: float
+    """How far that heat is felt, in half-widths of its foot."""
 
 
-CONE = Edifice(
-    "stratocone", Situation.STRATOCONE, STRATOCONE, INTACT, 1.15, 1.15, (200.0, 4000.0), 0.85, 2.4
+CONE = Volcano(
+    key="stratocone",
+    name="Stratovolcano",
+    about="A steep central cone of ash and lava, at home where fractures meet and along an arc.",
+    vent=Vent.STRATOCONE,
+    build=STRATOCONE,
+    collapse=INTACT,
+    elongation=1.15,
+    relief=1.15,
+    ages=Span(200.0, 4000.0),
+    heat=0.85,
+    reach=2.4,
 )
-DOME = Edifice("shield", Situation.SHIELD, SHIELD, INTACT, 1.3, 0.6, (200.0, 6000.0), 0.78, 2.4)
-RING = Edifice(
-    "caldera", Situation.CALDERA, STRATOCONE, CALDERA, 1.12, 0.7, (300.0, 12000.0), 1.0, 2.8
+DOME = Volcano(
+    key="shield",
+    name="Shield volcano",
+    about="A broad low dome of fluid lava, at home on a rift or a hot spot's track.",
+    vent=Vent.SHIELD,
+    build=SHIELD,
+    collapse=INTACT,
+    elongation=1.3,
+    relief=0.6,
+    ages=Span(200.0, 6000.0),
+    heat=0.78,
+    reach=2.4,
 )
-SCORIA = Edifice(
-    "scoria_cone", Situation.SCORIA_CONE, STRATOCONE, INTACT, 1.38, 0.85, (500.0, 9000.0), 0.55, 1.8
+RING = Volcano(
+    key="caldera",
+    name="Caldera",
+    about="A great centre collapsed into its emptied chamber, ringed by its rim and often holding a new cone.",
+    vent=Vent.CALDERA,
+    build=STRATOCONE,
+    collapse=CALDERA,
+    elongation=1.12,
+    relief=0.7,
+    ages=Span(300.0, 12000.0),
+    heat=1.0,
+    reach=2.8,
 )
-SEAMOUNT = Edifice(
-    "seamount", Situation.SHIELD, SHIELD, INTACT, 1.15, 0.95, (800.0, 50000.0), 0.45, 1.6
+SCORIA = Volcano(
+    key="scoria_cone",
+    name="Cinder cone",
+    about="A small steep cone of scoria over one vent, on an open fracture or a greater centre's flank.",
+    vent=Vent.SCORIA_CONE,
+    build=STRATOCONE,
+    collapse=INTACT,
+    elongation=1.38,
+    relief=0.85,
+    ages=Span(500.0, 9000.0),
+    heat=0.55,
+    reach=1.8,
 )
+SEAMOUNT = Volcano(
+    key="seamount",
+    name="Seamount",
+    about="A submerged volcanic cone built over an oceanic hot spot track or seafloor fracture.",
+    vent=Vent.SHIELD,
+    build=SHIELD,
+    collapse=INTACT,
+    elongation=1.15,
+    relief=0.95,
+    ages=Span(800.0, 50000.0),
+    heat=0.45,
+    reach=1.6,
+)
+VOLCANOES = (CONE, DOME, RING, SCORIA, SEAMOUNT)
 
 
 def waning(years: float) -> tuple[float, float]:
@@ -346,7 +405,7 @@ def volcano(g: Ground, c: Controls, rng: Stream) -> Formation:
     great = unit(g.area / (g.area + 12e6) + 0.18 * (c.rarity - 0.35))
     arc = float(g.tectonics.role == Role.ARC)
     j = g.tectonics.junction
-    edifice = (
+    kind = (
         SEAMOUNT
         if g.bed.marine
         else pick(
@@ -360,20 +419,20 @@ def volcano(g: Ground, c: Controls, rng: Stream) -> Formation:
         )
     )
     age = g.tectonics.age(rng)
-    lo, hi = edifice.ages
-    years = lo + (hi - lo) * age
-    ratio = rng.uniform(1.6, 3.2) if g.tectonics.role == Role.RIFT else edifice.elongation
-    profile = pick(rng, [(p, p.weight(edifice.vent, years, ratio)) for p in profiles.EDIFICES])
-    build, collapse = profile.explain(edifice.build, edifice.collapse)
+    years = kind.ages.least + (kind.ages.most - kind.ages.least) * age
+    ratio = rng.uniform(1.6, 3.2) if g.tectonics.role == Role.RIFT else kind.elongation
+    standing = Edifice(kind.vent, years, ratio)
+    profile = pick(rng, [(p, p.weight(standing)) for p in profiles.EDIFICES])
+    build, collapse = profile.explain(kind.build, kind.collapse)
     style = VolcanicStyle(collapse, age, build)
     _, diameter = g.dimensions(ratio, 0.68 + c.width)
     width = diameter / (1 + diameter / 68000)
     length = width * ratio
-    relief = uplift(2 * width, 0.82, c) * edifice.relief * (1 - 0.65 * age)
+    relief = uplift(2 * width, 0.82, c) * kind.relief * (1 - 0.65 * age)
     power, reach = waning(years)
     return Formation(
         Group.VOLCANO,
-        edifice.key,
+        kind.key,
         g.source,
         g.bed.rock,
         g.bearing,
@@ -384,6 +443,6 @@ def volcano(g: Ground, c: Controls, rng: Stream) -> Formation:
         profile,
         marine=g.bed.marine,
         age_years=years,
-        heat=edifice.heat * power,
-        heat_reach=width * max(1.0, min(edifice.reach, reach)) / 2,
+        heat=kind.heat * power,
+        heat_reach=width * max(1.0, min(kind.reach, reach)) / 2,
     )

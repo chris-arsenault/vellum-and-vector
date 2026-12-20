@@ -21,6 +21,7 @@ from atlas.generation.copperhead.catalogues.islands import (
     Island,
     Setting,
 )
+from atlas.generation.copperhead.catalogues.kinds import IslandKind
 from atlas.generation.copperhead.catalogues.selection import choose, unit
 from atlas.generation.copperhead.chance import fields, keyed
 from atlas.generation.copperhead.products.continents import (
@@ -277,7 +278,6 @@ class Islands:
         rugged = self.ruggedness(points)
         settings = [
             Setting(
-                key(m.id, "form"),
                 rugged[i],
                 unit(self.ground.distance(s.point) / m.source.uncertainty_m),
                 unit((0.5 + 0.5 * volcanic.item(i)) ** 2),
@@ -287,17 +287,18 @@ class Islands:
             )
             for i, (m, s) in enumerate(choices)
         ]
+        keys = [key(m.id, "form") for m, _ in choices]
         items = choose(
             self.world.seed,
             "island.form",
             ISLANDS,
-            settings,
+            list(zip(keys, settings, strict=True)),
             lambda item, g: item.weight(g),
         )
-        rolls = keyed(self.world.seed, "island.occurrence", [g.key for g in settings], 2)
+        rolls = keyed(self.world.seed, "island.occurrence", keys, 2)
         result: list[Isle] = []
         for i, ((m, site), selected) in enumerate(zip(choices, items, strict=True)):
-            item = selected or BY_KEY["outerIslet"]
+            item = selected or BY_KEY[IslandKind.OUTER]
             radii = axes(m.magnitude, item.aspect(rolls.item(i, 0)))
             strike = site.bearing + item.jitter * (2 * rolls.item(i, 1) - 1)
             domain = IslandDomain(m.source.carrier, item.key, radii, strike, self.roughness)
@@ -413,7 +414,7 @@ class Islands:
                 forms.Placement(key(s.id, "satellites"), form, course, ring, 0.42 * ry, 0.14 * ry)
             )
         laid = forms.lay(self.world.seed, max(0.5, self.roughness / 0.55), placements)
-        outer = BY_KEY["outerIslet"]
+        outer = BY_KEY[IslandKind.OUTER]
         jitter = keyed(
             self.world.seed,
             "island.satellite.bearing",

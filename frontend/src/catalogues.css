@@ -196,6 +196,7 @@
 .catalogue-fields .catalogue-fields .catalogue-field:has(> .catalogue-gloss),
 .catalogue-fields .catalogue-fields .catalogue-field:has(> dd > .catalogue-fields),
 .catalogue-fields .catalogue-fields .catalogue-field:has(> dd > .catalogue-variant),
+.catalogue-fields .catalogue-fields .catalogue-field:has(> dd > .catalogue-measures),
 .catalogue-fields .catalogue-fields .catalogue-field:has(> dd > .catalogue-list) {
   flex: 1 0 100%;
   flex-direction: column;
@@ -235,6 +236,24 @@
 .catalogue-list {
   margin: 0;
   padding-left: 18px;
+}
+.catalogue-measures {
+  overflow-x: auto;
+}
+.catalogue-measures table {
+  border-collapse: collapse;
+}
+.catalogue-measures th,
+.catalogue-measures td {
+  padding: 1px 8px;
+  text-align: right;
+  white-space: nowrap;
+}
+.catalogue-measures th {
+  font-style: italic;
+  font-weight: 400;
+  text-align: left;
+  color: var(--iron-gall);
 }
 .catalogue-number {
   font-variant-numeric: lining-nums tabular-nums;

@@ -21,6 +21,7 @@ from atlas.generation.copperhead.catalogues.coastal_systems import (
     CoastalSystemStyle,
 )
 from atlas.generation.copperhead.catalogues.forms import Causes, Reach
+from atlas.generation.copperhead.catalogues.kinds import CoastKind
 from atlas.generation.copperhead.catalogues.margins import margin_grid
 from atlas.generation.copperhead.catalogues.tectonics import Margin
 from atlas.generation.copperhead.families import coasts
@@ -45,8 +46,9 @@ def mainland() -> Landmass:
     reach = Reach(
         0,
         500000,
-        "headland-and-bay",
-        Causes(48, 0.0, Margin.CONTINENTAL),
+        CoastKind.HEADLAND,
+        48,
+        Causes(0.0, Margin.CONTINENTAL),
         (400000, 200000),
         geo.LineString([(150000, 200000), (650000, 200000)]),
     )

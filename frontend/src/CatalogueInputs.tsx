@@ -22,7 +22,10 @@ interface FieldProps {
 /** Every field of an inputs record, each with its own control. */
 export function InputFields({ value, schema, defs, onChange }: Omit<FieldProps, "field">) {
   const record = value as { [field: string]: JsonValue };
-  const properties = (resolve(schema, defs).schema.properties ?? {}) as Record<string, Schema>;
+  const properties = (branchFor(schema, value, defs).schema.properties ?? {}) as Record<
+    string,
+    Schema
+  >;
   return (
     <div className="catalogue-inputs">
       {Object.entries(properties).map(([field, property]) => (

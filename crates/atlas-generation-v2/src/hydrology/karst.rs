@@ -801,7 +801,7 @@ mod tests {
     use super::*;
     use crate::hydrology::{Detail, HydroClimate, Site as HydroSite};
     use atlas_map::regions::rectangle;
-    use atlas_materials::Rock;
+    use crate::materials::Rock;
     use atlas_publication::identity::Lineage;
     use atlas_spatial::geometry::NativeGeos;
 

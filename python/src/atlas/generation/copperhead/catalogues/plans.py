@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from atlas.generation.copperhead.arrays import XY
+from atlas.generation.copperhead.shapes import Span
 
 from .preferences import Breakup, LandSize, Latitude
 from .selection import Entry
@@ -10,22 +11,20 @@ from .selection import Entry
 
 @dataclass(frozen=True)
 class Ground:
-    key: int
+    """What is known of a continent before it has a shape."""
+
     share: float
+    """Share of the world's land which the continent holds."""
     fragmentation: float
+    """How far the world's land has come apart, from 0 to 1."""
     poleward: float
+    """Distance of its core from the equator, as a share of the way to the pole."""
 
 
-@dataclass(frozen=True)
-class Span:
-    """The least and most a trait can be. Each continent draws its own value between them."""
+TYPICAL = Ground(share=0.25, fragmentation=0.36, poleward=0.35)
 
-    least: float
-    most: float
 
-    @property
-    def ends(self) -> XY:
-        return self.least, self.most
+LESSER = Span(0.28, 0.75)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -34,8 +33,10 @@ class Blocks:
 
     count: Span
     apart: Span
+    """Distance between the centres of neighbouring blocks."""
     spine: Span
-    secondary_share: Span = Span(0.28, 0.75)
+    """Length of the axis along which each block is drawn out."""
+    secondary_share: Span = LESSER
     """Size of every block after the first, as a share of it."""
 
     @property
@@ -57,6 +58,7 @@ class Reaching:
     root: Span
     tip_share: Span
     bend_share: float
+    """How far it bends, as a share of the first block's half-width."""
 
 
 LOBE = Reaching(root=Span(0.28, 0.45), tip_share=Span(0.45, 0.75), bend_share=0.18)
@@ -113,6 +115,7 @@ class Assembly:
 @dataclass(frozen=True)
 class Plan(Entry):
     shape: Assembly
+    """How the continent is put together."""
     size: LandSize
     breakup: Breakup
     latitude: Latitude

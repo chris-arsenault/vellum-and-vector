@@ -54,7 +54,7 @@ def branch(
     heading = atan2(b.y - a.y, b.x - a.x) + (0.65 + 0.8 * abs(2 * r.item(2) - 1)) * (
         1 if r.item(2) > SIDE_SPLIT else -1
     )
-    arms = Walk(length / 10, FAULTING.steps, local).splay(dry, Root(root, heading))
+    arms = Walk(length / 10, FAULTING.steps.counts, local).splay(dry, Root(root, heading))
     if not arms:
         return t.geometry, []
     # Insert the junction on the inherited line without moving its crossings.

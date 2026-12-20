@@ -10,7 +10,7 @@ use atlas_map::{
     spatial::{Overlay, Predicate, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
-use atlas_materials::Rock;
+use crate::materials::Rock;
 use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

@@ -192,7 +192,7 @@ def sample(name, seed, style=(1, 1, 1)):
 
 def label(s):
     d = s.occurrence.subject.domain
-    return "  ·  ".join(axis[i] for axis, i in zip(d.model.axes, d.style, strict=True))
+    return "  ·  ".join(axis.choices[i] for axis, i in zip(d.model.axes, d.style, strict=True))
 
 
 def limits(values):
@@ -375,7 +375,7 @@ def survey(args, name):
             maximum = limits([s.occurrence.influence().amount for s in group])
             for j, (ax, s) in enumerate(zip(row, group, strict=True)):
                 caption = (
-                    "32 km   /   " + model.axes[0][i],
+                    "32 km   /   " + model.axes[0].choices[i],
                     "6.4 km   /   5×",
                     "1.28 km   /   25×",
                 )[j]

@@ -12,7 +12,7 @@ use crate::forming::{corridor, halo, level, reach, Contour, Network, Way};
 use crate::landforms::Shape;
 use atlas_catalogue::Closed;
 use atlas_map::spatial::Overlay;
-use atlas_materials::{District, Setting};
+use crate::materials::{District, Setting};
 
 /// The richness at which a district reaches its full size; richer still raises only its
 /// grade.

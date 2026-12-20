@@ -104,7 +104,7 @@ pub(super) struct Inputs<'a> {
     pub water: &'a WaterNetwork,
     pub ice: &'a IceGeography,
     pub wind: &'a dyn Fn(Point) -> Option<Point>,
-    pub rock: &'a dyn Fn(Point) -> Result<Option<atlas_materials::Rock>, String>,
+    pub rock: &'a dyn Fn(Point) -> Result<Option<crate::materials::Rock>, String>,
     pub faults: &'a [(Geometry, f64)],
 }
 pub(super) fn burn(
@@ -174,7 +174,7 @@ pub(super) fn burn(
 /// What the rock is at a point: how well it carries heat, and how near a fault.
 struct Rock<'a> {
     g: &'a Ground<'a>,
-    rock: &'a dyn Fn(Point) -> Result<Option<atlas_materials::Rock>, String>,
+    rock: &'a dyn Fn(Point) -> Result<Option<crate::materials::Rock>, String>,
     faults: &'a [(Geometry, f64)],
     index: Box<dyn atlas_map::spatial::SpatialIndex + 'a>,
 }

@@ -30,7 +30,7 @@ use atlas_map::{
     spatial::{AreaMask, Overlay, SpatialIndex, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
-use atlas_materials::{Crust, Setting};
+use crate::materials::{Crust, Setting};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;

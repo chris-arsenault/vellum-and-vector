@@ -14,8 +14,8 @@ ABOUT = "The bedrock kinds and the mineral facts that decide the soil each weath
 Fraction = Annotated[float, Field(ge=0, le=1)]
 
 
-class Craft(StrEnum):
-    """Keys referring to the craft catalogue."""
+class MagicSystem(StrEnum):
+    """The seven magics, in the order they shape a world."""
 
     FIRE = "fire"
     AURORA = "aurora"
@@ -85,7 +85,7 @@ class RockFacts(MaterialFacts[Rock]):
     quartz: Fraction = Field(description="Silica that remains as sand after weathering.")
     bases: Fraction = Field(description="Calcium, magnesium and potassium released into soil.")
     salt: Fraction = Field(default=0.0, description="Salt released into soil.")
-    made_by: Craft | None = Field(default=None, description="The craft that makes this rock.")
+    made_by: MagicSystem | None = Field(default=None, description="The craft that makes this rock.")
 
     @property
     def hardness(self) -> float:
@@ -376,7 +376,7 @@ ROCKS = {
             porosity=0.0,
             quartz=0.9,
             bases=0.1,
-            made_by=Craft.FIRE,
+            made_by=MagicSystem.FIRE,
         ),
         RockFacts(
             key=Rock.COREFALL,
@@ -389,7 +389,7 @@ ROCKS = {
             porosity=0.7,
             quartz=0.2,
             bases=0.8,
-            made_by=Craft.FIRE,
+            made_by=MagicSystem.FIRE,
         ),
         RockFacts(
             key=Rock.RIMEROT,
@@ -402,7 +402,7 @@ ROCKS = {
             porosity=0.7,
             quartz=0.3,
             bases=0.3,
-            made_by=Craft.AURORA,
+            made_by=MagicSystem.AURORA,
         ),
         RockFacts(
             key=Rock.AURORA_CRYSTAL,
@@ -415,7 +415,7 @@ ROCKS = {
             porosity=0.0,
             quartz=0.9,
             bases=0.05,
-            made_by=Craft.AURORA,
+            made_by=MagicSystem.AURORA,
         ),
         RockFacts(
             key=Rock.CRUSHSTONE,
@@ -428,7 +428,7 @@ ROCKS = {
             porosity=0.6,
             quartz=0.4,
             bases=0.4,
-            made_by=Craft.PRESSURE,
+            made_by=MagicSystem.PRESSURE,
         ),
         RockFacts(
             key=Rock.ROOTSTONE,
@@ -441,7 +441,7 @@ ROCKS = {
             porosity=0.8,
             quartz=0.1,
             bases=0.95,
-            made_by=Craft.GREENWOOD,
+            made_by=MagicSystem.GREENWOOD,
         ),
         RockFacts(
             key=Rock.TUFA,
@@ -467,7 +467,7 @@ ROCKS = {
             quartz=0.5,
             bases=0.1,
             salt=0.5,
-            made_by=Craft.SALT,
+            made_by=MagicSystem.SALT,
         ),
         RockFacts(
             key=Rock.KEPT_STONE,
@@ -480,7 +480,7 @@ ROCKS = {
             porosity=0.05,
             quartz=0.3,
             bases=0.5,
-            made_by=Craft.HALLOWED,
+            made_by=MagicSystem.HALLOWED,
         ),
         RockFacts(
             key=Rock.TORNSTONE,
@@ -493,7 +493,7 @@ ROCKS = {
             porosity=0.5,
             quartz=0.3,
             bases=0.4,
-            made_by=Craft.VEIL,
+            made_by=MagicSystem.VEIL,
         ),
     )
 }
