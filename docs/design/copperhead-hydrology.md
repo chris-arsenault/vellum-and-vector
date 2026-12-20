@@ -9,7 +9,8 @@ third pass to find them on the finished map.
 
 ## Implementation order
 
-Ice is implemented. The remaining slices describe the proposed Water process.
+Ice and the drainage, lakes and main rivers slice of Water are implemented.
+Slices 3 through 5 describe proposed work.
 
 | Slice | Working result | What to demonstrate |
 | --- | --- | --- |
@@ -103,10 +104,10 @@ glacier identity, position and annual volume in cubic metres, including
 basal melt. Joins, enclosed lows beneath a cap, marine discharge, crop
 crossings and former ice supply no independent inland outlet.
 
-Water will convert annual volumes to discharge. Decide in that slice
-how to account for precipitation already routed through ice when comparing
-with the V2 runoff calculation. Ice does not route rivers, solve lakes or
-change global sea level.
+Water removes retained snow from local precipitation before calculating
+runoff. It converts glacier outlet volumes to discharge and adds them at
+their receiving cells. This keeps snow moving through ice from also
+supplying runoff where it fell.
 
 ### Refinement and inspection
 
@@ -126,3 +127,96 @@ The [Noise Lab](noise_lab/README.md#generated-ice) compares the incoming bed,
 worked bed and cover on the same crop, and shows the signed change, former
 ice, drift, flow and outlets. The separate controlled glacier study lets an
 author compare alternative forms on matched mountain relief.
+
+## Water in Copperhead
+
+[Water](../../python/src/atlas/generation/copperhead/processes/water/) runs
+after Ice. It drains the worked ground and present ice surface. The drainage
+graph keeps contributing area, discharge, lake depth and basin membership.
+The two feature families retain their cells or basin so later work can use
+the network directly.
+
+### Drainage and standing water
+
+A child receives discharge and contributing area where a parent edge enters
+the frame. It seats inherited bends with known exits, preserving the flux
+crossings at the rim. A tributary crossing a fixed trunk joins it.
+Lakes that continue off the map retain their stage. The flood starts from
+open seas, external exits and anchored courses. Longitude wraps on cylindrical maps. Hallowed ground
+blocks flow. Slopes drain downhill. Within a hollow, bed relief and seeded
+roughness determine the route to the spillway.
+
+The first accumulation estimates how much water reaches each sill.
+Wet-season overflow can breach a weak sill. The tendency for sediment to
+fill a broad, shallow floor grows with basin width and water supply per
+unit area. Rain also washes material down exposed slopes. Each downhill
+step delivers part of that load to the next cell until it reaches the
+first hollow. If the estimated deposit fills the space below the sill,
+water passes across the floor. Cold or resistant ground supplies less
+material, so neighbouring small lakes can survive there. A lake held
+open by water outside the map keeps its inherited level.
+
+Deep hollows, resistant rock and traces of glaciation favour
+lakes. Active ice can convey runoff but cannot hold a permanent lake.
+These rules change where water stands. Permanent bed incision and
+sediment deposits belong to slice 4.
+
+An enclosed sea keeps its existing outline. Water routes over its level
+surface to the lowest escape and loses the balance of evaporation,
+infiltration and direct precipitation before it can flow onwards. An
+ice-cut opening can connect an inland sea to the ocean. The solver checks
+the original sea polygons as well, so a strait narrower than a grid cell
+does not turn an ocean inlet into a closed sea.
+
+Both accumulations use the same precipitation, temperature, rock
+permeability, glacier discharge and incoming flow. The second accounts
+for direct precipitation, evaporation and seepage over standing water
+before passing the remainder downstream. A partial lake floods terraces
+from the bottom up. Closed lakes retain salt and dissolved Salt can also
+make a through-flowing lake saline.
+
+### When lakes join
+
+After the initial water balance, Water tests nearby shores for a common
+passage. A coarse chart allows greater horizontal and vertical movement.
+Temperature, the resistance and permeability of the bed and the local
+water surplus govern how far the shore can move. Cold, resistant rock
+favours groups of small lakes and islands. Poorly drained ground with a
+persistent water surplus also tends to keep separate pools.
+
+Two fresh or two saline lakes can join if the entire crossing fits below
+the lower water level after allowing for that movement. A ridge, sea,
+glacier, Hallowed barrier, third lake, map rim or inherited course can
+prevent a crossing. Water lowers qualifying divides on its own drainage
+surface, then recalculates drainage, evaporation and overflow once for
+the revised basins. The published terrain keeps its elevation until
+the later river work.
+
+### What appears on the map
+
+The [water catalogue](../../python/src/atlas/generation/copperhead/catalogues/water.py)
+selects confined or meandering rivers from gradient and discharge.
+Contributing area and discharge determine which channels are large enough
+to trace. Seeded bends taper at junctions and the map boundary, and shrink
+where channels would cross. Each reach records discharge, contributing
+area, slope, width, depth and its destination. The GIS writer publishes
+a discharge class for the existing stream, river, major and trunk styles.
+
+Flooded extent and depth select a valley or basin lake. To draw a lake,
+the family spreads its flooded footprint over nearby low ground. The
+reach grows with the lake's span and the distance the map resolves.
+Seeded noise shapes broad bays before the family selects a contour
+close to the original area. This pulls scattered lobes
+together and rounds off thin projections. It protects river contacts,
+restores narrow connections and keeps adjacent shorelines on their own
+ground. Each form adds seeded detail along the resulting bank. The
+drainage cells retain their computed depths for subsequent processes.
+
+A lake links to its outgoing reach when that reach resolves. Smaller
+lakes still affect flow. The editor controls drainage density, closure
+and lake prevalence.
+
+The [constructed tests](../../python/tests/copperhead/test_water.py)
+exercise water supply, lake cascades, crossings, refinement and geometry.
+The [Noise Lab](noise_lab/README.md#generated-water) compares a world
+with its refined region and shows both families on matched inputs.

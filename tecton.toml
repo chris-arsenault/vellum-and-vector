@@ -253,6 +253,19 @@ forbid_depend_on = [
 ]
 authorities = ["docs/design/copperhead-hydrology.md"]
 
+[components."copperhead.processes.water"]
+role = "process"
+responsibility = "Drain worked ground, balance standing water and route river discharge through lake outlets."
+paths = ["python/src/atlas/generation/copperhead/processes/water/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.water"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+]
+authorities = ["docs/design/copperhead-hydrology.md"]
+
 [components."copperhead.processes.landforms"]
 forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
 role = "process"

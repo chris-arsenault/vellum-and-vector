@@ -1008,6 +1008,15 @@ perennial cover. The ice vector layer holds resolved glaciers and caps
 and the seasonal sea ice outline. The [Noise Lab](noise_lab/README.md#generated-ice)
 can rerun Ice alone against retained climate and ground.
 
+### Water
+
+[Water](copperhead-hydrology.md#water-in-copperhead) follows Ice. It
+routes runoff and meltwater, balances lakes and passes their overflow
+to downstream reaches. The river and lake layers expose the resolved
+network, discharge, lake levels, salinity and connections. The
+[Noise Lab](noise_lab/README.md#generated-water) shows how the two river
+forms and two lake forms shape the same inputs.
+
 ### Editor and publication
 
 The editor presents continents, geological structure, landforms and elevation

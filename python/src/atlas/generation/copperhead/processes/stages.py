@@ -7,10 +7,12 @@ from time import perf_counter
 from uuid import UUID
 
 import atlas_native
+import numpy as np
 
 from atlas.generation.copperhead.catalogues.glaciers import ERODIBILITY
 from atlas.generation.copperhead.catalogues.magic.pressure import Seabed
 from atlas.generation.copperhead.catalogues.magic.veil import coastal
+from atlas.generation.copperhead.catalogues.water import HARDNESS, PERMEABILITY
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
@@ -28,9 +30,10 @@ from atlas.generation.copperhead.products.magic import (
 )
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.terrain import Elevation
+from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.scale import Bounds, Scale
 
-from . import climate, coherence, continents, ice, landforms, magic, provinces
+from . import climate, coherence, continents, ice, landforms, magic, provinces, water
 from .climate import AirInputs, MoistureInputs, SeaInputs, ThermalInputs
 from .coherence import Summits
 from .continents import Coast
@@ -327,6 +330,30 @@ def make_ice(w: World, parent: World | None) -> World:
     return w.adding(ice.finish(inputs, work, w.terrain))
 
 
+def make_water(w: World, parent: World | None) -> World:
+    sheet = w.ice
+    grid = w.terrain.grid
+    rock = w.dislocation.kinds(w.substrate.rock)
+    ground = water.Ground(
+        w.terrain.raised(sheet.thickness),
+        sheet.marine,
+        w.ice_laws().barrier,
+        PERMEABILITY[rock],
+        w.wraps,
+        0.48 + HARDNESS[rock] + np.tanh(sheet.relict / 100),
+        frozen=sheet.thickness > 0,
+    )
+    supply = water.Supply(
+        w.rainfall(*grid.points()).annual_mm,
+        w.snow_temperature().mean_c,
+        sheet.retained_snow_m,
+        sheet.meltwater,
+        w.salt.sample(grid, "dissolved"),
+    )
+    inputs = water.Inputs(w.seed, w.scale, w.run.water, w.land.waters)
+    return w.adding(water.solve(inputs, ground, supply, parent.find(Water) if parent else None))
+
+
 @dataclass(frozen=True)
 class Stage:
     name: str
@@ -357,6 +384,7 @@ STAGES = (
     Stage("temperature", (Thermal,), make_temperature),
     Stage("moisture", (Moisture,), make_moisture),
     Stage("ice", (Ice,), make_ice),
+    Stage("rivers-lakes", (Water,), make_water),
 )
 NAMES = tuple(stage.name for stage in STAGES)
 

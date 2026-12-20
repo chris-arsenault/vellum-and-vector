@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
-from math import ceil, sqrt
+from itertools import product
+from math import ceil, hypot, sqrt
 from typing import overload
 
 import atlas_native
@@ -13,7 +15,7 @@ import numpy as np
 from scipy import ndimage as ndi
 from shapely import Polygon, contains_xy, prepare
 
-from .arrays import Field, buffer, points_buffer
+from .arrays import Field, Indices, Mask, buffer, points_buffer
 from .chance import Spectrum, signed
 from .scale import Bounds
 from .spatial import Geometry, area, union
@@ -367,3 +369,83 @@ def finer(values: Field, step: float, parent_step: float, coverage: Field) -> Fi
         background, weight, out=np.zeros_like(values), where=weight > 0
     )
     return values - background
+
+
+def components(mask: Mask, *, wraps: bool) -> Indices:
+    labels = np.zeros(mask.shape, dtype=np.int64)
+    ndi.label(mask, structure=np.ones((3, 3)), output=labels)
+    if wraps:
+        # Merge the labels that touch along the cylindrical cut.
+        root = np.arange(labels.max() + 1)
+        for j in np.flatnonzero(mask[:, 0]):
+            for other in map(int, labels[max(0, j - 1) : j + 2, -1]):
+                if other and root[other] != root[labels[j, 0]]:
+                    root[root == root[other]] = root[labels[j, 0]]
+        labels = root[labels]
+    return labels
+
+
+def downhill(
+    heights: Field, blocked: Mask, *, wraps: bool, mobility: Field | None = None
+) -> Indices:
+    """Greatest downhill speed, with self as a sink. Equal heights never form cycles."""
+    ids = np.arange(heights.size).reshape(heights.shape)
+    target = ids.copy()
+    grade = np.zeros_like(heights)
+    bed = np.where(blocked, np.inf, heights)
+    for dy, dx in product((-1, 0, 1), repeat=2):
+        if not (dx or dy):
+            continue
+        slope = (heights - np.roll(bed, (dy, dx), (0, 1))) / hypot(dy, dx)
+        if mobility is not None:
+            slope *= 1 + 0.85 * np.tanh(np.roll(mobility, (dy, dx), (0, 1)) - mobility)
+        if dy:
+            slope[0 if dy > 0 else -1, :] = 0
+        if dx and not wraps:
+            slope[:, 0 if dx > 0 else -1] = 0
+        take = (slope > grade) & ~blocked
+        target[take] = np.roll(ids, (dy, dx), (0, 1))[take]
+        grade[take] = slope[take]
+    return target.ravel()
+
+
+def crossings(
+    grid: Grid, start: tuple[Field, Field], end: tuple[Field, Field], period: float | None
+) -> tuple[Indices, Indices]:
+    """Clip incoming directed segments against the cell edges of a child grid."""
+    x, y = start
+    u, v = end
+    a, b, c, d = grid.centres
+    if period:
+        u = u + np.rint((x - u) / period) * period
+        shift = np.rint(((a + c) - (x + u)) / (2 * period)) * period
+        x = x + shift
+        u = u + shift
+    enter = np.full_like(x, -np.inf)
+    leave = np.full_like(x, np.inf)
+    for lo, hi, p, q in ((a, c, x, u), (b, d, y, v)):
+        left, right = lo - grid.step / 2, hi + grid.step / 2
+        moving = np.not_equal(q, p)
+        t = np.divide(left - p, q - p, out=np.zeros_like(p), where=moving)
+        s = np.divide(right - p, q - p, out=np.zeros_like(p), where=moving)
+        enter = np.where(moving, np.maximum(enter, np.minimum(t, s)), enter)
+        leave = np.where(moving, np.minimum(leave, np.maximum(t, s)), leave)
+        leave[~moving & ((p < left) | (p > right))] = -np.inf
+    index = np.flatnonzero((enter > 0) & (enter <= 1) & (leave > enter))
+
+    def cell(p: Field, q: Field, axis: Field) -> Indices:
+        value = p[index] + enter[index] * (q[index] - p[index])
+        return np.clip(np.rint((value - axis.item(0)) / grid.step).astype(int), 0, len(axis) - 1)
+
+    return index, cell(y, v, grid.y) * len(grid.x) + cell(x, u, grid.x)
+
+
+def fronts(target: Indices, land: Mask, moving: Mask) -> Iterator[Indices]:
+    """Visit a directed forest by layers after the last donor reaches each node."""
+    pending = np.bincount(target[moving], minlength=target.size)
+    front = np.flatnonzero(np.equal(pending, 0) & land)
+    while front.size:
+        yield front
+        receivers = target[front[moving[front]]]
+        np.subtract.at(pending, receivers, 1)
+        front = np.unique(receivers[np.equal(pending[receivers], 0) & land[receivers]])

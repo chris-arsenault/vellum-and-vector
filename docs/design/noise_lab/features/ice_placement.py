@@ -83,7 +83,7 @@ def render(out: Path, resume: bool):
 
     out.mkdir(parents=True, exist_ok=True)
     before = terrain(out, resume, "")
-    world = advance(before)
+    world = advance(before, through="ice")
     fig = plt.figure(figsize=(14, 11.6), facecolor=BG)
     fig.text(
         0.051,
@@ -112,14 +112,14 @@ def render(out: Path, resume: bool):
         local.dislocation.material(local.aurora.crystal),
     )
     with patch.object(aurora, "summit_frost_c", lambda h, *_: np.zeros_like(h)):
-        control = advance(local, advance(before))
+        control = advance(local, advance(before, through="ice"), through="ice")
     comparison(
         fig,
         0,
         "Equatorial summit   /   4° S",
         local,
         control,
-        advance(local, world),
+        advance(local, world, through="ice"),
         frost,
         "Aurora cooling of snow  (°C)",
         "viridis",
@@ -130,14 +130,14 @@ def render(out: Path, resume: bool):
     local = terrain(out, resume, "vein-", before, VEIN)
     melt = local.ice_laws().basal
     with patch.object(fire, "basal_melt", lambda heat, _: np.zeros_like(heat)):
-        control = advance(local, advance(before))
+        control = advance(local, advance(before, through="ice"), through="ice")
     comparison(
         fig,
         1,
         "Northern vein   /   64° N",
         local,
         control,
-        advance(local, world),
+        advance(local, world, through="ice"),
         np.maximum(0.01, melt),
         "Fire melt capacity  (m of water / year)",
         "inferno",

@@ -149,6 +149,28 @@ Each sheet in `.artifacts/noise-lab/out/moisture/` shows annual rain with
 surface wind, aridity, seasonal contrast and fog. `moisture.json` holds the
 dry, middle and wet land rainfall of each level and the median solve time.
 
+## Generated Water
+
+Run `scripts/science water --seed 7` for a world and a finer region around
+the longest resolved river reach. Supply `--bounds west south east north`
+in metres to choose the region. The study saves the two worlds through
+Ice in `.artifacts/noise-lab/out/water/`. Use `scripts/science water --resume`
+to rerun Water on the same ground and weather.
+
+In `flow_s7.png`, the two panels follow the largest reaches in the northern
+and southern halves of the world. Arrows point downstream and a circle
+marks the largest visible outlet in each panel. The legend gives the
+flow in cubic metres per second. Both views vary line width along each
+reach using the water passing through the individual drainage cells.
+
+In `water_s7.png`, the dark frame marks the area shown at both resolutions.
+Open `region_s7.png` for a full-size map of the finer drainage. Blue marks
+freshwater lakes and rivers, rust marks saline lakes and teal marks the sea.
+White shading follows glacier thickness. In `forms_s7.png`, dotted lines show the common route and
+flooded footprint. Compare confined and meandering channels above, and
+valley and basin shores below. Both rows call the production forms with
+seeded noise.
+
 ## Generated Ice
 
 Run `scripts/science ice` for a world and a 280 km refinement of the

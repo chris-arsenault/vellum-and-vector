@@ -13,8 +13,17 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from shapely.affinity import translate
 
 from atlas.contracts import RECORD, MapRef, Record
-from atlas.generation.controls import Ice, Moisture, OceanCirculation, Temperature, Wind, WorldPast
-from atlas.generation.copperhead.catalogues import glaciers
+from atlas.generation.controls import (
+    MODELS,
+    Ice,
+    Moisture,
+    OceanCirculation,
+    RiversLakes,
+    Temperature,
+    Wind,
+    WorldPast,
+)
+from atlas.generation.copperhead.catalogues import glaciers, water
 from atlas.generation.copperhead.families.landforms import feature, outline
 from atlas.generation.copperhead.families.resolution import Subject, addressable
 from atlas.generation.copperhead.planet import Planet
@@ -32,10 +41,12 @@ from atlas.generation.copperhead.products.ice import Instructions, Pin
 from atlas.generation.copperhead.products.landforms import Feature
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.provinces import Province
+from atlas.generation.copperhead.products.water import Lake, River
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.geology_features import clipped, kind
 from atlas.generation.geology_rasters import coverage
 from atlas.generation.materials.crust import Crust
+from atlas.generation.processes import Owner
 from atlas.generation.requests import Controls, Source
 from atlas.generation.schedule import GEOLOGY_OWNERS, Schedule
 
@@ -45,15 +56,16 @@ if TYPE_CHECKING:
     from atlas.generation.candidates import CopperDraft
 
 
-def preview(draft: CopperDraft, published: MapRef | None) -> Record:
-    if draft.progress.empty:
-        raise ValueError("Compute the geology before previewing it")
-    w = draft.world
-    run = w.run
+def preview_features(w: World) -> list[JsonValue]:
     features: list[JsonValue] = []
 
     def add(
-        feature: Landmass | Subject[Province] | Feature | Subject[glaciers.Form],
+        feature: Landmass
+        | Subject[Province]
+        | Feature
+        | Subject[glaciers.Form]
+        | Subject[River]
+        | Subject[Lake],
         owner: int | str,
         label: str,
         dims: list[JsonValue] | None = None,
@@ -88,6 +100,19 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
         )
     for body in addressable(w.ice.glaciers):
         add(body, "ice", body.domain.key)
+    for river in addressable(w.water.rivers):
+        add(river, "rivers-lakes", "river", list(river.domain.dimensions))
+    for lake in addressable(w.water.lakes):
+        add(lake, "rivers-lakes", "lake")
+    return features
+
+
+def preview(draft: CopperDraft, published: MapRef | None) -> Record:
+    if draft.progress.empty:
+        raise ValueError("Compute the geology before previewing it")
+    w = draft.world
+    run = w.run
+    features = preview_features(w)
     s = w.land.scale
     terrain = w.terrain.heights
     mask = coverage(w)
@@ -213,8 +238,17 @@ def reroll(run: Run, change: Record, op: str, *, regional: bool) -> Run:
     return replace(run, edits=replace(edits, rolls=(rolls[0], rolls[1], rolls[2], rolls[3])))
 
 
-def ice_controls(run: Run, controls: JsonValue) -> Run:
-    request = Ice.model_validate(controls)
+def process_controls(run: Run, change: Record, *, regional: bool) -> Run:
+    owner = Owner(change.get("owner"))
+    request = MODELS[owner].model_validate(change.get("controls"))
+    if isinstance(request, Ice):
+        return ice_controls(run, request)
+    if isinstance(request, RiversLakes):
+        return water_controls(run, request)
+    return climate_controls(run, change, regional=regional)
+
+
+def ice_controls(run: Run, request: Ice) -> Run:
     data = request.model_dump(by_alias=False, exclude={"pins", "shaping"})
 
     def shape(raw: JsonValue) -> Geometry:
@@ -243,6 +277,15 @@ def ice_controls(run: Run, controls: JsonValue) -> Run:
         tuple(shape(p) for p in shaping.protected),
     )
     return replace(run, ice=glaciers.Controls.model_validate(data), ice_instructions=edits)
+
+
+def water_controls(run: Run, request: RiversLakes) -> Run:
+    if request.courses or request.requirements:
+        raise ValueError("Water currently accepts drainage density, closure and lake prevalence")
+    return replace(
+        run,
+        water=water.Controls(density=request.density, closure=request.closure, lakes=request.lakes),
+    )
 
 
 def climate_controls(run: Run, change: Record, *, regional: bool) -> Run:

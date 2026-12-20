@@ -726,6 +726,77 @@ pub fn profile_max_edt(
     }
 }
 
+/// Minimum saddle level and paths back to prescribed seeds. Negative flags
+/// exclude cells, positive flags seed the queue. Return discovery precedence
+/// as well, so equal-level flats need no artificial gradient.
+pub fn spill_paths(
+    h: &[f64],
+    flags: &[f64],
+    shape: [usize; 2],
+    wraps: bool,
+) -> (Vec<f64>, Vec<i32>, Vec<u32>) {
+    let mut scratch = GridScratch {
+        filled: h.to_vec(),
+        recv: vec![-1; h.len()],
+        seen: BitSet::new(h.len()),
+        ..GridScratch::default()
+    };
+    for (i, &flag) in flags.iter().enumerate() {
+        if flag != 0.0 {
+            scratch.seen.add(i);
+            if flag > 0.0 {
+                scratch.heap.push(i as u32, [h[i]]);
+            }
+        }
+    }
+    expand(h, shape, 0., wraps, true, &mut scratch);
+    let mut rank = vec![u32::MAX; h.len()];
+    for (i, cell) in scratch.order.into_iter().enumerate() {
+        rank[cell] = i as u32;
+    }
+    (scratch.filled, scratch.recv, rank)
+}
+
+fn expand(
+    h: &[f64],
+    [rows, cols]: [usize; 2],
+    eps: f64,
+    wraps: bool,
+    record: bool,
+    scratch: &mut GridScratch,
+) {
+    let ri_max = rows as isize;
+    let ci_max = cols as isize;
+    while let Some((cell_u32, _)) = scratch.heap.pop() {
+        let cell = cell_u32 as usize;
+        if record {
+            scratch.order.push(cell);
+        }
+        let cx = (cell % cols) as isize;
+        let cy = (cell / cols) as isize;
+        let fc = scratch.filled[cell];
+        for d in 0..8 {
+            let mut xx = cx + DX[d];
+            if wraps {
+                xx = xx.rem_euclid(ci_max);
+            }
+            let yy = cy + DY[d];
+            if xx < 0 || yy < 0 || xx >= ci_max || yy >= ri_max {
+                continue;
+            }
+            let j = (yy as usize) * cols + (xx as usize);
+            if !scratch.seen.add(j) {
+                continue;
+            }
+            let floor_v = fc + eps;
+            let fj = h[j].max(floor_v);
+            scratch.filled[j] = fj;
+            scratch.recv[j] = cell as i32;
+            scratch.heap.push(j as u32, [fj]);
+        }
+    }
+}
+
 /// Barnes (2014) priority-flood depression fill + Freeman/Quinn MFD (`p_exp = 1.25`) drainage
 /// accumulation into `scratch.area` and `scratch.slope`.
 pub fn priority_flood_mfd(
@@ -754,30 +825,7 @@ pub fn priority_flood_mfd(
         }
     }
 
-    let ri_max = rows as isize;
-    let ci_max = cols as isize;
-    while let Some((cell_u32, _)) = scratch.heap.pop() {
-        let cell = cell_u32 as usize;
-        let cx = (cell % cols) as isize;
-        let cy = (cell / cols) as isize;
-        let fc = scratch.filled[cell];
-        for d in 0..8 {
-            let xx = cx + DX[d];
-            let yy = cy + DY[d];
-            if xx < 0 || yy < 0 || xx >= ci_max || yy >= ri_max {
-                continue;
-            }
-            let j = (yy as usize) * cols + (xx as usize);
-            if !scratch.seen.add(j) {
-                continue;
-            }
-            let floor_v = fc + eps;
-            let fj = h[j].max(floor_v);
-            scratch.filled[j] = fj;
-            scratch.recv[j] = cell as i32;
-            scratch.heap.push(j as u32, [fj]);
-        }
-    }
+    expand(h, [rows, cols], eps, false, false, scratch);
 
     let _ = scratch.radix.order_into(
         &[NumericKey::Float(&scratch.filled)],

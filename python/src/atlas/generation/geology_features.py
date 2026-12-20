@@ -13,6 +13,7 @@ from pydantic import JsonValue
 
 from atlas.contracts import Record
 from atlas.generation.copperhead.arrays import identity
+from atlas.generation.copperhead.catalogues.water import hierarchy
 from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.world import World
@@ -20,6 +21,7 @@ from atlas.generation.copperhead.products.climate import Passage
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.products.origins import Island
+from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.spatial import Geometry, copies
 
 KINDS = {
@@ -72,6 +74,8 @@ def projections(w: World) -> Iterator[Mark]:
     yield from magical(w)
     yield from airflow(w)
     yield from currents(w)
+    if network := w.find(Water):
+        yield from drainage(network)
     if sheet := w.find(Ice):
         for body in addressable(sheet.glaciers):
             yield Mark(
@@ -359,3 +363,50 @@ def marine_mark(p: Passage, layer: str, kind: str, group: str) -> Mark:
         causes=(p.source,),
         links=(("Pressure source", p.source),),
     )
+
+
+def drainage(network: Water) -> Iterator[Mark]:
+    channels: dict[int, UUID] = {}
+    for river in addressable(network.rivers):
+        reach = river.domain
+        channels[reach.cells.item(0)] = river.id
+        width, depth = reach.dimensions
+        links = (("drains-into", reach.downstream),) if reach.downstream else ()
+        yield Mark(
+            river.id,
+            "rivers",
+            "river",
+            "Watercourses",
+            river.geometry,
+            {
+                "form": reach.form.key,
+                "hierarchy": hierarchy(reach.discharge),
+                "dischargeM3S": reach.discharge,
+                "catchmentKm2": reach.area_m2 / 1e6,
+                "gradient": reach.gradient,
+                "widthM": width,
+                "depthM": depth,
+                "outlet": reach.outlet,
+            },
+            links=links,
+        )
+    for lake in addressable(network.lakes):
+        basin = lake.domain
+        channel = channels.get(basin.outlet) if basin.outlet is not None else None
+        yield Mark(
+            lake.id,
+            "lakes",
+            "lake",
+            "Lakes",
+            lake.geometry,
+            {
+                "form": basin.form.key,
+                "stageM": basin.stage_m,
+                "sillM": basin.sill_m,
+                "depthM": basin.depth_m,
+                "saline": basin.saline,
+                "inflowM3S": basin.inflow,
+                "outflowM3S": basin.outflow,
+            },
+            links=(("outlet", channel),) if channel else (),
+        )

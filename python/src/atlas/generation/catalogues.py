@@ -9,7 +9,7 @@ from pydantic import Field, JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, Record
 
-from .copperhead.catalogues import chains, coasts, glaciers, islands, plans, tectonics
+from .copperhead.catalogues import chains, coasts, glaciers, islands, plans, tectonics, water
 from .copperhead.catalogues.kinds import ChainKind, CoastKind, IslandKind
 from .copperhead.catalogues.landforms import profiles, settings
 from .copperhead.catalogues.magic import systems
@@ -149,6 +149,20 @@ TABLES: tuple[Listed, ...] = (
         about="Bodies of land ice and the work they do on the ground.",
         group="landforms",
         rows=glaciers.FORMS,
+    ),
+    Table(
+        id="riverForms",
+        name="River forms",
+        about="Bank confinement, bends and hydraulic dimensions.",
+        group="landforms",
+        rows=water.RIVERS,
+    ),
+    Table(
+        id="lakeForms",
+        name="Lake forms",
+        about="Shorelines on steep and shelving beds.",
+        group="landforms",
+        rows=water.LAKES,
     ),
     Table(
         id="magic",

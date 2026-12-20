@@ -1,0 +1,85 @@
+"""Channels, lakes and their common drainage graph. Cell references are row-major."""
+
+from dataclasses import dataclass
+from uuid import UUID
+
+import numpy as np
+
+from atlas.generation.copperhead.arrays import Field, Indices
+from atlas.generation.copperhead.catalogues.water import LakeForm, RiverForm
+from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.subjects import Family
+
+
+@dataclass(frozen=True)
+class River:
+    form: RiverForm
+    cells: Indices
+    discharge: float
+    area_m2: float
+    gradient: float
+    downstream: UUID | None
+    outlet: str
+
+    @property
+    def dimensions(self) -> tuple[float, float]:
+        return self.form.dimensions(self.discharge)
+
+
+@dataclass(frozen=True)
+class Lake:
+    basin: int
+    form: LakeForm
+    stage_m: float
+    sill_m: float
+    depth_m: float
+    inflow: float
+    outflow: float
+    saline: bool
+    outlet: int | None
+
+
+@dataclass(frozen=True)
+class Drainage:
+    target: Indices
+    area: Field
+    discharge: Field
+    depth: Field
+    basins: Indices
+
+    def wet_labels(self) -> Indices:
+        """Wet basin identity on the surface grid."""
+        return self.basins.reshape(self.depth.shape)
+
+    def edges(self) -> Indices:
+        """Exclude in-lake transfers to the balance node from boundary inflow."""
+        return np.flatnonzero(
+            np.not_equal(self.target, np.arange(self.target.size))
+            & (np.equal(self.basins, 0) | np.not_equal(self.basins, self.basins[self.target]))
+            & (self.discharge > 0)
+        )
+
+
+@dataclass(frozen=True)
+class Water:
+    grid: Grid
+    wraps: bool
+    drainage: Drainage
+    rivers: Family[River]
+    lakes: Family[Lake]
+
+    @property
+    def period(self) -> float | None:
+        return self.grid.step * self.grid.x.size if self.wraps else None
+
+    def stages(self) -> Field:
+        """Standing-water elevations for a child that intersects only part of a lake."""
+        labels = self.drainage.basins
+        levels = np.full(int(labels.max()) + 1, -np.inf)
+        for lake in self.lakes.resolved:
+            levels[lake.domain.basin] = lake.domain.stage_m
+        return levels[labels].reshape(len(self.grid.y), len(self.grid.x))
+
+    def positions(self, cells: Indices) -> tuple[Field, Field]:
+        row, col = np.divmod(cells, len(self.grid.x))
+        return self.grid.x[col], self.grid.y[row]

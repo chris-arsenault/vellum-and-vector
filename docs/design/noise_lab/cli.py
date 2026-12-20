@@ -17,6 +17,11 @@ DEFAULT_OUT = topo.REPO_ROOT / ".artifacts" / "noise-lab" / "out"
 
 
 def register_landforms(sub):
+    water = sub.add_parser("water", help="Inspect drainage and compare production channel and shore forms")
+    water.add_argument("--seed", type=int, default=7)
+    water.add_argument("--out", type=Path, default=DEFAULT_OUT / "water")
+    water.add_argument("--bounds", type=float, nargs=4)
+    water.add_argument("--resume", action="store_true", help="Reuse the local pre-water terrain")
     study = sub.add_parser("ice", help="Inspect generated ice on a world and region")
     study.add_argument("--seed", type=int, default=7)
     study.add_argument("--out", type=Path, default=DEFAULT_OUT / "ice")
@@ -197,6 +202,10 @@ def main():
             paths = inspect_image(args.path, args.out, args.compare, args.crop, args.channel, args.threshold)
         except (OSError, ValueError) as error:
             parser.error(str(error))
+    elif args.cmd == "water":
+        from .features import water
+
+        paths = water.render(args.out, args.seed, args.bounds, args.resume)
     elif args.cmd == "ice":
         from .features import ice
 

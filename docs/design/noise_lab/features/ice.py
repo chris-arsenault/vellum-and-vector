@@ -210,13 +210,13 @@ def render(out: Path, seed: int, bounds: list[float], resume: bool):
         if tuple(bounds) != local.scale.bounds:
             raise ValueError("The saved region has different bounds")
         timings = {}
-        world = advance(before, timings=timings)
+        world = advance(before, through="ice", timings=timings)
         print(f"World Ice {timings['ice']:.2f} s")
-        child = advance(local, world, timings=timings)
+        child = advance(local, world, through="ice", timings=timings)
         print(f"Regional Ice {timings['ice']:.2f} s")
     else:
-        world = generate(Run(seed, Scale()))
-        child = region(world, tuple(bounds))
+        world = generate(Run(seed, Scale()), through="ice")
+        child = region(world, tuple(bounds), through="ice")
         for name, w in (("moisture.chg", world), ("region-moisture.chg", child)):
             (out / name).write_bytes(checkpoint.encode(rewind(w, "ice")))
     path = out / f"ice_s{seed}.png"

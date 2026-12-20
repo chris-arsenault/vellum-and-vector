@@ -91,6 +91,31 @@ fn gaussian<'py>(
 }
 
 #[pyfunction]
+fn spill_paths<'py>(
+    py: Python<'py>,
+    shape: [usize; 2],
+    heights: PyBuffer<f64>,
+    flags: PyBuffer<f64>,
+    wraps: bool,
+) -> PyResult<(
+    Bound<'py, PyBytes>,
+    Bound<'py, PyBytes>,
+    Bound<'py, PyBytes>,
+)> {
+    let h = grid(py, shape, heights)?;
+    let mask = grid(py, shape, flags)?;
+    if h.len() > i32::MAX as usize {
+        return Err(PyValueError::new_err("Too many cells for packed paths"));
+    }
+    let (level, receiver, rank) = py.detach(|| physical_grid::spill_paths(&h, &mask, shape, wraps));
+    Ok((
+        samples(py, &level)?,
+        PyBytes::new(py, bytemuck::cast_slice(&receiver)),
+        PyBytes::new(py, bytemuck::cast_slice(&rank)),
+    ))
+}
+
+#[pyfunction]
 fn drainage<'py>(
     py: Python<'py>,
     shape: [usize; 2],
@@ -296,6 +321,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gaussian, m)?)?;
     m.add_function(wrap_pyfunction!(incise, m)?)?;
     m.add_function(wrap_pyfunction!(drainage, m)?)?;
+    m.add_function(wrap_pyfunction!(spill_paths, m)?)?;
     m.add_function(wrap_pyfunction!(talus, m)?)?;
     m.add_function(wrap_pyfunction!(raster_segments, m)?)?;
     m.add_function(wrap_pyfunction!(project_profile, m)?)?;

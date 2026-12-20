@@ -10,7 +10,7 @@ from atlas.generation.copperhead.arrays import Field, Mask
 from atlas.generation.copperhead.catalogues.glaciers import CAP, Controls, Form, free_surface
 from atlas.generation.copperhead.families.glaciers import Bodies, outline
 from atlas.generation.copperhead.families.resolution import View
-from atlas.generation.copperhead.grid import Grid, finer, smoothstep
+from atlas.generation.copperhead.grid import Grid, components, finer, smoothstep
 from atlas.generation.copperhead.products.ice import Ice, Instructions, Meltwater
 from atlas.generation.copperhead.products.terrain import LAND_MAJORITY, Surface
 from atlas.generation.copperhead.scale import Scale
@@ -18,7 +18,7 @@ from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.copperhead.subjects import Family
 
 from .flow import Laws
-from .ground import FIRN_BALANCE_M, Climate, Ground, Work, components, work
+from .ground import FIRN_BALANCE_M, Climate, Ground, Work, work
 
 __all__ = ["Climate", "Controls", "Ground", "Inputs", "Laws", "finish", "work"]
 

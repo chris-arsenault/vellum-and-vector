@@ -137,6 +137,9 @@ def incise(
     controls: tuple[float, float, float, float, float, float, float, float, float],
     iters: int,
 ) -> tuple[bytes, bytes]: ...
+def spill_paths(
+    shape: tuple[int, int], heights: memoryview[float], flags: memoryview[float], wraps: bool
+) -> tuple[bytes, bytes, bytes]: ...
 def drainage(shape: tuple[int, int], heights: memoryview[float]) -> tuple[bytes, bytes, bytes]: ...
 def talus(
     shape: tuple[int, int],

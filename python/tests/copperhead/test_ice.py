@@ -11,10 +11,10 @@ from atlas.generation import checkpoint
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues.glaciers import CAP, TONGUE, Controls
 from atlas.generation.copperhead.catalogues.magic import aurora, fire
-from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.grid import Grid, downhill
 from atlas.generation.copperhead.processes import ice
 from atlas.generation.copperhead.processes.ice import flood
-from atlas.generation.copperhead.processes.ice.flow import Network, downhill
+from atlas.generation.copperhead.processes.ice.flow import Network
 from atlas.generation.copperhead.processes.stages import rewind
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.climate import Episode, Temperature, WorldPast

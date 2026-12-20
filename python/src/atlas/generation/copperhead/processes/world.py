@@ -25,6 +25,7 @@ from atlas.generation.copperhead.catalogues.magic import (
     veil,
 )
 from atlas.generation.copperhead.catalogues.magic.hallowed import Diversion, Parting
+from atlas.generation.copperhead.catalogues.water import Controls as WaterControls
 from atlas.generation.copperhead.controls import Controls
 from atlas.generation.copperhead.patches import Deformation
 from atlas.generation.copperhead.products.climate import (
@@ -57,6 +58,7 @@ from atlas.generation.copperhead.products.magic import (
 )
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
+from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.scale import Bounds, Scale
 from atlas.generation.copperhead.spatial import Geometry, area
 
@@ -92,6 +94,7 @@ class Run:
 
     ice: glaciers.Controls = field(default_factory=glaciers.Controls)
     ice_instructions: IceInstructions = field(default_factory=IceInstructions)
+    water: WaterControls = field(default_factory=WaterControls)
 
     def within(self, bounds: Bounds, sampling: Scale | None = None) -> Self:
         """The same choices for a map inside this one, drawn to its own limits."""
@@ -128,6 +131,10 @@ class World:
         return replace(self, products=(*kept, *products))
 
     # What each process made.
+
+    @property
+    def water(self) -> Water:
+        return self.read(Water)
 
     @property
     def ice(self) -> Ice:

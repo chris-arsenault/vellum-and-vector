@@ -7,17 +7,24 @@ import numpy as np
 import shapely as geo
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.arrays import Field, Indices, Mask, key
+from atlas.generation.copperhead.arrays import Field, Mask, key
 from atlas.generation.copperhead.catalogues.glaciers import CAP, TONGUE, Controls
 from atlas.generation.copperhead.chance import Spectrum
-from atlas.generation.copperhead.grid import Grid, finer, fractal2d, smoothstep
+from atlas.generation.copperhead.grid import (
+    Grid,
+    components,
+    downhill,
+    finer,
+    fractal2d,
+    smoothstep,
+)
 from atlas.generation.copperhead.patches import Deformation
 from atlas.generation.copperhead.products.climate import Temperature, WorldPast
 from atlas.generation.copperhead.products.ice import Ice, Instructions
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.spatial import union
 
-from .flow import Flow, Laws, Network, downhill
+from .flow import Flow, Laws, Network
 
 
 @dataclass(frozen=True)
@@ -67,20 +74,6 @@ class Work:
     inherited: Field
     change: Deformation
     deposits: Field
-
-
-def components(mask: Mask, *, wraps: bool) -> Indices:
-    labels = np.zeros(mask.shape, dtype=np.int64)
-    ndi.label(mask, structure=np.ones((3, 3)), output=labels)
-    if wraps:
-        # Merge the labels that touch along the cylindrical cut.
-        root = np.arange(labels.max() + 1)
-        for j in np.flatnonzero(mask[:, 0]):
-            for other in map(int, labels[max(0, j - 1) : j + 2, -1]):
-                if other and root[other] != root[labels[j, 0]]:
-                    root[root == root[other]] = root[labels[j, 0]]
-        labels = root[labels]
-    return labels
 
 
 def caps(mask: Mask, grid: Grid, *, wraps: bool) -> Mask:

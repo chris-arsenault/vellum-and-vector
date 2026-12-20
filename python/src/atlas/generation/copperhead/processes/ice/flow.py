@@ -2,13 +2,11 @@
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from itertools import product
-from math import hypot
 
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, Indices, Mask
-from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.grid import Grid, crossings, fronts
 from atlas.generation.copperhead.products.ice import Ice, Transport
 
 
@@ -32,59 +30,13 @@ class Flow:
     edges: Transport
 
 
-def downhill(
-    heights: Field, blocked: Mask, *, wraps: bool, mobility: Field | None = None
-) -> Indices:
-    """Greatest downhill speed, with self as a sink. Equal heights never form cycles."""
-    ids = np.arange(heights.size).reshape(heights.shape)
-    target = ids.copy()
-    grade = np.zeros_like(heights)
-    bed = np.where(blocked, np.inf, heights)
-    for dy, dx in product((-1, 0, 1), repeat=2):
-        if not (dx or dy):
-            continue
-        slope = (heights - np.roll(bed, (dy, dx), (0, 1))) / hypot(dy, dx)
-        if mobility is not None:
-            slope *= 1 + 0.85 * np.tanh(np.roll(mobility, (dy, dx), (0, 1)) - mobility)
-        if dy:
-            slope[0 if dy > 0 else -1, :] = 0
-        if dx and not wraps:
-            slope[:, 0 if dx > 0 else -1] = 0
-        take = (slope > grade) & ~blocked
-        target[take] = np.roll(ids, (dy, dx), (0, 1))[take]
-        grade[take] = slope[take]
-    return target.ravel()
-
-
 def crossing(parent: Ice, grid: Grid) -> tuple[Indices, Indices]:
     """Clip parent segments, including ones whose two endpoints lie outside."""
     edges = parent.transport
     x, y = edges.coordinates(parent.grid, edges.start)
     u, v = edges.coordinates(parent.grid, edges.end)
-    a, b, c, d = grid.centres
-    if parent.wraps:
-        period = parent.grid.step * len(parent.grid.x)
-        u += np.rint((x - u) / period) * period
-        shift = np.rint(((a + c) - (x + u)) / (2 * period)) * period
-        x += shift
-        u += shift
-    enter = np.full_like(x, -np.inf)
-    leave = np.full_like(x, np.inf)
-    for lo, hi, p, q in ((a, c, x, u), (b, d, y, v)):
-        left, right = lo - grid.step / 2, hi + grid.step / 2
-        moving = np.not_equal(q, p)
-        t = np.divide(left - p, q - p, out=np.zeros_like(p), where=moving)
-        s = np.divide(right - p, q - p, out=np.zeros_like(p), where=moving)
-        enter = np.where(moving, np.maximum(enter, np.minimum(t, s)), enter)
-        leave = np.where(moving, np.minimum(leave, np.maximum(t, s)), leave)
-        leave[~moving & ((p < left) | (p > right))] = -np.inf
-    index = np.flatnonzero((enter > 0) & (enter <= 1) & (leave > enter))
-
-    def cell(p: Field, q: Field, axis: Field) -> Indices:
-        value = p[index] + enter[index] * (q[index] - p[index])
-        return np.clip(np.rint((value - axis.item(0)) / grid.step).astype(int), 0, len(axis) - 1)
-
-    return index, cell(y, v, grid.y) * len(grid.x) + cell(x, u, grid.x)
+    period = parent.grid.step * len(parent.grid.x) if parent.wraps else None
+    return crossings(grid, (x, y), (u, v), period)
 
 
 @dataclass(frozen=True)
@@ -101,13 +53,7 @@ class Network:
     def layers(self, moving: Mask) -> Iterator[Indices]:
         """Visit each dry cell once, after its last tributary arrives."""
         land = self.land.ravel()
-        pending = np.bincount(self.target[moving], minlength=self.target.size)
-        front = np.flatnonzero(np.equal(pending, 0) & land)
-        while front.size:
-            yield front
-            receivers = self.target[front[moving[front]]]
-            np.subtract.at(pending, receivers, 1)
-            front = np.unique(receivers[np.equal(pending[receivers], 0) & land[receivers]])
+        return fronts(self.target, land, moving)
 
     def route(self, snow: Field, ablation: Field, parent: Ice | None = None) -> Flow:
         area = self.grid.step**2
