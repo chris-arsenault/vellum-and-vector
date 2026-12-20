@@ -144,10 +144,10 @@ class Layer(Mapping[UUID, Occurrence]):
 class FireLayer(Layer):
     systems: tuple[FireSystem, ...]
 
-    def active(self, grid: Grid) -> Field:
+    def active(self, grid: Grid, quantity: str = "energy") -> Field:
         """Select geothermal sources before combining overlapping footprints."""
         ids = [uid for uid, item in self.items() if geothermal(item.source.style)]
-        return self.sample(grid, "energy", ids=ids)
+        return self.sample(grid, quantity, ids=ids)
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,7 @@
 """Planetary pressure and circulation, before exposure to local terrain."""
 
 from dataclasses import dataclass
-from math import cos, radians, sin
+from math import asinh, cos, radians, sin
 
 import numpy as np
 
@@ -63,6 +63,21 @@ def pressure_response(s: Stations, forcing: Field) -> Field:
     return s.blur(forcing, 3.0)
 
 
+REGIONAL_ARC = 10.0
+REGIONAL_GAIN = 3.5
+BELT_GRADIENT = 0.064  # pressure per degree of arc in an ordinary prevailing wind
+
+
+def regional_pressure(s: Stations, seed: int, forcing: Field) -> Field:
+    """Bend the outer pressure field with the same regional eddies for all sources."""
+    reach = s.degrees(REGIONAL_ARC)
+    x, y = s.points()
+    east = s.noise(seed, "climate.wind.drift.east", 4 * reach, 3)
+    north = s.noise(seed, "climate.wind.drift.north", 4 * reach, 3)
+    broad = s.blur(forcing, REGIONAL_ARC)
+    return REGIONAL_GAIN * s.read(broad, x + reach * east, y + reach * north)
+
+
 def planetary_pressure(s: Stations, seed: int, controls: WindControls, forcing: Field) -> Pressure:
     offshore = np.maximum(-s.coast, 0.0)
     widest = offshore.max(axis=1, keepdims=True)
@@ -88,19 +103,20 @@ def prevailing(s: Stations, pressure: Field, controls: WindControls) -> Flow:
     east, north = s.spacing()
     gx, gy = s.gradient(pressure)
     gx, gy = gx / east, gy / north
-    typical = max(float(np.hypot(gx, gy).mean()), np.finfo(float).tiny)
     steer = np.clip(np.sin(lat) / sin(radians(15)), -1, 1)
     cross = np.where(s.coast > 0, 0.5, 0.25)
-    u = (-gy * steer - cross * gx) / typical
-    v = (gx * steer - cross * gy) / typical
-    magnitude = np.hypot(u, v)
-    speed = s.blur(magnitude / max(float(magnitude.mean()), np.finfo(float).tiny), 2.0)
+    u = -gy * steer - cross * gx
+    v = gx * steer - cross * gy
+    # Keep concentrated gradients. Increasing drag at high speed moderates a jet
+    # without flattening it or weakening the wind elsewhere on the planet.
+    drive = np.hypot(u, v) / BELT_GRADIENT
+    speed: Field = np.arcsinh(0.65 * drive**1.6) / asinh(0.65)
     u, v = unit(u, v)
     if controls.bearing_degrees is not None:
         theta = radians(controls.bearing_degrees)
         u, v = np.full_like(u, cos(theta)), np.full_like(v, sin(theta))
         speed = np.maximum(1.0, speed)
-    speed = controls.strength * (0.35 + 0.65 * np.minimum(speed, 1.8))
+    speed = controls.strength * speed
     return Flow(u * speed, v * speed, speed)
 
 

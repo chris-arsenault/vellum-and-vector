@@ -176,3 +176,43 @@ def test_child_edge_uses_resolved_terrain() -> None:
     local = inside(weather(grid, ground, water_c=0), parent.wind)
     child = climate.temperature(local, 7, parent=old)
     assert child.adjustment_c.item(25, 0) < -5
+
+
+def test_a_fast_southerly_carries_tropical_heat_into_cold_country() -> None:
+    chart = Scale(cylindrical=False)
+    grid = Grid.cover(chart.bounds, 100000)
+    x, _ = grid.points()
+    ground = x * 0
+    air = weather(grid, ground)
+    stations = climate.Stations(grid, ground, x + 1e6, wraps=False, chart=chart)
+
+    def blowing(speed: float) -> Field:
+        surface = Flow(ground, ground + speed, ground + abs(speed))
+        wind = replace(air.wind, surface=surface)
+        result = climate.temperature(replace(air, wind=wind, stations=stations), 7)
+        return result.background_c
+
+    jet = blowing(3.0)
+    breeze = blowing(0.3)
+    assert jet[-2, :].mean() > breeze[-2, :].mean() + 15
+    assert jet[15, :].mean() < breeze[15, :].mean() - 10
+
+
+def test_plumes_follow_wind_and_a_crop_keeps_the_remote_source() -> None:
+    x, y = GRID.points()
+    air = weather(GRID, x * 0)
+    hot = fire.warming_c(np.where((x > 6e5) & (x < 7e5) & (y > 5e5), 5.0, 0.0))
+    cold = -aurora.cooling_c(np.where((x > 6e5) & (x < 7e5) & (y < 5e5), 1.0, 0.0), x * 0)
+    surface = Flow(x * 0 + 3, x * 0, x * 0 + 3)
+    wind = replace(air.wind, surface=surface)
+    sky = replace(air, wind=wind, sources=(("fire", hot), ("aurora", cold)))
+    broad = climate.temperature(sky, 7)
+    plumes = dict(broad.plumes)
+    assert plumes["fire"][35, 65] > 4
+    assert plumes["aurora"][12, 65] < -1
+    assert plumes["fire"][12, 65] < 0.1
+    assert plumes["fire"][35, 20] < 0.1
+    crop = Grid.cover((1.2e6, 6e5, 1.4e6, 8e5), 5000)
+    local = inside(weather(crop, np.zeros_like(crop.points()[0])), wind)
+    child = climate.temperature(local, 7, parent=broad)
+    assert dict(child.plumes)["fire"].mean() > 4

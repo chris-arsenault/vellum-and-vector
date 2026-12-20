@@ -371,6 +371,12 @@ class View:
         return (0.0,) if self.period is None else (0.0, -self.period, self.period)
 
 
+def addressable[D](family: Family[D]) -> tuple[Subject[D], ...]:
+    """Keep sub-resolution bodies in the physical field until their span resolves."""
+    limit = family.resolve_m or 0.0
+    return tuple(s for s in family.resolved if s.pinned or s.radii.localize_m >= limit)
+
+
 def resolve[D, G](
     view: View,
     parent: Family[D],

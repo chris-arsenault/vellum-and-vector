@@ -210,13 +210,16 @@ class Thermal:
     maritime_cost_m: Field
     anchors: tuple[Bearing, ...]
     marine_c: Field
+    plumes: tuple[tuple[str, Field], ...] = ()
 
     def read(self, values: Field, x: Field, y: Field) -> Field:
         return self.grid.linear(values, x, y, wraps=self.wraps)
 
-    def sample(self, x: Field, y: Field, change_c: Field, swing: Field) -> Temperature:
+    def sample(
+        self, x: Field, y: Field, change_c: Field, swing: Field, *, local_c: Field | float = 0.0
+    ) -> Temperature:
         """Apply the world's magic on these stations, then any authored temperature."""
-        mean = self.read(self.background_c + self.adjustment_c + change_c, x, y)
+        mean = self.read(self.background_c + self.adjustment_c + change_c, x, y) + local_c
         for anchor in self.anchors:
             mean += anchor.weight(x, y, self.period) * (anchor.value - mean)
         return Temperature(mean, self.read(self.seasonal_range_c * swing, x, y))

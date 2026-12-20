@@ -17,6 +17,20 @@ DEFAULT_OUT = topo.REPO_ROOT / ".artifacts" / "noise-lab" / "out"
 
 
 def register_landforms(sub):
+    study = sub.add_parser("ice", help="Inspect generated ice on a world and region")
+    study.add_argument("--seed", type=int, default=7)
+    study.add_argument("--out", type=Path, default=DEFAULT_OUT / "ice")
+    study.add_argument("--bounds", type=float, nargs=4, default=[3780000, 2570000, 4060000, 2850000])
+    study.add_argument("--resume", action="store_true", help="Reuse the pre-ice world and regional terrain")
+
+    placement = sub.add_parser("ice-placement", help="Compare Aurora and Fire on two seed 7 regions")
+    placement.add_argument("--out", type=Path, default=DEFAULT_OUT / "ice")
+    placement.add_argument("--resume", action="store_true", help="Reuse saved terrain and weather")
+
+    ice = sub.add_parser("glaciers", help="Compare three glacier forms on matched mountain terrain")
+    ice.add_argument("--seed", type=int, default=7)
+    ice.add_argument("--out", type=Path, default=DEFAULT_OUT / "glaciers")
+
     p_mtn = sub.add_parser("mountains", help="Render 9-type Latin-square mountain sheets + stages + 1x/5x/25x zoom")
     p_mtn.add_argument("--seed", type=int, default=7)
     p_mtn.add_argument("--out", type=Path, default=DEFAULT_OUT)
@@ -183,6 +197,18 @@ def main():
             paths = inspect_image(args.path, args.out, args.compare, args.crop, args.channel, args.threshold)
         except (OSError, ValueError) as error:
             parser.error(str(error))
+    elif args.cmd == "ice":
+        from .features import ice
+
+        paths = ice.render(args.out, args.seed, args.bounds, args.resume)
+    elif args.cmd == "ice-placement":
+        from .features import ice_placement
+
+        paths = ice_placement.render(args.out, args.resume)
+    elif args.cmd == "glaciers":
+        from .features import glacier_gallery
+
+        paths = glacier_gallery.render(args.out, args.seed)
     elif args.cmd == "mountains":
         from .features import mountains
 

@@ -19,7 +19,7 @@ from atlas.generation.publication import Inputs
 from atlas.generation.requests import Defaults, Ground, Progress, Source
 from atlas.generation.schedule import Schedule
 
-from .geology_editor import climate_controls, edit, preview
+from .geology_editor import climate_controls, edit, ice_controls, preview
 
 
 @dataclass(frozen=True)
@@ -132,8 +132,12 @@ class CopperDraft:
             raise ValueError("Compute the geology before editing it")
         world, regional = self.world, self.place.parent is not None
         if change.get("kind") == "processControls":
-            run = climate_controls(world.run, change, regional=regional)
             owner = change.get("owner")
+            run = (
+                ice_controls(world.run, change.get("controls"))
+                if owner == "ice"
+                else climate_controls(world.run, change, regional=regional)
+            )
             # Climate conditions restart at their own process and keep the ground.
             kept = () if owner == "world-past" else rewind(world, str(owner)).products
         else:

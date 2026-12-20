@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glacier study · SEED</title>
+<style>
+*{box-sizing:border-box}
+body{background:#101c26;color:#edf4f5;font:16px/1.45 system-ui,sans-serif;margin:0 auto;max-width:1160px;padding:3vh 24px}
+header,nav,section,footer{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+h1{font:normal 38px Georgia,serif;margin:0}
+p{margin:6px 0 20px;color:#b5c5cc}
+small{color:#89dded;letter-spacing:.12em;text-transform:uppercase}
+button,select{font:inherit;background:#1b3040;color:white;border:1px solid #465b6a;border-radius:5px;padding:7px 13px;cursor:pointer}
+button[aria-pressed=true]{color:#112833;background:#89dded;border-color:#89dded}
+button:hover,select:hover{border-color:white}
+nav{gap:6px}
+main{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0 10px}
+label{display:flex;align-items:center;gap:8px;color:#abc1cb}
+main select{flex:1;min-width:0}
+figure{margin:9px 0 0;overflow:hidden;cursor:zoom-in}
+img{display:block;width:100%;aspect-ratio:1;transform-origin:var(--focus)}
+.zoom img{transform:scale(2.4)}
+.zoom figure{cursor:zoom-out}
+a{color:#89dded;text-underline-offset:3px}
+footer{padding-top:16px;border-top:1px solid #35505e;font-size:14px}
+@media(max-width:700px){body{padding:12px}main{gap:4px}main label{display:block}select{width:100%}button,select{font-size:14px;padding:6px}}
+</style>
+<header><h1>What does ice add?</h1><small>Noise Lab &nbsp; / &nbsp; Seed SEED &nbsp; / &nbsp; 40 km</small></header>
+<p>Compare the same mountain range with and without glacial carving. Each setting changes one control from medium.</p>
+<section><nav aria-label="Glacier form"></nav><label>Setting <select id="setting"></select></label><button id="swap">Swap sides</button></section>
+<main>
+<div><label>Left <select id="left"></select></label><figure><img id="before" alt=""></figure></div>
+<div><label>Right <select id="right"></select></label><figure><img id="after" alt=""></figure></div>
+</main>
+<p>Click either map to enlarge the same area on both. Click again to reset. To isolate the terminal ridges, compare <strong id="minus"></strong> with <strong>Exposed bed</strong>.</p>
+<p>Both ice views smooth the surface over their own bed. <strong>Fixed thickness</strong> places the ice from the carved bed directly on the original rock.</p>
+<footer><small>Full sheets</small>SHEETS</footer>
+<script>
+const original="ORIGINAL",data=PANELS;
+const byId=id=>document.getElementById(id);
+let form="Alpine";
+const setting=byId("setting"),left=byId("left"),right=byId("right");
+function show(){
+  const views=data[form][setting.value];
+  for(const [side,img] of [[left,byId("before")],[right,byId("after")]]){
+    img.src=views[side.value]||original;
+    img.alt=form+" · "+setting.value+" · "+side.value;
+  }
+}
+function selectForm(name){
+  form=name;
+  const views=data[form][setting.value];
+  for(const button of document.querySelectorAll("nav button"))button.setAttribute("aria-pressed",button.textContent===name);
+  for(const side of [left,right]){
+    let prior=side.value||(side===left?"Ice only":"Ice + worked bed");
+    side.replaceChildren(...["Original",...Object.keys(views)].map(label=>new Option(label,label)));
+    side.value=prior==="Original"||views[prior]?prior:"Trough";
+  }
+  byId("minus").textContent=views["Trough + bowls"]?"Trough + bowls":"Trough";
+  show();
+}
+for(const label of Object.keys(data[form]))setting.add(new Option(label,label));
+for(const name of Object.keys(data)){
+  const b=document.createElement("button");
+  b.textContent=name;b.onclick=()=>selectForm(name);document.querySelector("nav").append(b);
+}
+for(const el of [left,right,setting])el.onchange=show;
+byId("swap").onclick=()=>{[left.value,right.value]=[right.value,left.value];show()};
+const maps=document.querySelector("main");
+for(const panel of document.querySelectorAll("figure"))panel.onclick=e=>{
+  const r=panel.getBoundingClientRect();
+  maps.style.setProperty("--focus",[(e.clientX-r.x)/r.width,(e.clientY-r.y)/r.height].map(t=>100*t+"%").join(" "));
+  maps.classList.toggle("zoom");
+};
+selectForm(form);
+</script>
+</html>

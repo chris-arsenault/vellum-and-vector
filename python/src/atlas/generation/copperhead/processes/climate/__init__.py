@@ -8,7 +8,14 @@ from .lines import streamlines
 from .maritime import Links
 from .moisture import Exchange, MoistureInputs, moisture
 from .ocean import SeaInputs, ocean, upwelling_c
-from .planetary import Pressure, circulation, history, planetary_pressure, pressure_response
+from .planetary import (
+    Pressure,
+    circulation,
+    history,
+    planetary_pressure,
+    pressure_response,
+    regional_pressure,
+)
 from .stations import Stations, survey
 from .thermal import ThermalInputs, temperature
 
@@ -29,6 +36,7 @@ __all__ = [
     "ocean",
     "planetary_pressure",
     "pressure_response",
+    "regional_pressure",
     "streamlines",
     "survey",
     "temperature",

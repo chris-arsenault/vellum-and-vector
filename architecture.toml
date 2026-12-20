@@ -234,6 +234,19 @@ public_contracts = [
 ]
 authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
 
+[components."copperhead.processes.ice"]
+role = "process"
+responsibility = "Resolve connected ice, glacial work and inland meltwater from weather, ground and incoming flow."
+paths = ["python/src/atlas/generation/copperhead/processes/ice/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.ice"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+]
+authorities = ["docs/design/copperhead-hydrology.md"]
+
 [components."copperhead.processes.landforms"]
 forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
 role = "process"

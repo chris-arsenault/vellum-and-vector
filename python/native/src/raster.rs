@@ -64,13 +64,14 @@ pub fn raster_samples(
 }
 
 /// The shared terrain writer emits one GeoTIFF including all display bands and overviews.
-#[pyfunction]
+#[pyfunction(signature=(grid,heights,wraps,coverage,surface=None))]
 pub fn terrain_raster<'py>(
     py: Python<'py>,
     grid: &str,
     heights: pyo3::buffer::PyBuffer<f32>,
     wraps: bool,
     coverage: Option<&[u8]>,
+    surface: Option<(pyo3::buffer::PyBuffer<f32>, &[u8])>,
 ) -> PyResult<(String, Bound<'py, PyBytes>)> {
     use atlas_publication::{geotiff::Seam, heightmap, raster::RasterGrid};
     use pyo3::exceptions::PyValueError;
@@ -82,11 +83,18 @@ pub fn terrain_raster<'py>(
         ));
     }
     let values = heights.to_vec(py)?;
+    let ice = surface
+        .map(|(t, marine)| t.to_vec(py).map(|v| (v, marine)))
+        .transpose()?;
     let seam = if wraps { Seam::Wraps } else { Seam::Open };
     let encoded = py
         .detach(|| {
             let mask = coverage.map(|v| v.iter().map(|n| *n != 0).collect::<Vec<_>>());
-            heightmap::encode_with(grid, &values, mask.as_deref(), seam)
+            let cover = ice.as_ref().map(|(v, marine)| heightmap::IceSurface {
+                thickness_km: v,
+                marine,
+            });
+            heightmap::encode_surface(grid, &values, mask.as_deref(), seam, cover)
         })
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     let source =

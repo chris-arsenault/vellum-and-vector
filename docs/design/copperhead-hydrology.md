@@ -1,4 +1,4 @@
-# Copperhead hydrology proposal
+# Copperhead hydrology
 
 Keep the two outcomes in the [existing process plan](../../python/src/atlas/generation/processes.py).
 **Ice** supplies the worked bed, ice cover, deposits and sources of meltwater.
@@ -9,8 +9,7 @@ third pass to find them on the finished map.
 
 ## Implementation order
 
-These are harness milestones within those two processes. Each should work
-on a parent and a refinement before moving on.
+Ice is implemented. The remaining slices describe the proposed Water process.
 
 | Slice | Working result | What to demonstrate |
 | --- | --- | --- |
@@ -29,161 +28,101 @@ second supplies downstream discharge. Keep catchment area, discharge,
 gradient, dimensions and connectivity on the network. Give later forms
 their host reach, lake or mouth directly.
 
-## What can run first
+## Ice in Copperhead
 
-The climate stages supply ice with what it needs. A finished
-[World](../../python/src/atlas/generation/copperhead/processes/world.py)
-answers mean air temperature and seasonal range in °C and annual
-precipitation in mm at any point. Marine exposure and storminess are held on
-its climate stations. `WorldPast` holds the
-cooling, rainfall and sea level of the glacial maximum. Ice owns neither
-climate generation nor magic source placement. The
-[product requirements](../product-spec.md) for Fire-driven basal melt
-and Aurora charge transport belong with their eventual physical inputs.
-An Aurora association alone does not implement those interactions.
+[Ice](../../python/src/atlas/generation/copperhead/processes/ice/) runs after
+Moisture. The pre-ice ground remains available for climate sampling and for
+refining a child's geology. The ground on the finished World includes the
+work of Ice. Rewinding Ice removes its products and its changes to the bed,
+including changes diverted by Hallowed ground.
 
-## Ice design
+### What authors can see
 
-### What owns what
+One [glacier family](../../python/src/atlas/generation/copperhead/families/glaciers.py)
+uses two [catalogue entries](../../python/src/atlas/generation/copperhead/catalogues/glaciers.py).
 
-Use the [World](../../python/src/atlas/generation/copperhead/processes/world.py)
-for the initial bed in metres, connected marine water, coast distance,
-substrate, existing landforms and protected sites. Preserve V2's extent,
-persistence, tongue reach, density, marine and shaping controls, exact
-edge pins and directed downhill routes.
-
-| Representation | Responsibility |
+| Body | What distinguishes it |
 | --- | --- |
-| Realized fields | Snow and ice margins, active cover, seasonal and perennial marine cover, relict extent, bed displacement and surface deposits. A cover change can occur without a bed change. |
-| Flow graph | Sources, paths, joins, widths, incoming supply and terminal flux. It determines which tongue feeds which outlet. |
-| One glacier family | Addressable caps and stems, smaller occurrences in suitable tracts and the parts of established bodies. Retain identity, parentage, location uncertainty and influence. |
-| One glacier form catalogue | Carry over [the four V2 entries](../../crates/atlas-generation-v2/src/hydrology/glaciers.rs), their eligibility, weights, proportions, sections, work and decomposition. A cap dome comes from connected ice. Valley glaciers, cirques and terminal moraines respond to supply, history, slope and size. |
+| Ice cap | Connected accumulation covers enough ground to support a dome. Ice thickens away from the margins. Several tongues can drain the same cap. |
+| Glacier | Flow gathers into a tongue. A confined tongue widens into a piedmont lobe when the valley opens. |
 
-Keep balance and ablation as regime functions. Use existing substrate
-properties and typed till and outwash amendments. A sea-ice label, a
-deposit cell and a flow edge each have a direct representation already.
+Both forms can change the bed. The mountain and coastal catalogues still
+own their existing relief. Ice adds a broad scour under moving sheets and
+a deeper, wide trough beneath a tongue. Drift, exposed troughs and the
+extent of former ice stay on the ground or in the
+[product](../../python/src/atlas/generation/copperhead/products/ice.py).
+Cirques and moraines have no independent generation or publication step.
 
-### 1. Establish where ice can persist
+An author can set extent, persistence, marine cover, density and tongue
+reach through the existing ice controls. Density affects tongue width.
+A pinned polygon fixes a cap outline. A pinned line fixes a glacier route
+and its vertices must descend. Pins supply local ice along their footprint.
+The shaping footprint limits bed work. Protected areas, height anchors,
+graded ground and pinned formations keep their bed.
 
-Preserve the [V2 ice calculations](../../crates/atlas-generation-v2/src/hydrology/ice.rs)
-on area-bearing, jittered stations with neighbour links, masks and world
-wrap. The mesh is temporary. Keep continuous margins so outlines can cross
-between stations and a child can refine an edge.
+### From climate to flow
 
-* Present land ice uses a freezing reference of −3 + 8 × extent in °C.
-  Summer adds seasonal range × (0.42 − 0.16 × persistence) to mean
-  temperature. Convert precipitation to metres per year and multiply by
-  the snow fraction (5 − mean temperature) / 12 bounded to [0, 1].
-  Subtract 0.075 metres per year per positive degree of summer excess.
-  Accumulation requires over 0.06 metres per year remaining and summer
-  below the reference plus 4 °C. A flowing tongue can extend beyond it.
-* Keep the old mountain test with its altitude, snowfall and summer
-  requirements separate from the former sheet. The sheet shifts the
-  freezing reference by past cooling and can scar dry lowlands. Preserve
-  both histories where present ice covers old work.
-* At sea, use the separate summer and winter margins with marine control
-  and exposure. Give perennial cover precedence. Sea ice remains water.
-* Classify connected land ice by physical area, retaining V2's 2,500 km²
-  cap criterion. A crop of a known cap remains part of that cap.
+The World resolves snow temperature on the terrain grid. It corrects only
+the elevation difference between the ground and the interpolated weather
+stations. On high ground, crystal holding Aurora charge cools the snow
+further. A wet equatorial summit can keep ice while its foothills stay warm.
+Dark crystal supplies no cooling. Authored temperatures apply last.
 
-### 2. Route supply and resolve bodies
+Summer temperature and the snow fraction of annual rain determine how much
+snow survives. Former mountain ice needs elevation and snowfall. The glacial
+maximum cools ground with persistent snow more strongly than warm lowlands.
+A cold glacial maximum can also put a sheet on dry plains.
+The two climates route separately. Seasonal and perennial sea ice use
+winter and summer margins with marine exposure. Both remain water.
 
-Route present and former supply separately in descending bed order to
-strictly lower neighbours. Start with annual balance times station area.
-Subtract destination ablation using area, positive temperature excess and
-tongue reach. Carry gross gathered supply for width and surviving supply
-for onward flow. Retain the density and spacing response for recognizing
-stems while smaller contributions still feed the trunk. The strongest
-donor continues the trunk. Keep tributary joins explicit.
+Each cell chooses a strictly downhill neighbour using grade, substrate and
+spatially correlated basal roughness. Longitude joins across a cylindrical
+world. A Hallowed barrier blocks a route. At each join the process combines
+annual volumes from every donor before applying local losses. Gross supply
+sets the scale of a tongue. Surviving supply determines its reach.
+Active Fire cores and veins melt ice from below. Local heat spends the
+available snow and incoming ice before the process sizes a cap or tongue.
+A strong flow can cross a weak vein. Where the entire flow melts, the
+glacier ends and releases its water. Snow that melts on bare rock supplies
+no glacier outlet. Ice transports Aurora charge, which slows
+ablation and deepens sliding cuts. Some charge remains on the ground at
+a terminus and flushing reduces it.
 
-V2 builds feature records and then reconstructs family inputs from them.
-Pass the established caps, stems, pins and inherited subjects directly to
-the [shared resolver](../../python/src/atlas/generation/copperhead/families/resolution.py).
-Claim their footprints once against suitable tract area in km². Localize
-smaller occurrences from the remainder with the existing concentration,
-spacing, uncertainty and settlement rules. A new active tongue needs a
-source in the supply graph. Decompose established bodies into outlet
-tongues, headwall cirques and moraines where the terrain supports them.
-Keep historical troughs distinct from still-active stems.
+The larger of former and active scour sets the cut. Debris travels
+downhill beneath the ice and settles at low gradients, with deposition
+limited by local relief. The ice surface bridges small variations in the
+worked bed. A below-sea-level depression becomes marine only when connected
+to marine water. The effective land, coast and water mask follow the cut.
 
-### 3. Work the ground once
+### What Water receives
 
-Keep the broad sheet response to accumulated area, slope and permeability,
-including lowland scour, knobs, drumlins, steep dissection and flexure
-from current and former loads. Retain [downslope transport](../../crates/atlas-generation-v2/src/hydrology/work.rs)
-with free carriage under the sheet, slope-dependent capacity beyond it
-and limited room to deposit till at the margin and outwash below it.
+Ice keeps signed bed displacement, deposit depth, current and former
+thickness, sea cover, marine connectivity, retained annual snow, charge
+and the directed transport graph. An exposed inland terminus supplies its
+glacier identity, position and annual volume in cubic metres, including
+basal melt. Joins, enclosed lows beneath a cap, marine discharge, crop
+crossings and former ice supply no independent inland outlet.
 
-Use the routed axis and varying width for overdeepened U-shaped floors,
-steep walls, hanging tributaries, cirques, lateral ridges and terminal
-arcs. Respect shaping controls and protected peaks and valleys. Express
-the fine trough as the difference between its target section and the
-already worked broad bed. Apply that correction over its footprint through
-[Surface](../../python/src/atlas/generation/copperhead/products/terrain.py).
-Retain the net displacement for refinement and expose the resulting bed.
+Water will convert annual volumes to discharge. Decide in that slice
+how to account for precipitation already routed through ice when comparing
+with the V2 runoff calculation. Ice does not route rivers, solve lakes or
+change global sea level.
 
-The [alpine profiles](../../python/src/atlas/generation/copperhead/catalogues/landforms/profiles.py)
-and [coastal systems](../../python/src/atlas/generation/copperhead/catalogues/coastal_systems.py)
-already supply glaciated terrain from Noise Lab. Use that relief and its
-feature references as starting conditions. Reuse the shared path frame
-and form operations for sections. A pre-existing sound or cirque alone
-provides no evidence of current ice.
+### Refinement and inspection
 
-### 4. Hand off a usable bed and water sources
+Refine geology and weather against the parent before Ice. Sample the
+parent's signed displacement independently of elevation sign and add only
+the finer change on permitted ground. Carry deposits and refine the ice
+margin against local supply. A newly resolved hot vein can open a hole in
+both the inherited ice cover and the mapped cap. Parent flows crossing into
+the child bring
+gross supply, surviving volume, basal melt and charge. Local accumulation
+enters once. The shared resolver retains identities by overlap and keeps
+small patches in the cover until their physical span resolves.
 
-Allow ice to cut through sea level. Recompute marine connectivity through
-opened troughs from known marine water, including inherited connections
-outside the crop. A connected trough can become a fjord. An isolated
-negative basin stays available for the lake solve. Sample displacement
-independently of elevation sign. Refresh the affected coast, cover and
-outlet classifications without rerunning geology's shoreline constraints.
-
-Emit one inland melt source per actual active terminus with stem identity,
-position and annual volume in m³/year. Water converts this to m³/s. A join,
-crop crossing or former tongue supplies no separate melt. Marine discharge
-belongs to the ocean. Reserve ice storage and sea-level exchange for the
-world calculation. A child never moves global sea level.
-
-One accounting decision belongs in slice 2. V2 computes runoff from
-total station precipitation and then adds terminus melt. Keep retained
-snow available as a field so we can compare that baseline with excluding
-the water already routed through ice. Make any change to river discharge
-explicit in the water comparison.
-
-### 5. Refine a reach of ice
-
-Refine the parent's geology first. Transfer the parent's ice displacement
-over the refined geology with support-aware interpolation, then apply
-only the finer difference. Carry deposits and cover as realized fields.
-Select family members by influence, including bodies centred outside the
-child. Preserve established controls and recompute local margins and paths.
-
-For example, a crop may exclude both the cap and the glacier's toe.
-Bring in the stem identity, direction, width and gross and surviving
-external supply at the crossing. Add local accumulation and tributaries
-once. Pass the remaining supply out. The crop gets a worked valley with
-neither a new terminal moraine nor a melt source at its edge. A refinement
-containing the toe instead gets the outlet even if the cap is off-screen.
-Only the immediate parent is needed.
-
-## Implementation boundaries and inspection
-
-Python owns physical rules, controls, identities, classifications,
-catalogue choices, family resolution and composition. Use array operations
-and existing Rust chance, noise, forms, spatial and packed numerical
-operations. If routing or transport needs a native loop, pass packed
-neighbours, order, sources, losses and capacities into a reusable batch.
-Keep glacier policy and callbacks out of Rust.
-
-Start with the [existing ice cases](../../crates/atlas-generation-v2/src/hydrology/ice_tests.rs).
-Compare wet and dry cold slopes, a warm former sheet, a tributary join,
-and a coastal cut paired with an enclosed depression. Check the direction
-of change in cover, valley depth, deposits and delivered water.
-
-Then inspect a real alpine coast and child with verified ice and shoreline
-in frame. Show the incoming bed, bare worked bed, signed height change,
-cover, deposits, flow and outlets separately. Time ice alone on retained
-inputs, separating routing, resolution and ground work. Compare with V2
-on equivalent forcing and physical extent where possible. Report any
-input differences. No full-world rebuild or UI work is needed for this
-first inspection.
+The [constructed tests](../../python/tests/copperhead/test_ice.py) isolate
+joins, crossings, old ice, melt, protection, sea connectivity and pins.
+The [Noise Lab](noise_lab/README.md#generated-ice) compares the incoming bed,
+worked bed and cover on the same crop, and shows the signed change, former
+ice, drift, flow and outlets. The separate controlled glacier study lets an
+author compare alternative forms on matched mountain relief.

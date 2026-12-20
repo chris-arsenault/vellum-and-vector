@@ -122,6 +122,7 @@ fn raster_of(
     grid: RasterGrid,
     heights: &[f32],
     coverage: Option<&[bool]>,
+    surface: Option<IceSurface>,
     storage: &mut Coverage,
 ) -> io::Result<MapRaster> {
     let (low, high) = heights
@@ -144,7 +145,12 @@ fn raster_of(
                 0.
             },
         )?;
-        for (plane, value) in raster.planes.iter_mut().zip(pixel(height, span)) {
+        let mut bands = pixel(height, span);
+        if let Some(ref ice) = surface {
+            bands[2] = f32::from(ice.marine[cell]);
+            bands[3] = ice.thickness_km[cell];
+        }
+        for (plane, value) in raster.planes.iter_mut().zip(bands) {
             plane.values.set(cell, value)?;
         }
     }
@@ -192,6 +198,29 @@ pub fn encode_with(
     coverage: Option<&[bool]>,
     seam: geotiff::Seam,
 ) -> io::Result<Encoded> {
+    encode_surface(grid, heights, coverage, seam, None)
+}
+
+/// Grounded ice can open a marine inlet or leave a dry bed below sea level.
+pub struct IceSurface<'a> {
+    pub marine: &'a [u8],
+    pub thickness_km: &'a [f32],
+}
+
+pub fn encode_surface(
+    grid: RasterGrid,
+    heights: &[f32],
+    coverage: Option<&[bool]>,
+    seam: geotiff::Seam,
+    surface: Option<IceSurface>,
+) -> io::Result<Encoded> {
+    if surface.as_ref().is_some_and(|s| {
+        s.marine.len() != heights.len()
+            || s.thickness_km.len() != heights.len()
+            || s.thickness_km.iter().any(|v| !v.is_finite() || *v < 0.)
+    }) {
+        return Err(io::Error::other("Invalid ice surface"));
+    }
     let count = grid.count()?;
     if count != heights.len()
         || coverage.is_some_and(|v| v.len() != count)
@@ -202,7 +231,7 @@ pub fn encode_with(
     let budget = count.saturating_mul(4 * 20).saturating_add(1 << 20);
     let scratch = BlockScratch::new(Memory(Cursor::new(Vec::new())));
     let mut storage = Coverage::samples(0, BlockCache::resident(budget, scratch));
-    let raster = raster_of(grid, heights, coverage, &mut storage)?;
+    let raster = raster_of(grid, heights, coverage, surface, &mut storage)?;
     encode_raster(&raster, &mut storage, seam)
 }
 

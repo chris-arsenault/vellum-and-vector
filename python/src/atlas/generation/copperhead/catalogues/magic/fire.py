@@ -436,3 +436,15 @@ def warming_c(energy: Field) -> Field:
 def pressure_change(energy: Field) -> Field:
     """The atmospheric low follows geothermal activity independently of local heat."""
     return -2.0 * np.tanh(energy)
+
+
+def regional_pressure(energy: Field) -> Field:
+    """Only sustained geothermal activity draws in air across a region."""
+    return pressure_change(energy) * np.log1p(energy)
+
+
+def basal_melt(energy: Field, current: Field) -> Field:
+    """Annual melt capacity in metres of water. A live conduit concentrates heat
+    directly at the bed, even when the air above the ice remains cold.
+    """
+    return 0.24 * np.tanh(energy) + 0.35 * energy**2 + 3.0 * current

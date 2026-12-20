@@ -7,14 +7,17 @@ from math import atan2, cos, sin
 from typing import override
 from uuid import UUID
 
+import numpy as np
 import shapely as geo
 from pydantic import JsonValue
 
 from atlas.contracts import Record
 from atlas.generation.copperhead.arrays import identity
+from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.climate import Passage
+from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.spatial import Geometry, copies
@@ -69,6 +72,21 @@ def projections(w: World) -> Iterator[Mark]:
     yield from magical(w)
     yield from airflow(w)
     yield from currents(w)
+    if sheet := w.find(Ice):
+        for body in addressable(sheet.glaciers):
+            yield Mark(
+                body.id,
+                "ice",
+                body.domain.key,
+                "Ice on land",
+                body.geometry,
+                {"pinned": body.pinned},
+            )
+        seasonal = sheet.grid.above(np.equal(sheet.sea, 1).astype(float), 0.5)
+        if not seasonal.is_empty:
+            yield Mark(
+                identity(w.seed, "seasonal sea ice"), "ice", "seasonal-sea-ice", "Sea ice", seasonal
+            )
 
 
 def physical(w: World) -> Iterator[Mark]:
@@ -96,12 +114,15 @@ def coastlines(w: World) -> Iterator[Mark]:
             attrs,
         )
         for i, r in enumerate(m.reaches):
+            line = r.line.difference(w.ice.drowned) if w.find(Ice) else r.line
+            if line.is_empty:
+                continue
             yield Mark(
                 identity(m.id, f"reach/{i}"),
                 "landmasses",
                 "coast-reach",
                 "Coasts",
-                r.line,
+                line,
                 {"form": r.form},
                 (m.id,),
             )

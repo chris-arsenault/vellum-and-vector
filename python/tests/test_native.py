@@ -79,3 +79,20 @@ def test_tiled_samples() -> None:
         len(data), lambda offset, length: data[offset : offset + length], [(1, 3, 2), (1, 0, 0)]
     )
     assert samples == [35, 0]
+
+
+def test_terrain_ice_and_marine_connectivity_are_independent_of_bed_height() -> None:
+    grid = '{"width":4,"height":4,"bounds":[0,0,40,40]}'
+    heights = memoryview(array("f", [-4.0] * 16))
+    ice = memoryview(array("f", [0.15, 0.0] * 8))
+    _, data = atlas_native.terrain_raster(
+        grid, heights, wraps=False, coverage=None, surface=(ice, bytes([0, 1] * 8))
+    )
+    dry, sea, cover, open_water = atlas_native.raster_samples(
+        len(data),
+        lambda offset, length: data[offset : offset + length],
+        [(3, 0, 0), (3, 1, 0), (4, 0, 0), (4, 1, 0)],
+    )
+    assert dry < sea
+    assert cover > 0.1
+    assert open_water == 0

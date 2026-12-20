@@ -798,6 +798,8 @@ file, and World calls them by name.
 | `carry(field)` | Hallowed piles heat and cold up on its rim |
 | `parting(parent)` | Wind and currents split around Hallowed ground and leave a calm lee |
 | `air_temperature`, `air_changes` | Fire warms, Aurora cools by its light and by the charge left in the ground, Salt reflects sunlight and widens the seasons, brine narrows them |
+| `snow_temperature` | Terrain elevation resolves the local snow line. Charged crystal cools summit snow. |
+| `ice_laws` | Hallowed ground blocks flow, live Fire melts ice from below, and Aurora charge travels with the ice. |
 | `sea_temperature`, `sea_changes` | Pressure leaves a warm wake over the deep, Salt brine cools |
 | `pressure_changes` | Fire lowers air pressure, Aurora raises it |
 | `marine_force` | Pressure drives currents and lifts cold water onto shelves |
@@ -807,9 +809,10 @@ file, and World calls them by name.
 | `doors` | Veil joins two distant places |
 | `rainfall` | None on reading. The wind, sea, storms, wood and salt that made the rain already held their magic |
 
-Stored temperatures are natural. The magical change is added when the World
-answers, so it appears once at every scale and each share can be read by name.
-An authored temperature still holds over it.
+The temperature product separates the background from the heat and cold
+carried downwind from each magical source type. The World combines the
+arriving and local contributions once per type. An authored temperature
+still holds over them.
 
 Hallowed ground is calm inside and built up at the edge. Uplift, heat and cold
 it turns aside are conserved and land on the open rim. Anything that flows
@@ -843,12 +846,21 @@ Geological formation and the glacial maximum share the cooling rule on
 World pressure combines wandering latitude belts, ocean cells, seeded
 swells and magical forcing. Active geothermal Fire lowers pressure on
 land. Incident Aurora raises it. Impact stock, spent veins and the crystal
-record contribute no direct forcing. Continental heat lows and cold highs
-modify surface pressure. The deep field describes atmospheric ascent for
-moisture transport. Wind follows gradients in degrees of planetary arc. Rotation
-steers the air in opposite directions across the equator and friction
-draws it toward lows. Seasonal reversal measures the propensity for a
-monsoon near low-latitude continental margins.
+record contribute no direct forcing. A strong geothermal system or bright
+curtain also sustains a broader pressure field. The Fire and Aurora catalogues
+determine how strongly each source couples to the regional circulation.
+Two shared noise fields bend the outer pressure contours while the local
+response stays over the source. Continental heat lows and cold highs modify
+surface pressure. The deep field describes atmospheric ascent for moisture
+transport.
+
+Wind follows gradients in degrees of planetary arc. Rotation steers the
+air in opposite directions across the equator and friction draws it toward
+lows. Speed responds to the local gradient against a common reference.
+The response steepens into a jet and grows more slowly at high speeds.
+A powerful gradient can therefore accelerate one current while distant
+winds keep their strength. Seasonal reversal measures the propensity for
+a monsoon near low-latitude continental margins.
 
 The atmosphere retains the background flow separately from the surface
 wind. A child samples pressure, background circulation, seasonal reversal
@@ -920,16 +932,24 @@ air behind a ridge. Seasonal range increases inland. Subtropical interiors
 warm and high-latitude interiors cool. Broad elevated terrain retains heat
 and enclosed basins amplify continental extremes.
 
+The world then traces the air at each station upstream over land and sea.
+Fast currents carry temperature differences farther. A slow stretch along
+the route lets the air approach the local climate again. Each station
+also receives the strongest surviving contribution along that path from
+each of Fire, Aurora and Salt. The World uses the stronger of the arriving
+and local effects for each type. A circulating wind can carry a plume
+around a basin without adding the source to itself on each circuit.
+
 The product keeps this background separate from elevation cooling, slope
-aspect, cold-air pooling and lee warming. It holds no magical change.
-World adds that when the temperature is read. Geothermal Fire warms with a
+aspect, cold-air pooling and lee warming. Geothermal Fire warms with a
 quadratic contribution in strong cores and veins. Aurora cools where its light
 falls and, less, where the ground still holds its charge. Salt crust reflects
 sunlight and widens the seasonal range. Standing brine narrows it. Hallowed
 turns the warmth and cold towards its perimeter.
 
-A child inherits the background, replaces the marine anomaly where water
-is resolved and recomputes the local contribution on its own terrain. It seeds land edges with the parent's realized
+A child inherits the transported background and the incoming plumes,
+replaces the marine anomaly where water is resolved and recomputes the
+local contribution on its own terrain. It seeds land edges with the parent's realized
 maritime travel costs and recalculates routes from the edges and local sea.
 Seasonal range changes with the difference in maritime influence and
 blends into the parent range at the edges. Every station uses the child's
@@ -937,8 +957,8 @@ local terrain and magic, including a source crossing the edge of the map.
 Temperature anchors act once at sampling time.
 
 Changing world temperature controls keeps geology, wind and ocean.
-The checkpoint retains the background, marine anomaly, local adjustment, seasonal
-range and travel costs. The [temperature harness](noise_lab/README.md#air-temperature)
+The checkpoint retains the background, plumes, marine anomaly, local adjustment,
+seasonal range and travel costs. The [temperature harness](noise_lab/README.md#air-temperature)
 shows the local contributions separately.
 
 ### Moisture
@@ -975,10 +995,23 @@ Surface and Pressure currents belong to `vector:oceans`. The
 [science harness](noise_lab/README.md#atmospheric-circulation) shows
 the intermediate fields separately.
 
+### Ice
+
+[Ice](copperhead-hydrology.md#ice-in-copperhead) follows Moisture. It supplies
+the worked bed, effective shoreline, ice cover and inland meltwater.
+Snowfall and charged crystal can sustain a glacier on a hot region's
+highest ground. A live Fire vein can cut through a cap where the bed melts
+ice faster than snow and upstream flow replace it.
+The terrain raster carries bed elevation, marine connectivity and ice
+thickness in kilometres. The sea ice raster distinguishes seasonal and
+perennial cover. The ice vector layer holds resolved glaciers and caps
+and the seasonal sea ice outline. The [Noise Lab](noise_lab/README.md#generated-ice)
+can rerun Ice alone against retained climate and ground.
+
 ### Editor and publication
 
 The editor presents continents, geological structure, landforms and elevation
-within one continental geology stage. Elevation shows the coherent surface.
+within one continental geology stage. Elevation shows the surface after Ice.
 Magic participates during construction. The session supports world and
 regional candidates, rerolls, controls, pins, shape edits and height anchors.
 Local maps, adoption and geographic declarations still require V2.

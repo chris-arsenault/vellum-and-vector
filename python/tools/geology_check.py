@@ -55,6 +55,9 @@ def published_gis(lan: Application, hosted: Application, store: Disk, parent: Ma
     layers = Descriptor.model_validate(desc).layers
     climate = next(layer for layer in layers if layer.id == "vector:climate")
     assert any(t.kind == "wind-streamline" and t.count > 0 for t in climate.catalog.feature_types)
+    ice = next(layer for layer in layers if layer.id == "vector:ice")
+    assert any(t.kind == "ice-cap" and t.count > 0 for t in ice.catalog.feature_types)
+    assert any(layer.id == "raster:sea-ice" for layer in layers)
     oceans = next(layer for layer in layers if layer.id == "vector:oceans")
     assert any(t.kind == "surface-current" and t.count > 0 for t in oceans.catalog.feature_types)
     space = UUID(str(desc["primarySpaceId"]))
@@ -139,6 +142,8 @@ def check_climate(world: World, regional: World) -> None:
     assert world.ocean.surface.speed.max() > 0
     assert regional.thermal.seasonal_range_c.max() > 0
     assert regional.moisture.annual_mm.min() > 0
+    assert world.ice.thickness.max() > 0
+    assert regional.ice.marine.shape == regional.terrain.heights.shape
 
 
 def check(root: Path) -> None:

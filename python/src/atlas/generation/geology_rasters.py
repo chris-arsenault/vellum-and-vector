@@ -34,7 +34,7 @@ class Band:
     def group(self) -> list[str]:
         if self.id.startswith("raster:magic:"):
             return ["Magic", self.id.split(":")[2].title()]
-        return ["Geology"]
+        return ["Ice"] if self.id == "raster:sea-ice" else ["Geology"]
 
 
 def material(w: World, cells: Indices) -> Field:
@@ -50,6 +50,13 @@ def moved(w: World, *, east: bool) -> Field | None:
 
 
 BANDS = (
+    Band(
+        "raster:sea-ice",
+        "Sea ice",
+        lambda w: w.ice.sea,
+        "category",
+        ("None", "Seasonal", "Perennial"),
+    ),
     Band(
         "raster:rock",
         "Host rock",
@@ -164,7 +171,16 @@ def rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
             -1
         )
     )
-    elevation = atlas_native.terrain_raster(spec, heights, w.wraps, mask)
+    sheet = w.ice
+    water = (
+        grid.nearest(sheet.marine.astype(float), x, y, wraps=w.wraps)[::-1]
+        .astype(np.uint8)
+        .tobytes()
+    )
+    thickness = memoryview(
+        np.ascontiguousarray(sheet.cover(x, y)[::-1] / 1000, dtype=np.float32).reshape(-1)
+    )
+    elevation = atlas_native.terrain_raster(spec, heights, w.wraps, mask, (thickness, water))
     publish(writer, header, TERRAIN, elevation)
     climate_rasters(writer, header, w)
     for band in BANDS:

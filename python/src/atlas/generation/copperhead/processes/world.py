@@ -13,6 +13,7 @@ from uuid import UUID
 import numpy as np
 
 from atlas.generation.copperhead.arrays import XY, Field, identity
+from atlas.generation.copperhead.catalogues import glaciers
 from atlas.generation.copperhead.catalogues.fields import WAKE_C, Door, MarineForce, StormGround
 from atlas.generation.copperhead.catalogues.magic import (
     aurora,
@@ -40,7 +41,9 @@ from atlas.generation.copperhead.products.climate import (
     ThermalControls,
     WindControls,
 )
-from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.continents import Continents, Landmass
+from atlas.generation.copperhead.products.ice import Ice
+from atlas.generation.copperhead.products.ice import Instructions as IceInstructions
 from atlas.generation.copperhead.products.landforms import Feature, Landforms, Raised
 from atlas.generation.copperhead.products.magic import (
     Aurora,
@@ -55,12 +58,13 @@ from atlas.generation.copperhead.products.magic import (
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
 from atlas.generation.copperhead.scale import Bounds, Scale
-from atlas.generation.copperhead.spatial import Geometry
+from atlas.generation.copperhead.spatial import Geometry, area
 
 from . import continents, provinces
-from .climate import Stations, survey
+from .climate import Stations, regional_pressure, survey
 from .coherence import Constraints, Summits
 from .continents import Coast
+from .ice import Laws
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,9 @@ class Run:
     currents: CurrentControls = field(default_factory=CurrentControls)
     thermal: ThermalControls = field(default_factory=ThermalControls)
     moisture: MoistureControls = field(default_factory=MoistureControls)
+
+    ice: glaciers.Controls = field(default_factory=glaciers.Controls)
+    ice_instructions: IceInstructions = field(default_factory=IceInstructions)
 
     def within(self, bounds: Bounds, sampling: Scale | None = None) -> Self:
         """The same choices for a map inside this one, drawn to its own limits."""
@@ -123,12 +130,65 @@ class World:
     # What each process made.
 
     @property
-    def land(self) -> Continents:
-        return self.read(Continents)
+    def ice(self) -> Ice:
+        return self.read(Ice)
 
-    @property
+    @cached_property
+    def land(self) -> Continents:
+        original = self.read(Continents)
+        sheet = self.find(Ice)
+        if not sheet or sheet.drowned.is_empty:
+            return original
+        kept: list[Landmass] = []
+        for m in original.land:
+            if not m.geometry.intersects(sheet.drowned):
+                kept.append(m)
+                continue
+            body = area(m.geometry.difference(sheet.drowned))
+            if not body.is_empty:
+                kept.append(replace(m, geometry=body))
+        return replace(original, land=tuple(kept))
+
+    @cached_property
     def coast(self) -> Coast:
-        return self.read(Coast)
+        original = self.read(Coast)
+        if self.land is self.read(Continents):
+            return original
+        x, y = self.terrain.grid.points()
+        distance = self.land.distance(np.column_stack((x.ravel(), y.ravel()))).reshape(x.shape)
+        return replace(original, distance=distance, surface=self.terrain)
+
+    def snow_temperature(self) -> Temperature:
+        """Temperature at the snow surface, resolved below the weather stations."""
+        terrain = self.climate_ground
+        x, y = terrain.grid.points()
+        stations = self.stations
+        rise = terrain.heights - stations.read(stations.ground, x, y)
+        frost = aurora.summit_frost_c(
+            terrain.heights,
+            self.dislocation.material(self.aurora.retained),
+            self.dislocation.material(self.aurora.crystal),
+        )
+        controls = self.run.thermal
+        local = np.where(
+            self.read(Coast).distance >= 0, -rise * controls.lapse_c_per_km / 1000 - frost, 0.0
+        )
+        swing = salt.seasonal_swing(self.crust, self.brine)
+        return self.thermal.sample(x, y, self.air_change_c, swing, local_c=local)
+
+    def ice_laws(self) -> Laws:
+        grid = self.terrain.grid
+        return Laws(
+            hallowed.ice_barrier(self.hallowed.sample(grid, "sanctity")),
+            fire.basal_melt(
+                self.dislocation.material(self.fire.active(grid)),
+                self.dislocation.material(self.fire.active(grid, "veins")),
+            ),
+            self.dislocation.material(self.aurora.retained),
+            aurora.ice_retention,
+            aurora.sliding,
+            aurora.ice_memory,
+        )
 
     @property
     def structure(self) -> Structure:
@@ -269,8 +329,12 @@ class World:
     # Magic on the climate stations.
 
     @cached_property
+    def climate_ground(self) -> Surface:
+        return self.elevation.before(frozenset({"ice"})).surface
+
+    @cached_property
     def stations(self) -> Stations:
-        return survey(self.terrain, self.coast.distance, self.scale, self.chart)
+        return survey(self.climate_ground, self.read(Coast).distance, self.scale, self.chart)
 
     def strongest(self, values: Field) -> Field:
         """The strongest value of a terrain field around each climate station."""
@@ -280,7 +344,7 @@ class World:
     def heat_at_surface(self) -> Field:
         """Geothermal Fire reaching the air. Water smothers it."""
         active = self.fire.active(self.terrain.grid)
-        return self.strongest(np.where(self.terrain.heights >= 0, active, 0.0))
+        return self.strongest(np.where(self.climate_ground.heights >= 0, active, 0.0))
 
     @cached_property
     def curtains(self) -> Field:
@@ -331,7 +395,7 @@ class World:
     @cached_property
     def charge(self) -> Field:
         """Aurora held in dry ground and its ice."""
-        return self.strongest(np.where(self.terrain.heights >= 0, self.aurora.retained, 0.0))
+        return self.strongest(np.where(self.climate_ground.heights >= 0, self.aurora.retained, 0.0))
 
     @cached_property
     def crust(self) -> Field:
@@ -350,7 +414,7 @@ class World:
     @property
     def storm_ground(self) -> StormGround:
         """Storms rise under cold air, grow over Fire and are pinned by Aurora."""
-        air = self.stations.sea_level_air() + self.air_change_c
+        air = self.stations.sea_level_air() + total(self.local_air_changes())
         return StormGround(air, self.heat_at_surface, self.curtains)
 
     @property
@@ -358,12 +422,23 @@ class World:
         """Storms as they reach the ground. A sanctuary lies calm behind a battered rim."""
         return np.clip(self.carry(self.ocean.storminess), 0.0, 1.0)
 
-    def pressure_changes(self) -> dict[str, Field]:
-        """Highs and lows magic builds in the air above it, by cause."""
+    def local_pressure_changes(self) -> dict[str, Field]:
+        """Ground forcing on this map, before the broad atmosphere responds."""
         return {
             "fire": fire.pressure_change(self.heat_at_surface),
             "aurora": aurora.pressure_change(self.curtains),
         }
+
+    def pressure_changes(self) -> dict[str, Field]:
+        """The world establishes the outer circulation once. Crops inherit it."""
+        changes = self.local_pressure_changes()
+        changes["fire"] += regional_pressure(
+            self.stations, self.seed, fire.regional_pressure(self.heat_at_surface)
+        )
+        changes["aurora"] += regional_pressure(
+            self.stations, self.seed, aurora.regional_pressure(self.curtains)
+        )
+        return changes
 
     def doors(self) -> tuple[Door, ...]:
         wind = self.atmosphere.wind
@@ -380,13 +455,22 @@ class World:
     def wind(self, x: Field, y: Field) -> Flow:
         return self.atmosphere.wind.sample(x, y)
 
-    def air_changes(self) -> dict[str, Field]:
+    def local_air_changes(self) -> dict[str, Field]:
         """Degrees each magic adds to the air, as turned aside by any sanctuary."""
         return {
             "fire": self.carry(fire.warming_c(self.heat_at_surface)),
             "aurora": self.carry(-aurora.cooling_c(self.curtains, self.charge)),
             "salt": self.carry(salt.albedo_c(self.crust)),
         }
+
+    def air_changes(self) -> dict[str, Field]:
+        """An arriving plume carries its source's heat only where it beats local forcing."""
+        changes = self.local_air_changes()
+        if thermal := self.find(Thermal):
+            for name, plume in thermal.plumes:
+                local = changes[name]
+                changes[name] = np.where(np.abs(plume) > np.abs(local), plume, local)
+        return changes
 
     def sea_changes(self) -> dict[str, Field]:
         return {

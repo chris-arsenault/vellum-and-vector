@@ -8,11 +8,13 @@ from uuid import UUID
 
 import atlas_native
 
+from atlas.generation.copperhead.catalogues.glaciers import ERODIBILITY
 from atlas.generation.copperhead.catalogues.magic.pressure import Seabed
 from atlas.generation.copperhead.catalogues.magic.veil import coastal
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.landforms import Landforms, Raised
 from atlas.generation.copperhead.products.magic import (
     Aurora,
@@ -28,7 +30,7 @@ from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.terrain import Elevation
 from atlas.generation.copperhead.scale import Bounds, Scale
 
-from . import climate, coherence, continents, landforms, magic, provinces
+from . import climate, coherence, continents, ice, landforms, magic, provinces
 from .climate import AirInputs, MoistureInputs, SeaInputs, ThermalInputs
 from .coherence import Summits
 from .continents import Coast
@@ -220,10 +222,10 @@ def make_coherence(w: World, parent: World | None) -> World:
 
 
 def air_inputs(w: World, parent: World | None) -> AirInputs:
-    pressure = total(w.pressure_changes())
+    pressure = total(w.local_pressure_changes() if parent else w.pressure_changes())
     settled = pressure
     if parent:
-        settled = parent.stations.read(total(parent.pressure_changes()), *w.stations.points())
+        settled = parent.stations.read(total(parent.local_pressure_changes()), *w.stations.points())
     return AirInputs(
         w.stations,
         pressure,
@@ -266,6 +268,7 @@ def thermal_inputs(w: World, parent: World | None) -> ThermalInputs:
         climate.Links(w.doors(), mouths),
         w.carry,
         parent.atmosphere.wind if parent else None,
+        tuple(w.local_air_changes().items()),
     )
 
 
@@ -292,6 +295,36 @@ def moisture_inputs(w: World, parent: World | None) -> MoistureInputs:
 def make_moisture(w: World, parent: World | None) -> World:
     prior = parent.moisture if parent else None
     return w.adding(climate.moisture(moisture_inputs(w, parent), w.seed, w.run.moisture, prior))
+
+
+def make_ice(w: World, parent: World | None) -> World:
+    terrain = w.terrain
+    run = w.run
+    points = terrain.grid.points()
+    climate = ice.Climate(
+        w.snow_temperature(),
+        w.rainfall(*points).annual_mm,
+        w.ocean.read(w.ocean.exposure, *points),
+        w.atmosphere.past,
+    )
+    rock = w.dislocation.kinds(w.substrate.rock)
+    bed = ice.Ground(
+        terrain, w.coast.distance < 0, ERODIBILITY[rock], w.ice_laws(), w.wraps, w.seed
+    )
+    edits = run.ice_instructions
+    protected = (
+        *edits.protected,
+        *(a.point.buffer(max(terrain.step, a.radius)) for a in run.constraints.anchors),
+        *(g.footprint for g in run.constraints.grades),
+        *(s.geometry for s in w.forms.formations if s.pinned),
+    )
+    prior = parent.find(Ice) if parent else None
+    inputs = ice.Inputs(w.seed, w.scale, bed, replace(edits, protected=protected), prior)
+    work = ice.work(bed, climate, run.ice, inputs.edits, prior)
+    if prior:
+        w = w.settle("ice", terrain.raised(work.inherited))
+    w = w.deform("ice", work.change)
+    return w.adding(ice.finish(inputs, work, w.terrain))
 
 
 @dataclass(frozen=True)
@@ -323,6 +356,7 @@ STAGES = (
     Stage("ocean-circulation", (Ocean,), make_ocean),
     Stage("temperature", (Thermal,), make_temperature),
     Stage("moisture", (Moisture,), make_moisture),
+    Stage("ice", (Ice,), make_ice),
 )
 NAMES = tuple(stage.name for stage in STAGES)
 
@@ -350,11 +384,14 @@ def advance(
     timings: dict[str, float] | None = None,
 ) -> World:
     """Run every unfinished stage in order, up to and including this one."""
+    geology = rewind(parent, "ice") if parent and parent.find(Ice) else parent
     for stage in STAGES[: NAMES.index(through) + 1]:
+        if stage.name == "ice":
+            geology = parent
         if stage.finished(w):
             continue
         start = perf_counter()
-        w = stage.run(w, parent)
+        w = stage.run(w, geology)
         if timings is not None:
             timings[stage.name] = perf_counter() - start
     return w

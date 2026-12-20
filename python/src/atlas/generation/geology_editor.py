@@ -13,9 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from shapely.affinity import translate
 
 from atlas.contracts import RECORD, MapRef, Record
-from atlas.generation.controls import Moisture, OceanCirculation, Temperature, Wind, WorldPast
+from atlas.generation.controls import Ice, Moisture, OceanCirculation, Temperature, Wind, WorldPast
+from atlas.generation.copperhead.catalogues import glaciers
 from atlas.generation.copperhead.families.landforms import feature, outline
-from atlas.generation.copperhead.families.resolution import Subject
+from atlas.generation.copperhead.families.resolution import Subject, addressable
 from atlas.generation.copperhead.planet import Planet
 from atlas.generation.copperhead.processes.coherence import Anchor
 from atlas.generation.copperhead.processes.provinces import Declaration
@@ -27,9 +28,11 @@ from atlas.generation.copperhead.products.climate import (
     WindControls,
 )
 from atlas.generation.copperhead.products.continents import Landmass
+from atlas.generation.copperhead.products.ice import Instructions, Pin
 from atlas.generation.copperhead.products.landforms import Feature
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.provinces import Province
+from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.geology_features import clipped, kind
 from atlas.generation.geology_rasters import coverage
 from atlas.generation.materials.crust import Crust
@@ -50,8 +53,8 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
     features: list[JsonValue] = []
 
     def add(
-        feature: Landmass | Subject[Province] | Feature,
-        owner: int,
+        feature: Landmass | Subject[Province] | Feature | Subject[glaciers.Form],
+        owner: int | str,
         label: str,
         dims: list[JsonValue] | None = None,
     ) -> None:
@@ -60,7 +63,7 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
             features.append(
                 {
                     "id": str(feature.id),
-                    "owner": str(GEOLOGY_OWNERS[owner]),
+                    "owner": str(GEOLOGY_OWNERS[owner]) if isinstance(owner, int) else owner,
                     "kind": label,
                     "geometry": RECORD.validate_json(geo.to_geojson(area)),
                     "pinned": feature.pinned,
@@ -83,6 +86,8 @@ def preview(draft: CopperDraft, published: MapRef | None) -> Record:
             kind(f.domain.kind),
             dims=[abs(f.domain.relief), f.domain.width],
         )
+    for body in addressable(w.ice.glaciers):
+        add(body, "ice", body.domain.key)
     s = w.land.scale
     terrain = w.terrain.heights
     mask = coverage(w)
@@ -206,6 +211,38 @@ def reroll(run: Run, change: Record, op: str, *, regional: bool) -> Run:
     for i in range(first, first + 1 if op == "reroll" else 4):
         rolls[i] += 1
     return replace(run, edits=replace(edits, rolls=(rolls[0], rolls[1], rolls[2], rolls[3])))
+
+
+def ice_controls(run: Run, controls: JsonValue) -> Run:
+    request = Ice.model_validate(controls)
+    data = request.model_dump(by_alias=False, exclude={"pins", "shaping"})
+
+    def shape(raw: JsonValue) -> Geometry:
+        geometry = geo.from_geojson(json.dumps(raw))
+        if geometry.is_empty or not geometry.is_valid:
+            raise ValueError("Choose a valid ice geometry")
+        return geometry
+
+    pins: list[Pin] = []
+    for raw in request.pins:
+        geometry = shape(raw.get("geometry"))
+        if (
+            not isinstance(geometry, (geo.LineString, geo.Polygon, geo.MultiPolygon))
+            or geometry.length <= 0
+        ):
+            raise ValueError("An ice pin requires an outline or a downhill route")
+        if not geo.covers(run.scale.frame, geometry):
+            raise ValueError("An ice pin must lie on the map")
+        pins.append(Pin(UUID(str(raw.get("id"))), geometry))
+    if len({p.id for p in pins}) != len(pins):
+        raise ValueError("Each ice pin needs its own identity")
+    shaping = request.shaping
+    edits = Instructions(
+        tuple(pins),
+        shape(shaping.footprint) if shaping.footprint else None,
+        tuple(shape(p) for p in shaping.protected),
+    )
+    return replace(run, ice=glaciers.Controls.model_validate(data), ice_instructions=edits)
 
 
 def climate_controls(run: Run, change: Record, *, regional: bool) -> Run:

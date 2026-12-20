@@ -75,7 +75,9 @@ saved checkpoints determine the seed, quality and windows. Bearings point
 downwind in degrees counterclockwise from east.
 
 `circulation.png` shows world pressure, wind speed and seasonal reversal.
-`forcing.png` shows what each magical system adds to planetary pressure. `region.png` and
+`forcing.png` shows the local and regional pressure contributions together
+for Fire and Aurora and compares the surface wind with a control run.
+`region.png` and
 `nested.png` show each crop in its parent, local flow, speed and shelter.
 `pressure.npz` contains the component fields. `wind.json` records the shared
 past and median timings in milliseconds. The per-map wind time includes
@@ -127,8 +129,9 @@ degrees Celsius. The NPZ names those arrays `fire`, `aurora` and `salt`.
 Each panel uses the same colour scale across levels. The NPZ holds station
 coordinates, background, maritime cost, the realized adjustment and each
 contribution, including separate arrays for slope aspect, cold pooling
-and lee warming. The magic panels show direct temperature effects. They
-exclude indirect effects through terrain, wind or sea temperature.
+and lee warming. The magic panels show the combined local and downwind
+temperature effects of each system. Changes in the broad climate from
+redirecting wind or changing sea temperature appear in the background.
 
 `--reuse` reads the three saved terrain checkpoints. `temperature.json`
 reports median thermal solve time with wind, ocean and magic samples ready.
@@ -145,6 +148,64 @@ scripts/science moisture --reuse --repeat 7
 Each sheet in `.artifacts/noise-lab/out/moisture/` shows annual rain with
 surface wind, aridity, seasonal contrast and fog. `moisture.json` holds the
 dry, middle and wet land rainfall of each level and the median solve time.
+
+## Generated Ice
+
+Run `scripts/science ice` for a world and a 280 km refinement of the
+northern ice margin on seed 7. Open `.artifacts/noise-lab/out/ice/ice_s7.png`
+for cover, former ice, signed work, deposits, flow and inland outlets.
+`bed_s7.png` shows the incoming bed, exposed worked bed and ice surface
+with matched illumination. Gold dots show annual inland melt sources.
+The two private checkpoints in the same directory stop just before Ice.
+Use `scripts/science ice --resume` to time and inspect just that stage again.
+
+Run `scripts/science ice-placement --resume` to compare the equatorial
+summit and northern Fire vein on seed 7. It reuses the saved world and
+generates any missing regions through Moisture. Omit `--resume` to regenerate
+all three inputs. Open `.artifacts/noise-lab/out/ice/placement_s7.png`.
+Each row runs Ice twice on the same incoming terrain and weather. The left
+map removes summit frost or basal melt from the world and its refinement.
+The centre shows the strength of that effect. The right map shows the
+production result and the change in ice area across the crop.
+
+For a coastal refinement use the following command. Add `--resume` to reuse
+this pair of inputs after the first run.
+
+```sh
+scripts/science ice --bounds 3540000 2660000 3860000 2980000 --out .artifacts/noise-lab/out/ice/coast
+```
+
+## Glaciers
+
+The controlled study compares alternatives. Production keeps one cap form
+and one tongue form that spreads with diminishing confinement.
+
+
+Run `scripts/science glaciers --seed 7` and open
+`.artifacts/noise-lab/out/glaciers/glaciers_s7.html` locally.
+The [study](features/glaciers.py) places a cap with outlets, an alpine
+glacier and a spreading piedmont foot on the same 40 km mountain massif.
+The seed changes the terrain and irregularities along the ice margin.
+Feeding basins and outlet directions are supplied for comparison. There
+is no world placement, climate solve, meltwater routing or GIS publication.
+
+The viewer changes supply, confinement or maturity one at a time. Greater
+maturity deepens the cut and pulls the ice back from the former margin.
+Click a map to enlarge the same part of both images.
+
+| Compare | What to look for |
+| --- | --- |
+| Ice only and Ice + worked bed | Does cutting the bed improve the visible ice? Each surface smooths over its own rock. |
+| Fixed thickness and Ice + worked bed | What changes if exactly the same thickness lies on the original rock? |
+| Original and Trough | Which valleys are already present in the unmodified mountain model? |
+| Trough and Trough + bowls | Do deeper headwalls add visible structure to the valley glaciers? |
+| Exposed bed and the preceding cut | Does the terminal ridge survive at a useful scale? |
+
+The six PNG sheets show the nine supply cases in plan, perspective and
+cross-section, the matched terrain comparison, the individual effects and
+the 1×, 5× and 25× maps. The last sheet refines the mountain crest network
+inside each gold box and evaluates the same glacier layout against the
+finer relief. The viewer's click zoom simply enlarges the existing images.
 
 ## Geology
 

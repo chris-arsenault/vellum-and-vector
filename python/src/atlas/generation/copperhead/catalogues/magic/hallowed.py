@@ -487,3 +487,11 @@ SANCTUARIES = Habitat(
     samples_per_cell=1,
     samples_per_source=REFERENCE_SAMPLES,
 )
+
+
+ICE_BARRIER = 0.5
+
+
+def ice_barrier(sanctity: Field) -> Mask:
+    """A grounded flow has to find a descending path outside the ward."""
+    return sanctity >= ICE_BARRIER

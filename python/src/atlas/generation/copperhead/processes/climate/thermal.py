@@ -1,17 +1,18 @@
 """Mean air temperature and seasonal range. Only the world establishes the broad climate."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.arrays import Field, Mask
 from atlas.generation.copperhead.catalogues.fields import Carry
 from atlas.generation.copperhead.products.climate import Thermal, ThermalControls, Wind
 
 from .maritime import Links, marine_air, maritime_path
 from .stations import INSIDE, Stations
-from .vectors import gradient, smooth
+from .vectors import gradient, smooth, unit
 
 DEFAULT_THERMAL = ThermalControls()
 MASSIF_M = 150_000.0
@@ -60,7 +61,7 @@ class Climate:
 
 @dataclass(frozen=True)
 class ThermalInputs:
-    """What air temperature reads from the world. The result holds no magic."""
+    """Direct temperature effects travel separately from the broad climate."""
 
     stations: Stations
     wind: Wind
@@ -69,6 +70,7 @@ class ThermalInputs:
     carry: Carry
     # The parent map's wind and ground, on a regional map.
     exterior: Wind | None = None
+    sources: tuple[tuple[str, Field], ...] = ()
 
     def sea_air(self, reach_m: float, parent: Thermal | None) -> SeaAir:
         path = maritime_path(self.stations, self.wind, parent, self.links)
@@ -155,6 +157,58 @@ def inherited(s: Stations, parent: Thermal, controls: ThermalControls, sea: SeaA
     return Climate(mean, np.maximum(0.0, seasonal), marine)
 
 
+MIXING_SPAN = 0.14
+JET_SPEED = 0.88
+NEGLIGIBLE = 0.001
+
+
+def upwind_path(s: Stations, wind: Wind) -> Iterator[tuple[Mask, Field, Field, Field]]:
+    """Yield each upstream position and the fraction of its air that arrives."""
+    step = s.grid.step * 0.5
+    west, south, east, north = s.grid.centres
+    x, y = s.points()
+    weight = -np.expm1(-((wind.surface.speed / JET_SPEED) ** 3))
+    while np.any(active := weight > NEGLIGIBLE):
+        px, py = x[active], y[active]
+        flow = wind.sample(px, py)
+        u, v = unit(flow.east, flow.north)
+        px -= step * u
+        py -= step * v
+        valid = (py >= south) & (py <= north)
+        if s.wraps:
+            px = west + (px - west) % (east - west + s.grid.step)
+        else:
+            valid &= (px >= west) & (px <= east)
+        # Mixing over a planetary circuit dissipates even a sustained jet.
+        reach = s.chart.span * np.tanh(MIXING_SPAN * flow.speed**1.6)
+        survival = weight[active] * valid * np.exp(-step / np.maximum(reach, np.finfo(float).eps))
+        yield active, px, py, survival
+        weight[active] = survival
+        x[active], y[active] = px, py
+
+
+def upstream(air: ThermalInputs, local: Field) -> tuple[Field, tuple[tuple[str, Field], ...]]:
+    """Trace the moving air back through its sources. Slow air mixes back to local
+    equilibrium. Fast currents retain a distant temperature, even across land.
+    """
+    s = air.stations
+    prior = local.copy()
+    change = np.zeros_like(local)
+    plumes = {name: np.zeros_like(local) for name, _ in air.sources}
+    for active, px, py, survival in upwind_path(s, air.wind):
+        # Accumulate temperature differences so a uniform climate remains uniform.
+        origin = s.read(local, px, py)
+        change[active] += survival * (origin - prior[active])
+        for name, source in air.sources:
+            incoming = survival * s.read(source, px, py)
+            held = plumes[name][active]
+            plumes[name][active] = np.where(np.abs(incoming) > np.abs(held), incoming, held)
+        prior[active] = origin
+    return local + air.carry(change), tuple(
+        (name, air.carry(field)) for name, field in plumes.items()
+    )
+
+
 def temperature(
     air: ThermalInputs,
     seed: int,
@@ -163,15 +217,25 @@ def temperature(
 ) -> Thermal:
     s = air.stations
     sea = air.sea_air(controls.maritime_reach_metres, parent)
-    broad = inherited(s, parent, controls, sea) if parent else established(s, seed, controls, sea)
+    if parent:
+        broad = inherited(s, parent, controls, sea)
+        mean = broad.mean_c
+        points = s.points()
+        plumes = tuple(
+            (name, air.carry(parent.read(field, *points))) for name, field in parent.plumes
+        )
+    else:
+        broad = established(s, seed, controls, sea)
+        mean, plumes = upstream(air, broad.mean_c)
     return Thermal(
         s.grid,
         s.wraps,
         s.period,
-        broad.mean_c,
+        mean,
         air.terrain_effects(controls.lapse_c_per_km).total_c,
         broad.range_c,
         sea.cost_m,
         controls.anchors,
         broad.marine_c,
+        plumes,
     )

@@ -181,6 +181,37 @@ def pressure_change(incident: Field) -> Field:
     return 2 * incident
 
 
+def regional_pressure(incident: Field) -> Field:
+    """Bright curtains sustain a high well beyond the falling light."""
+    return pressure_change(incident) * incident
+
+
 def stillness(incident: Field) -> Field:
     """The share of the wind that still blows under a curtain."""
     return 1 - 0.45 * np.clip(incident, 0.0, 1.0)
+
+
+def ice_retention(charge: Field) -> Field:
+    """Fraction of an ordinary summer's melt lost from charged ice."""
+    return 1 / (1 + np.maximum(0, charge))
+
+
+def sliding(charge: Field) -> Field:
+    """How deeply charged ice cuts while moving over the bed."""
+    return 1 + 0.4 * np.tanh(charge)
+
+
+def ice_memory(carried: Field, released: Field) -> Field:
+    """A fraction binds at the toe. A strong flush carries more charge away."""
+    return 0.35 * carried / (1 + released)
+
+
+def summit_frost_c(height: Field, retained: Field, crystal: Field) -> Field:
+    """Cooling of snow in charged crystal highlands, beyond the air's lapse rate.
+
+    A tall collector traps repeated falls of light. Dark crystal alone cannot
+    hold snow and charged coastal ground lacks the relief of a summit.
+    """
+    collector = smoothstep(400.0, 1500.0, height)
+    binding = np.sqrt(np.maximum(0.0, crystal * retained))
+    return 30.0 * collector * (-np.expm1(-105.0 * binding))

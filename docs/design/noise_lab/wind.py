@@ -242,11 +242,16 @@ def planetary(args, g, controls, stats):
     plain = replace(
         inputs,
         pressure=calm,
+        settled=calm,
         canopy=calm,
         mobility=calm + 1,
         part=lambda flow, _: flow,
     )
     quiet, _ = climate.world_wind(plain, g.seed, controls)
+    speed_limit = max(w.surface.speed.max(), quiet.surface.speed.max())
+    pressure_limit = max(np.abs(p.surface).max(), np.abs(p.deep).max())
+    change = w.surface.speed - quiet.surface.speed
+    change_limit = np.abs(change).max()
     fig, axes = plt.subplots(2, 2, figsize=(16, 8.5), layout="constrained")
     fig.suptitle(f"Atmospheric circulation    /    world {g.seed}", fontsize=16)
     plot(
@@ -256,7 +261,7 @@ def planetary(args, g, controls, stats):
         "Surface pressure · relative",
         p.surface,
         palette="RdBu",
-        limits=(-3.5, 3.5),
+        limits=(-pressure_limit, pressure_limit),
         flow=True,
     )
     plot(
@@ -266,7 +271,7 @@ def planetary(args, g, controls, stats):
         "Deep pressure · relative",
         p.deep,
         palette="RdBu",
-        limits=(-3.5, 3.5),
+        limits=(-pressure_limit, pressure_limit),
     )
     plot(
         axes[1, 0],
@@ -274,7 +279,7 @@ def planetary(args, g, controls, stats):
         w,
         "Wind speed · relative",
         w.surface.speed,
-        limits=(0, 1.6),
+        limits=(0, speed_limit),
         flow=True,
     )
     plot(
@@ -294,15 +299,24 @@ def planetary(args, g, controls, stats):
     fig.suptitle(
         "Magical forcing    /    identical terrain and planetary draws", fontsize=16
     )
+    forcing_limit = max(np.abs(field).max() for field in terms.values())
     for ax, (name, field) in zip(axes, terms.items()):
-        plot(ax, g, w, name, field, palette="RdBu", limits=(-2, 2))
+        plot(
+            ax,
+            g,
+            w,
+            name,
+            field,
+            palette="RdBu",
+            limits=(-forcing_limit, forcing_limit),
+        )
     plot(
         axes[-2],
         g,
         quiet,
         "Wind without magical forcing",
         quiet.surface.speed,
-        limits=(0, 1.6),
+        limits=(0, speed_limit),
         flow=True,
     )
     plot(
@@ -310,9 +324,9 @@ def planetary(args, g, controls, stats):
         g,
         w,
         "Change in speed · slower in red, faster in blue",
-        w.surface.speed - quiet.surface.speed,
+        change,
         palette="RdBu",
-        limits=(-0.6, 0.6),
+        limits=(-change_limit, change_limit),
         flow=True,
     )
     yield save(fig, args.out / "forcing.png")
@@ -347,7 +361,7 @@ def regional(args, name, prior, level):
         w,
         "Wind speed · relative",
         w.surface.speed,
-        limits=(0, 1.6),
+        limits=(0, w.surface.speed.max()),
         flow=True,
     )
     plot(
@@ -459,7 +473,7 @@ def ocean(args):
 
 
 def thermal_effects(path, g, wind, terrain, forcing):
-    """Keep the scales fixed across maps and show each local contribution in °C."""
+    """Keep the scales fixed across maps and show each contribution in °C."""
     panels_data = [
         ("Elevation", terrain.lapse_c, "Blues_r", (-12, 0)),
         (
@@ -473,7 +487,7 @@ def thermal_effects(path, g, wind, terrain, forcing):
         palette, limits = (
             ("YlOrRd", (0, 10))
             if field.min() >= 0
-            else ("Purples_r", (-3, 0))
+            else ("Purples_r", (-5, 0))
             if field.max() <= 0
             else ("RdBu_r", (-10, 10))
         )
@@ -490,7 +504,6 @@ def thermal_effects(path, g, wind, terrain, forcing):
 
 def temperature(args):
     import matplotlib.pyplot as plt
-    from atlas.generation.copperhead.processes import climate
     from atlas.generation.copperhead.processes.stages import thermal_inputs
     from atlas.generation.copperhead.products.climate import WindControls
 
@@ -563,7 +576,7 @@ def temperature(args):
             axes[1, 1],
             g,
             wind,
-            "Local change from relief and magic · °C",
+            "Relief and magic · °C",
             result.adjustment_c + g.air_change_c,
             palette="RdBu_r",
             limits=(-12, 12),

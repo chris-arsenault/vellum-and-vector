@@ -153,3 +153,39 @@ def test_sampling_clamps_latitude_and_wraps_only_longitude() -> None:
     assert 6.9 < sample[0] < 7.1
     assert sample[1] > 26
     assert sample[2] > 8
+
+
+def test_strong_sources_extend_pressure_beyond_their_local_wind() -> None:
+    chart = Scale()
+    grid = Grid.cover(chart.bounds, 50000)
+    x, y = grid.points()
+    s = climate.Stations(grid, x * 0, x, wraps=True, chart=chart)
+    radius = np.hypot(x - 3e6, y - 2.25e6)
+    source = (radius < 2e5).astype(float)
+    ring = (radius > 5e5) & (radius < 6e5)
+    local = climate.pressure_response(s, fire.pressure_change(8 * source))
+    low = climate.regional_pressure(s, 7, fire.regional_pressure(8 * source))
+    high = climate.regional_pressure(s, 7, aurora.regional_pressure(source))
+    faint = climate.regional_pressure(s, 7, aurora.regional_pressure(0.1 * source))
+    assert np.abs(local[ring]).max() < 0.01
+    assert low[ring].mean() < -0.1
+    assert high[ring].mean() > 0.05
+    assert high[ring].mean() > 25 * faint[ring].mean()
+
+
+def test_jet_keeps_strength_without_calming_distant_winds() -> None:
+    chart = Scale()
+    grid = Grid.cover(chart.bounds, 50000)
+    x, y = grid.points()
+    s = climate.Stations(grid, x * 0, x, wraps=True, chart=chart)
+    controls = WindControls()
+    source = (np.hypot(x - 3e6, y - 2.25e6) < 2e5).astype(float)
+    forcing = fire.pressure_change(10 * source)
+    forcing += climate.regional_pressure(s, 7, fire.regional_pressure(10 * source))
+    control = climate.planetary_pressure(s, 7, controls, x * 0)
+    forced = climate.planetary_pressure(s, 7, controls, forcing)
+    old = climate.circulation(s, control, controls).background.speed
+    new = climate.circulation(s, forced, controls).background.speed
+    assert (new - old).max() > 2
+    far = x < 5e5
+    assert np.abs(new[far] - old[far]).max() < 0.05
