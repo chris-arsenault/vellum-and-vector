@@ -340,3 +340,12 @@ def seasonal_swing(deposit: Field, dissolved: Field) -> Field:
 def brine_c(dissolved: Field) -> Field:
     """Dense brine entrains cold subsurface water."""
     return -2.0 * np.tanh(dissolved)
+
+
+# Rarity is the chance of seeing no other island lake in a sample of ten lakes.
+MIRAGE_SAMPLE = 10
+
+
+def mirage(seed: int, frequency: float) -> bool:
+    """Old shorelines sometimes reappear above an island in trapped brine."""
+    return Stream(seed).unit() < (1 - frequency) ** MIRAGE_SAMPLE

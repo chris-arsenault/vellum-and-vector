@@ -1,6 +1,6 @@
 """Seat incoming trunks before finding catchments and the lowest escape from each hollow."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import ceil, hypot, sqrt
 from uuid import UUID
 
@@ -10,7 +10,7 @@ import shapely as geo
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from atlas.generation.copperhead.arrays import Field, Indices, Mask, buffer
+from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask, buffer
 from atlas.generation.copperhead.chance import Spectrum, noise
 from atlas.generation.copperhead.grid import Grid, components, crossings, downhill
 from atlas.generation.copperhead.products.continents import Water as Sea
@@ -29,6 +29,8 @@ class Ground:
     resistance: Field | None = None
     frozen: Mask | None = None
     enclosed: Indices | None = None
+    conduits: Field | None = None
+    roots: Field | None = None
 
     def connected(self, seas: tuple[Sea, ...]) -> "Ground":
         """Keep open coasts and cropped seas as external outlets.
@@ -114,12 +116,34 @@ class Boundary:
     course: dict[int, int]
     reaches: dict[int, UUID]
     standing: Field
+    flood: Field
+    buried: Field
+    pins: dict[int, geo.LineString] = field(default_factory=dict[int, geo.LineString])
+    anchors: dict[int, XY] = field(default_factory=dict[int, XY])
+    junctions: set[int] = field(default_factory=set[int])
+
+    def pin(self, cell: int, target: int, uid: UUID, piece: geo.LineString) -> None:
+        if cell in self.pins:
+            raise ValueError("Two authored rivers claim the same channel before their junction")
+        self.course[cell] = target
+        self.reaches[cell] = uid
+        self.pins[cell] = piece
+
+    def geometry(self, cells: Indices) -> geo.LineString | None:
+        if cells.item(0) not in self.pins:
+            return None
+        segments = [self.pins[i] for i in map(int, cells[:-1])]
+        return geo.LineString(
+            [*segments[0].coords, *[p for part in segments[1:] for p in list(part.coords)[1:]]]
+        )
 
     @classmethod
     def read(cls, bed: Ground, parent: Water | None) -> "Boundary":
         rim = bed.rim()
         flow = np.zeros(rim.size)
-        result = cls(flow, flow.copy(), rim, {}, {}, np.full(rim.shape, -np.inf))
+        result = cls(
+            flow, flow.copy(), rim, {}, {}, np.full(rim.shape, -np.inf), flow.copy(), flow.copy()
+        )
         if not parent:
             return result
         result.shore(bed, parent)
@@ -130,6 +154,12 @@ class Boundary:
         take, inlet = crossings(bed.grid, a, b, parent.period)
         np.add.at(flow, inlet, graph.discharge[cells[take]])
         np.add.at(result.area, inlet, graph.area[cells[take]])
+        np.add.at(result.flood, inlet, graph.forming[cells[take]])
+        underground = graph.groundwater
+        moving = np.flatnonzero(underground.discharge > 0)
+        start, end = parent.positions(moving), parent.positions(underground.target[moving])
+        drawn, springs = crossings(bed.grid, start, end, parent.period)
+        np.add.at(result.buried, springs, underground.discharge[moving[drawn]])
         _, outlet = crossings(bed.grid, b, a, parent.period)
         rim.ravel()[outlet] = True
         for s in parent.rivers.resolved:
@@ -144,7 +174,7 @@ class Boundary:
         self.standing[j, i] = parent.grid.nearest(field, grid.x[i], grid.y[j], wraps=parent.wraps)
 
     def ends(self, cells: Indices) -> tuple[bool, bool]:
-        return self.discharge.item(cells.item(0)) > 0, self.exits.item(cells.item(-1))
+        return self.flood.item(cells.item(0)) > 0, self.exits.item(cells.item(-1))
 
     def seat(self, bed: Ground, parent: Water, river: Subject[River]) -> None:
         """Densify even a segment spanning the entire crop. Preserve direction at joins."""
@@ -167,7 +197,8 @@ class Boundary:
         def axis(a: Field) -> Field:
             return (a[:-1, None] + np.diff(a)[:, None] * samples).ravel()
 
-        u, v = inherit(axis(x), axis(y), river, bed, parent)
+        base_x, base_y = axis(x), axis(y)
+        u, v = inherit(base_x, base_y, river, bed, parent)
         inside = (
             (u >= left - margin)
             & (u <= right + margin)
@@ -175,10 +206,20 @@ class Boundary:
             & (v <= top + margin)
         )
         ids = bed.cells(u, v)
+        # The last sample before an oblique crossing can round to a
+        # different rim cell than the intersection itself.
+        start, end = (base_x[:-1], base_y[:-1]), (base_x[1:], base_y[1:])
+        enter, inlet = crossings(grid, start, end, None)
+        leave, outlet = crossings(grid, end, start, None)
+        ids[enter + 1], ids[leave] = inlet, outlet
         good = inside & bed.land.ravel()[ids]
         move = (
             good[:-1] & inside[1:] & np.not_equal(ids[:-1], ids[1:]) & ~bed.barrier.ravel()[ids[1:]]
         )
+        # Keep adjacent parent reaches distinct when their regimes or a
+        # tributary boundary disappear in the refined climate.
+        if move.any():
+            self.junctions.add(int(ids[:-1][move].item(0)))
         for a, b in zip(map(int, ids[:-1][move]), map(int, ids[1:][move]), strict=True):
             self.course[a] = b
             self.reaches[a] = river.id

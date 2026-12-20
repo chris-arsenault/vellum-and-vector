@@ -10,9 +10,11 @@ import atlas_native
 import numpy as np
 
 from atlas.generation.copperhead.catalogues.glaciers import ERODIBILITY
+from atlas.generation.copperhead.catalogues.magic import greenwood, hallowed
 from atlas.generation.copperhead.catalogues.magic.pressure import Seabed
 from atlas.generation.copperhead.catalogues.magic.veil import coastal
-from atlas.generation.copperhead.catalogues.water import HARDNESS, PERMEABILITY
+from atlas.generation.copperhead.catalogues.water import HARDNESS, PERMEABILITY, conductivity
+from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
@@ -29,11 +31,12 @@ from atlas.generation.copperhead.products.magic import (
     VeilLayer,
 )
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
-from atlas.generation.copperhead.products.terrain import Elevation
+from atlas.generation.copperhead.products.terrain import Elevation, Surface
 from atlas.generation.copperhead.products.water import Water
+from atlas.generation.copperhead.products.wonders import NaturalWonders
 from atlas.generation.copperhead.scale import Bounds, Scale
 
-from . import climate, coherence, continents, ice, landforms, magic, provinces, water
+from . import climate, coherence, continents, ice, landforms, magic, provinces, water, wonders
 from .climate import AirInputs, MoistureInputs, SeaInputs, ThermalInputs
 from .coherence import Summits
 from .continents import Coast
@@ -334,6 +337,13 @@ def make_water(w: World, parent: World | None) -> World:
     sheet = w.ice
     grid = w.terrain.grid
     rock = w.dislocation.kinds(w.substrate.rock)
+    roots = greenwood.conduits(
+        w.greenwood.sample(grid, "connections"),
+        w.greenwood.sample(grid, "reservoirs"),
+        w.greenwood.sample(grid, "dormant"),
+    )
+    x, y = grid.points()
+    rain = w.rainfall(x, y)
     ground = water.Ground(
         w.terrain.raised(sheet.thickness),
         sheet.marine,
@@ -342,16 +352,31 @@ def make_water(w: World, parent: World | None) -> World:
         w.wraps,
         0.48 + HARDNESS[rock] + np.tanh(sheet.relict / 100),
         frozen=sheet.thickness > 0,
+        conduits=conductivity(
+            w.seed, np.column_stack((x.ravel(), y.ravel())), grid.step, rock, roots
+        ),
+        roots=roots,
     )
     supply = water.Supply(
-        w.rainfall(*grid.points()).annual_mm,
+        rain.annual_mm,
         w.snow_temperature().mean_c,
         sheet.retained_snow_m,
         sheet.meltwater,
         w.salt.sample(grid, "dissolved"),
+        rain.aridity,
     )
     inputs = water.Inputs(w.seed, w.scale, w.run.water, w.land.waters)
     return w.adding(water.solve(inputs, ground, supply, parent.find(Water) if parent else None))
+
+
+def make_wonders(w: World, parent: World | None) -> World:
+    grid = w.terrain.grid
+    exposed = ~(w.ice.marine | (w.ice.thickness > 0) | w.water.submerged())
+    ground = Surface(grid, np.where(exposed, w.terrain.heights, -np.inf))
+    view = View(w.scale, w.domain, parent.water.period if parent else None)
+    protected = hallowed.ice_barrier(w.hallowed.sample(grid, "sanctity"))
+    survey = wonders.Survey(view, ground, protected)
+    return w.adding(survey.find(w.water, parent.find(NaturalWonders) if parent else None))
 
 
 @dataclass(frozen=True)
@@ -385,6 +410,8 @@ STAGES = (
     Stage("moisture", (Moisture,), make_moisture),
     Stage("ice", (Ice,), make_ice),
     Stage("rivers-lakes", (Water,), make_water),
+    # Keep the finder last so it sees the geography that will be published.
+    Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )
 NAMES = tuple(stage.name for stage in STAGES)
 

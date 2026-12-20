@@ -1012,10 +1012,38 @@ can rerun Ice alone against retained climate and ground.
 
 [Water](copperhead-hydrology.md#water-in-copperhead) follows Ice. It
 routes runoff and meltwater, balances lakes and passes their overflow
-to downstream reaches. The river and lake layers expose the resolved
-network, discharge, lake levels, salinity and connections. The
+to downstream reaches. Storms can sustain a dry bed after surface flow
+disappears. Water crossing soluble rock or Greenwood passages can emerge
+again at a spring. The river and lake layers expose flow regimes, losses,
+spring connections, lake levels and salinity. The
 [Noise Lab](noise_lab/README.md#generated-water) shows how the two river
 forms and two lake forms shape the same inputs.
+
+### Natural Wonders
+
+The [finder](../../python/src/atlas/generation/copperhead/processes/wonders.py)
+runs last. It queries the same clipped geometry that the GIS writer
+publishes. Its first discovery is an island inside a lake. An interior
+ring has to enclose an exposed terrain sample above lake level. Holes
+in the map footprint, ice, sea and submerged samples cannot supply that
+evidence. The island follows the existing shore, excluding any lakes
+inside it. The highest qualifying sample gives its elevation and rise
+above water. Discovery leaves terrain and drainage unchanged.
+
+The survey counts visible lakes, lakes with holes, individual holes and
+verified islands. Shared scale resolution determines which islands get
+their own GIS records. The reported frequency counts each lake with
+mapped islands once, even if it holds an archipelago. Look under **Land
+and coasts → Natural Wonders → Lake island**. Lakes link to their islands and
+report their count. Refinement checks the new shore and ground before
+carrying an overlapping island's identity within the same lake.
+
+An island in a closed saline lake can carry a **Salt mirage** where the
+former shoreline appears above the brine. The [Salt catalogue](../../python/src/atlas/generation/copperhead/catalogues/magic/salt.py)
+makes this less likely where island lakes are common. A qualifying
+inherited island keeps its previous draw. A Hallowed ward prevents the
+site. The mirage is a linked point on the Magic layer, with no change
+to earlier Salt deposits, climate or flow.
 
 ### Editor and publication
 

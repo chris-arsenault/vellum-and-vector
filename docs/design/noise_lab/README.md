@@ -160,8 +160,16 @@ to rerun Water on the same ground and weather.
 In `flow_s7.png`, the two panels follow the largest reaches in the northern
 and southern halves of the world. Arrows point downstream and a circle
 marks the largest visible outlet in each panel. The legend gives the
-flow in cubic metres per second. Both views vary line width along each
-reach using the water passing through the individual drainage cells.
+channel-forming flow in cubic metres per second. The outlet labels give
+annual discharge. A dry riverbed can retain its width at zero discharge.
+
+In `riverbeds_s7.png`, the top row follows the longest normally dry reach
+in each map. Solid blue marks perennial channels, broken blue marks
+seasonal reaches and ochre marks normally dry beds. The lower row selects
+a strong spring, favouring Greenwood where present. Green centres indicate
+Greenwood influence. Violet traces the principal underground transfers that
+reach the circled spring. These paths show solver cells, so use them for
+connectivity and read the shaped river geometry from the surface lines.
 
 In `water_s7.png`, the dark frame marks the area shown at both resolutions.
 Open `region_s7.png` for a full-size map of the finer drainage. Blue marks

@@ -12,11 +12,13 @@ from atlas.generation.copperhead.catalogues.water import (
     Shore,
     runoff,
     seepage,
+    storm,
 )
 from atlas.generation.copperhead.grid import fronts
 from atlas.generation.copperhead.products.ice import Meltwater
-from atlas.generation.copperhead.products.water import Drainage
+from atlas.generation.copperhead.products.water import Drainage, Exchange
 
+from .groundwater import Aquifer
 from .routing import Boundary, Ground, Paths
 
 
@@ -27,6 +29,13 @@ class Supply:
     retained_m: Field
     melt: tuple[Meltwater, ...]
     brine: Field
+    aridity: Field | None = None
+
+    def floods(self, bed: Ground, boundary: Boundary) -> Field:
+        rain = self.available()
+        dry = self.aridity if self.aridity is not None else np.maximum(0, 1 - rain / 0.6)
+        pulse = storm(rain, dry, bed.permeability) * bed.grid.step**2 / YEAR
+        return (pulse.ravel() + boundary.flood - boundary.discharge) * bed.land.ravel()
 
     def available(self) -> Field:
         return np.maximum(0, self.rain_mm / 1000 - self.retained_m)
@@ -41,23 +50,45 @@ class Supply:
 
 
 @dataclass(frozen=True)
+class Flow:
+    discharge: Field
+    area: Field
+    arrived: Field
+    forming: Field
+    groundwater: Exchange
+
+
+@dataclass(frozen=True)
 class Flux:
     discharge: Field
     area: Field
     seep: Field
+    flood: Field
+    layers: list[Indices]
+    aquifer: Aquifer
 
-    def accumulate(self, paths: Paths, land: Mask, loss: Field) -> tuple[Field, Field, Field]:
+    def accumulate(self, paths: Paths, inland: Mask, loss: Field) -> Flow:
         q, area = self.discharge.copy(), self.area.copy()
         target = paths.target
-        moves = np.not_equal(target, np.arange(target.size)) & land
         arrived = np.zeros_like(q)
-        for cells in fronts(target, land, moves):
+        forming = q + self.flood
+        standing = (paths.labels > 0) | inland
+        exchange = self.aquifer.open(standing)
+        for cells in self.layers:
+            self.aquifer.transfer(exchange, cells, q)
             arrived[cells] = q[cells]
-            q[cells] = np.maximum(0, q[cells] - loss[cells] - self.seep[cells] * np.sqrt(q[cells]))
-            sending = cells[moves[cells]]
+            leak = self.seep[cells] * np.sqrt(q[cells]) * ~standing[cells]
+            q[cells] = np.maximum(0, q[cells] - loss[cells] - leak)
+            # Storms keep an abandoned bed visible while ordinary flow
+            # vanishes. Only actual lake overflow can shape an outlet.
+            forming[cells] = np.where(
+                standing[cells], q[cells], np.maximum(q[cells], forming[cells])
+            )
+            sending = cells[np.not_equal(target[cells], cells)]
             np.add.at(q, target[sending], q[sending])
             np.add.at(area, target[sending], area[sending])
-        return q, area, arrived
+            np.add.at(forming, target[sending], forming[sending])
+        return Flow(q, area, arrived, forming, exchange)
 
 
 @dataclass(frozen=True)
@@ -151,8 +182,12 @@ class Balance:
         rain = supply.available()
         yield_m = runoff(rain, supply.mean_c, bed.permeability)
         seep = seepage(rain.ravel(), bed.permeability.ravel(), paths.distance(bed.grid))
-        seep[(paths.labels > 0) | bed.inland()] = 0
-        flux = Flux(local, boundary.area + land * size, seep)
+        moves = land & np.not_equal(paths.target, np.arange(land.size))
+        layers = list(fronts(paths.target, land, moves))
+        aquifer = Aquifer.trace(bed, paths, layers, boundary.buried)
+        flux = Flux(
+            local, boundary.area + land * size, seep, supply.floods(bed, boundary), layers, aquifer
+        )
         # Replace land yield with direct precipitation on open water. Account for
         # evaporation and seepage at the wetted area, not along artificial lake edges.
         cost = (
@@ -161,7 +196,7 @@ class Balance:
             / YEAR
         )
         loss = sea_losses(bed, paths.target, cost)
-        first, _, _ = flux.accumulate(paths, land, loss)
+        first = flux.accumulate(paths, bed.inland(), loss).discharge
         totals = np.bincount(paths.labels, weights=cost, minlength=len(paths.lips))
         lips = paths.lips
         paths = self.standing(paths, bed, first[lips] - WET_SEASON_LOSS * totals, rain)
@@ -169,13 +204,8 @@ class Balance:
         active = active[active != 0]
         mouths = lips[active]
         loss[mouths] = np.where(paths.held[active], 0, totals[active])
-        flux = replace(
-            flux,
-            seep=seepage(rain.ravel(), bed.permeability.ravel(), paths.distance(bed.grid))
-            * np.equal(paths.labels, 0)
-            * ~bed.inland(),
-        )
-        q, area, incoming = flux.accumulate(paths, land, loss)
+        final = flux.accumulate(paths, bed.inland(), loss)
+        q, incoming = final.discharge, final.arrived
         credit = np.bincount(paths.labels, weights=np.maximum(-cost, 0), minlength=len(lips))
         stages, depth = fill(paths, bed, np.maximum(cost, 0), incoming[lips] + credit)
         closed = active[q[mouths] <= 0]
@@ -184,5 +214,13 @@ class Balance:
         salt = np.bincount(paths.labels, weights=supply.brine.ravel(), minlength=len(lips))
         saline = salt > q[lips]
         saline[closed] = True
-        graph = Drainage(target, area, q, depth, np.where(depth.ravel() > 0, paths.labels, 0))
+        graph = Drainage(
+            target,
+            final.area,
+            q,
+            depth,
+            np.where(depth.ravel() > 0, paths.labels, 0),
+            final.forming,
+            final.groundwater,
+        )
         return Pools(graph, stages, incoming[lips], saline)

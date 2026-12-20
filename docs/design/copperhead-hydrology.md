@@ -9,8 +9,8 @@ third pass to find them on the finished map.
 
 ## Implementation order
 
-Ice and the drainage, lakes and main rivers slice of Water are implemented.
-Slices 3 through 5 describe proposed work.
+Ice and Water through tributaries and groundwater are implemented.
+Slices 4 and 5 describe proposed work.
 
 | Slice | Working result | What to demonstrate |
 | --- | --- | --- |
@@ -133,13 +133,14 @@ author compare alternative forms on matched mountain relief.
 [Water](../../python/src/atlas/generation/copperhead/processes/water/) runs
 after Ice. It drains the worked ground and present ice surface. The drainage
 graph keeps contributing area, discharge, lake depth and basin membership.
-The two feature families retain their cells or basin so later work can use
-the network directly.
+Rivers, lakes and springs retain their drainage cells or basin so later
+work can use the network directly.
 
 ### Drainage and standing water
 
-A child receives discharge and contributing area where a parent edge enters
-the frame. It seats inherited bends with known exits, preserving the flux
+A child receives discharge, channel-forming flow and contributing area where
+a parent edge enters the frame. Buried flow crosses on its own edges.
+Water seats inherited bends with known exits, preserving the flow
 crossings at the rim. A tributary crossing a fixed trunk joins it.
 Lakes that continue off the map retain their stage. The flood starts from
 open seas, external exits and anchored courses. Longitude wraps on cylindrical maps. Hallowed ground
@@ -195,12 +196,12 @@ the later river work.
 ### What appears on the map
 
 The [water catalogue](../../python/src/atlas/generation/copperhead/catalogues/water.py)
-selects confined or meandering rivers from gradient and discharge.
-Contributing area and discharge determine which channels are large enough
-to trace. Seeded bends taper at junctions and the map boundary, and shrink
-where channels would cross. Each reach records discharge, contributing
+selects confined or meandering rivers from gradient and channel-forming flow.
+Contributing area, slope, substrate and storm supply determine which channels
+are large enough to trace. Seeded bends taper at junctions and the map
+boundary, and shrink where channels would cross. Each reach records discharge, contributing
 area, slope, width, depth and its destination. The GIS writer publishes
-a discharge class for the existing stream, river, major and trunk styles.
+a size class for the existing stream, river, major and trunk styles.
 
 Flooded extent and depth select a valley or basin lake. To draw a lake,
 the family spreads its flooded footprint over nearby low ground. The
@@ -213,10 +214,72 @@ ground. Each form adds seeded detail along the resulting bank. The
 drainage cells retain their computed depths for subsequent processes.
 
 A lake links to its outgoing reach when that reach resolves. Smaller
-lakes still affect flow. The editor controls drainage density, closure
-and lake prevalence.
+lakes still affect flow. Water accepts drainage density, permanence,
+closure and lake prevalence.
 
 The [constructed tests](../../python/tests/copperhead/test_water.py)
 exercise water supply, lake cascades, crossings, refinement and geometry.
 The [Noise Lab](noise_lab/README.md#generated-water) compares a world
-with its refined region and shows both families on matched inputs.
+with its refined region and shows the river and lake forms on matched inputs.
+
+### Dry riverbeds, tributaries and groundwater
+
+A river keeps its course when the water disappears. Mean discharge supplies
+lakes and springs. Channel-forming flow estimates the strength of storms
+that shape the bed. It can sustain a broad bed across dry ground without
+supplying extra water downstream. A spilling lake starts a new channel
+from its actual outflow.
+
+Rain on arid ground arrives in pulses. Catchment supply, grade and the
+permeability of the rock govern where a tributary becomes visible. The
+balance between ordinary flow and channel-forming flow distinguishes a
+perennial river, a seasonal river and a normally dry bed. A wet trunk can
+cross a desert with dry tributaries on both sides. The permanence control
+changes the expression of those regimes without manufacturing discharge.
+
+In soluble, jointed beds water can leave a stream, travel beneath the
+surface and emerge at lower ground where the conducting rock ends.
+Seeded variation in connected fractures concentrates the losses. Greenwood
+can extend those paths through otherwise tight rock. Each transfer spends
+real water. The two lake accumulations route it independently, and only
+the final transfers reach the map. The underground path and the channel
+share a downstream ordering so a spring cannot feed its own source.
+
+Karst influences the routes water takes through rock. A dry stretch stays
+part of the river network. Each reach retains its course, discharge,
+channel-forming flow, losses and destination. Later river work can use
+the bed dimensions even where no water flows today.
+
+A normally dry bed may carry a positive annual mean during rare floods.
+The atlas uses a dotted line for dry beds and longer dashes for seasonal
+water. Noise Lab uses ochre to pick out dry beds. The readout distinguishes
+annual discharge, channel-forming flow, and water captured by conduits.
+The regime estimates persistence from annual climate and routing. It does
+not predict which months a stream runs.
+
+The [aquifer](../../python/src/atlas/generation/copperhead/processes/water/groundwater.py)
+follows a descending passage through connected rock. Where a fracture
+offers another descent it can lead to a different valley. Local rises on
+inherited bends do not force a spring through the valley floor. A drop in
+conductivity returns buried water to the surface. Small returns contribute
+to river discharge even when they have no separate symbol. Springs with
+resolved river sources carry upstream links as resurgences. Seep springs
+gather water below the channel mapping threshold. A spring's location is
+the head of the receiving reach. The GIS record identifies Greenwood paths.
+
+### Authored river courses
+
+The Water request accepts a list of courses. Each carries an `id` and a
+`course` of map coordinates ordered downstream. An exact line holds its
+stations. For an approximate line, set `exact` to false and give
+`toleranceM` to let intermediate stations seek lower ground. A tributary
+can use `joins` to name another course in the request. Water seats the
+downstream course first and splits it at the confluence. An inland endpoint
+continues along natural drainage. The directed graph carries the actual
+catchment yield into these reaches. A pin alone supplies no water.
+
+The course must descend, fit the drainage grid, respect barriers and have
+a continuous route to an outlet. Conflicting claims and cycles fail the
+request. A child clips the author's line to its own frame and resolves the
+local tributaries along it. Ordinary inherited reaches share their identity
+with the child section occupying the most common ground.

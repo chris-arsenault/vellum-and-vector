@@ -32,10 +32,21 @@ def weight(discharge, span):
 
 def draw_reach(ax, world, river, scale):
     """Interpolate the actual flow samples down a reach, preserving joins."""
-    q = world.water.drainage.discharge[river.domain.cells[:-1]]
+    q = world.water.drainage.forming[river.domain.cells[:-1]]
     for line in geo.get_parts(river.geometry):
         points = geo.get_coordinates(line)
         if len(points) < 2:
+            continue
+        if river.domain.regime != "perennial":
+            dry = river.domain.regime == "dry"
+            ax.plot(
+                *points.T,
+                color="#964411" if dry else "#125477",
+                lw=scale * (0.45 + weight(river.domain.forming, world.scale.span)),
+                linestyle=(0, (1.1, 1.6)) if dry else (0, (4, 2)),
+                dash_capstyle="round",
+                zorder=3,
+            )
             continue
         lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
         along = np.cumsum(lengths) - lengths / 2
@@ -97,6 +108,17 @@ def paint(ax, world, window=None, pen=1.0):
         if not river.geometry.intersects(frame):
             continue
         draw_reach(ax, world, river, pen)
+    for spring in addressable(world.water.springs):
+        if frame.covers(spring.centre):
+            ax.scatter(
+                spring.centre.x,
+                spring.centre.y,
+                s=13 * pen**2,
+                facecolor="#56f5ab" if spring.domain.greenwood else "#ebfcff",
+                edgecolor="#064267",
+                linewidth=1.35,
+                zorder=5,
+            )
     ax.set(xlim=(left, right), ylim=(bottom, top))
     ax.set_axis_off()
 
@@ -114,7 +136,7 @@ def comparison(world, child, path):
     fig.text(
         0.036,
         0.892,
-        "Line width follows flow. Blue lakes are fresh, rust lakes are saline and white is ice.",
+        "Broken blue channels are seasonal, ochre beds are dry and rings mark springs.",
         color=CYAN,
         fontsize=13,
     )
@@ -172,7 +194,7 @@ def regional(child, path):
     fig.text(
         0.035,
         0.903,
-        f"{child.scale.width / 1000:g} km across    /    Fresh water in blue, salt lakes in rust, ice in white",
+        f"{child.scale.width / 1000:g} km across    /    Dry beds in ochre, seasonal streams in broken blue, springs marked by rings",
         color=CYAN,
         fontsize=13,
     )
@@ -194,7 +216,7 @@ def flow_map(world, path):
     fig.text(
         0.036,
         0.896,
-        "Arrows follow the current. Line width tracks discharge. Rust lakes retain salt.",
+        "Arrows follow the current. Line width follows the channel-forming flow. Rust lakes retain salt.",
         color=CYAN,
         fontsize=13,
     )
@@ -283,7 +305,13 @@ def flow_map(world, path):
                 color=WHITE,
                 fontsize=13,
             )
-    fig.text(0.036, 0.126, "Discharge   /   m³ per second", color=CYAN, fontsize=13)
+    fig.text(
+        0.036,
+        0.126,
+        "Channel-forming flow   /   m³ per second",
+        color=CYAN,
+        fontsize=13,
+    )
     for i, q in enumerate((30, 100, 300, 1000, 3000, 8000)):
         x = 0.036 + i * 0.152
         fig.add_artist(
@@ -299,6 +327,112 @@ def flow_map(world, path):
         fig.text(x + 0.079, 0.067, f"{q:,}", color=WHITE, fontsize=12)
     fig.savefig(path, dpi=165)
     plt.close(fig)
+
+
+def dry_study(world, child, path):
+    """Find actual stretches in this run, including the spring's buried feeders."""
+    fig = plt.figure(figsize=(15, 11), facecolor=BG)
+    fig.text(
+        0.04,
+        0.935,
+        f"Dry riverbeds and springs    /    Seed {world.seed}",
+        color=WHITE,
+        fontsize=23,
+        weight="bold",
+    )
+    fig.text(
+        0.04,
+        0.89,
+        "Solid blue   Perennial      •      Broken blue   Seasonal      •      Ochre   Dry bed      •      Violet   Underground      •      Rings   Springs",
+        color=CYAN,
+        fontsize=12,
+    )
+    for col, w in enumerate((world, child)):
+        rivers = addressable(w.water.rivers)
+        dry = [s for s in rivers if s.domain.regime == "dry"]
+        longest = max(dry, key=lambda s: s.geometry.length, default=None)
+        if longest:
+            centre = longest.geometry.centroid
+            width = min(
+                w.scale.width, max(longest.geometry.length * 1.9, w.scale.span * 0.12)
+            )
+            detail(
+                fig,
+                w,
+                col,
+                0.49,
+                centre,
+                width,
+                f"{'World' if not col else 'Region'}   /   {longest.geometry.length / 1000:.0f} km of dry bed",
+            )
+        sites = addressable(w.water.springs)
+        spring = max(
+            sites, key=lambda s: (s.domain.greenwood, s.domain.discharge), default=None
+        )
+        if spring:
+            title = "Greenwood spring" if spring.domain.greenwood else "Spring"
+            ax = detail(
+                fig,
+                w,
+                col,
+                0.055,
+                spring.centre,
+                w.scale.span * (0.065 if spring.domain.greenwood else 0.13),
+                f"{title}   /   {spring.domain.discharge:,.1f} m³/s",
+            )
+            feeders(ax, w, spring)
+    fig.savefig(path, dpi=160)
+    plt.close(fig)
+
+
+def detail(fig, w, col, bottom, centre, width, title):
+    left, low, right, top = w.scale.bounds
+    height = width * 0.56
+    x = np.clip(centre.x - width / 2, left, right - width)
+    y = np.clip(centre.y - height / 2, low, top - height)
+    ax = fig.add_axes([0.04 + col * 0.474, bottom, 0.447, 0.345])
+    paint(ax, w, (x, y, x + width, y + height), pen=2.2)
+    ax.set_title(
+        f"{title}     ·     {width / 1000:.0f} km across",
+        loc="left",
+        color=WHITE,
+        fontsize=12,
+        weight="bold",
+        pad=10,
+    )
+    return ax
+
+
+def feeders(ax, w, spring):
+    """Draw only transfers that actually arrive at the selected spring."""
+    network = w.water
+    exchange = network.drainage.groundwater
+    ends = exchange.outlets()
+    cells = np.flatnonzero(
+        (ends == spring.domain.cell)
+        & (exchange.discharge > 0.01 * spring.domain.discharge)
+    )
+    a = np.column_stack(network.positions(cells))
+    b = np.column_stack(network.positions(exchange.target[cells]))
+    q = exchange.discharge[cells]
+    ax.add_collection(
+        LineCollection(
+            np.stack((a, b), axis=1),
+            colors="#6b308b",
+            linewidths=3.2 * (q / spring.domain.discharge) ** 0.36,
+            capstyle="round",
+            zorder=4,
+        )
+    )
+    ax.scatter(
+        spring.centre.x,
+        spring.centre.y,
+        s=155,
+        facecolor="none",
+        edgecolor="#2c163c",
+        linewidth=1.5,
+        zorder=6,
+    )
 
 
 def forms(seed, path):
@@ -383,4 +517,6 @@ def render(out: Path, seed: int, bounds, resume):
     flow_map(w, flow)
     detail = out / f"region_s{seed}.png"
     regional(child, detail)
-    return [overview, detail, flow, gallery]
+    study = out / f"riverbeds_s{seed}.png"
+    dry_study(w, child, study)
+    return [overview, detail, flow, gallery, study]

@@ -282,6 +282,21 @@ paths = ["python/src/atlas/generation/copperhead/processes/coherence.py"]
 public_contracts = ["atlas.generation.copperhead.processes.coherence"]
 authorities = ["docs/design/copperhead.md"]
 
+[components."copperhead.processes.wonders"]
+role = "process"
+responsibility = "Find natural wonders on finished geography and preserve verified discoveries during refinement."
+paths = ["python/src/atlas/generation/copperhead/processes/wonders.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.wonders"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/design/copperhead.md"]
+
 [components."copperhead.processes.stages"]
 forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
 role = "process"

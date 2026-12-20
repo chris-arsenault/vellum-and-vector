@@ -226,3 +226,9 @@ def breath(vitality: Field) -> Field:
 def canopy_drag(vitality: Field) -> Field:
     """Shelter grows with the fraction of air intercepted by living canopy."""
     return 1 - np.exp(-1.4 * vitality)
+
+
+def conduits(connections: Field, reservoirs: Field, dormant: Field) -> Field:
+    """Living roots hold open passages between otherwise isolated beds."""
+    live = np.maximum(0, reservoirs - dormant)
+    return np.tanh(5 * connections * (1 + live))

@@ -39,6 +39,15 @@ def area(g: Geometry) -> Geometry:
     return union(polygons(g))
 
 
+def on_chart(shape: Geometry, domain: Geometry, scale: Scale) -> Geometry:
+    """The same visible footprint for final geographic queries and GIS export."""
+    if domain.covers(shape):
+        return shape
+    return union(
+        part.intersection(domain) for part in copies(shape, scale) if part.intersects(domain)
+    )
+
+
 def copies(g: Geometry, scale: Scale) -> list[Geometry]:
     if not scale.cylindrical:
         return [g]

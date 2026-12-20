@@ -1,6 +1,6 @@
 """Resolve connected water bodies. Keep junctions, shore crossings and outlets fixed."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import ceil, sqrt
 from uuid import UUID
 
@@ -8,7 +8,7 @@ import numpy as np
 import shapely as geo
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.arrays import Field, Indices, Mask, identity, key
+from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask, identity, key
 from atlas.generation.copperhead.catalogues.water import LakeForm, RiverForm, Shore, hollow
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.water import Lake, River
@@ -170,6 +170,7 @@ class Route:
     river: River
     shores: Geometry
     crossing: tuple[bool, bool]
+    pin: geo.LineString | None = None
 
 
 @dataclass(frozen=True)
@@ -178,6 +179,14 @@ class Waters:
     view: View
     grid: Grid
     land: Shoreland
+    anchors: dict[int, XY] = field(default_factory=dict[int, XY])
+
+    def origin(self, river: River) -> tuple[int, geo.Point]:
+        cell = river.cells.item(0)
+        if anchor := self.anchors.get(cell):
+            return cell, geo.Point(anchor)
+        row, col = divmod(cell, len(self.grid.x))
+        return cell, geo.Point(self.grid.x.item(col), self.grid.y.item(row))
 
     def lakes(self, sites: dict[int, LakeSite], parent: Family[Lake]) -> Family[Lake]:
         carried = parent.within(self.view.frame, self.view.period).resolved
@@ -257,6 +266,16 @@ class Waters:
 
     def river(self, route: Route, strength: float) -> Subject[River]:
         uid, river, shores = route.uid, route.river, route.shores
+        if route.pin is not None:
+            line = route.pin
+            return Subject(
+                uid,
+                line.representative_point(),
+                Radii(line.length, line.length),
+                river,
+                pinned=True,
+                body=line,
+            )
         grid = self.grid
         rows, cols = np.divmod(river.cells, len(grid.x))
         x = grid.x[cols]
@@ -268,6 +287,9 @@ class Waters:
             xy[0] = self.bank_point(xy, 0)
         if leaves:
             xy[-1] = self.bank_point(xy, -1)
+        for i in (0, -1):
+            if anchor := self.anchors.get(river.cells.item(i)):
+                xy[i] = anchor
         line = course(xy, river.form, grid.step, key(uid, "bends"), strength)
         path: Geometry = line if shores.is_empty else line.difference(shores)
         span = max(line.length, sqrt(river.area_m2))

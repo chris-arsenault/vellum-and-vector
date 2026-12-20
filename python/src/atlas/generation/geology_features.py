@@ -22,7 +22,8 @@ from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.water import Water
-from atlas.generation.copperhead.spatial import Geometry, copies
+from atlas.generation.copperhead.products.wonders import NaturalWonders
+from atlas.generation.copperhead.spatial import Geometry, on_chart
 
 KINDS = {
     "stratocone": "volcano",
@@ -75,7 +76,7 @@ def projections(w: World) -> Iterator[Mark]:
     yield from airflow(w)
     yield from currents(w)
     if network := w.find(Water):
-        yield from drainage(network)
+        yield from drainage(network, w.find(NaturalWonders))
     if sheet := w.find(Ice):
         for body in addressable(sheet.glaciers):
             yield Mark(
@@ -300,13 +301,7 @@ def magic_sites(w: World) -> Iterator[Mark]:
 
 
 def clipped(w: World, shape: Geometry) -> Geometry:
-    domain = w.land.domain
-    if domain.covers(shape):
-        return shape
-    images = [
-        part.intersection(domain) for part in copies(shape, w.land.scale) if part.intersects(domain)
-    ]
-    return geo.union_all(images)
+    return on_chart(shape, w.domain, w.scale)
 
 
 def airflow(w: World) -> Iterator[Mark]:
@@ -365,7 +360,45 @@ def marine_mark(p: Passage, layer: str, kind: str, group: str) -> Mark:
     )
 
 
-def drainage(network: Water) -> Iterator[Mark]:
+def discoveries(wonders: NaturalWonders) -> Iterator[Mark]:
+    for island in addressable(wonders.islands):
+        site = island.domain
+        links: tuple[tuple[str, UUID], ...] = (("island-in", site.lake),)
+        attrs: Record = {
+            "areaKm2": island.geometry.area / 1e6,
+            "elevationM": site.peak_m,
+            "aboveLakeM": site.rise_m,
+            "lakesSurveyed": wonders.lakes,
+            "lakesWithIslands": wonders.island_lakes,
+            "islandLakeFrequency": wonders.frequency,
+        }
+        if island.id in wonders.mirages:
+            uid = identity(island.id, "mirage")
+            links += (("magic-site", uid),)
+            attrs["magic"] = "Salt mirage"
+            yield GroupedMark(
+                uid,
+                "magic",
+                "salt-mirage",
+                "Salt",
+                island.centre,
+                {"effect": "The former shoreline appears above the brine."},
+                (island.id,),
+                (("on-island", island.id),),
+            )
+        yield GroupedMark(
+            island.id,
+            "landmasses",
+            "lake-island",
+            "Natural Wonders",
+            island.geometry,
+            attrs,
+            (site.lake,),
+            links,
+        )
+
+
+def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[Mark]:
     channels: dict[int, UUID] = {}
     for river in addressable(network.rivers):
         reach = river.domain
@@ -380,8 +413,11 @@ def drainage(network: Water) -> Iterator[Mark]:
             river.geometry,
             {
                 "form": reach.form.key,
-                "hierarchy": hierarchy(reach.discharge),
+                "hierarchy": hierarchy(reach.forming),
+                "regime": reach.regime,
                 "dischargeM3S": reach.discharge,
+                "channelFormingM3S": reach.forming,
+                "groundwaterLossM3S": reach.loss,
                 "catchmentKm2": reach.area_m2 / 1e6,
                 "gradient": reach.gradient,
                 "widthM": width,
@@ -390,6 +426,26 @@ def drainage(network: Water) -> Iterator[Mark]:
             },
             links=links,
         )
+    for spring in addressable(network.springs):
+        site = spring.domain
+        yield Mark(
+            spring.id,
+            "rivers",
+            "spring",
+            "Watercourses",
+            spring.geometry,
+            {
+                "dischargeM3S": site.discharge,
+                "greenwood": site.greenwood,
+                "form": site.form,
+            },
+            links=(("feeds", site.receiver), *(("fed-by", source) for source in site.sources)),
+        )
+    islands: dict[UUID, list[UUID]] = defaultdict(list)
+    if wonders:
+        yield from discoveries(wonders)
+        for site in addressable(wonders.islands):
+            islands[site.domain.lake].append(site.id)
     for lake in addressable(network.lakes):
         basin = lake.domain
         channel = channels.get(basin.outlet) if basin.outlet is not None else None
@@ -407,6 +463,8 @@ def drainage(network: Water) -> Iterator[Mark]:
                 "saline": basin.saline,
                 "inflowM3S": basin.inflow,
                 "outflowM3S": basin.outflow,
+                **({"islandCount": len(islands[lake.id])} if wonders else {}),
             },
-            links=(("outlet", channel),) if channel else (),
+            links=((("outlet", channel),) if channel else ())
+            + tuple(("contains-island", uid) for uid in islands[lake.id]),
         )

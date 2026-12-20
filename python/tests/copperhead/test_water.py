@@ -3,19 +3,24 @@
 from dataclasses import replace
 
 import numpy as np
+import pytest
 import shapely as geo
 from worlds import chart
 
 from atlas.generation import checkpoint
+from atlas.generation.controls import RiversLakes
 from atlas.generation.copperhead.arrays import Field, identity
+from atlas.generation.copperhead.catalogues.magic import greenwood
 from atlas.generation.copperhead.catalogues.water import YEAR, Controls
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes import water
 from atlas.generation.copperhead.processes.water.routing import join_diagonals
+from atlas.generation.copperhead.processes.world import Run
 from atlas.generation.copperhead.products.continents import Water as Sea
 from atlas.generation.copperhead.products.ice import Meltwater
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.products.water import Water
+from atlas.generation.geology_editor import water_controls
 from atlas.generation.geology_features import drainage
 
 GRID = Grid.cover((0, -5500, 25000, 5500), 1000)
@@ -272,3 +277,137 @@ def test_slope_wash_fills_small_hollows_but_leaves_deep_or_cold_rock_lakes() -> 
     assert filled.drainage.discharge.reshape(X.shape)[5, -1] > 2
     assert cold.drainage.depth[5, 9] > 10
     assert deep.drainage.depth[5, 9] > 100
+
+
+def test_losing_river_leaves_a_dry_bed_and_reappears_at_a_spring() -> None:
+    conduits = ((X > 5000) & (X < 15000)).astype(float)
+    network = solve(replace(bed(valley()), conduits=conduits), climate(1))
+    discharge = network.drainage.discharge.reshape(X.shape)
+    assert discharge[5, 4] > 0.9
+    assert discharge[5, 10] == 0
+    assert 0.95 < discharge[5, 16] < 1.05
+    (spring,) = network.springs.resolved
+    assert spring.centre.x == 15500
+    assert not spring.domain.greenwood
+    marks = {m.id: m for m in drainage(network)}
+    dry = next(m for m in marks.values() if m.attrs.get("regime") == "dry")
+    assert dry.attrs["dischargeM3S"] == 0
+    assert dry.attrs["widthM"]
+    assert dry.geometry.intersects(spring.geometry)
+    outlet = marks[spring.domain.receiver]
+    assert outlet.geometry.intersects(spring.geometry)
+    assert ("feeds", outlet.id) in marks[spring.id].links
+    assert any(k == "fed-by" and source in marks for k, source in marks[spring.id].links)
+    assert dict(dry.links)["drains-into"] == outlet.id
+
+
+def test_child_crossing_keeps_buried_flow_separate_from_the_dry_bed() -> None:
+    conduits = ((X > 5000) & (X < 15000)).astype(float)
+    parent = solve(replace(bed(valley()), conduits=conduits), climate(1))
+    grid = Grid.cover((10500, -1050, 19500, 1050), 100)
+    x, y = grid.points()
+    blank = np.zeros_like(x)
+    local = bed((23500 - x) * 0.002 + abs(y) * 0.08, grid)
+    child = solve(
+        replace(local, conduits=(x < 15000).astype(float)),
+        water.Supply(blank, blank, blank, (), blank),
+        parent,
+    )
+    assert child.drainage.discharge.reshape(x.shape)[10, 20] == 0
+    assert 0.95 < child.drainage.discharge.reshape(x.shape)[10, -1] < 1.05
+    assert any(
+        r.domain.regime == "dry" and r.geometry.bounds[0] == 10500 for r in child.rivers.resolved
+    )
+    assert child.springs.resolved[0].id == parent.springs.resolved[0].id
+
+
+def test_dry_storm_channel_cannot_keep_a_lake_open() -> None:
+    pulse = np.where(X < 7000, 140.0, 0.0)
+    wet = replace(climate(0), rain_mm=pulse, aridity=ZERO + 1)
+    ground = replace(basin(), permeability=ZERO + 0.6)
+    network = solve(ground, wet)
+    assert any(r.domain.regime == "dry" for r in network.rivers.resolved)
+    assert network.drainage.discharge.reshape(X.shape)[5, 17] == 0
+    assert not network.lakes.resolved
+    assert not solve(ground, climate(0)).rivers.resolved
+
+
+def test_permanence_changes_the_channel_regime_without_adding_water() -> None:
+    supply = replace(climate(0), rain_mm=ZERO + 350, aridity=ZERO + 0.4)
+
+    def regime(setting: float) -> Water:
+        return water.solve(
+            water.Inputs(7, chart(GRID), Controls(permanence=setting)), bed(valley()), supply
+        )
+
+    dry, wet = regime(0), regime(1)
+    assert any(r.domain.regime == "seasonal" for r in dry.rivers.resolved)
+    assert any(r.domain.regime == "perennial" for r in wet.rivers.resolved)
+    assert abs(dry.drainage.discharge.max() - wet.drainage.discharge.max()) < 0.001
+
+
+def test_greenwood_connects_an_otherwise_sealed_bed() -> None:
+    sealed = bed(valley())
+    active = ((X > 4500) & (X < 18500)).astype(float)
+    roots = greenwood.conduits(active, active, ZERO)
+    network = solve(replace(sealed, conduits=roots, roots=roots), climate(3))
+    assert not solve(sealed, climate(3)).springs.resolved
+    assert network.springs.resolved[0].domain.greenwood
+    assert network.springs.resolved[0].domain.discharge > 2.9
+    assert any(r.domain.regime == "dry" for r in network.rivers.resolved)
+
+
+def test_authored_confluence_drains_into_the_pinned_trunk() -> None:
+    main, side = identity(7, "main"), identity(7, "side")
+    request = RiversLakes(
+        courses=[
+            {"id": str(side), "course": [[5500, 3000], [11250, 0]], "joins": str(main)},
+            {"id": str(main), "course": [[2500, 0], [22500, 0]]},
+        ],
+        permanence=0.9,
+    )
+    run = water_controls(Run(7, chart(GRID)), request)
+    assert run.water.permanence > 0.8
+    controls = checkpoint.decode(checkpoint.encode(run.water))
+    assert isinstance(controls, Controls)
+    network = water.solve(water.Inputs(7, run.scale, controls), bed(valley()), climate(1))
+    reaches = {r.id: r for r in network.rivers.resolved}
+    assert reaches[main].pinned
+    assert reaches[side].pinned
+    target = reaches[side].domain.downstream
+    assert target
+    assert reaches[target].pinned
+    assert reaches[side].geometry.intersection(reaches[target].geometry).equals(geo.Point(11250, 0))
+    assert reaches[target].domain.discharge > 0.9
+    uphill = RiversLakes(courses=[{"id": str(main), "course": [[22500, 0], [2500, 0]]}])
+    with pytest.raises(ValueError, match="descend"):
+        water.solve(
+            water.Inputs(7, run.scale, water_controls(run, uphill).water), bed(valley()), climate(1)
+        )
+
+
+def test_diagonal_trunk_keeps_its_crossings_and_gathers_local_runoff() -> None:
+    def sloping(x: Field, y: Field) -> Field:
+        return (22000 - x) * 0.012 + abs(y - (x - 2500)) * 0.08
+
+    parent = solve(bed(sloping(X, Y)), climate(4))
+    grid = Grid.cover((3600, 450, 6300, 4650), 100)
+    x, y = grid.points()
+    blank = np.zeros_like(x)
+    supply = water.Supply(blank + 1800, blank + 12, blank, (), blank)
+    child = solve(bed(sloping(x, y), grid), supply, parent)
+    reaches = {r.id: r for r in child.rivers.resolved}
+    trunk = next(
+        r for r in reaches.values() if r.geometry.bounds[0] == 3600 and r.domain.discharge >= 4
+    )
+    course = {trunk.id}
+    while trunk.domain.downstream:
+        following = reaches[trunk.domain.downstream]
+        assert following.id not in course
+        assert trunk.geometry.intersects(following.geometry)
+        course.add(following.id)
+        trunk = following
+    assert parent.rivers.resolved[0].id in course
+    assert trunk.geometry.bounds[2] == 6300
+    assert trunk.domain.outlet == "external"
+    assert trunk.domain.discharge > 4.1

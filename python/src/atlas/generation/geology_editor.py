@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import replace
 from math import atan2, copysign
 from typing import TYPE_CHECKING
@@ -41,7 +42,8 @@ from atlas.generation.copperhead.products.ice import Instructions, Pin
 from atlas.generation.copperhead.products.landforms import Feature
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.provinces import Province
-from atlas.generation.copperhead.products.water import Lake, River
+from atlas.generation.copperhead.products.water import Lake, River, Spring
+from atlas.generation.copperhead.products.wonders import LakeIsland, NaturalWonders
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.geology_features import clipped, kind
 from atlas.generation.geology_rasters import coverage
@@ -64,7 +66,9 @@ def preview_features(w: World) -> list[JsonValue]:
         | Subject[Province]
         | Feature
         | Subject[glaciers.Form]
+        | Subject[Spring]
         | Subject[River]
+        | Subject[LakeIsland]
         | Subject[Lake],
         owner: int | str,
         label: str,
@@ -100,11 +104,23 @@ def preview_features(w: World) -> list[JsonValue]:
         )
     for body in addressable(w.ice.glaciers):
         add(body, "ice", body.domain.key)
+
     for river in addressable(w.water.rivers):
         add(river, "rivers-lakes", "river", list(river.domain.dimensions))
-    for lake in addressable(w.water.lakes):
-        add(lake, "rivers-lakes", "lake")
+    for item, label in water_features(w):
+        add(item, "rivers-lakes", label)
     return features
+
+
+def water_features(
+    w: World,
+) -> Iterator[tuple[Subject[Spring] | Subject[Lake] | Subject[LakeIsland], str]]:
+    for spring in addressable(w.water.springs):
+        yield spring, "spring"
+    for lake in addressable(w.water.lakes):
+        yield lake, "lake"
+    for island in addressable(w.read(NaturalWonders).islands):
+        yield island, "lake-island"
 
 
 def preview(draft: CopperDraft, published: MapRef | None) -> Record:
@@ -280,11 +296,21 @@ def ice_controls(run: Run, request: Ice) -> Run:
 
 
 def water_controls(run: Run, request: RiversLakes) -> Run:
-    if request.courses or request.requirements:
-        raise ValueError("Water currently accepts drainage density, closure and lake prevalence")
+    if request.requirements:
+        raise ValueError("Use courses and joins to pin a river and its confluences")
+    courses = tuple(water.Course.model_validate(c) for c in request.courses)
+    for pin in courses:
+        if not geo.covers(run.scale.frame, geo.LineString(pin.course)):
+            raise ValueError("An authored river must lie on the map")
     return replace(
         run,
-        water=water.Controls(density=request.density, closure=request.closure, lakes=request.lakes),
+        water=water.Controls(
+            density=request.density,
+            closure=request.closure,
+            lakes=request.lakes,
+            permanence=request.permanence,
+            courses=courses,
+        ),
     )
 
 

@@ -2,12 +2,13 @@
 
 from dataclasses import dataclass
 from math import sqrt
+from uuid import UUID
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
 from pydantic import Field as Parameter
 
-from atlas.generation.copperhead.arrays import Field, Indices, Mask
+from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS
 from atlas.generation.copperhead.chance import Spectrum, noise
 from atlas.generation.materials.rock import ROCKS
@@ -30,11 +31,45 @@ MAJOR_FLOW_M3S = 500
 TRUNK_FLOW_M3S = 2000
 
 
+SOLUBLE = np.array([ROCKS[k].solubility * ROCKS[k].jointing for k in ROCK_KEYS])
+FRACTURE_SPAN_M = 36000.0
+CONDUCTING_BED = 0.32
+STORM_RUNOFF = 0.62
+DRY_FRACTION = 0.13
+SEASONAL_FRACTION = 0.55
+SPRING_SHARE = 0.6
+
+
+class Course(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True, frozen=True, extra="forbid", allow_inf_nan=False
+    )
+    id: UUID
+    course: tuple[XY, ...] = Parameter(min_length=2)
+    exact: bool = True
+    joins: UUID | None = None
+    tolerance_m: float = Parameter(default=0, ge=0, alias="toleranceM")
+
+
 class Controls(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     density: float = Parameter(default=0.48, ge=0, le=1)
     closure: float = Parameter(default=0.35, ge=0, le=1)
     lakes: float = Parameter(default=0.55, ge=0, le=1)
+
+    permanence: float = Parameter(default=0.6, ge=0, le=1)
+    courses: tuple[Course, ...] = ()
+
+    def regime(self, flow: Field, forming: Field) -> Indices:
+        fraction = np.divide(flow, forming, out=np.zeros_like(flow), where=forming > 0)
+        # Shift the odds of sustained flow, keeping fully wet and dry ends fixed.
+        odds = 6 ** (self.permanence - 0.6)
+        wet = odds * fraction / (1 + (odds - 1) * fraction)
+        return np.searchsorted([DRY_FRACTION, SEASONAL_FRACTION], wet)
+
+    def initiation(self, grade: Field, pores: Field) -> Field:
+        """A steep, sealed slope concentrates more runoff into a visible channel."""
+        return (0.95 + 0.35 * np.tanh(grade / CONFINEMENT)) * (1 - 0.55 * pores)
 
     def trunks(self, span: float, area: Field, discharge: Field) -> Mask:
         """Rank catchments by yield and contributing area. High melt supply can
@@ -67,6 +102,27 @@ class Controls(BaseModel):
         return evaporation * 2 ** (self.closure - 0.35) + permeability * 0.22 * 4 ** (
             0.55 - self.lakes
         )
+
+
+def conductivity(seed: int, positions: Field, step: float, rock: Indices, roots: Field) -> Field:
+    grain = noise(seed, "water/fractures", positions, Spectrum(FRACTURE_SPAN_M), step)
+    fissures = 1 + 0.85 * np.tanh(5 * grain.reshape(rock.shape))
+    return SOLUBLE[rock] * fissures + roots
+
+
+def storm(rain: Field, aridity: Field, pores: Field) -> Field:
+    """Storm excess in equivalent metres. Porous slopes absorb part of the pulse."""
+    return rain * STORM_RUNOFF * aridity**1.5 * (1 - pores * 0.65)
+
+
+def swallow(strength: Field, distance: Field) -> Field:
+    """Capacity per kilometre increases rapidly where fractures connect."""
+    return distance / 1000 * 0.85 * strength**3
+
+
+def spring_span(flow: Field) -> Field:
+    """Width of the recharge district feeding an equivalent spring."""
+    return np.sqrt(flow * YEAR / 0.3)
 
 
 def runoff(rain: Field, air: Field, pores: Field) -> Field:
