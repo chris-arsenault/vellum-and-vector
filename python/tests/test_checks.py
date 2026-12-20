@@ -1,5 +1,19 @@
+import json
+import os
+import shutil
 from pathlib import Path
 from subprocess import run
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _tecton_bin() -> str:
+    extra_path = (
+        f"{Path.home() / '.local/bin'}:{Path.home() / '.cargo/bin'}:{os.environ.get('PATH', '')}"
+    )
+    found = shutil.which("tecton", path=extra_path)
+    assert found is not None, "tecton binary not found on PATH"
+    return found
 
 
 def test_negative_type_cases(tmp_path: Path) -> None:
@@ -102,3 +116,69 @@ def test_reject_inferred_any(tmp_path: Path) -> None:
     )
     assert result.returncode == 1
     assert "reportAny" in result.stdout, result.stdout
+
+
+def test_climate_cannot_read_magic(tmp_path: Path) -> None:
+    shutil.copyfile(REPO_ROOT / "tecton.toml", tmp_path / "tecton.toml")
+    package = tmp_path / "python/src/atlas/generation/copperhead"
+    for rel_file, code in (
+        (
+            "catalogues/magic/fire.py",
+            "from atlas.generation.copperhead.processes.climate import solve\n",
+        ),
+        (
+            "processes/climate/__init__.py",
+            "def solve(state: object) -> object:\n    return state\n",
+        ),
+        (
+            "processes/climate/direct.py",
+            "from atlas.generation.copperhead.catalogues.magic.fire import warming_c\n",
+        ),
+        (
+            "processes/climate/provider.py",
+            "from atlas.generation.copperhead.catalogues.magic.fields import Pressure as Force\n",
+        ),
+    ):
+        target = package / rel_file
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(code)
+
+    result = run(
+        [_tecton_bin(), "--root", str(tmp_path), "check", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    report = json.loads(result.stdout)
+    violations = report["violations"]
+    for suffix, rule_id in (
+        ("direct.py", "ARCH-DEP"),
+        ("direct.py", "ARCH-CLIMATE-INPUTS"),
+        ("fire.py", "ARCH-DEP"),
+        ("provider.py", "ARCH-CLIMATE-INPUTS"),
+    ):
+        assert any(v["file"].endswith(suffix) and v["rule_id"] == rule_id for v in violations), (
+            f"missing {rule_id} for {suffix}: {violations}"
+        )
+    assert not any(
+        v["file"].endswith("__init__.py") and v["rule_id"] in {"ARCH-CLIMATE-INPUTS", "ARCH-DEP"}
+        for v in violations
+    )
+
+
+def test_changed_check_catches_magic_read_inside_a_new_package(tmp_path: Path) -> None:
+    run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
+    shutil.copyfile(REPO_ROOT / "tecton.toml", tmp_path / "tecton.toml")
+    package = tmp_path / "python/src/atlas/generation/copperhead/processes/climate/new"
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "consumer.py").write_text(
+        "from atlas.generation.copperhead.catalogues.magic.fire import warming_c\n"
+    )
+    result = run(
+        [_tecton_bin(), "--root", str(tmp_path), "check", "--changed", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "ARCH-CLIMATE-INPUTS" in result.stdout, result.stderr
+    assert "consumer.py" in result.stdout, result.stderr

@@ -155,7 +155,7 @@ TypeScript owns the UI, drawing and HTTP clients.
 | `crates/atlas-raster`                                | Published raster decoding and sampling                                                                       |
 | `python/src/atlas`                                   | HTTP, MCP, jobs, process plans, editing, publication and GIS                                                 |
 | `python/native`                                      | Typed Rust bindings for numerical and spatial kernels                                                        |
-| `tools/arch`, `architecture.toml`                    | AST-backed architecture manifest, SOLID OOP verifier and agent briefing CLI (`.agents/skills/arch/SKILL.md`) |
+| `tecton.toml`                                        | AST-backed architecture manifest enforced by `tecton` (`.agents/skills/tecton/SKILL.md`)                     |
 | `crates/atlas-names`                                 | Name generation (PolyForm Noncommercial license)                                                             |
 | `crates/atlas-catalogue`                             | The catalogue contract every authored catalogue is declared in                                               |
 | `infrastructure/terraform`                           | Frontend and serverless hosting                                                                              |
@@ -166,7 +166,7 @@ TypeScript owns the UI, drawing and HTTP clients.
 | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `pnpm dev`                                                                | Frontend dev server                                                                 |
 | `make`, `make ci`, `make check-python`                                    | Lint, boundaries, format, strict types and tests of all Python                      |
-| `scripts/arch brief <path>`, `make test-architecture`, `make lint-python` | Pre-edit architecture briefing, SOLID checks and strict Ruff lint                   |
+| `tecton brief <path>`, `make test-architecture`, `make lint-python`       | Pre-edit architecture briefing, SOLID checks and strict Ruff lint                   |
 | `make build`, `make science`                                              | Python environment and native bindings                                              |
 | `make test-science`, `scripts/science test -k <name>`                     | Copperhead and shared science tests                                                 |
 | `make test-host`                                                          | Maps, hosts, editing, contracts and tools                                           |

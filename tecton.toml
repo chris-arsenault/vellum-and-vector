@@ -1,4 +1,4 @@
-# Canonical software architecture manifest maintained through `arch`.
+# Canonical software architecture manifest maintained through `tecton`.
 # Expresses target Clean Architecture, SOLID OOP, and Clean Code invariants without
 # accommodating legacy or unrefactored migration shortcuts.
 
@@ -96,6 +96,12 @@ require_override = true
 max_stateful_lcom4 = 1
 max_chain_depth = 2
 may_depend_on_roles = ["foundation", "catalogue", "resolver", "product", "family", "process", "gis", "host"]
+
+[roles.comparison]
+summary = "Retired V2 comparison bindings kept isolated from shared code with no fixes, tests, or lint."
+tier = "delivery"
+immutability = "unrestricted"
+may_depend_on_roles = ["foundation", "host", "comparison"]
 
 [components."atlas.contracts"]
 forbid_depend_on = ["copperhead.primitives", "native.kernels", "native.gis"]
@@ -384,7 +390,7 @@ responsibility = "PyO3 module registration and shared wheel entry points for the
 paths = ["python/native/src/lib.rs"]
 
 [components."native.v2"]
-role = "host"
+role = "comparison"
 responsibility = "Optional bindings for the V2 comparison build, isolated from everything shared."
 paths = ["python/native/src/v2/*.rs"]
 

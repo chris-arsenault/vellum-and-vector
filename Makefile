@@ -48,7 +48,8 @@ lint-python: python/.venv/.dependencies
 	cd python && .venv/bin/python -m tools.boundaries
 
 test-architecture:
-	scripts/arch check
+	@PATH="$$HOME/.local/bin:$$HOME/.cargo/bin:$$PATH"; command -v tecton >/dev/null 2>&1 || curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/chris-arsenault/tecton/main/scripts/install.sh | bash
+	PATH="$$HOME/.local/bin:$$HOME/.cargo/bin:$$PATH" tecton check
 
 format: python/.venv/.dependencies
 	cd python && .venv/bin/ruff format
@@ -71,16 +72,13 @@ test-host: build
 
 test-rust:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) test --locked
-	cargo +$(NATIVE_RUST_TOOLCHAIN) test --locked --manifest-path tools/arch/Cargo.toml
 
 # cargo fmt reads the whole workspace unless it is given names.
 SHARED_CRATES = $(filter-out atlas-generation-v2,$(notdir $(patsubst %/Cargo.toml,%,$(wildcard crates/*/Cargo.toml))))
 rust-check: test-rust
 	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --package $(SHARED_CRATES) --check
 	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --manifest-path python/native/Cargo.toml --check
-	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --manifest-path tools/arch/Cargo.toml --check
 	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --locked --all-targets -- -D warnings
-	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --locked --manifest-path tools/arch/Cargo.toml --all-targets -- -D warnings
 
 test-perf:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) bench --locked -p atlas-hpc --bench collections

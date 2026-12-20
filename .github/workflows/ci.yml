@@ -30,6 +30,9 @@ jobs:
         with:
           path: .artifacts/copperhead/target/release
           key: copperhead-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/native/Cargo.lock', 'python/native/Cargo.toml', 'Cargo.toml') }}
+      - uses: chris-arsenault/tecton@main
+        with:
+          args: ""
       - name: Copperhead
         run: |
           python -m pip install uv==0.13.9
