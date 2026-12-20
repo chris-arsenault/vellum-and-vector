@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>River studies · Seed SEED</title>
+<style>
+*{box-sizing:border-box}
+body{color:#edf4f5;background:#101c26;font:16px/1.5 system-ui,sans-serif;margin:0}
+main{margin:auto;max-width:1400px;padding:12px 2vw 24px}
+header,nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #345064;padding:8px 0 14px}
+button,a{font:inherit;border-radius:6px;color:inherit;border:1px solid #416276;padding:6px 12px;background:#193142;text-decoration:none;cursor:pointer}
+button[aria-pressed=true]{background:#89dded;color:#101c26;border-color:#89dded}
+button:hover,a:hover{border-color:white}
+label{cursor:pointer;color:#ffc978;margin-right:10px}
+input{accent-color:#ffc978}
+p{max-width:90ch;color:#bed0d8;margin:12px auto;text-align:center}
+figure{margin:0;overflow:hidden;cursor:zoom-in}
+img{display:block;margin:auto;width:100%;max-height:calc(100vh - 170px);object-fit:contain}
+.zoom{cursor:zoom-out}
+.zoom img{transform:scale(1.85);transform-origin:var(--point)}
+@media(max-width:780px){button,a{font-size:14px;padding:5px 8px}p{font-size:14px}}
+</style>
+<main>
+<header>
+<nav aria-label="River studies"></nav>
+<nav aria-label="View">
+<label><input type="checkbox" id="dry"> Expose bed</label>
+<a target="_blank" rel="noopener">Full size ↗</a>
+</nav>
+</header>
+<figure><img alt=""></figure>
+<p></p>
+</main>
+<script>
+const studies=[
+ ["Cascades","cascades","Two waterfall shapes, a cataract and rapids share one slope. Expose the bed to see the ledges beneath the foam."],
+ ["Valleys","valleys","The same bends cross four settings. Follow the stepped sandstone into the canyon and look for abandoned channels on the plain."],
+ ["Weathering","weather","Compare the fresh ledge with sustained exposure. Loose rock slumps first. The wind comes from the centre of the regional study. Still and reversed air isolate its effect on debris."],
+ ["Profiles","profiles","The dashed line reverses the order of the two rocks. The pool can deepen below the brink while the water surface continues downhill."],
+ ["Regional relief","terrain","The courses and starting elevations come from the generated Water study. The right panel previews local carving before the connected grade and sediment work."],
+ ["Three scales","scales","These windows resample one constructed site. Production inheritance and placement still need to be tested."]
+];
+const get=q=>document.querySelector(q);
+const figure=get("figure"),image=get("img"),dry=get("#dry");
+let selected=0;
+function show(){
+ const [title,key,caption]=studies[selected],canDry=selected<2;
+ get("label").hidden=!canDry;
+ const exposed=canDry&&dry.checked;
+ figure.classList.remove("zoom");
+ image.src=get("a").href=key+(exposed?"_dry":"")+"_sSEED.png";
+ image.alt=title+(exposed?" · exposed bed":"");
+ get("p").textContent=caption+" Click the sheet to zoom.";
+ document.querySelectorAll("button").forEach((el,i)=>el.setAttribute("aria-pressed",i===selected));
+}
+studies.forEach(([title],i)=>{
+ const button=document.createElement("button");
+ button.textContent=title;
+ button.onclick=()=>{selected=i;show()};
+ get("nav").append(button);
+});
+figure.onclick=e=>{
+ const r=figure.getBoundingClientRect();
+ figure.style.setProperty("--point",((e.clientX-r.x)/r.width)*100+"% "+((e.clientY-r.y)/r.height)*100+"%");
+ figure.classList.toggle("zoom");
+};
+dry.onchange=show;
+show();
+</script>
+</html>

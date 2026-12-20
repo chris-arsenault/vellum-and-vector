@@ -22,6 +22,10 @@ def register_landforms(sub):
     water.add_argument("--out", type=Path, default=DEFAULT_OUT / "water")
     water.add_argument("--bounds", type=float, nargs=4)
     water.add_argument("--resume", action="store_true", help="Reuse the local pre-water terrain")
+    rivers = sub.add_parser("river-work", help="Study valley sections and cascades before placement")
+    rivers.add_argument("--seed", type=int, default=7)
+    rivers.add_argument("--out", type=Path, default=DEFAULT_OUT / "river-work")
+    rivers.add_argument("--resume", action="store_true", help="Reuse the saved Water study terrain")
     study = sub.add_parser("ice", help="Inspect generated ice on a world and region")
     study.add_argument("--seed", type=int, default=7)
     study.add_argument("--out", type=Path, default=DEFAULT_OUT / "ice")
@@ -202,6 +206,10 @@ def main():
             paths = inspect_image(args.path, args.out, args.compare, args.crop, args.channel, args.threshold)
         except (OSError, ValueError) as error:
             parser.error(str(error))
+    elif args.cmd == "river-work":
+        from .features import river_gallery
+
+        paths = river_gallery.render(args.out, args.seed, DEFAULT_OUT / "water" if args.resume else None)
     elif args.cmd == "water":
         from .features import water
 

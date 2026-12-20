@@ -13,9 +13,9 @@ from atlas.generation.copperhead.processes.stages import advance, generate, regi
 from atlas.generation.copperhead.processes.world import Run, World
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import polygons
-from shapely.plotting import patch_from_polygon
 from matplotlib.collections import LineCollection
 from matplotlib.lines import Line2D
+from shapely.plotting import patch_from_polygon
 
 from .ice import BG, CYAN, WHITE, Rectangle, plt
 
@@ -265,14 +265,14 @@ def flow_map(world, path):
                 xy=(b.x, b.y),
                 xytext=(a.x, a.y),
                 zorder=5,
-                arrowprops=dict(
-                    arrowstyle="-|>",
-                    color=WHITE,
-                    mutation_scale=14,
-                    lw=1.3,
-                    shrinkA=0,
-                    shrinkB=0,
-                ),
+                arrowprops={
+                    "arrowstyle": "-|>",
+                    "color": WHITE,
+                    "mutation_scale": 14,
+                    "lw": 1.3,
+                    "shrinkA": 0,
+                    "shrinkB": 0,
+                },
             )
         mouths = [
             r
@@ -474,7 +474,7 @@ def forms(seed, path):
     plt.close(fig)
 
 
-def render(out: Path, seed: int, bounds, resume):
+def study_pair(out: Path, seed: int, bounds, resume):
     out.mkdir(exist_ok=True, parents=True)
 
     def terrain(name, generate_ice):
@@ -508,7 +508,11 @@ def render(out: Path, seed: int, bounds, resume):
     local = terrain("region-ice.chg", lambda: region(w, crop(), through="ice"))
     if bounds and tuple(bounds) != local.scale.bounds:
         raise ValueError("Use the bounds of the saved region")
-    child = advance(local, w)
+    return w, advance(local, w)
+
+
+def render(out: Path, seed: int, bounds, resume):
+    w, child = study_pair(out, seed, bounds, resume)
     overview = out / f"water_s{seed}.png"
     gallery = out / f"forms_s{seed}.png"
     comparison(w, child, overview)

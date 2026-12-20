@@ -179,6 +179,43 @@ flooded footprint. Compare confined and meandering channels above, and
 valley and basin shores below. Both rows call the production forms with
 seeded noise.
 
+## River valleys and cascades
+
+Run `scripts/science river-work --resume` after the seed 7 Water study.
+Without `--resume` the lab generates its own world and region. Open
+`.artifacts/noise-lab/out/river-work/rivers_s7.html` locally alongside its
+eight PNGs. Select **Expose bed** on the Cascades or Valleys sheet to
+remove the water from the same relief. Click to zoom or open a sheet at
+full size.
+
+The [constructed reaches](features/river_work.py) use Copperhead noise in
+metres. Four valley sections share a course and two independently varying
+banks. The waterfall, cataract and rapid studies distribute the same total
+descent across different ledges. Profiles compare the centre of each reach
+with the same reference slope. Reversing the supplied sandstone and shale
+layers changes how much descent concentrates at the ledges through the rock
+catalogue's undercutting response. The three nested views resample a single
+horseshoe brink at progressively finer spacing.
+
+**Weathering** compares a newly uncovered brink with the same ledge
+after sustained exposure. The [experiment](features/river_weather.py)
+settles jointed blocks with Copperhead's rock-dependent talus solver, then
+moves loose grains with the surface wind at the centre of the regional
+crop. The constructed channel runs south. Still air and reversed wind
+isolate the wind's effect. Exposure is a scenario without a calendar age.
+
+The oblique panels project sampled elevations along the river and add
+lab-specific lighting, shadows, water tint and foam. **Three scales** looks
+straight down using the same palette. These are study views. The atlas
+uses its own top-down terrain and feature styles.
+
+Only **Regional relief** uses generated river positions. The
+[regional study](features/river_region.py) centres on the largest raw rise
+between neighbouring drainage cells. It applies a local cut to a copy of
+the terrain using channel width, reach gradient and varying bank profiles.
+Both panels hide the rivers. The study leaves production grade fitting,
+sediment transport, placement and inheritance untested.
+
 ## Generated Ice
 
 Run `scripts/science ice` for a world and a 280 km refinement of the
