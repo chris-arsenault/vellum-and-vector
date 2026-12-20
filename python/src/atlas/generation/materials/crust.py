@@ -100,11 +100,28 @@ class CrustFacts(MaterialFacts[Crust]):
     )
     relief: SettingRelief
     grain: float = Field(gt=0, description="Strength and breadth of ribbing along strike.")
+    # Measured downward from an outcrop. Absence means no known vertical contact.
+    beds: tuple[tuple[Rock, Rock, float], ...] = Field(default=(), exclude=True)
+
+    def below(self, exposed: Rock, depth_m: float) -> Rock | None:
+        return next(
+            (
+                lower
+                for top, lower, thickness in self.beds
+                if exposed == top and depth_m >= thickness
+            ),
+            None,
+        )
 
     @model_validator(mode="after")
     def complete_suite(self) -> Self:
         if not isclose(sum(part.share for part in self.suite), 1.0):
             raise ValueError("Rock shares must fill the province")
+        rocks = {part.key for part in self.suite}
+        if any(
+            top not in rocks or lower not in rocks or depth <= 0 for top, lower, depth in self.beds
+        ):
+            raise ValueError("A bed contact needs two rocks in this province and a positive depth")
         return self
 
     @property
@@ -172,6 +189,11 @@ CRUSTS: Final[dict[Crust, CrustFacts]] = {
         LandCrust(
             key=Crust.SEDIMENTARY,
             name="Sedimentary platform",
+            beds=(
+                (Rock.SANDSTONE, Rock.SHALE, 8.0),
+                (Rock.LIMESTONE, Rock.SHALE, 16.0),
+                (Rock.SHALE, Rock.SANDSTONE, 12.0),
+            ),
             about="A basin or platform of layered rock.",
             arrangement=Bodies.sized(150000.0),
             suite=Share.suite(
@@ -184,6 +206,7 @@ CRUSTS: Final[dict[Crust, CrustFacts]] = {
         LandCrust(
             key=Crust.VOLCANIC,
             name="Volcanic field",
+            beds=((Rock.BASALT, Rock.TUFF, 18.0), (Rock.TUFF, Rock.BASALT, 9.0)),
             about="Ash beds between basalt flows, the flows the larger part.",
             arrangement=Bodies.sized(60000.0),
             suite=Share.suite({Rock.TUFF: 0.3, Rock.BASALT: 0.7}),

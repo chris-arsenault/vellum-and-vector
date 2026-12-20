@@ -10,11 +10,20 @@ from worlds import chart
 from atlas.generation import checkpoint
 from atlas.generation.controls import RiversLakes
 from atlas.generation.copperhead.arrays import Field, identity
+from atlas.generation.copperhead.catalogues.geography import CRUST_KEYS, ROCK_KEYS
 from atlas.generation.copperhead.catalogues.magic import greenwood
-from atlas.generation.copperhead.catalogues.water import YEAR, Controls
+from atlas.generation.copperhead.catalogues.river_work import CANYON, CURTAIN, HORSESHOE, Geology
+from atlas.generation.copperhead.catalogues.water import (
+    YEAR,
+    Controls,
+    Course,
+    RequiredFall,
+    RiverWork,
+)
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes import water
 from atlas.generation.copperhead.processes.water.routing import join_diagonals
+from atlas.generation.copperhead.processes.water.sections import Carver
 from atlas.generation.copperhead.processes.world import Run
 from atlas.generation.copperhead.products.continents import Water as Sea
 from atlas.generation.copperhead.products.ice import Meltwater
@@ -22,6 +31,8 @@ from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.products.water import Water
 from atlas.generation.geology_editor import water_controls
 from atlas.generation.geology_features import drainage
+from atlas.generation.materials.crust import Crust
+from atlas.generation.materials.rock import Rock
 
 GRID = Grid.cover((0, -5500, 25000, 5500), 1000)
 X, Y = GRID.points()
@@ -78,6 +89,9 @@ def test_lake_fills_to_sill_before_passing_water_and_links_to_river() -> None:
     assert low.drainage.discharge.reshape(X.shape)[5, -1] == 0
     inlet = next(r for r in high.rivers.resolved if r.domain.downstream == lake.id)
     assert inlet.geometry.distance(lake.geometry) < 0.01
+    assert inlet.domain.profile.level[-1] == pytest.approx(pool.stage_m)
+    spill = next(r for r in high.rivers.resolved if r.domain.cells.item(0) == pool.outlet)
+    assert spill.domain.profile.level[0] == pytest.approx(pool.stage_m)
     assert any(r.domain.outlet == "marine" for r in high.rivers.resolved)
     saved = checkpoint.decode(checkpoint.encode(high))
     assert isinstance(saved, Water)
@@ -294,6 +308,8 @@ def test_losing_river_leaves_a_dry_bed_and_reappears_at_a_spring() -> None:
     assert dry.attrs["dischargeM3S"] == 0
     assert dry.attrs["widthM"]
     assert dry.geometry.intersects(spring.geometry)
+    dry_profile = next(r.domain.profile for r in network.rivers.resolved if r.id == dry.id)
+    assert np.all(np.diff(dry_profile.level) <= 0)
     outlet = marks[spring.domain.receiver]
     assert outlet.geometry.intersects(spring.geometry)
     assert ("feeds", outlet.id) in marks[spring.id].links
@@ -377,6 +393,12 @@ def test_authored_confluence_drains_into_the_pinned_trunk() -> None:
     target = reaches[side].domain.downstream
     assert target
     assert reaches[target].pinned
+    branches = [r for r in reaches.values() if r.domain.downstream == target]
+    assert len(branches) >= 2
+    for branch in branches:
+        p = branch.domain.profile
+        assert np.all(np.diff(p.level) <= 0)
+        assert p.level[-1] == pytest.approx(reaches[target].domain.profile.level.item(0))
     assert reaches[side].geometry.intersection(reaches[target].geometry).equals(geo.Point(11250, 0))
     assert reaches[target].domain.discharge > 0.9
     uphill = RiversLakes(courses=[{"id": str(main), "course": [[22500, 0], [2500, 0]]}])
@@ -411,3 +433,281 @@ def test_diagonal_trunk_keeps_its_crossings_and_gathers_local_runoff() -> None:
     assert trunk.geometry.bounds[2] == 6300
     assert trunk.domain.outlet == "external"
     assert trunk.domain.discharge > 4.1
+    for r in reaches.values():
+        assert np.all(np.diff(r.domain.profile.level) <= 0)
+        assert r.domain.profile.along[-1] == pytest.approx(r.geometry.length)
+
+
+def test_bed_order_is_vertical_and_distinct_from_the_outcrop() -> None:
+    platform = np.full(2, CRUST_KEYS.index(Crust.SEDIMENTARY), dtype=np.int64)
+    rock = np.array([ROCK_KEYS.index(Rock.SANDSTONE), ROCK_KEYS.index(Rock.SHALE)])
+    site = Geology(rock, platform, None)
+    assert site.contact(0, 3).lower is None
+    assert Geology(rock, None, None).contact(0, 30).undercut == 0
+    assert site.contact(0, 30).undercut > site.contact(1, 30).undercut
+    hardened = Geology(rock, platform, np.ones(2))
+    assert hardened.contact(1, 30).ledge > site.contact(1, 30).ledge
+
+
+def test_a_required_fall_spends_real_head_and_publishes_its_host() -> None:
+    river, fall = identity(7, "trunk"), identity(7, "falls")
+    request = RiversLakes(
+        courses=[{"id": str(river), "course": [[2500, 0], [22500, 0]]}],
+        requirements=[
+            {
+                "id": str(fall),
+                "kind": "waterfall",
+                "point": [11000, 0],
+                "dropM": 45,
+                "river": str(river),
+            }
+        ],
+        incision=0.72,
+        floodplains=0.8,
+    )
+    run = water_controls(Run(7, chart(GRID)), request)
+    work = run.water_shaping.work
+    assert work.incision > 0.7
+    assert work.floodplains > 0.7
+    inputs = water.Inputs(7, run.scale, run.water, work=work)
+    network = water.solve(inputs, bed(valley(0.02)), climate(100))
+    loaded = checkpoint.decode(checkpoint.encode(network))
+    assert isinstance(loaded, Water)
+    marks = {m.id: m for m in drainage(loaded)}
+    assert marks[fall].kind == "waterfall"
+    assert ("on-river", river) in marks[fall].links
+    assert marks[fall].geometry.intersects(marks[river].geometry)
+    assert marks[fall].attrs["dropMetres"] == 45
+    r = next(s.domain for s in loaded.rivers.resolved if s.id == river)
+    falls = [s.domain for s in loaded.cascades.resolved if s.domain.host == river]
+    assert sum(f.drop_m for f in falls) <= r.profile.descent
+    assert np.all(np.diff(r.profile.level) <= 1e-7)
+    assert (r.profile.level - r.profile.bed).max() > r.dimensions[1] + 10
+    with pytest.raises(ValueError, match="available descent"):
+        water.solve(inputs, bed(valley()), climate(100))
+
+
+def fine_valley(grade: float, wind: float | None = None) -> Water:
+    grid = Grid.cover((0, -405, 4500, 405), 10)
+    x, y = grid.points()
+    flat = np.zeros_like(x)
+    ground = bed(100 + (4500 - x) * grade + abs(y) * 0.12, grid)
+    if wind is not None:
+        conduits = ((x > 2700) & (x < 4000)).astype(float) * 10
+        ground = replace(ground, conduits=conduits, wind=(flat, flat + wind))
+    supply = water.Supply(flat, flat + 14, flat, (Meltwater(SOURCE, (2500, 0), 10 * YEAR),), flat)
+    return solve(ground, supply)
+
+
+def test_open_ground_receives_sediment_and_steep_ground_concentrates_descent() -> None:
+    gentle = fine_valley(0.002)
+    steep = fine_valley(0.03)
+    assert not gentle.cascades.resolved
+    assert len(steep.cascades.resolved) > 1
+    (river,) = steep.rivers.resolved
+    assert all(s.domain.host == river.id for s in steep.cascades.resolved)
+    (plain,) = gentle.rivers.resolved
+    open_work = plain.domain.work
+    cut = river.domain.work
+    assert open_work
+    assert cut
+    assert open_work.channel
+    assert open_work.floodplain
+    assert cut.floodplain
+    assert open_work.floodplain.area > 2 * cut.floodplain.area
+    assert open_work.deposited > cut.deposited
+    assert cut.sediment > 0
+    assert gentle.deposits is not None
+    assert gentle.deposits.max() > 0
+    marks = list(drainage(gentle))
+    assert any(m.kind == "channel-surface" and ("on-river", plain.id) in m.links for m in marks)
+    assert any("floodplain" in m.attrs for m in marks)
+
+
+def test_exposed_bed_redistributes_debris_with_the_wind_without_spray() -> None:
+    north, south = fine_valley(0.03, 1), fine_valley(0.03, -1)
+    dry = next(r for r in north.rivers.resolved if r.domain.regime == "dry")
+    assert dry.domain.work
+    assert dry.domain.work.channel is None
+    assert all(s.domain.host != dry.id for s in north.cascades.resolved)
+    assert north.change is not None
+    assert south.change is not None
+    x, y = north.grid.points()
+    bank = (x > 2950) & (x < 3750)
+    delta = north.change - south.change
+    assert delta[bank & (y > 0)].mean() > 0
+    assert delta[bank & (y < 0)].mean() < 0
+    assert north.change[bank & (y == 0)].min() < -1
+
+
+def test_work_excludes_protected_ground_during_diversion() -> None:
+    keep = (X > 7000) & (X < 12000) & (Y > 0)
+    ground = replace(bed(valley()), protected=keep)
+    result = solve(ground, climate(90))
+    assert result.change is not None
+    diverted = water.validate(ground, result, result.change, result.change - 3)
+    assert not np.any(diverted[keep])
+    assert diverted[~keep].min() < -3
+
+
+def test_rebent_trunk_splits_around_an_inherited_crest() -> None:
+    parent = solve(bed(valley(0.02)), climate(100))
+    (trunk,) = parent.rivers.resolved
+    grid = Grid.cover((7400, -2550, 12800, 2550), 100)
+    x, y = grid.points()
+    rock = np.where(x < 10300, ROCK_KEYS.index(Rock.SANDSTONE), ROCK_KEYS.index(Rock.SHALE))
+    ground = bed((23500 - x) * 0.02 + abs(y - 100 * np.sin((x - 7400) * 0.0004)) * 0.08, grid)
+    blank = np.zeros_like(x)
+    branch = Meltwater(identity(7, "branch"), (10050, 2300), 15 * YEAR)
+    rain = water.Supply(blank + 480, blank + 14, blank, (branch,), blank)
+    child = solve(replace(ground, rock=rock), rain, parent)
+    parts = {r.id: r for r in child.rivers.resolved if r.domain.inherited == trunk.id}
+    assert len(parts) > 1
+    remaining = trunk.domain.remaining_m
+    assert remaining is not None
+    assert sum(r.domain.remaining_m or 0 for r in parts.values()) <= remaining
+    (old,) = (f for f in parent.cascades.resolved if chart(grid).frame.covers(f.centre))
+    (new,) = (f for f in child.cascades.resolved if f.id == old.id)
+    assert new.centre.distance(old.centre) <= old.uncertainty_m
+    assert new.geometry.intersects(parts[new.domain.host].geometry)
+    assert new.domain.drop_m == pytest.approx(old.domain.drop_m)
+    assert child.change is not None
+    local = water.amendment(ground, child, parent)
+    inherited = parent.grid.linear(parent.change, x, y) if parent.change is not None else blank
+    assert np.max(np.abs(local[:, 0] - inherited[:, 0])) < 1e-6
+    assert np.all(local >= np.minimum(child.change, inherited) - 1e-6)
+
+
+@pytest.mark.parametrize("size", [(1, 3), (3, 1)])
+def test_dry_bank_at_a_clipped_edge_has_no_room_for_two_dimensional_slump(
+    size: tuple[int, int],
+) -> None:
+    grid = Grid.cover((0, 0, *size), 1)
+    rock = Geology(None, None, None).contact(0, 10)
+    target = np.array([1.0, 12.0, 4.0])
+    assert not np.any(Carver.slump(rock, grid, target))
+
+
+def test_resolved_horseshoe_wraps_an_excavated_pool_and_releases_the_tailwater() -> None:
+    grid = Grid.cover((0, -101, 400, 101), 2)
+    x, y = grid.points()
+    flat = np.zeros_like(x)
+    ground = bed(100 + (399 - x) * 0.31 + abs(y) * 0.22, grid)
+    source = Meltwater(SOURCE, (21, 0), 75 * YEAR)
+    supply = water.Supply(flat, flat + 14, flat, (source,), flat)
+    river, fall = identity(7, "trunk"), identity(7, "falls")
+    course = Course(id=river, course=((21, 0), (399, 0)))
+    pin = RequiredFall(id=fall, kind="waterfall", point=(201, 0), dropM=64, river=river)
+    inputs = water.Inputs(7, chart(grid), Controls(courses=(course,)), work=RiverWork(falls=(pin,)))
+    network = water.solve(inputs, ground, supply)
+    site = next(s for s in network.cascades.resolved if s.id == fall)
+    host = next(s.domain for s in network.rivers.resolved if s.id == river)
+    width = site.domain.width
+    published = next(mark for mark in drainage(network) if mark.id == fall)
+    crest = published.attrs["widthM"]
+    assert isinstance(crest, float)
+    assert crest > 1.6 * width
+    lip: Field = geo.get_coordinates(site.geometry)
+    assert min(lip.item(0, 0), lip.item(-1, 0)) > site.centre.x + 0.45 * width
+    assert site.geometry.intersects(site.centre)
+    assert host.work
+    assert host.work.channel
+    channel = host.work.channel
+
+    def span(offset: float) -> float:
+        station = site.centre.x + offset * width
+        return channel.intersection(geo.LineString([(station, -100), (station, 100)])).length
+
+    # The lower shelves move the impact point downstream of the surveyed lip.
+    toe = site.domain.descent(host.profile.along.item(-1)).toe / width
+    assert toe > 0.5
+    assert span(0) > 1.6 * width
+    assert span(toe + 1) > 1.5 * max(span(-1), span(toe + 3))
+    assert network.change is not None
+    z = ground.surface.heights + network.change
+    stations = site.centre.x + (toe + np.array([1, 3])) * width
+    levels = grid.linear(z, stations, np.full(2, width * 0.8))
+    assert levels.item(0) < levels.item(1) - 0.12 * pin.drop_m
+    assert network.deposits is not None
+    rim = (abs(x - site.centre.x) < 0.5 * width) & (abs(y) < width * 1.9)
+    assert network.deposits[rim].max() < host.dimensions[1] * 0.1
+
+
+def test_curtain_splits_follow_rock_joints_clear_of_the_central_flow() -> None:
+    contact = Geology(None, None, None).contact(0, 12)
+    distance = np.array([0.25, 0.0, 0.25], dtype=np.float64)
+    at = np.zeros_like(distance)
+    seams = np.array([0.3, 0.3, -0.3])
+    left = CURTAIN.outcrops(distance, at, seams, contact)
+    right = CURTAIN.outcrops(distance, at, seams[::-1], contact)
+    assert left[0] > 0.7
+    assert left[2] < 0.1
+    assert right[0] < 0.1
+    assert right[2] > 0.7
+    assert left[1] < 0.1
+    assert right[1] < 0.1
+
+
+def test_uneven_bedding_changes_the_number_of_plunges_and_preserves_descent() -> None:
+    stations = np.linspace(-50.0, 100.0, 501)
+    counts: set[int] = set()
+    for pattern in range(24):
+        section = HORSESHOE.descent(35, 100, pattern, 150)
+        counts.add(len(section.lips))
+        profile = section.progress(stations)
+        assert np.all(np.diff(profile) >= 0)
+        assert profile.item(-1) - profile.item(0) > 0.99
+        assert profile.item(300) > 0.5
+    assert 1 in counts
+    assert max(counts) >= 3
+
+
+def test_incision_opens_alternating_dry_banks_below_a_fall() -> None:
+    grid = Grid.cover((0, -502, 3200, 502), 4)
+    x, y = grid.points()
+    flat = np.zeros_like(x)
+    plateau = 114 * np.minimum(1, (3200 - x) / 240)
+    z = 100 + (3200 - x) * 0.014 + np.minimum(abs(y) * 1.3, 196) + plateau
+    river = identity(17, "trunk")
+    source = Meltwater(SOURCE, (42, 0), 60 * YEAR)
+    course = Course(id=river, course=((42, 0), (3198, 0)))
+    pin = RequiredFall(
+        id=identity(17, "lip"), kind="waterfall", point=(402, 0), dropM=95, river=river
+    )
+    supply = water.Supply(flat, flat + 14, flat, (source,), flat)
+    inputs = water.Inputs(
+        17, chart(grid), Controls(courses=(course,)), work=RiverWork(falls=(pin,))
+    )
+    network = water.solve(inputs, bed(z, grid), supply)
+    trunk = next(r.domain for r in network.rivers.resolved if r.id == river)
+    assert trunk.work
+    assert trunk.work.valley == "canyon"
+    assert trunk.work.floodplain
+    assert trunk.work.channel
+    assert trunk.work.floodplain.area > 2 * trunk.work.channel.area
+    assert network.change is not None
+    width, depth = trunk.dimensions
+    p = trunk.profile
+    level = np.interp(x, p.xy[:, 0], p.level)
+    low = z + network.change < level + 2 * depth
+    middle = (grid.x > 900) & (grid.x < 2800)
+    left = np.sum(low & (y < 0), axis=0)[middle] * grid.step
+    right = np.sum(low & (y > 0), axis=0)[middle] * grid.step
+    assert np.median(left + right) > 4 * width
+    assert np.percentile(left - right, 90) > width
+    assert np.percentile(right - left, 90) > width
+
+
+def test_deep_weathered_beds_open_farther_and_leave_distinct_terraces() -> None:
+    strata = Geology(None, None, None).contact(0, 100)
+    limestone = Geology(np.array([ROCK_KEYS.index(Rock.LIMESTONE)]), None, None).contact(0, 100)
+    depth = np.array([20.0, 200.0, 1200.0])
+    cuts = CANYON.migration(strata, depth, 6000)
+    assert cuts.item(1) > 5 * cuts.item(0)
+    assert cuts.item(2) > 500
+    assert np.all(CANYON.migration(limestone, depth, 6000) > 1.15 * cuts)
+    ramp = np.linspace(0.0, 1.0, 501)
+    slopes = np.diff(CANYON.benches(ramp, strata)) / np.diff(ramp)
+    assert np.all(slopes >= 0)
+    assert np.mean(slopes < 0.35) > 0.25
+    assert np.mean(slopes > 1.7) > 0.15

@@ -7,6 +7,7 @@ from uuid import UUID
 import atlas_native
 import numpy as np
 import shapely as geo
+from scipy import ndimage as ndi
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
 
@@ -17,6 +18,8 @@ from atlas.generation.copperhead.products.continents import Water as Sea
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.products.water import River, Water
 from atlas.generation.copperhead.subjects import Subject
+
+from .seating import Corridor
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,11 @@ class Ground:
     enclosed: Indices | None = None
     conduits: Field | None = None
     roots: Field | None = None
+    protected: Mask | None = None
+    rock: Indices | None = None
+    crust: Indices | None = None
+    hardening: Field | None = None
+    wind: tuple[Field, Field] | None = None
 
     def connected(self, seas: tuple[Sea, ...]) -> "Ground":
         """Keep open coasts and cropped seas as external outlets.
@@ -70,6 +78,9 @@ class Ground:
         """Bed datum in drainage node order."""
         return self.surface.heights.flatten()
 
+    def heights_at(self, cells: Indices) -> Field:
+        return self.surface.heights.ravel()[cells]
+
     def levels(self, rim: Field) -> Field:
         """Surface seen by the flood, including off-map standing water."""
         z = self.surface.heights
@@ -103,9 +114,38 @@ def inherit(
     left, bottom, right, top = bed.grid.centres
     room = np.minimum(np.minimum(u - left, right - u), np.minimum(v - bottom, top - v))
     taper = np.tanh(np.maximum(0, room) / parent.grid.step)
-    return u + taper * (np.interp(station, distance, x) - u), v + taper * (
-        np.interp(station, distance, y) - v
+    line = np.column_stack(
+        (
+            u + taper * (np.interp(station, distance, x) - u),
+            v + taper * (np.interp(station, distance, y) - v),
+        )
     )
+    if river.pinned:
+        return line[:, 0], line[:, 1]
+    free = np.tanh(np.minimum(along, along.item(-1) - along) / parent.grid.step)
+    return low_ground(bed, line, free * taper, river.domain.dimensions[1])
+
+
+def low_ground(bed: Ground, line: Field, free: Field, depth: float) -> tuple[Field, Field]:
+    """Move a whole run of inherited bends together where a new ridge blocks it."""
+    grid = bed.grid
+    x, y = line[:, 0], line[:, 1]
+    dx, dy = np.gradient(x), np.gradient(y)
+    span = np.hypot(dx, dy)
+    offset = np.linspace(-3, 3, 13)[:, None] * grid.step * free / np.where(span > 0, span, 1.0)
+    u, v = x - offset * dy, y + offset * dx
+    cells = bed.cells(u, v)
+    h = grid.linear(bed.surface.heights, u, v)
+    cost = h + np.hypot(u - x, v - y) * (depth / grid.step + 0.004)
+    cost[~bed.land.ravel()[cells]] = np.inf
+    if bed.protected is not None:
+        cost[bed.protected.ravel()[cells]] = np.inf
+    best = np.argmin(cost, axis=0)
+    turn = offset[best, np.arange(len(x))]
+    turn[~np.isfinite(cost.min(axis=0))] = 0.0
+    delta = ndi.gaussian_filter1d(np.column_stack((-dy * turn, dx * turn)), 2.0, axis=0)
+    new = line + delta * free[:, None]
+    return new[:, 0], new[:, 1]
 
 
 @dataclass(frozen=True)
@@ -121,6 +161,10 @@ class Boundary:
     pins: dict[int, geo.LineString] = field(default_factory=dict[int, geo.LineString])
     anchors: dict[int, XY] = field(default_factory=dict[int, XY])
     junctions: set[int] = field(default_factory=set[int])
+
+    levels: dict[int, float] = field(default_factory=dict[int, float])
+    sediment: dict[int, float] = field(default_factory=dict[int, float])
+    grades: dict[int, float] = field(default_factory=dict[int, float])
 
     def pin(self, cell: int, target: int, uid: UUID, piece: geo.LineString) -> None:
         if cell in self.pins:
@@ -212,6 +256,9 @@ class Boundary:
         enter, inlet = crossings(grid, start, end, None)
         leave, outlet = crossings(grid, end, start, None)
         ids[enter + 1], ids[leave] = inlet, outlet
+        if river.domain.survey is not None:
+            self.crossing_levels(river, samples, enter, inlet, entering=True)
+            self.crossing_levels(river, samples, leave, outlet, entering=False)
         good = inside & bed.land.ravel()[ids]
         move = (
             good[:-1] & inside[1:] & np.not_equal(ids[:-1], ids[1:]) & ~bed.barrier.ravel()[ids[1:]]
@@ -220,9 +267,64 @@ class Boundary:
         # tributary boundary disappear in the refined climate.
         if move.any():
             self.junctions.add(int(ids[:-1][move].item(0)))
-        for a, b in zip(map(int, ids[:-1][move]), map(int, ids[1:][move]), strict=True):
-            self.course[a] = b
-            self.reaches[a] = river.id
+            self.follow(bed, parent, river, ids, move)
+
+    def follow(
+        self, bed: Ground, parent: Water, river: Subject[River], ids: Indices, move: Mask
+    ) -> None:
+        indices = np.flatnonzero(move)
+        starts, ends = ids[indices], ids[indices + 1]
+        blocked = ~bed.land | bed.rim()
+        if bed.protected is not None:
+            blocked |= bed.protected
+        blocked.ravel()[list(self.course)] = True
+        corridor = Corridor(
+            bed.grid, bed.surface.heights, blocked, parent.grid.step, river.domain.dimensions[1]
+        )
+        for run in np.split(
+            np.arange(indices.size), np.flatnonzero(np.not_equal(ends[:-1], starts[1:])) + 1
+        ):
+            path = np.append(starts[run], ends[run[-1]])
+            blocked.ravel()[path[[0, -1]]] = False
+            if not river.pinned:
+                path = corridor.seat(path)
+            if profile := river.domain.survey:
+                # New junctions sample the established longitudinal grade,
+                # even when a local detour changes the number of stations.
+                stride = ids.size // (len(profile.cell_m) - 1)
+                offsets = np.linspace(
+                    indices.item(run.item(0)), indices.item(run.item(-1)) + 1, len(path)
+                )
+                segment = np.minimum((offsets / stride).astype(np.int64), len(profile.cell_m) - 2)
+                fraction = (offsets - segment * stride) / (stride - 1)
+                along = profile.cell_m[segment] + np.diff(profile.cell_m)[segment] * fraction
+                heights = np.interp(along, profile.along, profile.level)
+                self.grades.update(zip(map(int, path), map(float, heights), strict=True))
+            for a, b in zip(map(int, path[:-1]), map(int, path[1:]), strict=True):
+                self.course[a] = b
+                self.reaches[a] = river.id
+
+    def crossing_levels(
+        self,
+        river: Subject[River],
+        samples: Field,
+        index: Indices,
+        cells: Indices,
+        *,
+        entering: bool,
+    ) -> None:
+        profile = river.domain.profile
+        segment, offset = np.divmod(index, samples.size)
+        delta = np.diff(profile.cell_m)
+        along = profile.cell_m[segment] + delta[segment] * samples[offset]
+        levels = np.interp(along, profile.along, profile.level)
+        self.levels.update(zip(map(int, cells), map(float, levels), strict=True))
+        if entering and (work := river.domain.work):
+            for cell, station in zip(map(int, cells), map(float, along), strict=True):
+                remaining = 1 - station / profile.along.item(-1)
+                self.sediment[cell] = max(
+                    0, work.sediment - remaining * (work.excavated - work.deposited)
+                )
 
     def anchored(self, sea: Mask) -> Indices:
         """Only lock paths with a known exit. A newly blocked valley must drain afresh."""
@@ -347,6 +449,11 @@ def drain(bed: Ground, boundary: Boundary, seed: int) -> Paths:
     flags = outlets(bed, boundary, locked)
     z = bed.surface.heights
     height = bed.levels(boundary.standing)
+    # A raised river leaving the crop backs up its tributaries. Include it
+    # in the flood before deciding which local depressions can spill.
+    for cell, level in boundary.levels.items():
+        if boundary.exits.item(cell) and bed.land.item(cell):
+            height.flat[cell] = max(height.item(cell), level)
     levels, parents, order = atlas_native.spill_paths(
         (len(z), z.shape[1]), buffer(height), buffer(flags), bed.wraps
     )

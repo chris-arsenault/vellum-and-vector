@@ -132,43 +132,6 @@ def forms(paths, seed, valleys, pixels=800):
     save(dry_view, paths[1])
 
 
-def regional(path, world):
-    from .river_region import work
-
-    raw, worked, pitch = work(world)
-    width = pitch * raw.shape[1]
-    fig = sheet(
-        "Can you follow the river without the blue?",
-        f"{width / 1000:.1f} km across   /   Generated regional terrain and courses   /   Identical lighting   /   River lines hidden",
-        world.seed,
-        8.95,
-    )
-    for i, (title, z) in enumerate(
-        [("Before", raw), ("Valley envelope study", worked)]
-    ):
-        x = 0.035 + 0.475 * i
-        ax = fig.add_axes([x, 0.055, 0.455, 0.763])
-        colour = mix(
-            [0.41, 0.54, 0.42],
-            [0.87, 0.8, 0.66],
-            ramp(
-                (z - np.percentile(raw, 2))
-                / max(np.ptp(np.percentile(raw, [2, 98])), 1.0)
-            ),
-        )
-        ax.imshow(relief(z[::-1], pitch, colour[::-1], 10))
-        ax.set_axis_off()
-        fig.text(x, 0.836, title, color=WHITE, weight="bold", fontsize=15)
-    fig.text(
-        0.035,
-        0.023,
-        "Study only    /    Local cut based on width and slope. The connected grade and sediment pass are still pending.",
-        color=AMBER,
-        fontsize=11,
-    )
-    save(fig, path)
-
-
 def profiles(path, seed):
     fig = sheet(
         "Where the drop goes",
@@ -294,7 +257,7 @@ def render(out: Path, seed: int, source: Path | None):
     from .water import study_pair
 
     out.mkdir(exist_ok=True, parents=True)
-    _, world = study_pair(source or out, seed, None, source is not None)
+    planet, world = study_pair(source or out, seed, None, source is not None)
     paths = []
 
     def target(name):
@@ -302,7 +265,10 @@ def render(out: Path, seed: int, source: Path | None):
         paths.append(path)
         return path
 
-    regional(target("terrain"), world)
+    from .river_region import compare, follow, window
+
+    compare(target("terrain"), world, window(world), "Regional river relief", 9)
+    follow(target, planet, world)
     weather(target("weather"), world)
     profiles(target("profiles"), seed)
     scales(target("scales"), seed)

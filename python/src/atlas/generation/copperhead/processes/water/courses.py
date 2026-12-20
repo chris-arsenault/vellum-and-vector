@@ -55,8 +55,13 @@ def stations(bed: Ground, line: geo.LineString) -> Indices:
         raise ValueError("The river course must resolve to a simple path on this map")
     if bed.barrier.ravel()[cells].any() or not bed.land.ravel()[cells[:-1]].all():
         raise ValueError("The river crosses a barrier or the sea")
-    if np.any(np.diff(bed.surface.sample(x, y)) > 0):
-        raise ValueError("An authored river must descend along its course")
+    raw = bed.surface.sample(x, y)
+    if np.any(np.diff(raw) > 0):
+        i = int(np.argmax(np.diff(raw)))
+        first, last = tuple(map(float, samples[i, :])), tuple(map(float, samples[i + 1, :]))
+        raise ValueError(
+            f"A river must descend from {first} at {raw[i]:.2f} m to {last} at {raw[i + 1]:.2f} m"
+        )
     return cells
 
 

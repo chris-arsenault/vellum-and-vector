@@ -6,9 +6,80 @@ from uuid import UUID
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, Indices, Mask
-from atlas.generation.copperhead.catalogues.water import LakeForm, RiverForm
+from atlas.generation.copperhead.catalogues.river_work import Descent, Drop
+from atlas.generation.copperhead.catalogues.water import LakeForm, RiverForm, RiverWork
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.copperhead.subjects import Family
+
+
+@dataclass(frozen=True)
+class Shaping:
+    footprint: Geometry | None = None
+    protected: tuple[Geometry, ...] = ()
+    work: RiverWork = field(default_factory=RiverWork)
+
+
+@dataclass(frozen=True)
+class Profile:
+    """Survey of the shaped course, measured in metres from the upstream end."""
+
+    xy: Field
+    along: Field
+    cell_m: Field
+    original: Field
+    level: Field
+    bed: Field
+    frozen: Mask
+    fixed: Mask
+
+    @property
+    def descent(self) -> float:
+        return self.level.item(0) - self.level.item(-1)
+
+    def grade(self) -> float:
+        return self.descent / self.along.item(-1)
+
+
+@dataclass(frozen=True)
+class Cascade:
+    host: UUID
+    form: Drop
+    station: float
+    drop_m: float
+    width: float
+    pattern: int = 0
+
+    @property
+    def frontage(self) -> float:
+        return self.form.frontage(self.width, self.drop_m)
+
+    def descent(self, length: float) -> Descent:
+        return self.form.descent(self.width, self.drop_m, self.pattern, length - self.station)
+
+    def brink(self, cross: Field, length: float) -> Field:
+        """Leave the reach endpoints at their surveyed elevations."""
+        offset = self.form.brink(cross, self.frontage, self.pattern)
+        room = np.where(offset > 0, length - self.station, self.station)
+        return offset * room / np.hypot(room, offset).clip(min=np.finfo(float).eps)
+
+    @property
+    def kind(self) -> str:
+        return self.form.kind
+
+    @property
+    def pool(self) -> float:
+        return self.form.scour * self.drop_m
+
+
+@dataclass(frozen=True)
+class Earthwork:
+    valley: str
+    excavated: float
+    deposited: float
+    sediment: float
+    floodplain: Geometry | None
+    channel: Geometry | None
 
 
 @dataclass(frozen=True)
@@ -23,6 +94,32 @@ class River:
     regime: str
     forming: float
     loss: float
+    survey: Profile | None = None
+    inherited: UUID | None = None
+    work: Earthwork | None = None
+    remaining_m: float | None = None
+
+    @property
+    def profile(self) -> Profile:
+        if self.survey is None:
+            raise ValueError("Measure the course before shaping it")
+        return self.survey
+
+    @property
+    def head(self) -> int:
+        return self.cells.item(0)
+
+    def cell_at(self, station: float) -> int:
+        i = int(np.argmin(np.abs(self.profile.cell_m - station)))
+        return self.cells.item(i)
+
+    @property
+    def confinement(self) -> float:
+        """Relief above the surveyed channel in multiples of its forming width."""
+        p = self.profile
+        width, _ = self.dimensions
+        relief = np.interp(p.cell_m, p.along, p.original - p.level)
+        return max(0.0, float(np.median(relief))) / width if width else 0.0
 
     @property
     def dimensions(self) -> tuple[float, float]:
@@ -106,6 +203,12 @@ class Water:
     rivers: Family[River]
     lakes: Family[Lake]
     springs: Family[Spring] = field(default_factory=Family[Spring])
+
+    conditioning: Field | None = None
+    cascades: Family[Cascade] = field(default_factory=Family[Cascade])
+    change: Field | None = None
+    deposits: Field | None = None
+    channel_cells: Indices | None = None
 
     @property
     def period(self) -> float | None:

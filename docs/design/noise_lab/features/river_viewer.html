@@ -38,12 +38,15 @@ const studies=[
  ["Valleys","valleys","The same bends cross four settings. Follow the stepped sandstone into the canyon and look for abandoned channels on the plain."],
  ["Weathering","weather","Compare the fresh ledge with sustained exposure. Loose rock slumps first. The wind comes from the centre of the regional study. Still and reversed air isolate its effect on debris."],
  ["Profiles","profiles","The dashed line reverses the order of the two rocks. The pool can deepen below the brink while the water surface continues downhill."],
- ["Regional relief","terrain","The courses and starting elevations come from the generated Water study. The right panel previews local carving before the connected grade and sediment work."],
- ["Three scales","scales","These windows resample one constructed site. Production inheritance and placement still need to be tested."]
+ ["Regional relief","terrain","The same regional ground before and after Water. The last panel overlays published river geometry."],
+ ["Three scales","scales","These windows resample one constructed site. See Generated course to follow a real refinement."],
+ ["Generated course","course","Each row comes from a separate generated map. The left side hides river ink. The right side adds GIS features."],
+ ["Close relief","detail","The fine grid shows the actual terrain change. The channel, brink and dry courses come from Water."],
+ ["Sections","sections","Across real channels and the crop edge, compare the terrain before and after Water."]
 ];
 const get=q=>document.querySelector(q);
 const figure=get("figure"),image=get("img"),dry=get("#dry");
-let selected=0;
+let selected=6;
 function show(){
  const [title,key,caption]=studies[selected],canDry=selected<2;
  get("label").hidden=!canDry;

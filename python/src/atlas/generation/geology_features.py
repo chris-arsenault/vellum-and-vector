@@ -11,7 +11,7 @@ import numpy as np
 import shapely as geo
 from pydantic import JsonValue
 
-from atlas.contracts import Record
+from atlas.contracts import RECORD, Record
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.water import hierarchy
 from atlas.generation.copperhead.families.resolution import addressable
@@ -21,7 +21,7 @@ from atlas.generation.copperhead.products.climate import Passage
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.products.origins import Island
-from atlas.generation.copperhead.products.water import Water
+from atlas.generation.copperhead.products.water import River, Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
 from atlas.generation.copperhead.spatial import Geometry, on_chart
 
@@ -398,7 +398,55 @@ def discoveries(wonders: NaturalWonders) -> Iterator[Mark]:
         )
 
 
+def valley_attributes(reach: River) -> Record:
+    work = reach.work
+    if work is None:
+        return {}
+    p = reach.profile
+    attrs: Record = {
+        "headM": p.level.item(0),
+        "tailM": p.level.item(-1),
+        "lengthM": p.along.item(-1),
+        "unallocatedDropM": reach.remaining_m,
+        "valley": work.valley,
+        "excavatedM3": work.excavated,
+        "depositedM3": work.deposited,
+        "outgoingSedimentM3": work.sediment,
+        "hasChannelSurface": work.channel is not None,
+    }
+    if work.floodplain is not None:
+        attrs["floodplain"] = RECORD.validate_json(geo.to_geojson(work.floodplain))
+        attrs["floodplainKm2"] = work.floodplain.area / 1e6
+    return attrs
+
+
+def falls(network: Water) -> Iterator[Mark]:
+    for site in addressable(network.cascades):
+        if not site.effects:
+            continue
+        fall = site.domain
+        yield Mark(
+            site.id,
+            "rivers",
+            fall.form.kind,
+            "Watercourses",
+            site.geometry,
+            {
+                "form": fall.form.key,
+                "dropMetres": fall.drop_m,
+                "widthM": fall.frontage,
+                "cascadeTier": "major" if fall.drop_m > fall.width else "minor",
+                "stationM": fall.station,
+                "poolDepthM": fall.pool,
+                "sprayRadiusM": site.effects[0].reach_m,
+                "pinned": site.pinned,
+            },
+            links=(("on-river", fall.host),),
+        )
+
+
 def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[Mark]:
+    yield from falls(network)
     channels: dict[int, UUID] = {}
     for river in addressable(network.rivers):
         reach = river.domain
@@ -418,6 +466,7 @@ def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[
                 "dischargeM3S": reach.discharge,
                 "channelFormingM3S": reach.forming,
                 "groundwaterLossM3S": reach.loss,
+                **valley_attributes(reach),
                 "catchmentKm2": reach.area_m2 / 1e6,
                 "gradient": reach.gradient,
                 "widthM": width,
@@ -426,6 +475,32 @@ def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[
             },
             links=links,
         )
+        work = reach.work
+        host = (("on-river", river.id),)
+        if work and work.channel is not None:
+            yield Mark(
+                identity(river.id, "channel"),
+                "rivers",
+                "channel-surface",
+                "Watercourses",
+                work.channel,
+                links=host,
+            )
+        if (
+            work
+            and work.valley == "gorge"
+            and work.excavated > river.geometry.length * width * (width + network.grid.step * 0.23)
+            and reach.profile.descent > width
+        ):
+            yield Mark(
+                identity(river.id, "gorge"),
+                "geology",
+                "gorge",
+                "Uplands and lowlands",
+                river.geometry,
+                {"descentM": reach.profile.descent},
+                links=host,
+            )
     for spring in addressable(network.springs):
         site = spring.domain
         yield Mark(

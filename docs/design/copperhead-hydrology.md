@@ -9,8 +9,8 @@ third pass to find them on the finished map.
 
 ## Implementation order
 
-Ice and Water through tributaries and groundwater are implemented.
-Slices 4 and 5 describe proposed work.
+Ice and Water through river work and falls are implemented.
+Slice 5 describes proposed work.
 
 | Slice | Working result | What to demonstrate |
 | --- | --- | --- |
@@ -159,8 +159,8 @@ open by water outside the map keeps its inherited level.
 
 Deep hollows, resistant rock and traces of glaciation favour
 lakes. Active ice can convey runoff but cannot hold a permanent lake.
-These rules change where water stands. Permanent bed incision and
-sediment deposits belong to slice 4.
+This wash estimate decides which hollows survive. The later valley pass
+transports only material it actually excavates.
 
 An enclosed sea keeps its existing outline. Water routes over its level
 surface to the lowest escape and loses the balance of evaporation,
@@ -190,8 +190,8 @@ the lower water level after allowing for that movement. A ridge, sea,
 glacier, Hallowed barrier, third lake, map rim or inherited course can
 prevent a crossing. Water lowers qualifying divides on its own drainage
 surface, then recalculates drainage, evaporation and overflow once for
-the revised basins. The published terrain keeps its elevation until
-the later river work.
+the revised basins. The final terrain includes these openings and the work along the
+resulting channels.
 
 ### What appears on the map
 
@@ -247,8 +247,7 @@ share a downstream ordering so a spring cannot feed its own source.
 
 Karst influences the routes water takes through rock. A dry stretch stays
 part of the river network. Each reach retains its course, discharge,
-channel-forming flow, losses and destination. Later river work can use
-the bed dimensions even where no water flows today.
+channel-forming flow, losses and destination. River work uses the forming dimensions even where no water flows today.
 
 A normally dry bed may carry a positive annual mean during rare floods.
 The atlas uses a dotted line for dry beds and longer dashes for seasonal
@@ -283,3 +282,85 @@ a continuous route to an outlet. Conflicting claims and cycles fail the
 request. A child clips the author's line to its own frame and resolves the
 local tributaries along it. Ordinary inherited reaches share their identity
 with the child section occupying the most common ground.
+
+### River work and falls
+
+After the last lake balance, Water measures distance and elevation along
+the shaped courses. A child first seats inherited bends on low ground
+inside their corridor. An inherited outlet level participates in the flood
+that finds local basins. Water shares a height at each junction and holds
+lake stages, sea contacts, protected stations and boundary crossings.
+Between them, a distance-weighted downhill fit keeps the water surface
+separate from the bed. A plunge pool can deepen and recover downstream.
+An incompatible pair of locked heights stops generation with both levels.
+
+The [cascade family](../../python/src/atlas/generation/copperhead/families/cascades.py)
+uses the ordinary scale step. Net descent above a background slope supplies
+a finite budget. An uphill bend contributes nothing. Steep stretches
+compete for that budget and can hold several drops. Channel width, ledge
+strength and drop determine when a site becomes visible. The rock at a
+candidate station comes from the exposed mosaic. Only an ordered bed in
+the local crust catalogue can supply the rock underneath. Resistant
+caprock over a weaker bed favours an undercut horseshoe. Jointing, bedding
+and Fire hardening also influence the choice of curtain, staircase or
+ledge. Each resolved drop takes its height out of the background descent.
+
+The crest spreads beyond the feeding channel as the available drop grows.
+The GIS width records this span. The mapped crest and the cut share a
+transverse profile keyed to the fall. The centre stays on the river while
+the wings of a horseshoe project downstream. Local joints can leave ribs
+standing in a curtain or stagger the shelves in rapids.
+
+A waterfall spends its descent in one main plunge and up to two smaller
+drops where bedding leaves lower benches. The sequence shortens near a
+downstream junction. Cataracts and rapids distribute the available height
+unevenly over a longer series of shelves. The river profile samples the
+start, centre and end of each drop. The plunge pool sits below the last
+ledge. Its width responds to the height of the fall, channel width, form
+and rock weathering. The banks recede in uneven shelves around the pool.
+Sediment capacity falls near the jet and respects the lowered rock rim
+so deposition cannot rebuild a wall up to the upstream water level.
+
+A child keeps established brinks on their host course, including when
+new confluences split it. Water reserves their descent before fitting the
+junctions. Each piece receives a share of the remaining potential by
+length. New crossings carry the parent's grade and an estimate of the
+sediment passing that station. Rewinding Water removes its terrain change.
+The next solve starts on the Ice surface and blends the replacement
+section into the parent's river work at the crop edge.
+
+Channel-forming flow sizes the active bed. Gradient, confinement and
+local material select the valley form. Noise varies the banks, shelves and
+rock ribs. Dry walls retreat, shed material by slope failure and collect
+debris according to the surface wind across the bed.
+
+In a canyon, the height of the incoming ground above the fitted river
+serves as a record of incision. Deeper cuts can leave wider floors where
+rock weathers readily or weak layers undercut resistant beds. The length
+of the reach limits how far an old bend can sweep. Coherent noise along
+the surveyed course shifts that space from bank to bank. The river can
+run against one wall with a broad dry shelf opposite while keeping its
+course, confluences and falls. Below a plunge pool the flow narrows into
+the active bed. Bedded walls rise in terraces, including where the cut
+meets protected ground. High terraces lie outside the mapped floodplain.
+
+Overlapping sections contribute one
+excavation per cell. The network carries this volume downstream, settling
+some on low-gradient floors with room and retaining the load at each exit.
+Water applies the signed change through the world's Hallowed diversion,
+protects held pools and channels and checks the final longitudinal grades.
+
+The river record carries its valley form, floodplain outline where resolved,
+grade endpoints, remaining descent and sediment volumes. Wide wet channels
+have surface polygons. Distinct gorges, waterfalls, cataracts and rapids
+link to their rivers. A fall carries its spray radius and pool depth. A
+dry bed has no water surface or spray. The [Noise Lab](noise_lab/README.md#river-valleys-and-cascades)
+compares the incoming and finished terrain with those GIS contacts.
+
+The existing Rivers and Lakes controls accept `incision`, `floodplains`
+and polygonal `shaping.footprint` and `shaping.protected`. Each waterfall
+in `requirements` needs a unique `id`, `kind` of `waterfall`, a map
+`point` and a positive `dropM`. Supply `river` to specify a host and
+`toleranceM` to allow the point to move onto a nearby channel. Without
+tolerance the point must already be on the course. A request with too
+little available descent fails.

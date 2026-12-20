@@ -184,7 +184,7 @@ seeded noise.
 Run `scripts/science river-work --resume` after the seed 7 Water study.
 Without `--resume` the lab generates its own world and region. Open
 `.artifacts/noise-lab/out/river-work/rivers_s7.html` locally alongside its
-eight PNGs. Select **Expose bed** on the Cascades or Valleys sheet to
+eleven PNGs. Select **Expose bed** on the Cascades or Valleys sheet to
 remove the water from the same relief. Click to zoom or open a sheet at
 full size.
 
@@ -209,12 +209,16 @@ lab-specific lighting, shadows, water tint and foam. **Three scales** looks
 straight down using the same palette. These are study views. The atlas
 uses its own top-down terrain and feature styles.
 
-Only **Regional relief** uses generated river positions. The
-[regional study](features/river_region.py) centres on the largest raw rise
-between neighbouring drainage cells. It applies a local cut to a copy of
-the terrain using channel width, reach gradient and varying bank profiles.
-Both panels hide the rivers. The study leaves production grade fitting,
-sediment transport, placement and inheritance untested.
+**Generated course** follows a world waterfall through two actual
+refinements. On a world without visible falls it follows a long river.
+The [map studies](features/river_region.py) draw the incoming ground,
+effective terrain and Water GIS geometry. **Regional relief** compares
+a crop around an uphill step in the unworked drainage cells. **Close
+relief** shows the fine channel and banks before and after Water.
+**Sections** cuts across a plain, gorge and dry bed where available and
+compares the crop edge with the inherited terrain change. Shading and
+colours belong to the lab. The longitudinal plots use the surveyed
+courses, which can resolve ledges narrower than one elevation pixel.
 
 ## Generated Ice
 

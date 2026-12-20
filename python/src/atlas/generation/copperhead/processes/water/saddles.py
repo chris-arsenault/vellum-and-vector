@@ -47,6 +47,8 @@ def gather(
     allowed = bed.land & ~bed.inland().reshape(labels.shape) & ~bed.rim()
     if bed.frozen is not None:
         allowed &= ~bed.frozen
+    if bed.protected is not None:
+        allowed &= ~bed.protected
     allowed.ravel()[list(boundary.course)] = False
     clearance = shore.clearance(rock).ravel()[cells]
     z = bed.elevations

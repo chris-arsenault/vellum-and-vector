@@ -180,6 +180,7 @@ class Waters:
     grid: Grid
     land: Shoreland
     anchors: dict[int, XY] = field(default_factory=dict[int, XY])
+    protected: Field | None = None
 
     def origin(self, river: River) -> tuple[int, geo.Point]:
         cell = river.cells.item(0)
@@ -290,7 +291,16 @@ class Waters:
         for i in (0, -1):
             if anchor := self.anchors.get(river.cells.item(i)):
                 xy[i] = anchor
-        line = course(xy, river.form, grid.step, key(uid, "bends"), strength)
+        # Once the channel resolves, its forming width controls bend length.
+        width, _ = river.dimensions
+        span = max(grid.step, 6 * width)
+        line = course(xy, river.form, span, key(uid, "bends"), strength)
+        if self.protected is not None:
+            points = geo.get_coordinates(line)
+            x, y = points[:, 0], points[:, 1]
+            occupied = grid.nearest(self.protected, x, y, wraps=self.view.scale.cylindrical)
+            if np.any(occupied):
+                line = geo.LineString(xy)
         path: Geometry = line if shores.is_empty else line.difference(shores)
         span = max(line.length, sqrt(river.area_m2))
         return Subject(uid, line.representative_point(), Radii(line.length, span), river, body=path)

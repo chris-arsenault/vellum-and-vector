@@ -42,7 +42,7 @@ from atlas.generation.copperhead.products.ice import Instructions, Pin
 from atlas.generation.copperhead.products.landforms import Feature
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.provinces import Province
-from atlas.generation.copperhead.products.water import Lake, River, Spring
+from atlas.generation.copperhead.products.water import Cascade, Lake, River, Shaping, Spring
 from atlas.generation.copperhead.products.wonders import LakeIsland, NaturalWonders
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.geology_features import clipped, kind
@@ -66,6 +66,7 @@ def preview_features(w: World) -> list[JsonValue]:
         | Subject[Province]
         | Feature
         | Subject[glaciers.Form]
+        | Subject[Cascade]
         | Subject[Spring]
         | Subject[River]
         | Subject[LakeIsland]
@@ -114,7 +115,10 @@ def preview_features(w: World) -> list[JsonValue]:
 
 def water_features(
     w: World,
-) -> Iterator[tuple[Subject[Spring] | Subject[Lake] | Subject[LakeIsland], str]]:
+) -> Iterator[tuple[Subject[Cascade] | Subject[Spring] | Subject[Lake] | Subject[LakeIsland], str]]:
+    for fall in addressable(w.water.cascades):
+        if fall.effects:
+            yield fall, fall.domain.kind
     for spring in addressable(w.water.springs):
         yield spring, "spring"
     for lake in addressable(w.water.lakes):
@@ -296,14 +300,39 @@ def ice_controls(run: Run, request: Ice) -> Run:
 
 
 def water_controls(run: Run, request: RiversLakes) -> Run:
-    if request.requirements:
-        raise ValueError("Use courses and joins to pin a river and its confluences")
+    def area(raw: Record) -> Geometry:
+        polygon = geo.from_geojson(json.dumps(raw))
+        if (
+            not isinstance(polygon, (geo.Polygon, geo.MultiPolygon))
+            or polygon.is_empty
+            or not polygon.is_valid
+        ):
+            raise ValueError("River shaping requires a valid polygon")
+        return polygon
+
+    edits = request.shaping
+    shaping = Shaping(
+        area(edits.footprint) if edits.footprint is not None else None,
+        tuple(area(p) for p in edits.protected),
+    )
+    falls = tuple(water.RequiredFall.model_validate(f) for f in request.requirements)
     courses = tuple(water.Course.model_validate(c) for c in request.courses)
+    if len({pin.id for pin in (*courses, *falls)}) != len(courses) + len(falls):
+        raise ValueError("Each course and waterfall needs its own identity")
+    for fall in falls:
+        if not geo.covers(run.scale.frame, geo.Point(fall.point)):
+            raise ValueError("A required fall must lie on the map")
     for pin in courses:
         if not geo.covers(run.scale.frame, geo.LineString(pin.course)):
             raise ValueError("An authored river must lie on the map")
     return replace(
         run,
+        water_shaping=replace(
+            shaping,
+            work=water.RiverWork(
+                falls=falls, incision=request.incision, floodplains=request.floodplains
+            ),
+        ),
         water=water.Controls(
             density=request.density,
             closure=request.closure,

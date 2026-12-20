@@ -22,7 +22,7 @@ def register_landforms(sub):
     water.add_argument("--out", type=Path, default=DEFAULT_OUT / "water")
     water.add_argument("--bounds", type=float, nargs=4)
     water.add_argument("--resume", action="store_true", help="Reuse the local pre-water terrain")
-    rivers = sub.add_parser("river-work", help="Study valley sections and cascades before placement")
+    rivers = sub.add_parser("river-work", help="Compare constructed reaches with generated valleys and falls")
     rivers.add_argument("--seed", type=int, default=7)
     rivers.add_argument("--out", type=Path, default=DEFAULT_OUT / "river-work")
     rivers.add_argument("--resume", action="store_true", help="Reuse the saved Water study terrain")

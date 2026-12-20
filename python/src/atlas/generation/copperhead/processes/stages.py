@@ -8,7 +8,9 @@ from uuid import UUID
 
 import atlas_native
 import numpy as np
+import shapely as geo
 
+from atlas.generation.copperhead.arrays import Mask
 from atlas.generation.copperhead.catalogues.glaciers import ERODIBILITY
 from atlas.generation.copperhead.catalogues.magic import greenwood, hallowed
 from atlas.generation.copperhead.catalogues.magic.pressure import Seabed
@@ -16,6 +18,7 @@ from atlas.generation.copperhead.catalogues.magic.veil import coastal
 from atlas.generation.copperhead.catalogues.water import HARDNESS, PERMEABILITY, conductivity
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.patches import Deformation
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.ice import Ice
@@ -35,6 +38,7 @@ from atlas.generation.copperhead.products.terrain import Elevation, Surface
 from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
 from atlas.generation.copperhead.scale import Bounds, Scale
+from atlas.generation.copperhead.spatial import union
 
 from . import climate, coherence, continents, ice, landforms, magic, provinces, water, wonders
 from .climate import AirInputs, MoistureInputs, SeaInputs, ThermalInputs
@@ -333,7 +337,28 @@ def make_ice(w: World, parent: World | None) -> World:
     return w.adding(ice.finish(inputs, work, w.terrain))
 
 
+def protected_ground(w: World) -> Mask:
+    grid = w.terrain.grid
+    run = w.run
+    edits = run.water_shaping
+    constraints = run.constraints
+    keep = (
+        *edits.protected,
+        *(a.point.buffer(max(grid.step, a.radius)) for a in constraints.anchors),
+        *(g.footprint for g in constraints.grades),
+        *(s.geometry for s in w.forms.formations if s.pinned),
+    )
+    x, y = grid.points()
+    locked = np.zeros_like(x, dtype=bool)
+    if keep:
+        locked |= geo.intersects_xy(union(keep), x, y)
+    if edits.footprint is not None:
+        locked |= ~geo.intersects_xy(edits.footprint, x, y)
+    return locked
+
+
 def make_water(w: World, parent: World | None) -> World:
+    run = w.run
     sheet = w.ice
     grid = w.terrain.grid
     rock = w.dislocation.kinds(w.substrate.rock)
@@ -344,6 +369,7 @@ def make_water(w: World, parent: World | None) -> World:
     )
     x, y = grid.points()
     rain = w.rainfall(x, y)
+    wind = w.wind(x, y)
     ground = water.Ground(
         w.terrain.raised(sheet.thickness),
         sheet.marine,
@@ -356,6 +382,11 @@ def make_water(w: World, parent: World | None) -> World:
             w.seed, np.column_stack((x.ravel(), y.ravel())), grid.step, rock, roots
         ),
         roots=roots,
+        rock=rock,
+        crust=w.dislocation.kinds(w.substrate.crust),
+        hardening=w.dislocation.material(w.fire.sample(grid, "hardening")),
+        protected=protected_ground(w),
+        wind=(wind.east, wind.north),
     )
     supply = water.Supply(
         rain.annual_mm,
@@ -365,8 +396,14 @@ def make_water(w: World, parent: World | None) -> World:
         w.salt.sample(grid, "dissolved"),
         rain.aridity,
     )
-    inputs = water.Inputs(w.seed, w.scale, w.run.water, w.land.waters)
-    return w.adding(water.solve(inputs, ground, supply, parent.find(Water) if parent else None))
+    inputs = water.Inputs(w.seed, w.scale, run.water, w.land.waters, run.water_shaping.work)
+    prior_water = parent.find(Water) if parent else None
+    network = water.solve(inputs, ground, supply, prior_water)
+    change = water.amendment(ground, network, prior_water)
+    moved = w.deform("rivers-lakes", Deformation(change))
+    applied = water.validate(ground, network, change, moved.terrain.heights - w.terrain.heights)
+    final = moved.settle("rivers-lakes", w.terrain.raised(applied))
+    return final.adding(replace(network, change=applied))
 
 
 def make_wonders(w: World, parent: World | None) -> World:

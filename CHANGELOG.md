@@ -4,6 +4,11 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Copperhead rivers now cut valleys, spread sediment on floodplains and
+  leave weathered dry beds. Follow waterfalls, cataracts and rapids into
+  finer maps, or require a waterfall on a river with enough descent.
+  [River work and falls](docs/design/copperhead-hydrology.md#river-work-and-falls)
+
 - The Catalogues page shows what Copperhead worlds are made from: tectonic settings, continent
   plans, coasts, islands, island chains, the feet and rims of mountains, plateaus, volcanoes
   and craters, and the seven magics. Set the climate, relief and other causes of a coast,

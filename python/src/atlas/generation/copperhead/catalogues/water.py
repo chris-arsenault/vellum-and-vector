@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import sqrt
+from typing import Literal
 from uuid import UUID
 
 import numpy as np
@@ -49,6 +50,25 @@ class Course(BaseModel):
     exact: bool = True
     joins: UUID | None = None
     tolerance_m: float = Parameter(default=0, ge=0, alias="toleranceM")
+
+
+class RequiredFall(BaseModel):
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", allow_inf_nan=False, populate_by_name=True
+    )
+    id: UUID
+    kind: Literal["waterfall"]
+    point: XY
+    tolerance_m: float = Parameter(default=0, ge=0, alias="toleranceM")
+    drop_m: float = Parameter(gt=0, alias="dropM")
+    river: UUID | None = None
+
+
+class RiverWork(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    falls: tuple[RequiredFall, ...] = ()
+    incision: float = Parameter(default=0.5, ge=0, le=1)
+    floodplains: float = Parameter(default=0.6, ge=0, le=1)
 
 
 class Controls(BaseModel):

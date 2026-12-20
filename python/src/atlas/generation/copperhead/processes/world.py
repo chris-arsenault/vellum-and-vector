@@ -58,7 +58,7 @@ from atlas.generation.copperhead.products.magic import (
 )
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
-from atlas.generation.copperhead.products.water import Water
+from atlas.generation.copperhead.products.water import Shaping, Water
 from atlas.generation.copperhead.scale import Bounds, Scale
 from atlas.generation.copperhead.spatial import Geometry, area
 
@@ -95,6 +95,7 @@ class Run:
     ice: glaciers.Controls = field(default_factory=glaciers.Controls)
     ice_instructions: IceInstructions = field(default_factory=IceInstructions)
     water: WaterControls = field(default_factory=WaterControls)
+    water_shaping: Shaping = field(default_factory=Shaping)
 
     def within(self, bounds: Bounds, sampling: Scale | None = None) -> Self:
         """The same choices for a map inside this one, drawn to its own limits."""
@@ -337,7 +338,7 @@ class World:
 
     @cached_property
     def climate_ground(self) -> Surface:
-        return self.elevation.before(frozenset({"ice"})).surface
+        return self.elevation.before(frozenset({"ice", "rivers-lakes"})).surface
 
     @cached_property
     def stations(self) -> Stations:

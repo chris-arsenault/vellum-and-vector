@@ -190,6 +190,7 @@ class Channels:
                 ("dry", "seasonal", "perennial")[regime.item(last)],
                 forming,
                 float(graph.groundwater.captured[cells[:-1]].sum()),
+                inherited=self.boundary.reaches.get(head),
             )
             banks = union(
                 self.lakes[i].geometry
