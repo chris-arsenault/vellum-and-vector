@@ -12,6 +12,7 @@ use super::{
     class_name, id_seed, BodyKind, Commodity, Domain, NaturalRegions, Place, ResourceControls,
     ResourceKind, ResourceSite, Soils, SupportKind,
 };
+use crate::materials::{Crust, Setting};
 use crate::{
     chance::{Chance, Noise},
     forming::{corridor, halo},
@@ -30,7 +31,6 @@ use atlas_map::{
     spatial::{AreaMask, Overlay, SpatialIndex, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
-use crate::materials::{Crust, Setting};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;

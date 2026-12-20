@@ -3,10 +3,10 @@
 //!
 //! Used by [`super::loci`] (`MagicLoci`, [`crate::resolution::FamilyKey::MagicLoci`]) during
 //! `Localize` and `Decompose` without scale-band clamps.
+use crate::materials::Craft;
 use crate::spatial::Point;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs, Weighed};
 use atlas_map::{Geometry, Id};
-use crate::materials::Craft;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

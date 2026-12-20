@@ -23,8 +23,8 @@ use super::*;
 use crate::geography::Upstream;
 use crate::hydrology::{IceGeography, WaterNetwork};
 use crate::landforms::Shape;
-use atlas_map::spatial::Overlay;
 use crate::materials::Crust;
+use atlas_map::spatial::Overlay;
 
 mod bodies;
 mod conditions;

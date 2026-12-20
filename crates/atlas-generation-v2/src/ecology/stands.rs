@@ -1186,6 +1186,7 @@ pub(super) fn stand_features(set: &SubjectSet<StandDomain>) -> Vec<ProcessFeatur
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::materials::{Crust, Rock};
     use crate::{
         continents::{Continents, LandOrigin, Landmass},
         ecology::{
@@ -1199,7 +1200,6 @@ mod tests {
     };
     use atlas_catalogue::check_closed;
     use atlas_map::{regions::rectangle, Bounds};
-    use crate::materials::{Crust, Rock};
     use atlas_publication::identity::Lineage;
     use atlas_spatial::geometry::NativeGeos;
     use std::sync::Arc;

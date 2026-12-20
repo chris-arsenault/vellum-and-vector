@@ -2641,9 +2641,9 @@ mod tests {
     use super::*;
     use crate::continents::Landmass;
     use crate::detail::DetailTrigger;
+    use crate::materials::Crust;
     use crate::structure::Province;
     use atlas_map::regions::rectangle;
-    use crate::materials::Crust;
     use atlas_spatial::geometry::NativeGeos;
 
     #[test]

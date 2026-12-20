@@ -1,5 +1,6 @@
 //! Unit tests for off-lattice `settlements` on small constructed inputs.
 use super::*;
+use crate::materials::Commodity;
 use crate::{
     civilization::{
         ancestries::Ancestry,
@@ -23,7 +24,6 @@ use crate::{
     languages::{self, Voice},
 };
 use atlas_map::regions::rectangle;
-use crate::materials::Commodity;
 use atlas_spatial::geometry::NativeGeos;
 use std::sync::Arc;
 

@@ -18,9 +18,9 @@
 //! its parent's sheets and lands, so it agrees with the world where both see the same
 //! ground.
 use super::*;
-use atlas_map::spatial::Overlay;
 pub use crate::materials::{Deposit, SlopePosition, Soil, SoilKind, WaterSource};
 use crate::materials::{Parent, Rock};
+use atlas_map::spatial::Overlay;
 use hillslope::{Ground, Hillslope};
 
 mod catena;

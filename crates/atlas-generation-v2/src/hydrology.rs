@@ -1,4 +1,5 @@
 //! Glacier and drainage owners. The sampling mesh lives only during construction.
+use crate::materials::Rock;
 use crate::{
     elevation::Terrain,
     geology::Settings,
@@ -10,7 +11,6 @@ use atlas_map::{
     spatial::{Overlay, Predicate, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
-use crate::materials::Rock;
 use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

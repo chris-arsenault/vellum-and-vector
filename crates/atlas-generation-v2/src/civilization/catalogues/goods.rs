@@ -3,8 +3,8 @@
 //! Adding a new traded good is one item in [`GOODS`] with its transport horizon, load
 //! value, sector, staple flag, and Veil-door safety — replacing scattered `match` arms.
 use crate::ecology::ResourceKind;
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use crate::materials::Commodity;
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

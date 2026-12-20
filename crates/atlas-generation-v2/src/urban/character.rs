@@ -1,4 +1,5 @@
 use super::*;
+use crate::materials::{OpenCrafts, CRAFTS};
 use crate::{
     civilization::{
         chronicle::EventKind, Governance, Livelihood, OpportunityKind, PlaceKind, SettlementRole,
@@ -7,7 +8,6 @@ use crate::{
     ecology::RangeKind,
 };
 use atlas_catalogue::Closed;
-use crate::materials::{OpenCrafts, CRAFTS};
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,

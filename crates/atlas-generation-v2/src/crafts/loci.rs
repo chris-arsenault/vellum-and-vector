@@ -13,6 +13,7 @@ use super::{
     catalogue::{FormationShape, LocalMagicGround, LocalMagicSite, LocalSite, LOCAL_MAGIC_SITES},
     unit, Ground, Landscape, LandscapeKind, Tear,
 };
+use crate::materials::Craft;
 use crate::{
     chance::Chance,
     forming::{corridor, halo, plume, shore, Carry, Edge},
@@ -31,7 +32,6 @@ use atlas_map::{
     spatial::{Overlay, SpatialKernel},
     Geometry, Id, Position,
 };
-use crate::materials::Craft;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::f64::consts::PI;

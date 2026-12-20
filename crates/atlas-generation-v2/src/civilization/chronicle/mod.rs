@@ -31,6 +31,7 @@
 use super::ancestries::Ancestry;
 use super::peoples::Governance;
 use super::settlements::{Order, SettlementRequest, SettlementRole};
+use crate::materials::Commodity;
 use crate::{
     chance::Chance,
     continents::Continents,
@@ -45,7 +46,6 @@ use atlas_map::{
     spatial::{Overlay, Predicate, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
-use crate::materials::Commodity;
 use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

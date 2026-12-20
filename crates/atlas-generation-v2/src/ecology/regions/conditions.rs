@@ -6,8 +6,8 @@
 //! landscapes and the coast are measured by exact overlay. Nothing is kept at the reading
 //! points once the place is measured.
 use super::*;
-use crate::structure::Lithology;
 use crate::materials::{Deposit, Rock, SlopePosition};
+use crate::structure::Lithology;
 
 /// Catena positions, lowest first: the floor, the foot of the slopes, the lower and upper
 /// slopes, and the crests. A place's ground falls in the position of its height's fifth

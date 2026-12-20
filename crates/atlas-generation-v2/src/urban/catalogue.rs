@@ -5,8 +5,8 @@
 //! `urban/character.rs`. Regional [`crate::civilization::PlaceKind`] facts stay in
 //! [`crate::civilization::catalogues::places::PLACE_KINDS`] (single source of truth).
 use super::{
-    CityCharter, DistrictProgram, DistrictTrait, EconomicRole, ProgramControls,
-    SocialCharacter, UrbanGround,
+    CityCharter, DistrictProgram, DistrictTrait, EconomicRole, ProgramControls, SocialCharacter,
+    UrbanGround,
 };
 use crate::{
     civilization::{

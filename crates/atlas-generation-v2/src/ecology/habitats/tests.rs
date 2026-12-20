@@ -268,6 +268,7 @@ fn refugia_hold_past_regimes_on_sheltered_ground_only() {
 /// soft continuity toward the parent forest, and published features emit bounded kinds.
 #[test]
 fn child_map_biomes_adapt_when_refined_terrain_rises_above_treeline() {
+    use crate::materials::Crust;
     use crate::{
         continents::{Continents, LandOrigin, Landmass},
         elevation::Terrain,
@@ -275,7 +276,6 @@ fn child_map_biomes_adapt_when_refined_terrain_rises_above_treeline() {
         spatial::Graph,
         structure::{Province, Structure},
     };
-    use crate::materials::Crust;
     use atlas_spatial::geometry::NativeGeos;
     use std::sync::Arc;
 

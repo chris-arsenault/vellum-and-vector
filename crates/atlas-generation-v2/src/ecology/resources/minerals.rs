@@ -10,9 +10,9 @@ use super::formation::{Formation, Record, Site};
 use super::*;
 use crate::forming::{corridor, halo, level, reach, Contour, Network, Way};
 use crate::landforms::Shape;
+use crate::materials::{District, Setting};
 use atlas_catalogue::Closed;
 use atlas_map::spatial::Overlay;
-use crate::materials::{District, Setting};
 
 /// The richness at which a district reaches its full size; richer still raises only its
 /// grade.

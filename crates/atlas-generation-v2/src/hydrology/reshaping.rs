@@ -3,12 +3,12 @@
 //! below the spacing of the stations. A terrain reads the whole field at any point, so a
 //! region refined inside the world sees the same reshaped ground.
 use crate::chance::{Chance, Fractal, FractalShape};
+pub use crate::materials::Deposit;
 use crate::spatial::Point;
 use atlas_map::{
     spatial::{AreaMask, SpatialKernel},
     Bounds, Geometry, Position,
 };
-pub use crate::materials::Deposit;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 

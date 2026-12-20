@@ -10,11 +10,11 @@ use super::{
         CorridorModulation, EarthworkPiece, TransverseScarpProfile,
     },
 };
+use crate::materials::Rock;
 use crate::{chance::Chance, spatial::Point};
 use atlas_catalogue::{Catalogue, Inputs, Weighed};
 use atlas_hpc::PrefixProfile;
 use atlas_map::{spatial::SpatialKernel, Geometry, Id, Position};
-use crate::materials::Rock;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
