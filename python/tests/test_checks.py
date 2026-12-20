@@ -1,8 +1,9 @@
-import json
 import os
 import shutil
 from pathlib import Path
 from subprocess import run
+
+from pydantic import BaseModel
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -149,19 +150,26 @@ def test_climate_cannot_read_magic(tmp_path: Path) -> None:
         text=True,
         check=False,
     )
-    report = json.loads(result.stdout)
-    violations = report["violations"]
+
+    class _Violation(BaseModel):
+        file: str
+        rule_id: str
+
+    class _Report(BaseModel):
+        violations: list[_Violation]
+
+    violations = _Report.model_validate_json(result.stdout).violations
     for suffix, rule_id in (
         ("direct.py", "ARCH-DEP"),
         ("direct.py", "ARCH-CLIMATE-INPUTS"),
         ("fire.py", "ARCH-DEP"),
         ("provider.py", "ARCH-CLIMATE-INPUTS"),
     ):
-        assert any(v["file"].endswith(suffix) and v["rule_id"] == rule_id for v in violations), (
+        assert any(v.file.endswith(suffix) and v.rule_id == rule_id for v in violations), (
             f"missing {rule_id} for {suffix}: {violations}"
         )
     assert not any(
-        v["file"].endswith("__init__.py") and v["rule_id"] in {"ARCH-CLIMATE-INPUTS", "ARCH-DEP"}
+        v.file.endswith("__init__.py") and v.rule_id in {"ARCH-CLIMATE-INPUTS", "ARCH-DEP"}
         for v in violations
     )
 
