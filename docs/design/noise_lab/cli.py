@@ -32,6 +32,13 @@ def register_landforms(sub):
     places = sub.add_parser("places", help="Draw the landscapes of a finished Copperhead world")
     places.add_argument("--checkpoint", type=Path, required=True, help="Read a finished Copperhead world")
     places.add_argument("--region", type=Path, help="Compare a finished map refined from that world")
+    places.add_argument(
+        "--finer",
+        type=Path,
+        nargs=2,
+        metavar=("THROUGH", "STRAIGHT"),
+        help="Two finer maps of one piece of the region: refined from it, and straight from the world",
+    )
     places.add_argument("--out", type=Path, default=DEFAULT_OUT / "ecosystems")
     rivers = sub.add_parser("river-work", help="Compare constructed reaches with generated valleys and falls")
     rivers.add_argument("--seed", type=int, default=7)
@@ -233,7 +240,9 @@ def main():
     elif args.cmd == "places":
         from .features import ecosystem_place_gallery
 
-        paths = ecosystem_place_gallery.render(args.out, args.checkpoint, args.region)
+        paths = ecosystem_place_gallery.render(
+            args.out, args.checkpoint, args.region, tuple(args.finer) if args.finer else None
+        )
     elif args.cmd == "river-work":
         from .features import river_gallery
 

@@ -10,6 +10,7 @@ from atlas.generation.copperhead.families.places import Border, inherit
 from atlas.generation.copperhead.products.ecosystems import Earth, Ecosystems, Felt, Place
 from atlas.generation.copperhead.subjects import Family
 
+from .ages import clearings, first, young
 from .contest import Vigour, blocks
 from .doors import Doors
 from .land import Country
@@ -64,6 +65,20 @@ class Settling:
         ledger = Ledger.opened(self.country, self.vigour, signs)
         return places(ledger, self.ground, inputs.controls)
 
+    def regrown(self, ground: Ground, member: Indices) -> tuple[Indices, Soil]:
+        """Ground cleared too lately to have closed again holds the growth that comes first."""
+        soil = under(ground, member)
+        stature = EVERY.traits.stature[member, 0]
+        storms = self.country.at(self.survey.storms)
+        ways = clearings(self.country, ground, stature, soil.burn, storms)
+        cleared = young(self.country, stature, ways)
+        regrown = first(ground, member, cleared)
+        changed = np.flatnonzero(regrown != member)
+        again = under(ground.at(changed), regrown[changed])
+        for whole, part in zip(soil, again, strict=True):
+            whole[changed] = part
+        return regrown, soil
+
     def finished(self) -> Ecosystems:
         survey, c = self.survey, self.country
         inputs = survey.inputs
@@ -83,7 +98,7 @@ class Settling:
         doors = Doors(c, ground, member, inputs.openings, known)
         strangers = tuple(doors.strangers(presence))
         ground, member, strange = doors.through(strangers)
-        soil = under(ground, member)
+        member, soil = self.regrown(ground, member)
         silt = c.at(survey.silt_m)
         kinds = Evidence(
             ground.mantle_m + soil.organic_m,

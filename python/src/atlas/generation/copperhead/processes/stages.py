@@ -449,6 +449,7 @@ def make_ecosystems(w: World, parent: World | None) -> World:
         w.greenwood.sample(grid, "vitality"),
         w.salt.sample(grid, "deposit"),
         w.fire.sample(grid, "energy"),
+        w.dislocation.material(w.fire.sample(grid, "hardening")),
         w.hallowed.sample(grid, "sanctity"),
         w.pressure.intensity,
     )

@@ -60,6 +60,29 @@ seats, and the margins and quiet land are settled by it directly.
 Soil is worked out in closed form from the ground each time. Reopening or
 refining a map never adds a second layer of peat.
 
+## Detail that belongs to each scale
+
+Each of these works at its own physical size. A map whose cells are larger
+than that size sees only what most of each cell holds, so a world, a region and
+a finer map agree on average and no rule asks which map it is on.
+
+- **Hillsides.** Loose ground is weathered over a broad stretch and then shared
+  out along each hillside. It thins towards its angle of repose and gathers
+  where slopes bend into hollows. Live Greenwood roots let it rest on steeper
+  ground. Rock baked hard along old Fire conduits holds back its weathering, and
+  what does form gathers in pockets between the ribs. Standing water reads the
+  slope of the hillside, so flats and hollows wet up.
+- **Riverbanks.** River water reaches out across each bank as far as the river's
+  size carries it and only a little above the water, so a great river waters a
+  broad plain and a narrow strip in a gorge.
+- **Stands of different ages.** Fire, wind and slips each clear ground in
+  patches of their own breadth and at their own pace. Fire comes from the stand
+  and from the country around it, wind throws most where a stand rises above
+  lower growth, and slips come on ground near its angle of repose. Ground
+  cleared more recently than its growth takes to close holds the strongest
+  lower growth that can begin there, with the same magic. The heart of a great
+  stand is sheltered from both and grows old.
+
 ## Ecosystems are composed
 
 An ecosystem is what dominates, how it copes and what grows beside it.
@@ -138,8 +161,8 @@ the published edges come from one result.
 
 **Region.** A region keeps its parent's places and their identities. Its borders
 follow the parent's with bends the parent was too coarse to show. Magic from
-beyond the edge comes from the parent. Rivers, wet
-hollows and slopes are read again at the finer scale, and common country leans
+beyond the edge comes from the parent. Rivers, banks, wet hollows, hillsides
+and clearings are read again at the finer scale, and common country leans
 towards what the parent found growing there. Silt and weather from beyond the
 edge come from the parent.
 

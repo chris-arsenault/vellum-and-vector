@@ -22,7 +22,7 @@ from atlas.generation.copperhead.scale import Scale
 from atlas.generation.materials.rock import ROCKS
 
 from .land import Country, Edge, edges, ramp
-from .soil import Ground
+from .soil import SOME, Ground
 
 SOIL_YIELD = np.array([ROCKS[k].soil_yield for k in ROCK_KEYS])
 TEXTURE = np.array([ROCKS[k].weathered_texture for k in ROCK_KEYS])
@@ -34,8 +34,16 @@ ROCK_SALT = np.array([ROCKS[k].salt for k in ROCK_KEYS])
 MANTLE_M = 1.5
 # Slope that strips a mantle to a third of its depth, and slopes that hold river mud and silt.
 STRIPPING, FLOODED, SETTLING = 0.035, 0.004, 0.012
-# Ground over which slopes and the hollows between them share one soil.
+# Ground over which weathering is judged as one, so its slopes and hollows share one mantle.
 SLOPE_REACH_M = 4_000.0
+# Length of a hillside, over which soil creeps from its crest into the hollow below.
+HILLSIDE_M = 300.0
+# Steepest ground loose soil rests on, the tangent of its angle of repose.
+REPOSE = 0.7
+# How much steeper live Greenwood roots let soil rest.
+ROOTED = 0.8
+# Share of its weathering that rock baked hard by Fire holds back.
+BAKED = 0.85
 # Distance over which half the dust falls out of the wind.
 DUST_M = 260_000.0
 # Ways back along the wind, in tenths of that distance.
@@ -46,6 +54,11 @@ RIVER_M3S = 60.0
 FRESH_M, FRESH_SAND, FRESH_BASES = 1.5, 0.22, 0.62
 # Ice thinner than this leaves the ground open.
 OPEN_ICE_M = 1.0
+# Ground a river waters on each side, in metres for each square root of its flow in cubic
+# metres a second, and the height above the water its banks stay damp to.
+BANK_M, BANK_RISE_M = 60.0, 6.0
+# Flows that water banks of different widths, in cubic metres a second.
+BANK_FLOWS = (10.0, 100.0, 1_000.0, 10_000.0)
 # Distance a buried stream feeds the ground on both sides.
 SEEP_M = 6_000.0
 SCOUR_M = 500.0
@@ -92,6 +105,61 @@ def seeping(held: Field, reach: float, edges: tuple[Edge, Edge]) -> Field:
     return np.exp(depth / 1000)
 
 
+def fall(height: Field, step: float, edges: tuple[Edge, Edge], reach_m: float) -> Field:
+    """Fall in metres per metre, averaged over a reach."""
+    north, east = np.asarray(np.gradient(height, step), dtype=np.float64)
+    return ndi.gaussian_filter(np.hypot(north, east), reach_m / step, mode=edges) + 0.0004
+
+
+def hillside(height: Field, step: float, edges: tuple[Edge, Edge]) -> Field:
+    """Fall along one hillside. A map too coarse to show hillsides sees each cell's own."""
+    return fall(height, step, edges, HILLSIDE_M)
+
+
+def creep(height: Field, step: float, edges: tuple[Edge, Edge], roots: Field) -> Field:
+    """The share of a stretch's mantle each part keeps once soil has crept down its hillsides.
+
+    Soil thins towards its angle of repose, which live roots steepen, and gathers where slopes
+    bend into hollows. Over the ground weathering is judged on, the shares average one.
+    """
+    bend = HILLSIDE_M * ndi.laplace(height, mode=edges) / step**2
+    repose = REPOSE * (1 + ROOTED * roots)
+    rests = np.clip(1 - (hillside(height, step, edges) / repose) ** 2, 0.0, 1.0)
+    return shared(rests * np.exp(bend / REPOSE), step, edges)
+
+
+def pockets(hardened: Field, step: float, edges: tuple[Edge, Edge]) -> Field:
+    """Baked ribs hold back their weathering, and what does form gathers between them."""
+    return shared(1 - BAKED * np.clip(hardened, 0.0, 1.0), step, edges)
+
+
+def shared(held: Field, step: float, edges: tuple[Edge, Edge]) -> Field:
+    """Each part's share of what the ground weathering is judged on holds, averaging one."""
+    whole = ndi.gaussian_filter(held, SLOPE_REACH_M / step, mode=edges)
+    return held / np.maximum(whole, SOME)
+
+
+def banks(seep: Field, flow: Field, height: Field, step: float, edges: tuple[Edge, Edge]) -> Field:
+    """River water at the roots, out across each bank as far as the river's size carries it.
+
+    Banks stay damp only a little above the water, so a gorge waters a narrower strip than a
+    plain does. A bank narrower than a cell stays inside the river's own cell.
+    """
+    result = seep.copy()
+    for least in BANK_FLOWS:
+        reach = BANK_M * np.sqrt(least) / step
+        if reach < 1:
+            continue
+        river = flow >= least
+        width = 2 * ceil(3 * reach) + 1
+        level = ndi.minimum_filter(np.where(river, height, np.inf), width, mode=edges)
+        fed = seeping(np.where(river, seep, 0.0), reach, edges)
+        rise = np.where(np.isfinite(level), height - level, np.inf)
+        damp = 1 - ramp(rise / BANK_RISE_M)
+        result = np.maximum(result, fed * damp)
+    return result
+
+
 @dataclass(frozen=True)
 class Air:
     """Weather on the terrain grid."""
@@ -121,6 +189,8 @@ class Spells:
     greenwood: Field
     salt: Field
     fire: Field
+    # Rock that Fire has baked hard along its old conduits.
+    hardened: Field
     hallowed: Field
     pressure: Field
 
@@ -161,6 +231,10 @@ class Survey:
     def edges(self) -> tuple[Edge, Edge]:
         return edges(wraps=self.inputs.water.wraps)
 
+    @property
+    def storms(self) -> Field:
+        return self.inputs.air.storms
+
     def blur(self, values: Field, reach_m: float) -> Field:
         return ndi.gaussian_filter(values, reach_m / self.step, mode=self.edges)
 
@@ -190,8 +264,20 @@ class Survey:
 
     @cached_property
     def slope(self) -> Field:
-        north, east = np.asarray(np.gradient(self.height, self.step), dtype=np.float64)
-        return self.blur(np.hypot(north, east), SLOPE_REACH_M) + 0.0004
+        return fall(self.height, self.step, self.edges, SLOPE_REACH_M)
+
+    @cached_property
+    def hillside(self) -> Field:
+        return hillside(self.height, self.step, self.edges)
+
+    @cached_property
+    def creep(self) -> Field:
+        roots = np.tanh(3 * self.inputs.spells.greenwood)
+        return creep(self.height, self.step, self.edges, roots)
+
+    @cached_property
+    def pockets(self) -> Field:
+        return pockets(self.inputs.spells.hardened, self.step, self.edges)
 
     @cached_property
     def flow(self) -> Field:
@@ -202,6 +288,13 @@ class Survey:
     def watered(self) -> Field:
         """The share of each cell's ground that a river or spring reaches."""
         return 1 - np.exp(-np.sqrt(self.flow / RIVER_M3S))
+
+    @cached_property
+    def seep_m(self) -> Field:
+        """River and spring water at the roots, in metres a year."""
+        air = self.inputs.air
+        here = np.minimum(self.flow * YEAR / self.step**2, 0.7 * air.demand_m) * self.watered
+        return banks(here, self.flow, self.height, self.step, self.edges)
 
     @cached_property
     def old_rivers(self) -> Field:
@@ -291,14 +384,14 @@ class Survey:
             rain_m=air.rain_m,
             demand_m=air.demand_m,
             contrast=np.clip(air.contrast, 0.0, 1.0),
-            seep_m=np.minimum(self.flow * YEAR / self.step**2, 0.7 * air.demand_m) * self.watered,
+            seep_m=self.seep_m,
             deep=self.buried,
             wet=self.wet,
-            mantle_m=mantle * (1 - 0.45 * self.scoured) + laid,
+            mantle_m=mantle * self.creep * self.pockets * (1 - 0.45 * self.scoured) + laid,
             sand=TEXTURE[rock] * (1 - fresh) + FRESH_SAND * fresh,
             bases=np.clip(bases, 0.0, 1.0),
             salt=self.salt,
-            slope=self.slope,
+            slope=self.hillside,
             porous=PERMEABILITY[rock] * (1 - 0.6 * fresh),
             debris_m=0.16 * np.maximum(self.wet, greenwood),
         )

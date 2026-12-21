@@ -216,14 +216,33 @@ def ground(path: Path, f: Finished):
     save(fig, path)
 
 
-def closer(path: Path, f: Finished, child: Finished):
-    """The same ground on the world and on a finer map made from it."""
-    west, south, east, north = child.world.scale.bounds
-    grid, grow = f.made.grid, 3
+def cropped(f: Finished, bounds, grow: int):
+    """The part of a map's cover that lies within some bounds."""
+    west, south, east, north = bounds
+    grid = f.made.grid
     rows = np.flatnonzero((grid.y >= south) & (grid.y <= north))
     cols = np.flatnonzero((grid.x >= west) & (grid.x <= east))
     top = len(grid.y) - 1 - rows[-1]
-    coarse = f.cover(grow)[grow * top : grow * (top + rows.size), grow * cols[0] : grow * (cols[-1] + 1)]
+    return f.cover(grow)[grow * top : grow * (top + rows.size), grow * cols[0] : grow * (cols[-1] + 1)]
+
+
+def ladder(path: Path, f: Finished, five: Finished, through: Finished, straight: Finished):
+    """One small piece of ground on every map: the world, a region, and two finer maps of it."""
+    bounds = through.world.scale.bounds
+    fig = sheet("The same ground at every scale",
+                "Refined from the world to a region, then finer   /   and straight from the world",
+                f.world.seed, 17, 19)
+    for i, (m, name) in enumerate(((f, "World"), (five, "Region"),
+                                   (through, "Finer, through the region"), (straight, "Finer, from the world"))):
+        panel(fig, i, cropped(m, bounds, 2), name, f"One cell every {m.made.grid.step / 1000:.2f} km",
+              cols=2, rows=2)
+    save(fig, path)
+
+
+def closer(path: Path, f: Finished, child: Finished):
+    """The same ground on the world and on a finer map made from it."""
+    grid, grow = f.made.grid, 3
+    coarse = cropped(f, child.world.scale.bounds, grow)
     fig = sheet("One place on a finer map",
                 "Left, as the world map drew it   /   Right, the same ground refined from it",
                 f.world.seed, 9.4, 19)
@@ -243,12 +262,20 @@ def drawn(job):
     return path
 
 
-def render(out: Path, checkpoint: Path, region: Path | None = None) -> list[Path]:
-    """Draw a finished world, and a map refined from it if there is one."""
+def render(out: Path, checkpoint: Path, region: Path | None = None,
+           finer: tuple[Path, Path] | None = None) -> list[Path]:
+    """Draw a finished world, and a map refined from it if there is one.
+
+    Two finer maps of one piece of that region, one made through it and one straight from the
+    world, add the same ground at every scale.
+    """
     out.mkdir(parents=True, exist_ok=True)
     jobs = [(world, out / "places.png", checkpoint), (ground, out / "places_ground.png", checkpoint),
             (magic, out / "places_magic.png", checkpoint)]
     if region:
         jobs.append((closer, out / "places_region.png", checkpoint, region))
+    if region and finer:
+        jobs.append((ladder, out / "places_scales.png", checkpoint, region, *finer))
+        jobs.append((closer, out / "places_finer.png", region, finer[0]))
     with ProcessPoolExecutor(len(jobs)) as pool:
         return list(pool.map(drawn, jobs))

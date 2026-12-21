@@ -4,6 +4,9 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Regions and finer maps of new Copperhead worlds show detail of their own scale. Soil thins on
+  crests and gathers in hollows, great rivers water broad banks, and fire, wind and slips leave
+  younger stands and clearings, most at the edges of great places.
 - Refining some Copperhead regions failed in the rivers step. Water an inland sea spills now
   leaves from the shore beyond its sill, and a hollow beside a river inherited from the world
   fills to the river's level before it drains into it.

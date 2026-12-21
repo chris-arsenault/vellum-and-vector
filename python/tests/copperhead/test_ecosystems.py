@@ -27,6 +27,13 @@ from atlas.generation.copperhead.families.places import Border, inherit
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes.ecosystems import under
+from atlas.generation.copperhead.processes.ecosystems.ages import (
+    CLOSING_YEARS,
+    FIRE_YEARS,
+    clearings,
+    first,
+    young,
+)
 from atlas.generation.copperhead.processes.ecosystems.contest import (
     Spread,
     Stands,
@@ -39,7 +46,12 @@ from atlas.generation.copperhead.processes.ecosystems.margins import Between, Pr
 from atlas.generation.copperhead.processes.ecosystems.placing import Ledger, places
 from atlas.generation.copperhead.processes.ecosystems.reach import strengths, taken_up
 from atlas.generation.copperhead.processes.ecosystems.soil import Ground, growth, settle
-from atlas.generation.copperhead.processes.ecosystems.survey import seeping
+from atlas.generation.copperhead.processes.ecosystems.survey import (
+    banks,
+    creep,
+    pockets,
+    seeping,
+)
 from atlas.generation.copperhead.processes.world import Run
 from atlas.generation.copperhead.products.climate import Flow
 from atlas.generation.copperhead.products.ecosystems import (
@@ -380,6 +392,102 @@ def test_a_buried_stream_feeds_the_same_width_of_ground_on_any_map() -> None:
 
     assert 0.7 < fed(1_000) / fed(3_000) < 1.4
     assert fed(1_000) > 8_000
+
+
+def test_soil_creeps_off_crests_into_hollows_and_keeps_its_amount() -> None:
+    def shares(step: float, wave_m: float, relief_m: float) -> tuple[Field, Field]:
+        x = np.arange(0.0, 40 * wave_m, step)
+        height = np.tile(relief_m * np.cos(2 * np.pi * x / wave_m), (12, 1))
+        return height[6], creep(height, step, ("nearest", "nearest"), np.zeros_like(height))[6]
+
+    # Hills a kilometre and a half apart, drawn at a hundred metres a cell.
+    height, kept = shares(100.0, 1_500.0, 60.0)
+    middle = slice(height.size // 4, 3 * height.size // 4)
+    crests, hollows = height[middle] > 55, height[middle] < -55
+    assert kept[middle][hollows].mean() > 1.5 * kept[middle][crests].mean()
+    assert 0.85 < kept[middle].mean() < 1.15
+    # The same kind of country seen at seven kilometres a cell keeps an even mantle.
+    _, coarse = shares(7_000.0, 100_000.0, 600.0)
+    assert np.abs(coarse - 1).max() < 0.1
+    # Nothing rests on a cliff.
+    _, cliff = shares(100.0, 1_500.0, 400.0)
+    assert cliff.min() == 0
+
+
+def test_roots_hold_soil_on_a_steep_bank_and_baked_ribs_leave_pockets_between() -> None:
+    edges = ("nearest", "nearest")
+    x = np.arange(0.0, 20_000.0, 100.0)
+    steep = np.tile(0.8 * x, (12, 1))
+    bare = creep(steep, 100.0, edges, np.zeros_like(steep))[6]
+    rooted = creep(steep, 100.0, edges, np.ones_like(steep))[6]
+    assert bare.max() == 0
+    assert rooted.min() > 0
+    ribs = np.tile(np.where(np.abs((x % 2_000) - 1_000) < 150, 0.9, 0.0), (12, 1))
+    kept = pockets(ribs, 100.0, edges)[6]
+    middle = slice(x.size // 4, 3 * x.size // 4)
+    on, between = ribs[6, middle] > 0.5, ribs[6, middle] == 0
+    assert kept[middle][between].mean() > 3 * kept[middle][on].mean()
+    assert kept[middle][between].mean() > 1.05
+    assert 0.9 < kept[middle].mean() < 1.1
+
+
+def test_fires_clear_tall_stands_in_patches_that_a_coarse_map_cannot_show() -> None:
+    def cleared(step: float, burn: float) -> float:
+        land = level(120, 120, step)
+        size = land.cells.size
+        stature = np.ones(size)
+        ways = clearings(land, ground(size, {}), stature, np.full(size, burn), np.zeros(size))
+        return float(young(land, stature, ways).mean())
+
+    chance = 1 - np.exp(-0.3 / FIRE_YEARS * CLOSING_YEARS)
+    assert abs(cleared(200.0, 0.3) - chance) < 0.15
+    # Burns a few kilometres across are smaller than these cells, which hold the unburned stand.
+    assert cleared(20_000.0, 0.3) < 0.05
+    assert cleared(200.0, 0.0) == 0
+
+
+def test_a_wet_stand_burns_at_its_edge_and_grows_old_at_its_heart() -> None:
+    land = level(200, 300, 200.0)
+    x, _ = land.points
+    savanna = x < 10_000
+    size = land.cells.size
+    stature = np.where(savanna, 0.3, 1.0)
+    burn = np.where(savanna, 1.0, 0.0)
+    ways = clearings(land, ground(size, {}), stature, burn, np.zeros(size))
+    cleared = young(land, stature, ways)
+    edge = ~savanna & (x < 12_000)
+    heart = x > 40_000
+    assert cleared[edge].mean() > 0.08
+    assert not cleared[heart].any()
+
+
+def test_cleared_ground_holds_lower_growth_that_comes_first() -> None:
+    g = ground(9, {})
+    stand = contested(g, level(1, 9), ALL, even(g))
+    stature = EVERY.traits.stature[:, 0]
+    assert stature[stand].min() > 0.8
+    regrown = first(g, stand, np.ones(9, dtype=bool))
+    assert np.all(stature[regrown] < stature[stand])
+    assert "barren" not in names(regrown)
+    assert np.array_equal(first(g, stand, np.zeros(9, dtype=bool)), stand)
+
+
+def test_a_big_river_waters_a_wide_plain_and_a_narrow_gorge() -> None:
+    def watered(step: float, flow_m3s: float, sides: float) -> float:
+        across = np.arange(-40_000.0, 40_000.0 + step, step)
+        height = np.tile(sides * np.abs(across), (9, 1))
+        flow = np.zeros_like(height)
+        flow[:, across.size // 2] = flow_m3s
+        seep = np.where(flow > 0, 0.5, 0.0)
+        fed = banks(seep, flow, height, step, ("nearest", "nearest"))[4]
+        return float((fed > 0.1).sum() * step)
+
+    plain = watered(100.0, 2_000.0, 0.0005)
+    assert 2_000 < plain < 12_000
+    assert watered(100.0, 2_000.0, 0.05) < 0.25 * plain
+    assert watered(100.0, 20.0, 0.0005) < 0.25 * plain
+    # A strip narrower than these cells stays inside the river's own.
+    assert watered(7_000.0, 2_000.0, 0.0005) == 7_000
 
 
 def test_a_finer_map_remembers_cover_without_the_squares_of_its_parent() -> None:

@@ -225,6 +225,9 @@ courses, which can resolve ledges narrower than one elevation pixel.
 Run `scripts/science ecosystems --seed 7` for the constructed studies. Run
 `scripts/science places --checkpoint PATH` with a finished Copperhead world for
 its landscapes, and add `--region PATH` to compare a region refined from it.
+Add `--finer THROUGH STRAIGHT` with two finer maps of one piece of that region,
+one refined from the region and one straight from the world, to see the same
+ground at every scale.
 Sheets go to `.artifacts/noise-lab/out/ecosystems`.
 
 | Sheet            | What to look for                                                                              |
@@ -238,6 +241,8 @@ Sheets go to `.artifacts/noise-lab/out/ecosystems`.
 | `places_ground`  | Soil under the finished cover, and the rain that places raise or lose downwind                |
 | `places_magic`   | Where growth has taken up a magic, and the places magic made                                  |
 | `places_region`  | One place on the world and on a finer map                                                     |
+| `places_finer`   | The region beside a finer map refined from it                                                 |
+| `places_scales`  | One piece of ground on the world, the region and both finer maps. They should agree           |
 
 Every sheet uses the production process. [Sites](features/ecosystem_sites.py)
 holds the constructed land. The design is in
