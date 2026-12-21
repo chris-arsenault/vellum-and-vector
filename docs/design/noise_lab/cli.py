@@ -28,10 +28,10 @@ def register_landforms(sub):
     mouths.add_argument("--out", type=Path, default=DEFAULT_OUT / "mouths")
     ecosystems = sub.add_parser("ecosystems", help="Settle soil and living cover together")
     ecosystems.add_argument("--seed", type=int, default=7)
-    ecosystems.add_argument("--checkpoint", type=Path, help="Read a generated Copperhead Water checkpoint")
     ecosystems.add_argument("--out", type=Path, default=DEFAULT_OUT / "ecosystems")
-    places = sub.add_parser("places", help="Place individual landscapes on a world and settle the country between")
-    places.add_argument("--checkpoint", type=Path, required=True, help="Read a generated Copperhead Water checkpoint")
+    places = sub.add_parser("places", help="Draw the landscapes of a finished Copperhead world")
+    places.add_argument("--checkpoint", type=Path, required=True, help="Read a finished Copperhead world")
+    places.add_argument("--region", type=Path, help="Compare a finished map refined from that world")
     places.add_argument("--out", type=Path, default=DEFAULT_OUT / "ecosystems")
     rivers = sub.add_parser("river-work", help="Compare constructed reaches with generated valleys and falls")
     rivers.add_argument("--seed", type=int, default=7)
@@ -229,14 +229,11 @@ def main():
     elif args.cmd == "ecosystems":
         from .features import ecosystem_gallery
 
-        if args.checkpoint:
-            paths = ecosystem_gallery.world(args.out, args.checkpoint)
-        else:
-            paths = ecosystem_gallery.render(args.out, args.seed)
+        paths = ecosystem_gallery.render(args.out, args.seed)
     elif args.cmd == "places":
         from .features import ecosystem_place_gallery
 
-        paths = ecosystem_place_gallery.render(args.out, args.checkpoint)
+        paths = ecosystem_place_gallery.render(args.out, args.checkpoint, args.region)
     elif args.cmd == "river-work":
         from .features import river_gallery
 

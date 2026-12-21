@@ -24,7 +24,7 @@ from atlas.generation.controls import (
     Wind,
     WorldPast,
 )
-from atlas.generation.copperhead.catalogues import glaciers, water
+from atlas.generation.copperhead.catalogues import ecosystems, glaciers, water
 from atlas.generation.copperhead.families.landforms import feature, outline
 from atlas.generation.copperhead.families.resolution import Subject, addressable
 from atlas.generation.copperhead.planet import Planet
@@ -45,14 +45,17 @@ from atlas.generation.copperhead.products.provinces import Province
 from atlas.generation.copperhead.products.water import Cascade, Lake, River, Shaping, Spring
 from atlas.generation.copperhead.products.wonders import LakeIsland, NaturalWonders
 from atlas.generation.copperhead.spatial import Geometry
-from atlas.generation.geology_features import clipped, kind
+from atlas.generation.geology_features import clipped
 from atlas.generation.geology_rasters import coverage
+from atlas.generation.marks import kind
 from atlas.generation.materials.crust import Crust
 from atlas.generation.processes import Owner
 from atlas.generation.requests import Controls, Source
 from atlas.generation.schedule import GEOLOGY_OWNERS, Schedule
 
 MIN_LINE_POINTS = 2
+# The process that settles living cover, soil and landscapes together.
+ECOSYSTEMS = "ecosystems"
 
 if TYPE_CHECKING:
     from atlas.generation.candidates import CopperDraft
@@ -259,6 +262,10 @@ def reroll(run: Run, change: Record, op: str, *, regional: bool) -> Run:
 
 
 def process_controls(run: Run, change: Record, *, regional: bool) -> Run:
+    if change.get("owner") == ECOSYSTEMS:
+        if regional:
+            raise ValueError("Choose landscapes on the world. A region keeps the ones it was given")
+        return replace(run, ecosystems=ecosystems.Controls.model_validate(change.get("controls")))
     owner = Owner(change.get("owner"))
     request = MODELS[owner].model_validate(change.get("controls"))
     if isinstance(request, Ice):

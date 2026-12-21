@@ -40,7 +40,9 @@ reports share [one installer](../python/tools/local_atlas/supplied.py).
 New worlds use Copperhead. Start the LAN host with `make local-up` and
 use `make local-world` to create or reopen `world-copperhead.json`.
 The region command inherits the creating generator. Rerunning a Copperhead
-region uses its retained parent. The local harness and editor use the
+region uses its retained parent. A rerun from a named
+[stage](../python/src/atlas/generation/copperhead/processes/stages.py) keeps
+everything made before it. The local harness and editor use the
 same world and region workflow.
 
 ```sh
@@ -48,6 +50,7 @@ make local-up
 scripts/local-atlas.sh world --name Continental --seed 713 --quality draft
 make local-region AT=3000000,1500000 WIDTH=600000 NAME=Interior PARENT=Continental
 make local-rerun MAP=Interior FROM=geology
+make local-rerun MAP=Continental FROM=ecosystems
 scripts/local-atlas.sh summary Interior
 ```
 

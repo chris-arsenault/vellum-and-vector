@@ -1019,6 +1019,12 @@ spring connections, lake levels and salinity. The
 [Noise Lab](noise_lab/README.md#generated-water) shows how the two river
 forms and two lake forms shape the same inputs.
 
+### Ecosystems
+
+[Ecosystems](copperhead-ecosystems.md) follows Water. It settles living
+cover and the soil beneath it together, and places the landscapes people
+know the land by. It changes no terrain, climate or drainage.
+
 ### Natural Wonders
 
 The [finder](../../python/src/atlas/generation/copperhead/processes/wonders.py)

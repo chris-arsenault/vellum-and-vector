@@ -282,6 +282,21 @@ paths = ["python/src/atlas/generation/copperhead/processes/coherence.py"]
 public_contracts = ["atlas.generation.copperhead.processes.coherence"]
 authorities = ["docs/design/copperhead.md"]
 
+[components."copperhead.processes.ecosystems"]
+role = "process"
+responsibility = "Settle living cover and the soil beneath it together, and place the landscapes people know the land by."
+paths = ["python/src/atlas/generation/copperhead/processes/ecosystems/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.ecosystems"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/design/copperhead-ecosystems.md"]
+
 [components."copperhead.processes.wonders"]
 role = "process"
 responsibility = "Find natural wonders on finished geography and preserve verified discoveries during refinement."
@@ -333,6 +348,7 @@ paths = [
     "python/src/atlas/generation/catalogues.py",
     "python/src/atlas/generation/controls.py",
     "python/src/atlas/generation/drafts.py",
+    "python/src/atlas/generation/ecosystem_layers.py",
     "python/src/atlas/generation/engines.py",
     "python/src/atlas/generation/geography.py",
     "python/src/atlas/generation/geology.py",
@@ -341,6 +357,7 @@ paths = [
     "python/src/atlas/generation/geology_publication.py",
     "python/src/atlas/generation/geology_rasters.py",
     "python/src/atlas/generation/manifest.py",
+    "python/src/atlas/generation/marks.py",
     "python/src/atlas/generation/planning.py",
     "python/src/atlas/generation/publication.py",
     "python/src/atlas/generation/requests.py",

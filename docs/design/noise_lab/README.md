@@ -30,13 +30,13 @@ own the shapes and transmission rules. The lab supplies the same Greenwood
 and Salt occurrences shown in the overview to the Veil study. Aurora and
 Pressure belong to the separate continuous field design.
 
-| Study | Quantity | Reading the diagnostics |
-| --- | --- | --- |
-| Fire | Energy | Compare core stock and active conduction with the spent network. Arrows follow local vein direction. |
-| Greenwood | Vitality | Follow the connections from reservoirs into advancing growth. Compare occupation age, exchange and dormant stock. |
-| Salt | Solid residue | Compare early crystallization with remobilized material and the most recent front. |
-| Veil | Tear intensity | Trace the two contributing fields through interference, fractures, remaining strain and openings. The last panel displaces a regular grid by the computed offsets. |
-| Hallowed | Sanctity | Compare anchor links with the interiors they enclose, then follow a supplied incident force around protected ground. |
+| Study     | Quantity       | Reading the diagnostics                                                                                                                                            |
+| --------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Fire      | Energy         | Compare core stock and active conduction with the spent network. Arrows follow local vein direction.                                                               |
+| Greenwood | Vitality       | Follow the connections from reservoirs into advancing growth. Compare occupation age, exchange and dormant stock.                                                  |
+| Salt      | Solid residue  | Compare early crystallization with remobilized material and the most recent front.                                                                                 |
+| Veil      | Tear intensity | Trace the two contributing fields through interference, fractures, remaining strain and openings. The last panel displaces a regular grid by the computed offsets. |
+| Hallowed  | Sanctity       | Compare anchor links with the interiors they enclose, then follow a supplied incident force around protected ground.                                               |
 
 The default output is `.artifacts/noise-lab/out/magic/`. Use `--out` to change
 the destination. The overview shows the middle case of each study. Under
@@ -222,40 +222,23 @@ courses, which can resolve ledges narrower than one elevation pixel.
 
 ## Ecosystems
 
-Run `scripts/science ecosystems --seed 7` for the constructed studies and
-`scripts/science ecosystems --checkpoint PATH` with a Copperhead Water
-checkpoint for a world. Sheets go to `.artifacts/noise-lab/out/ecosystems`.
+Run `scripts/science ecosystems --seed 7` for the constructed studies. Run
+`scripts/science places --checkpoint PATH` with a finished Copperhead world for
+its landscapes, and add `--region PATH` to compare a region refined from it.
+Sheets go to `.artifacts/noise-lab/out/ecosystems`.
 
-| Sheet                        | What to look for                                                                              |
-| ---------------------------- | --------------------------------------------------------------------------------------------- |
-| `climates`                   | Which cover can last at each warmth and rainfall on four grounds. Hatching marks a contest    |
-| `landscapes`                 | One landscape under six climates, with its soil. The hollow turns from peat to salt to mire   |
-| `mushrooms`                  | Dry caps over a buried river, a drowned mire and a mushroom forest, each with a cross-section |
-| `feedback`                   | The same land with and without growth changing its soil and rain                              |
-| `character`                  | The same land with grass, fungi or conifers favoured                                          |
-| `world_cover`, `world_soils` | Coherent landscapes and rare soils                                                            |
-| `world_characters`           | One world under three draws of character, with the share of ordinary country in each          |
-| `world_fungus`               | The southernmost large continent given to fungi, with the causes that kept them out printed   |
+| Sheet           | What to look for                                                                              |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `climates`      | Which cover can last at each warmth and rainfall on four grounds. Hatching marks a contest    |
+| `landscapes`    | One landscape under six climates, with its soil. The hollow turns from peat to salt to mire   |
+| `mushrooms`     | Dry caps over a buried river, a drowned mire and a mushroom forest, each with a cross-section |
+| `places`        | Great and lesser places with what sets each apart. Pale ground is quiet country               |
+| `places_ground` | Soil under the finished cover, and the rain that places raise or lose downwind                |
+| `places_region` | One place on the world and on a finer map                                                     |
 
-Run `scripts/science places --checkpoint PATH` for the placed landscapes. It
-draws the same world three times, with sheets in the same folder.
-
-| Sheet            | What to look for                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------ |
-| `places`         | Great and lesser places with what sets each apart. Pale ground is quiet country            |
-| `places_ground`  | Soil under the finished cover, and the rain that places raise or lose downwind             |
-| `places_margins` | What grows, falls as rain and gathers in the soil at each distance from three great places |
-
-The world sheets above give every cell to its strongest ecosystem and are kept
-for comparison. [Places](features/ecosystem_places.py) holds the placing rule.
-
-[Parts](features/ecosystem_parts.py) holds the traits,
-[ecosystems](features/ecosystems.py) the rule and
-[sites](features/ecosystem_sites.py) the constructed land and the world reader.
-The design is in [Ecosystems in Copperhead](../copperhead-ecosystems.md).
-
-Coastal rain in a world comes from Climate's coarse stations, where sea
-stations are far wetter than land. Some coastal borders follow that grid.
+Every sheet uses the production process. [Sites](features/ecosystem_sites.py)
+holds the constructed land. The design is in
+[Ecosystems in Copperhead](../copperhead-ecosystems.md).
 
 ## River mouths and former shores
 
@@ -336,7 +319,6 @@ scripts/science ice --bounds 3540000 2660000 3860000 2980000 --out .artifacts/no
 The controlled study compares alternatives. Production keeps one cap form
 and one tongue form that spreads with diminishing confinement.
 
-
 Run `scripts/science glaciers --seed 7` and open
 `.artifacts/noise-lab/out/glaciers/glaciers_s7.html` locally.
 The [study](features/glaciers.py) places a cap with outlets, an alpine
@@ -349,13 +331,13 @@ The viewer changes supply, confinement or maturity one at a time. Greater
 maturity deepens the cut and pulls the ice back from the former margin.
 Click a map to enlarge the same part of both images.
 
-| Compare | What to look for |
-| --- | --- |
-| Ice only and Ice + worked bed | Does cutting the bed improve the visible ice? Each surface smooths over its own rock. |
-| Fixed thickness and Ice + worked bed | What changes if exactly the same thickness lies on the original rock? |
-| Original and Trough | Which valleys are already present in the unmodified mountain model? |
-| Trough and Trough + bowls | Do deeper headwalls add visible structure to the valley glaciers? |
-| Exposed bed and the preceding cut | Does the terminal ridge survive at a useful scale? |
+| Compare                              | What to look for                                                                      |
+| ------------------------------------ | ------------------------------------------------------------------------------------- |
+| Ice only and Ice + worked bed        | Does cutting the bed improve the visible ice? Each surface smooths over its own rock. |
+| Fixed thickness and Ice + worked bed | What changes if exactly the same thickness lies on the original rock?                 |
+| Original and Trough                  | Which valleys are already present in the unmodified mountain model?                   |
+| Trough and Trough + bowls            | Do deeper headwalls add visible structure to the valley glaciers?                     |
+| Exposed bed and the preceding cut    | Does the terminal ridge survive at a useful scale?                                    |
 
 The six PNG sheets show the nine supply cases in plan, perspective and
 cross-section, the matched terrain comparison, the individual effects and

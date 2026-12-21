@@ -1,8 +1,8 @@
 """Sample realized fields on terrain and climate display grids. GeoTIFF rows start in the north."""
 
 import json
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 
 import atlas_native
 import numpy as np
@@ -10,13 +10,17 @@ import shapely as geo
 
 from atlas.contracts import RECORD
 from atlas.generation.copperhead.arrays import Field, Indices, buffer
+from atlas.generation.copperhead.catalogues.ecosystems import ALL
 from atlas.generation.copperhead.processes.world import World
+from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS
 from atlas.generation.ports import Revision
 from atlas.maps.layout import PackedDescriptor
 from atlas.maps.rasters import TERRAIN, Sheet
+
+from .ecosystem_layers import COVER_COLOURS, SOIL_COLOURS, SOIL_NAMES, cover, soil
 
 
 @dataclass(frozen=True)
@@ -29,9 +33,17 @@ class Band:
     read: Callable[[World], Field | None]
     unit: str = "index"
     categories: tuple[str, ...] = ()
+    colours: Mapping[str, str] = field(default_factory=dict[str, str])
+
+    @property
+    def ground(self) -> bool:
+        """Whether it describes only ground that something could grow on."""
+        return self.id.startswith("raster:ecology:")
 
     @property
     def group(self) -> list[str]:
+        if self.ground:
+            return ["Ecology"]
         if self.id.startswith("raster:magic:"):
             return ["Magic", self.id.split(":")[2].title()]
         return ["Ice"] if self.id == "raster:sea-ice" else ["Geology"]
@@ -133,6 +145,25 @@ BANDS = (
     ),
     Band("raster:magic:veil:east", "Veil displacement east", lambda w: moved(w, east=True), "m"),
     Band("raster:magic:veil:north", "Veil displacement north", lambda w: moved(w, east=False), "m"),
+    Band("raster:ecology:cover", "Living cover", cover, "category", ALL.names, COVER_COLOURS),
+    Band("raster:ecology:soil", "Soil", soil, "category", SOIL_NAMES, SOIL_COLOURS),
+    Band(
+        "raster:ecology:fertility",
+        "Soil fertility",
+        lambda w: w.read(Ecosystems).earth.fertility,
+    ),
+    Band(
+        "raster:ecology:wetness",
+        "Ground under water through the year",
+        lambda w: w.read(Ecosystems).earth.wet,
+        "share",
+    ),
+    Band(
+        "raster:ecology:organic",
+        "Dead matter in the soil",
+        lambda w: w.read(Ecosystems).earth.organic_m,
+        "m",
+    ),
 )
 
 
@@ -166,6 +197,8 @@ def rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
     mask = (
         geo.intersects_xy(w.domain, x, y)[::-1].tobytes() if w.land.footprint is not None else None
     )
+    open_ground = grid.nearest(w.read(Ecosystems).exposed.astype(float), x, y, wraps=w.wraps) > 0
+    ground = (open_ground & geo.intersects_xy(w.domain, x, y))[::-1].tobytes()
     heights = memoryview(
         np.ascontiguousarray(terrain.sample(x, y, wraps=w.wraps)[::-1], dtype=np.float32).reshape(
             -1
@@ -185,20 +218,23 @@ def rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
         native = band.read(w)
         if native is None:
             continue
-        sampler = grid.nearest if band.categories else grid.linear
+        # Water beside open ground has no value to blend with.
+        sampler = grid.nearest if band.categories or band.ground else grid.linear
         values = sampler(native, x, y, wraps=w.wraps)
         categories: list[dict[str, object]] = [
             {
                 "value": i,
-                "label": name,
-                "color": None,
+                "label": name.capitalize() if band.ground else name,
+                "color": band.colours.get(name),
                 "surface": None,
                 "present": bool(np.any(np.equal(values, i))),
             }
             for i, name in enumerate(band.categories)
         ]
         described = field_band(band.label, band.unit, categories)
-        encoded = atlas_native.field_raster(spec, described, buffer(values[::-1]), w.wraps, mask)
+        encoded = atlas_native.field_raster(
+            spec, described, buffer(values[::-1]), w.wraps, ground if band.ground else mask
+        )
         publish(writer, header, Sheet(band.id, band.label, band.group), encoded)
 
 
@@ -273,15 +309,15 @@ def climate_rasters(writer: Revision, header: PackedDescriptor, w: World) -> Non
     wet = ~geo.intersects_xy(w.land.surface, x, y)
     if inside is not None:
         wet &= inside
-    for field in weather(w, x, y):
-        if field.marine and not wet.any():
+    for measure in weather(w, x, y):
+        if measure.marine and not wet.any():
             continue
         encoded = atlas_native.field_raster(
             spec,
-            field_band(field.label, field.unit, []),
-            buffer(field.values[::-1]),
+            field_band(measure.label, measure.unit, []),
+            buffer(measure.values[::-1]),
             w.wraps,
-            wet[::-1].tobytes() if field.marine else mask,
+            wet[::-1].tobytes() if measure.marine else mask,
         )
-        sheet = Sheet(field.id, field.label, ["Climate", field.group])
+        sheet = Sheet(measure.id, measure.label, ["Climate", measure.group])
         publish(writer, header, sheet, encoded)

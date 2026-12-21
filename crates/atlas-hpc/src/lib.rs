@@ -24,7 +24,7 @@ mod flood;
 pub mod grid;
 pub mod surface;
 pub mod transport;
-pub use flood::compete;
+pub use flood::{claim, compete, contest};
 mod groups;
 mod heap;
 mod membership;

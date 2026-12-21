@@ -1,11 +1,10 @@
 # Ecosystems in Copperhead
 
-Proposed design for the stage recorded in
-[ADR 0037](../adr/0037-ecosystems-own-soil-and-living-cover.md). The mechanism
-runs in [Noise Lab](noise_lab/README.md#ecosystems). It is not a World stage yet.
-
-One process settles soil, biome and vegetation together. It runs after
+One [process](../../python/src/atlas/generation/copperhead/processes/ecosystems/)
+settles soil, biome and vegetation together. It runs after
 [Water](copperhead-hydrology.md#water-in-copperhead) and before Natural Wonders.
+[ADR 0037](../adr/0037-ecosystems-own-soil-and-living-cover.md) records why.
+[Noise Lab](noise_lab/README.md#ecosystems) draws its results.
 
 ## A world of particular places
 
@@ -73,7 +72,9 @@ An ecosystem is what dominates, how it copes and what grows beside it.
 | Companion          | Grass, moss, shrubs, fungi, bare ground                                                                             |
 
 Each part changes a shared set of traits. Each dominant lists the parts it can
-take. Familiar combinations have names, such as steppe or mangrove. The scarcest
+take. The [catalogue](../../python/src/atlas/generation/copperhead/catalogues/ecosystems/)
+holds the parts, the families and what can set a place apart. Familiar
+combinations have names, such as steppe or mangrove. The scarcest
 need decides growth, so plenty of rain never makes up for salt.
 
 Some pairs of parts do more together, at a cost. Herds keep hot dry woodland open
@@ -91,34 +92,31 @@ Each world leans towards some families and gives them more land. Luck varies
 across the land between places, which keeps climate borders from following lines
 of latitude.
 
-An author's wish gives a family more of the world. Cold, thirst and salt still
-apply. The earlier lab study also gives one continent to a chosen growth and
-reports what kept it from the rest of the land.
+An author sets how much of the land goes to places, and wishes for more or less
+of each family. Cold, thirst and salt still apply. Both belong to the world. A
+region keeps the places it was given.
 
 ## Magic
 
 Climate and water already carry Aurora cooling, Pressure storms and Greenwood
-springs. Read them once. Further effects belong to the
-[magic catalogues](../../python/src/atlas/generation/copperhead/catalogues/magic/)
-and World applies them with Hallowed protection.
-
-- Fire-hardened rock resists breakdown and leaves deep pockets between ribs.
-- Dissolved Salt follows connected wet ground and gathers where water dries.
-  Ordinary saline soil stays distinct from a magical Salt occurrence.
-- Greenwood supplies buried water and dead matter, and its live roots hold a
-  mantle on a bank that would otherwise slip.
+springs, so this process reads them there. It also reads two effects directly.
+Greenwood roots supply buried water and dead matter, and Salt deposits make the
+ground round them salt. Aurora, Greenwood, Salt, Fire and Hallowed ground can each
+be what sets a place apart.
 
 ## On the map
 
-**World.** Publish the places and the rare soil lands: black earth, bottomlands,
-peat and salt flats. Quiet ground answers inspection without an
-outline. The surface colouring and the published edges come from one result.
+**World.** Places are published in the Biomes layer with what sets them apart.
+Stretches of black earth, bottomland, peat and salt crust are published in Soils.
+Living cover, soil, fertility, standing water and dead matter are surface
+fields, so quiet ground answers inspection without an outline. The fields and
+the published edges come from one result.
 
-**Region.** Keep the parent's places and show the parts inside them, such as a
-darker heart or a strange corner. Add treelines, riverside woods, wet
-hollows, clearings, scars and vegetation age. Hillside soil movement belongs
-here, because world cells are kilometres wide. A supply of silt from outside
-the crop still reaches it, and floodwater never crosses a divide.
+**Region.** A region keeps its parent's places and their identities. Its borders
+follow the parent's with bends the parent was too coarse to show. Rivers, wet
+hollows and slopes are read again at the finer scale, and common country leans
+towards what the parent found growing there. Silt and weather from beyond the
+edge come from the parent.
 
 [Biogeography](generation-v2/directions.md) adds species afterwards. Map
 segmentation can read the landscapes and supplies nothing to this process.

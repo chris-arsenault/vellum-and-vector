@@ -14,6 +14,7 @@ import numpy as np
 
 from atlas.generation.copperhead.arrays import XY, Field, Mask, identity
 from atlas.generation.copperhead.catalogues import glaciers
+from atlas.generation.copperhead.catalogues.ecosystems import Controls as EcosystemControls
 from atlas.generation.copperhead.catalogues.fields import WAKE_C, Door, MarineForce, StormGround
 from atlas.generation.copperhead.catalogues.magic import (
     aurora,
@@ -96,6 +97,7 @@ class Run:
     ice_instructions: IceInstructions = field(default_factory=IceInstructions)
     water: WaterControls = field(default_factory=WaterControls)
     water_shaping: Shaping = field(default_factory=Shaping)
+    ecosystems: EcosystemControls = field(default_factory=EcosystemControls)
 
     def within(self, bounds: Bounds, sampling: Scale | None = None) -> Self:
         """The same choices for a map inside this one, drawn to its own limits."""

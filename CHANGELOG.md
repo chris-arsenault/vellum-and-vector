@@ -4,6 +4,16 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- New Copperhead worlds have living landscapes. Each family of forest, jungle, swamp, desert,
+  grassland, moor and mushroom country has a few great places and some lesser ones, and every
+  place has something its relatives lack: a mushroom forest where the rain gathers, a steppe
+  over Greenwood roots. Real country lies between them, and nearly half the land stays quiet.
+  Biomes and Soils list the landscapes and rare ground. New surfaces show living cover, soil,
+  fertility, standing water and dead matter. Regions keep the landscapes of their world.
+  Rain no longer changes in blocks near coasts. Copperhead maps made before this change stay
+  viewable but cannot be refined or rerun, so generate a new world.
+  [Ecosystems](docs/design/copperhead-ecosystems.md)
+
 - Copperhead rivers now cut valleys, spread sediment on floodplains and
   leave weathered dry beds. Follow waterfalls, cataracts and rapids into
   finer maps, or require a waterfall on a river with enough descent.

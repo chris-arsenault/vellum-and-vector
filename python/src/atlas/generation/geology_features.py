@@ -2,14 +2,11 @@
 
 from collections import defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass, field
 from math import atan2, cos, sin
-from typing import override
 from uuid import UUID
 
 import numpy as np
 import shapely as geo
-from pydantic import JsonValue
 
 from atlas.contracts import RECORD, Record
 from atlas.generation.copperhead.arrays import identity
@@ -18,6 +15,7 @@ from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.climate import Passage
+from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.products.origins import Island
@@ -25,49 +23,8 @@ from atlas.generation.copperhead.products.water import River, Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
 from atlas.generation.copperhead.spatial import Geometry, on_chart
 
-KINDS = {
-    "stratocone": "volcano",
-    "cordillera": "range",
-    "fold belt": "range",
-    "fault block": "range",
-    "upland dome": "hill",
-    "tableland": "plateau",
-    "lava plateau": "plateau",
-    "terraced_complex": "plateau",
-    "rim scarp": "escarpment",
-    "cuesta": "escarpment",
-    "inselberg": "mesa",
-    "ledge": "outcrop",
-    "subduction trench": "trench",
-    "rift valley": "valley",
-    "structural basin": "basin",
-}
-
-
-def kind(form: str) -> str:
-    return KINDS.get(form, form.replace(" ", "-").replace("_", "-"))
-
-
-@dataclass(frozen=True)
-class Mark:
-    id: UUID
-    layer: str
-    kind: str
-    group: str
-    geometry: Geometry
-    attrs: Record = field(default_factory=dict[str, JsonValue])
-    causes: tuple[UUID | str, ...] = ()
-    links: tuple[tuple[str, UUID], ...] = ()
-
-    def type_path(self, original: list[str], layer: str, label: str) -> list[str]:
-        return [layer, self.group, label] if "Other" in original else original
-
-
-@dataclass(frozen=True)
-class GroupedMark(Mark):
-    @override
-    def type_path(self, original: list[str], layer: str, label: str) -> list[str]:
-        return [layer, self.group, label]
+from .ecosystem_layers import landscapes
+from .marks import GroupedMark, Mark, kind
 
 
 def projections(w: World) -> Iterator[Mark]:
@@ -75,6 +32,8 @@ def projections(w: World) -> Iterator[Mark]:
     yield from magical(w)
     yield from airflow(w)
     yield from currents(w)
+    if w.find(Ecosystems):
+        yield from landscapes(w)
     if network := w.find(Water):
         yield from drainage(network, w.find(NaturalWonders))
     if sheet := w.find(Ice):

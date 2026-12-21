@@ -1,80 +1,70 @@
-"""Draw the ecosystem studies: climates, one landscape, two mushroom countries and a world."""
+"""Draw the ecosystem studies: climates, one landscape and three mushroom countries."""
 
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from atlas.generation.copperhead.arrays import identity, key
+from atlas.generation.copperhead.arrays import Indices, identity, key
+from atlas.generation.copperhead.catalogues.ecosystems import ALL, SOILS, Evidence, named
 from atlas.generation.copperhead.chance import keyed
+from atlas.generation.copperhead.processes.ecosystems import under
+from atlas.generation.copperhead.processes.ecosystems.contest import Stands, contested
+from atlas.generation.copperhead.processes.ecosystems.land import ramp
+from atlas.generation.copperhead.processes.ecosystems.soil import Ground, Soil
+from atlas.generation.ecosystem_layers import COVER_COLOURS as COVER
+from atlas.generation.ecosystem_layers import SOIL_COLOURS as GROUND
 from scipy import ndimage as ndi
 
-from .ecosystem_parts import Assembly
-from .ecosystem_sites import (
-    ARID,
-    COOL,
-    SEASONAL,
-    TEMPERATE,
-    TROPICAL,
-    WEATHERS,
-    Basin,
-    Character,
-    Favour,
-    characters,
-    world_site,
-)
-from .ecosystems import SOILS, Ground, Standing, develop, soil_kind
+from .ecosystem_sites import ARID, TEMPERATE, TROPICAL, WEATHERS, Basin, Site
 from .glacier_gallery import AMBER
 from .ice import CYAN, WHITE
 from .mouth_gallery import panel
 from .river_gallery import save, sheet
-from .river_work import ramp, sample
+from .river_work import sample
 
-COVER = {
-    "rainforest": "#0b4a2e", "jungle clearings": "#4c8a4f",
-    "giant forest": "#0f6f6a", "giant parkland": "#5aa39a",
-    "broadleaf forest": "#5c9a3a", "broadleaf parkland": "#93b85a",
-    "conifer forest": "#2b4a63", "conifer parkland": "#6b8a9a",
-    "dry forest": "#7c8a35", "savanna": "#c2a02c",
-    "swamp forest": "#255a55", "wet parkland": "#5f9a7a",
-    "mangrove": "#2c7a68", "open mangrove": "#6aa58c",
-    "meadow": "#a9cf62", "steppe": "#e3cf6e", "cold steppe": "#b7ba84",
-    "giant grassland": "#8fbf1f",
-    "scrub": "#a8864a", "cactus country": "#8fa06a", "saltbush": "#c9a7a0", "heath": "#8c6d86",
-    "tundra": "#a7b7a6", "peat bog": "#6a5140", "reed marsh": "#4fb3a0", "salt marsh": "#8cc6b8",
-    "mushroom forest": "#a02c8c", "mushroom mire": "#5f2f91", "dry mushroom country": "#e8506e",
-    "frostcap ground": "#a596ea",
-    "sand sea": "#eda252", "stone desert": "#a86a48", "salt desert": "#f6efe6",
-    "cold desert": "#cbb6a0", "barren": "#8d8a88",
-}
-GROUND = {
-    "bare rock": "#8d8a88", "thin stony soil": "#b3a48d", "salt crust": "#f4eee6",
-    "peat": "#3b2a22", "wet clay": "#5f7f86", "black earth": "#27231f",
-    "bottomland": "#7a9a55", "sour sand": "#d8c7a0", "red earth": "#b4502f",
-    "desert ground": "#e2b77d", "brown earth": "#8a5f3c",
-}
-# Other draws of continental character for the same world.
-OTHERS = (11, 23)
 SEA, LAKE, ICE = "#17384a", "#3f86a8", "#eef4f7"
+
+
+KINDS = [s.key for s in SOILS]
+# The land judged with no luck and no wish on any side.
+EVEN = np.ones((ALL.size, 1))
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What holds each cell once nothing can displace it, and the soil under it."""
+
+    member: Indices
+    # The named landscape on each cell, in the order of the catalogue.
+    stand: Indices
+    soil: Soil
+    kinds: Indices
+
+    @classmethod
+    def of(cls, site: Site) -> "Outcome":
+        g = site.ground
+        member = contested(g, site.country, ALL, np.broadcast_to(EVEN, (ALL.size, g.rain_m.size)))
+        index = {n: i for i, n in enumerate(ALL.names)}
+        stand = np.array([index[m.name] for m in ALL.members])[member]
+        soil = under(g, member)
+        found = Evidence(g.mantle_m + soil.organic_m, soil.organic_m, g.salt, soil.wet, soil.fertility,
+                         soil.leach, site.silt_m, site.river_m, g.mean_c)
+        return cls(member, stand, soil, named(found))
 
 
 def rgb(colour: str) -> np.ndarray:
     return np.array([int(colour[k : k + 2], 16) for k in (1, 3, 5)]) / 255
 
 
-def painted(site, classes, names, palette, grow: int = 1):
+def painted(site: Site, classes, names, palette, grow: int = 1):
     """Colour each cell by its class and shade it by the land."""
     colours = np.array([rgb(palette[n]) for n in names])
-    image = np.broadcast_to(rgb(SEA), (*site.shape, 3)).copy()
-    image.reshape(-1, 3)[site.country.cells] = colours[classes]
-    image[site.ice] = rgb(ICE)
-    image[site.water & (site.height > 0)] = rgb(LAKE)
-    z = ndi.zoom(np.where(site.water, np.minimum(site.height, 0), site.height), grow, order=1)
-    image = image.repeat(grow, axis=0).repeat(grow, axis=1)
-    dy, dx = np.gradient(z)
+    image = colours[classes].reshape(*site.shape, 3).repeat(grow, axis=0).repeat(grow, axis=1)
+    dy, dx = np.gradient(ndi.zoom(site.height, grow, order=1))
     scale = 0.9 / max(float(np.percentile(np.hypot(dx, dy), 97)), 1e-9)
     light = np.clip(1 + 0.32 * np.tanh(scale * (dx + dy)), 0.6, 1.3)
-    wet = (site.water & (site.height <= 0)).repeat(grow, axis=0).repeat(grow, axis=1)
-    return np.clip(image * np.where(wet, 1, light)[..., None], 0, 1)
+    return np.clip(image * light[..., None], 0, 1)
 
 
 def legend(fig, names, palette, y: float, columns: int = 8):
@@ -91,26 +81,23 @@ def legend(fig, names, palette, y: float, columns: int = 8):
 
 
 def present(outcomes, least: float = 0.004):
-    total = sum(np.bincount(o.stand, minlength=len(o.names)) / len(o.stand) for o in outcomes)
-    order = np.argsort(-total)
-    return [outcomes[0].names[k] for k in order if total[k] > least]
+    total = sum(np.bincount(o.stand, minlength=len(ALL.names)) / len(o.stand) for o in outcomes)
+    return [ALL.names[k] for k in np.argsort(-total) if total[k] > least]
 
 
 def cover(site, o, grow: int = 1):
-    return painted(site, o.stand, o.names, COVER, grow)
+    return painted(site, o.stand, ALL.names, COVER, grow)
 
 
 def soils(site, o, grow: int = 1):
-    return painted(site, soil_kind(o, site.silt_m, site.river_m), SOILS, GROUND, grow)
+    return painted(site, o.kinds, KINDS, GROUND, grow)
 
 
 def settled(job):
     """One basin under one climate, for a worker process."""
-    seed, weather, lean, marks = job
+    seed, weather = job
     site = Basin(seed).under(weather)
-    a = Assembly.all() if marks else Assembly.all().inert()
-    favour = Favour(site, seed).over(a, {0: Character(lean)}) if lean else 1.0
-    return site, develop(site.ground, site.country, favour, a)
+    return site, Outcome.of(site)
 
 
 def climates(path, seed):
@@ -137,13 +124,13 @@ def climates(path, seed):
     for i, (name, note, change) in enumerate(grounds):
         g = Ground(**{k: np.broadcast_to(np.asarray(v, float), t.shape) for k, v in
                       {**shared, **change}.items()})
-        stands = Standing.judge(g, Assembly.all()).stands
+        stands = Stands.judge(g, ALL, np.broadcast_to(EVEN, (ALL.size, t.size)))
         ready = stands.lasts & stands.starts
         best = np.where(ready.any(axis=0), np.where(ready, stands.strength, 0).argmax(axis=0),
-                        stands.pioneer)
-        image = np.array([rgb(COVER[n]) for n in stands.names])[best].reshape(len(rain), -1, 3)
+                        stands.pioneers())
+        image = np.array([rgb(COVER[n]) for n in ALL.names])[best].reshape(len(rain), -1, 3)
         rows, cols = np.indices(image.shape[:2])
-        shared_ground = stands.contested.reshape(image.shape[:2])
+        shared_ground = (ready.sum(axis=0) > 1).reshape(image.shape[:2])
         image = np.where((shared_ground & ((rows + cols) % 6 == 0))[..., None], 0.75 * image, image)
         ax = panel(fig, i, image, name, note, rows=2.2)
         ax.set_aspect("auto")
@@ -154,7 +141,7 @@ def climates(path, seed):
                       ["−10", "0", "10", "20", "30 °C"], color=WHITE)
         ax.set_yticks([np.interp(-np.log(v), -np.log(rain), np.arange(90)) for v in (3, 1, 0.3, 0.1)],
                       ["3 m", "1 m", "0.3", "0.1"], color=WHITE)
-        seen += [stands.names[k] for k in np.unique(best)]
+        seen += [ALL.names[k] for k in np.unique(best)]
     legend(fig, [n for n in COVER if n in seen], COVER, 0.98)
     save(fig, path)
 
@@ -169,16 +156,7 @@ def landscapes(path, seed, results):
         panel(fig, i, both, weather.name, note, cols=3, rows=2.32)
     fig.text(0.035, 1.62 / 16.6, "Living cover", color=AMBER, fontsize=11)
     legend(fig, present([o for _, o in results]), COVER, 1.32, 9)
-    legend(fig, SOILS, GROUND, 0.42, 9)
-    save(fig, path)
-
-
-def pairs(path, seed, title, caption, rows, columns):
-    """Rows of matched maps, with one legend."""
-    fig = sheet(title, caption, seed, 4.1 * len(rows) + 2.4, 17)
-    for i, (label, note, (site, o)) in enumerate(item for row in rows for item in row):
-        panel(fig, i, cover(site, o, 2), label, note, cols=columns, rows=len(rows) + 0.28)
-    legend(fig, present([o for row in rows for *_, (_, o) in row]), COVER, 0.72)
+    legend(fig, KINDS, GROUND, 0.42, 9)
     save(fig, path)
 
 
@@ -246,7 +224,7 @@ def section(fig, box, site, o, seed, row, centre, half):
     for x, draw in zip(places, draws, strict=True):
         x += 0.5 * draw[0]
         k = int(np.abs(km - x).argmin())
-        name = o.names[o.stand[cells[k]]]
+        name = ALL.names[o.stand[cells[k]]]
         base = np.interp(x, fine, top)
         plant(ax, name, x, base, 17, draw[1:])
         if name.startswith("dry mushroom"):
@@ -272,8 +250,7 @@ def mushrooms(path, seed, dry, wet, tall):
         ("Hot and wet", "mushroom mire", "Feeds on drowned litter where trees starve", wet),
         ("Mild and wet", "mushroom forest", "Feeds on its own fallen caps", tall),
     )):
-        fungi = np.flatnonzero(o.standing.assembly.led_by("fungi")[o.winner]
-                               & (np.array(o.names)[o.stand] == name))
+        fungi = np.flatnonzero(np.array(ALL.names)[o.stand] == name)
         rows, cols = np.divmod(fungi, site.shape[1])
         row = int(np.median(rows))
         centre = int(np.clip(np.median(cols[rows == row]), 36, site.shape[1] - 37))
@@ -300,79 +277,11 @@ def mushrooms(path, seed, dry, wet, tall):
 
 def render(out: Path, seed: int):
     out.mkdir(parents=True, exist_ok=True)
-    fungal, grassy, conifer = {"fungi": 2.0}, {"grass": 1.7}, {"needled": 1.4}
-    jobs = [(seed, w, None, True) for w in WEATHERS]
-    jobs += [(seed, w, None, False) for w in (COOL, SEASONAL, TROPICAL)]
-    jobs += [(seed, w, lean, True) for w in (TEMPERATE, SEASONAL) for lean in (grassy, fungal, conifer)]
     with ProcessPoolExecutor(6) as pool:
-        done = list(pool.map(settled, jobs))
-    basins, still, leaning = done[:6], done[6:9], done[9:]
+        basins = list(pool.map(settled, [(seed, w) for w in WEATHERS]))
     by = dict(zip((w.name for w in WEATHERS), basins, strict=True))
-    paths = [out / f"{n}_s{seed}.png" for n in ("climates", "landscapes", "mushrooms", "feedback", "character")]
+    paths = [out / f"{n}_s{seed}.png" for n in ("climates", "landscapes", "mushrooms")]
     climates(paths[0], seed)
     landscapes(paths[1], seed, basins)
     mushrooms(paths[2], seed, by[ARID.name], by[TROPICAL.name], by[TEMPERATE.name])
-    compared = (COOL, SEASONAL, TROPICAL)
-    pairs(paths[3], seed, "What living things do to their own country",
-          "Same land and climate   /   Above, growth changes its soil and its sky   /   Below, it leaves no mark",
-          [[(w.name, "Growth remakes its country", by[w.name]) for w in compared],
-           [(w.name, "Growth leaves no mark", r) for w, r in zip(compared, still, strict=True)]], 3)
-    names = ("Grass favoured", "Fungi favoured", "Conifers favoured")
-    pairs(paths[4], seed, "One land, three characters",
-          "Same ground and climate   /   A continent's leaning decides only the ground that more than one could hold",
-          [[(n, w.name, r) for n, r in zip(names, leaning[k : k + 3], strict=True)]
-           for w, k in ((TEMPERATE, 0), (SEASONAL, 3))], 3)
-    return paths
-
-
-def world_case(job):
-    """One draw of character over the whole world, for a worker process."""
-    site, draw, wishes = job
-    a = Assembly.all()
-    favour = Favour(site, draw).over(a, characters(site, draw, wishes))
-    return develop(site.ground, site.country, favour, a)
-
-
-def world(out: Path, checkpoint: Path):
-    """The kept world as it falls, its soils, and its southern continent given to fungi."""
-    from atlas.generation import checkpoint as store
-    from atlas.generation.copperhead.processes import stages  # noqa: F401  registers the products
-
-    out.mkdir(parents=True, exist_ok=True)
-    w = store.decode(checkpoint.read_bytes())
-    site = world_site(w)
-    row = site.country.cells // site.shape[1]
-    # The largest continents, and of those the one lying furthest south.
-    large = [n for n in range(1, 4) if (site.land == n).any()]
-    south = max(large, key=lambda n: row[site.land == n].mean())
-    jobs = [(site, w.seed, None), (site, w.seed, {south: ("fungi", 2.0)}), *((site, k, None) for k in OTHERS)]
-    with ProcessPoolExecutor(len(jobs)) as pool:
-        plain, fungal, *others = pool.map(world_case, jobs)
-    paths = [out / f"world_{n}_s{w.seed}.png" for n in ("cover", "soils", "fungus")]
-    for path, title, caption, image, names, palette in (
-        (paths[0], "Living cover of the world", "Each continent draws its own character",
-         cover(site, plain, 3), present([plain], 0.001), COVER),
-        (paths[1], "Soil left by that cover", "The same result read as soil", soils(site, plain, 3), SOILS, GROUND),
-        (paths[2], "The southern continent given to fungi",
-         "An author's wish doubles the fungi's standing there. Cold, thirst and stronger rivals still apply",
-         cover(site, fungal, 3), present([fungal], 0.001), COVER),
-    ):
-        fig = sheet(title, caption, w.seed, 12.2, 19)
-        panel(fig, 0, image, "", cols=1, rows=1.12)
-        legend(fig, names, palette, 0.80, 9)
-        save(fig, path)
-    here = np.isin(np.arange(len(site.land)), np.flatnonzero(site.land == south))
-    drawn = [plain, *others]
-    fig = sheet("One world, three draws of character",
-                "Same land, climate and rivers   /   Only the luck and leaning of each continent change", w.seed, 24.5, 15)
-    for i, (draw, o) in enumerate(zip((w.seed, *OTHERS), drawn, strict=True)):
-        note = f"Ordinary country {o.ordinary:.0%}   /   mushrooms {o.share('fungi'):.0%}   /   desert {o.share('desert'):.0%}"
-        panel(fig, i, cover(site, o, 2), f"Character {draw}", note, cols=1, rows=3.2)
-        print(f"Character {draw}: {note}")
-    legend(fig, present(drawn, 0.01), COVER, 0.95, 7)
-    paths.append(out / f"world_characters_s{w.seed}.png")
-    save(fig, paths[-1])
-    print(f"Fungi hold {fungal.standing.assembly.led_by('fungi')[fungal.winner][here].mean():.0%} of the southern continent")
-    for cause, share in sorted(fungal.reasons("fungi", here).items(), key=lambda i: -i[1]):
-        print(f"  {share:.0%} of the rest: {cause}")
     return paths

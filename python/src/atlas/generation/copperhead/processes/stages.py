@@ -21,6 +21,7 @@ from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.patches import Deformation
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.landforms import Landforms, Raised
 from atlas.generation.copperhead.products.magic import (
@@ -40,7 +41,18 @@ from atlas.generation.copperhead.products.wonders import NaturalWonders
 from atlas.generation.copperhead.scale import Bounds, Scale
 from atlas.generation.copperhead.spatial import union
 
-from . import climate, coherence, continents, ice, landforms, magic, provinces, water, wonders
+from . import (
+    climate,
+    coherence,
+    continents,
+    ecosystems,
+    ice,
+    landforms,
+    magic,
+    provinces,
+    water,
+    wonders,
+)
 from .climate import AirInputs, MoistureInputs, SeaInputs, ThermalInputs
 from .coherence import Summits
 from .continents import Coast
@@ -48,6 +60,9 @@ from .magic.tears import Contacts, dislocate, tears
 from .world import Run, World, total
 
 MIN_GRID_CELLS = 2
+MM = 1000.0
+# Air so cold it takes almost no water still takes this much in a year.
+LEAST_DEMAND_M = 0.05
 
 
 def lattice(scale: Scale) -> Grid:
@@ -414,6 +429,43 @@ def make_water(w: World, parent: World | None) -> World:
     return final.adding(replace(network, change=applied))
 
 
+def make_ecosystems(w: World, parent: World | None) -> World:
+    grid, period = w.terrain.grid, parent.water.period if parent else None
+    x, y = grid.points()
+    air, wet = w.snow_temperature(), w.moisture
+    weather = ecosystems.Air(
+        air.mean_c,
+        air.seasonal_range_c,
+        w.rainfall(x, y).annual_mm / MM,
+        np.maximum(wet.read(wet.demand_mm, x, y) / MM, LEAST_DEMAND_M),
+        wet.read(wet.seasonal_contrast, x, y),
+        wet.read(wet.fog, x, y),
+        wet.read(w.storminess, x, y),
+        w.wind(x, y),
+    )
+    spells = ecosystems.Spells(
+        w.aurora.incident,
+        w.greenwood.sample(grid, "vitality"),
+        w.salt.sample(grid, "deposit"),
+        w.fire.sample(grid, "energy"),
+        w.hallowed.sample(grid, "sanctity"),
+    )
+    inputs = ecosystems.Inputs(
+        w.seed,
+        View(w.scale, w.domain, period),
+        w.chart,
+        w.terrain,
+        w.marine,
+        w.dislocation.kinds(w.substrate.rock),
+        w.water,
+        w.ice,
+        weather,
+        spells,
+        w.run.ecosystems,
+    )
+    return w.adding(ecosystems.develop(inputs, parent.find(Ecosystems) if parent else None))
+
+
 def make_wonders(w: World, parent: World | None) -> World:
     grid = w.terrain.grid
     exposed = ~(w.marine | (w.ice.thickness > 0) | w.water.submerged())
@@ -455,6 +507,7 @@ STAGES = (
     Stage("moisture", (Moisture,), make_moisture),
     Stage("ice", (Ice,), make_ice),
     Stage("rivers-lakes", (Water,), make_water),
+    Stage("ecosystems", (Ecosystems,), make_ecosystems),
     # Keep the finder last so it sees the geography that will be published.
     Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )

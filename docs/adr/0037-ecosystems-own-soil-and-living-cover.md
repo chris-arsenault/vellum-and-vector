@@ -1,6 +1,6 @@
 # 0037 — Ecosystems owns soil, habitat and living cover
 
-Proposed 2026-12-21 for Copperhead.
+Accepted 2026-12-21 for Copperhead.
 
 ## Decision
 
@@ -47,9 +47,8 @@ to tell them apart.
 Which places exist depends on the draw as well as the ground, so the same climate
 can carry different landscapes on two continents or stay quiet.
 
-The spread needs a separate crossing cost for each ecosystem. The shared
-competitive growth kernel takes one cost for all, so integration needs a new
-native operation or an extension of that one.
+A world chooses its places once. A region keeps them, with the borders it can
+draw more finely, so an author asks for more of a family on the world.
 
 Rain raised or lost by living cover counts only inside this stage. Climate and
 the river network keep the rain they were made with.

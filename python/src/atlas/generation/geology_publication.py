@@ -64,7 +64,9 @@ def vectors(
                 "style": layers["geology"].style.model_copy(update={"visible": False}),
             }
         )
-    names = {m.id: m.kind.replace("-", " ").capitalize() for m, _ in marks}
+    ground = layers["biomes"].model_copy(update={"id": "soils", "name": "Soils"})
+    layers["soils"] = ground
+    names = {m.id: m.title for m, _ in marks}
     types: dict[str, dict[str, FeatureType]] = defaultdict(dict)
     rows: dict[str, list[PackedFeature]] = defaultdict(list)
     shapes: dict[str, list[Record]] = defaultdict(list)
@@ -72,10 +74,9 @@ def vectors(
         t = original
         attrs = m.attrs.copy()
         updates: dict[str, object] = {}
-        label = names[m.id]
-        path = m.type_path(t.path, layers[m.layer].name, label)
+        path = m.type_path(t.path, layers[m.layer].name)
         if path != t.path:
-            updates.update(label=label, path=path)
+            updates.update(label=m.label, path=path)
         if m.layer == "magic":
             attrs.update(system=m.group.lower(), rule=m.kind)
             updates["magic_depiction"] = (
@@ -89,7 +90,7 @@ def vectors(
             id=m.id,
             space_id=s.space,
             layer_id="vector:" + m.layer,
-            name=label,
+            name=m.title,
             kind=m.kind,
             type_id=t.id,
             geometry=shape.wkb,
@@ -101,7 +102,7 @@ def vectors(
                 if uid in names
             ],
             causes=[str(c) for c in m.causes],
-            catalog=values(label, t, attrs),
+            catalog=values(m.title, t, attrs),
         )
         rows[m.layer].append(feature)
         data = feature.model_dump(mode="json", exclude={"geometry"})

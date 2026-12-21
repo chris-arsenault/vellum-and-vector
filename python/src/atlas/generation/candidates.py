@@ -9,7 +9,7 @@ import shapely as geo
 
 from atlas.contracts import MapRef, Record
 from atlas.generation import checkpoint
-from atlas.generation.copperhead.processes.stages import advance, complete, lattice, rewind
+from atlas.generation.copperhead.processes.stages import NAMES, advance, complete, lattice, rewind
 from atlas.generation.copperhead.processes.world import Instructions, Run, World
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
@@ -136,6 +136,8 @@ class CopperDraft:
             run = process_controls(world.run, change, regional=regional)
             # Climate conditions restart at their own process and keep the ground.
             kept = () if owner == "world-past" else rewind(world, str(owner)).products
+        elif change.get("kind") == "rerun" and change.get("from") in NAMES:
+            run, kept = world.run, rewind(world, str(change.get("from"))).products
         else:
             run, kept = edit(world, change, regional=regional), ()
         history = (*self.history, (uuid4(), world.run))

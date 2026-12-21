@@ -98,6 +98,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(events, m)?)?;
     m.add_function(wrap_pyfunction!(patch_ranks, m)?)?;
     m.add_function(wrap_pyfunction!(competitive_growth, m)?)?;
+    m.add_function(wrap_pyfunction!(front_contest, m)?)?;
+    m.add_function(wrap_pyfunction!(claim_ground, m)?)?;
     m.add_function(wrap_pyfunction!(bounded_walks, m)?)?;
     m.add_function(wrap_pyfunction!(patch_draw, m)?)?;
     Ok(())
@@ -441,6 +443,39 @@ fn competitive_growth<'py>(
     py.detach(|| atlas_hpc::compete(&mut sites, links, rates))
         .map_err(PyValueError::new_err)?;
     samples(py, sites.as_flattened())
+}
+
+/// Fronts with their own pace over raster cells. See `atlas_hpc::contest`.
+#[pyfunction]
+fn front_contest<'py>(
+    py: Python<'py>,
+    sites: PyBuffer<f64>,
+    links: PyBuffer<f64>,
+    pace: PyBuffer<f64>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let mut sites = records::<2>(&vector(py, sites)?)?.to_vec();
+    let links = vector(py, links)?;
+    let pace = vector(py, pace)?;
+    let links = records::<8>(&links)?;
+    py.detach(|| atlas_hpc::contest(&mut sites, links, &pace))
+        .map_err(PyValueError::new_err)?;
+    samples(py, sites.as_flattened())
+}
+
+/// One body grown outward from its seat. See `atlas_hpc::claim`.
+#[pyfunction]
+fn claim_ground(
+    py: Python<'_>,
+    links: PyBuffer<f64>,
+    pace: PyBuffer<f64>,
+    seat: usize,
+    count: usize,
+) -> PyResult<Vec<usize>> {
+    let links = vector(py, links)?;
+    let pace = vector(py, pace)?;
+    let links = records::<8>(&links)?;
+    py.detach(|| atlas_hpc::claim(links, &pace, seat, count))
+        .map_err(PyValueError::new_err)
 }
 
 #[pyfunction]

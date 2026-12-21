@@ -1,0 +1,401 @@
+"""Ecosystems compete on the soil they make, and places blend into the country round them."""
+
+from collections.abc import Mapping
+from functools import cache
+
+import atlas_native
+import numpy as np
+import pytest
+import shapely as geo
+
+from atlas.contracts import Record
+from atlas.generation.copperhead.arrays import Field, Indices, buffer, unpack
+from atlas.generation.copperhead.catalogues.ecosystems import ALL, DIFFERENCES, WILDS, Controls
+from atlas.generation.copperhead.families.places import Border, inherit
+from atlas.generation.copperhead.families.resolution import View
+from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.processes.ecosystems import under
+from atlas.generation.copperhead.processes.ecosystems.contest import (
+    Spread,
+    Stands,
+    Vigour,
+    contested,
+)
+from atlas.generation.copperhead.processes.ecosystems.land import Country, ramp
+from atlas.generation.copperhead.processes.ecosystems.margins import Between, Presence
+from atlas.generation.copperhead.processes.ecosystems.placing import Ledger, places
+from atlas.generation.copperhead.processes.ecosystems.soil import Ground, settle
+from atlas.generation.copperhead.processes.ecosystems.survey import seeping
+from atlas.generation.copperhead.processes.world import Run
+from atlas.generation.copperhead.products.climate import Flow
+from atlas.generation.copperhead.products.ecosystems import (
+    Downwind,
+    Earth,
+    Ecosystems,
+    Place,
+    SoilLand,
+)
+from atlas.generation.copperhead.scale import Scale
+from atlas.generation.copperhead.subjects import Family
+from atlas.generation.geology_editor import process_controls
+
+LOAM = {
+    "summer_c": 18.0,
+    "winter_c": 3.0,
+    "rain_m": 0.8,
+    "demand_m": 0.85,
+    "contrast": 0.3,
+    "seep_m": 0.0,
+    "deep": 0.0,
+    "wet": 0.0,
+    "mantle_m": 1.2,
+    "sand": 0.35,
+    "bases": 0.55,
+    "salt": 0.0,
+    "slope": 0.004,
+    "porous": 0.3,
+    "debris_m": 0.0,
+}
+FIELDS: tuple[str, ...] = Ground._fields
+HOT = {"summer_c": 30.0, "winter_c": 19.0, "demand_m": 1.3}
+
+
+def ground(cells: int, change: Mapping[str, float | Field]) -> Ground:
+    known = {**LOAM, **change}
+    return Ground._make(
+        np.broadcast_to(np.asarray(known[k], dtype=np.float64), cells).copy() for k in FIELDS
+    )
+
+
+def level(rows: int, cols: int, step: float = 1000.0) -> Country:
+    """Flat open land with nothing to slow anyone down."""
+    chart = Scale(bounds=(0, 0, cols * step, rows * step), cylindrical=False)
+    grid = Grid.cover(chart.bounds, step)
+    cells = np.arange(rows * cols, dtype=np.int64)
+    return Country(grid, cells, np.ones(cells.size), wraps=False, chart=chart, seed=7)
+
+
+def even(g: Ground) -> Field:
+    return np.ones((ALL.size, g.rain_m.size))
+
+
+def names(member: Indices) -> list[str]:
+    return [ALL.members[i].name for i in map(int, member)]
+
+
+def holder(**change: float) -> str:
+    g = ground(9, change)
+    return names(contested(g, level(1, 9), ALL, even(g)))[4]
+
+
+def row(title: str) -> int:
+    return [m.title for m in ALL.members].index(title)
+
+
+def test_climate_and_ground_give_different_countries() -> None:
+    assert "forest" in holder()
+    assert holder(summer_c=5.0, winter_c=-20.0, demand_m=0.4) == "tundra"
+    assert holder(**HOT, rain_m=0.65) in {"steppe", "savanna"}
+    assert holder(**HOT, rain_m=0.1, sand=0.8) == "sand sea"
+    assert holder(summer_c=20.0, winter_c=-15.0, demand_m=0.6, rain_m=0.08) == "cold desert"
+    # A great river carries wet country through the same dry climate.
+    river = holder(**HOT, rain_m=0.1, wet=0.6, seep_m=1.0, debris_m=0.15)
+    assert river in {"swamp forest", "rainforest", "mushroom mire"}
+
+
+def test_a_drowned_hollow_changes_hands_with_warmth() -> None:
+    hollow = {"slope": 0.0, "porous": 0.0, "sand": 0.1, "bases": 0.4}
+    cool = {"summer_c": 12.0, "winter_c": -4.0, "demand_m": 0.6, "rain_m": 1.3}
+    assert holder(**hollow, **cool) == "peat bog"
+    assert holder(**HOT, **hollow, rain_m=2.6) == "mushroom mire"
+
+
+def test_wet_and_dry_mushrooms_live_on_different_things() -> None:
+    g = ground(
+        3,
+        {
+            **HOT,
+            "rain_m": np.array([0.12, 0.12, 2.4]),
+            "deep": np.array([0.6, 0.0, 0.0]),
+            "wet": np.array([0, 0, 0.6]),
+            "debris_m": np.array([0, 0, 0.15]),
+            "bases": np.array([0.55, 0.55, 0.1]),
+        },
+    )
+    lasts = Stands.judge(g, ALL, even(g)).lasts
+    assert lasts[ALL.names.index("dry mushroom country")].tolist() == [True, False, False]
+    assert lasts[ALL.names.index("mushroom mire")].tolist() == [False, False, True]
+
+
+def test_growth_makes_its_own_weather_and_soil() -> None:
+    """The same middling rain keeps a forest standing and leaves a desert dry."""
+    dry = settle(ground(1, {**HOT, "rain_m": 0.42}), ALL.traits).dry
+    assert dry[row("stone desert"), 0] > dry[row("dry forest with fungi"), 0] + 0.1
+    flat = {"summer_c": 12.0, "winter_c": -4.0, "demand_m": 0.6, "sand": 0.1, "porous": 0.05}
+    still = settle(ground(1, {**flat, "slope": 0.0004}), ALL.traits)
+    steep = settle(ground(1, {**flat, "slope": 0.024}), ALL.traits)
+    bog, forest, turf = row("peat bog"), row("conifer forest with moss"), row("meadow")
+    assert still.wet[bog, 0] > still.wet[turf, 0] + 0.1
+    assert still.organic_m[bog, 0] > 1.5 * steep.organic_m[bog, 0]
+    assert still.fertility[turf, 0] > still.fertility[forest, 0] + 0.1
+
+
+def test_contested_ground_goes_to_the_nearer_stronghold() -> None:
+    a, b = ALL.names.index("broadleaf forest"), ALL.names.index("conifer forest")
+    lasts = np.zeros((len(ALL.names), 30), dtype=bool)
+    lasts[a, :20], lasts[b, 10:] = True, True
+    member = np.repeat(np.arange(len(ALL.names))[:, None], 30, axis=1)
+    stands = Stands(member, np.ones(lasts.shape), lasts, lasts)
+    land = level(1, 30)
+    won = Spread(stands, land).settle()
+    assert won[[11, 18]].tolist() == [a, b]
+    # A hard crossing beside one stronghold holds its front back.
+    column = np.arange(30)
+    toll = np.where((column >= 10) & (column < 13), 12.0, 1.0)
+    slow = Country(land.grid, land.cells, toll, wraps=False, chart=land.chart, seed=7)
+    slowed = Spread(stands, slow).settle()
+    assert np.count_nonzero(slowed == b) > np.count_nonzero(won == b)
+
+
+def test_a_front_goes_round_ground_closed_to_it() -> None:
+    land = level(3, 9)
+    sites = np.full((27, 2), -1.0)
+    sites[0], sites[8] = (0, 0), (1, 0)
+    pace = np.ones((2, 27))
+    # The first front can only leave along the row furthest from it.
+    pace[0, [1, 10]] = 0
+    won = unpack(atlas_native.front_contest(buffer(sites), land.graph, buffer(pace)), 2)[:, 0]
+    assert 0 not in won[[1, 10]]
+    assert won[[9, 18, 19, 20]].tolist() == [0, 0, 0, 0]
+    assert won[7] == 1
+
+
+def test_claimed_ground_is_the_kindest_within_reach() -> None:
+    land = level(9, 9)
+    pace = np.where(land.points[0] < 4500, 1.0, 6.0)
+    pace[land.points[1] < 1000] = 0
+    taken = atlas_native.claim_ground(land.graph, buffer(pace), 4 * 9 + 3, 20)
+    x, y = (v[np.array(taken)] for v in land.points)
+    assert len(taken) == 20
+    assert x.max() <= 4500
+    assert y.min() > 1000
+
+
+# A continent warm in one half and wet in the other, with marks scattered over it.
+
+SHAPE, STEP = (130, 260), 16_000.0
+SEEDS = (3, 7, 11)
+
+
+@cache
+def continent(seed: int) -> tuple[Country, Ground, dict[str, Field]]:
+    chart = Scale(bounds=(0, 0, SHAPE[1] * STEP, SHAPE[0] * STEP), cylindrical=False)
+    grid = Grid.cover(chart.bounds, STEP)
+    cells = np.arange(SHAPE[0] * SHAPE[1], dtype=np.int64)
+    land = Country(grid, cells, np.ones(cells.size), wraps=False, chart=chart, seed=seed)
+    x, y = land.points
+    south, east = 1 - y / chart.height, x / chart.width
+    mean = -8 + 34 * south + 2 * land.pattern("test warmth", 900_000)
+    damp = ramp(land.pattern("test wet", 900_000) - 1)
+    g = ground(
+        cells.size,
+        {
+            "summer_c": mean + 7,
+            "winter_c": mean - 7,
+            "rain_m": np.exp(0.9 - 3.2 * east + 0.5 * land.pattern("test rain", 900_000)),
+            "demand_m": np.maximum(0.2, 0.5 + 0.033 * mean),
+            "deep": 0.6 * ramp(land.pattern("test deep", 900_000) - 1),
+            "wet": 0.5 * damp,
+            "debris_m": 0.15 * damp,
+            "sand": np.clip(0.4 + 0.2 * land.pattern("test sand", 900_000), 0.05, 0.9),
+            "bases": np.clip(0.5 + 0.15 * land.pattern("test bases", 900_000), 0.1, 0.9),
+        },
+    )
+    marks = {k: ramp((land.pattern(f"test {k}", 500_000) - 1.1) / 0.6) for k in DIFFERENCES}
+    return land, g, marks
+
+
+@cache
+def vigour(seed: int) -> Vigour:
+    return Vigour.judge(continent(seed)[1], ALL)
+
+
+def placed(seed: int, controls: Controls) -> Family[Place]:
+    land, g, marks = continent(seed)
+    return places(Ledger.opened(land, vigour(seed), marks), g, controls)
+
+
+@cache
+def drawn(seed: int) -> tuple[Family[Place], Presence]:
+    family = placed(seed, Controls())
+    return family, Presence.felt(continent(seed)[0], family)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_every_family_has_few_great_places_and_more_small_ones(seed: int) -> None:
+    found = [s.domain for s in drawn(seed)[0].resolved]
+    great = [p for p in found if p.great]
+    small = [p for p in found if not p.great]
+    assert len(small) > len(great)
+    assert all(sum(p.family == w.key for p in great) <= 3 for w in WILDS)
+    assert np.mean([p.area_m2 for p in great]) > 2.5 * np.mean([p.area_m2 for p in small])
+    # No two of a family are set apart by the same thing.
+    told = [(p.family, p.difference) for p in found]
+    assert len(told) == len(set(told))
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_nearly_half_the_land_is_quiet(seed: int) -> None:
+    most = drawn(seed)[1].most
+    assert 0.38 < np.mean(most < 0.02) < 0.55
+    assert np.mean((most >= 0.02) & (most < 0.5)) > 0.10
+
+
+def test_a_place_shows_its_difference_and_can_live_where_it_is() -> None:
+    land, _, marks = continent(7)
+    family, presence = drawn(7)
+    for i, s in enumerate(family.resolved):
+        own = presence.owner == i
+        mark = marks[s.domain.difference]
+        assert mark[own].mean() > 1.3 * mark.mean()
+        assert vigour(7).of(s.domain.kind)[own].mean() > 0.3
+        # The outline and the ground it holds agree.
+        assert np.isclose(own.sum() * land.cell_m2, s.domain.area_m2, rtol=0.25)
+
+
+def test_growth_thins_across_a_border_instead_of_stopping() -> None:
+    land = continent(7)[0]
+    family, presence = drawn(7)
+    held = presence.held(land, vigour(7))
+    heart: list[float] = []
+    beyond: list[float] = []
+    for i, s in enumerate(family.resolved):
+        felt, own = presence.ground[i], held == i
+        free = (presence.owner < 0) & (vigour(7).of(s.domain.kind) > 0.3)
+        heart += own[felt > 0.95].tolist()
+        beyond += own[free & (felt > 0.15) & (felt < 0.5)].tolist()
+    assert np.mean(heart) > 0.85
+    assert 0.05 < np.mean(beyond) < 0.6
+
+
+def test_places_change_the_weather_beyond_their_borders_and_further_downwind() -> None:
+    land, g, _ = continent(7)
+    family, presence = drawn(7)
+    between = Between(land, presence)
+    ones = np.ones(SHAPE)
+    after = between.changed(g, between.carried(Flow(5 * ones, 0 * ones, 5 * ones)))
+    change = np.abs(np.log(after.rain_m / g.rain_m))
+    most = presence.most
+    margin, quiet = (most > 0.1) & (most < 0.5), most < 0.02
+    assert change[margin].mean() > 2 * change[quiet].mean()
+    x, y = land.points
+    east: list[float] = []
+    west: list[float] = []
+    for s in family.resolved:
+        a, b, c, d = s.geometry.bounds
+        beside = quiet & (y > b) & (y < d)
+        east += change[beside & (x > c) & (x < c + 200_000)].tolist()
+        west += change[beside & (x < a) & (x > a - 200_000)].tolist()
+    assert np.mean(east) > np.mean(west)
+
+
+def test_quiet_land_is_open_and_wooded_by_turns() -> None:
+    land, g, _ = continent(7)
+    presence = drawn(7)[1]
+    member = Between(land, presence).common(g, np.zeros(land.cells.size), np.zeros(land.cells.size))
+    lead = np.array([m.dominant for m in ALL.members])[member[presence.most < 0.02]]
+    assert np.mean(lead == "grass") > 0.15
+    assert np.mean(lead == "trees") > 0.04
+
+
+def test_a_wish_gives_a_family_more_of_the_world() -> None:
+    def held(family: Family[Place]) -> float:
+        return sum(s.domain.area_m2 for s in family.resolved if s.domain.family == "mushroom")
+
+    assert held(placed(7, Controls(mushroom=3))) > 1.4 * held(drawn(7)[0])
+    assert held(placed(7, Controls(mushroom=0))) == 0
+
+
+def test_a_finer_map_keeps_its_places_and_bends_their_borders() -> None:
+    land = continent(7)[0]
+    family = drawn(7)[0]
+    s = max(family.resolved, key=lambda s: s.domain.area_m2)
+    half = 300_000.0
+    west = float(np.clip(s.centre.x - half, 0, land.chart.width - 2 * half))
+    south = float(np.clip(s.centre.y - half, 0, land.chart.height - 2 * half))
+    child = land.chart.window((west, south, west + 2 * half, south + 2 * half))
+    fine = inherit(family, Border(View(child, child.frame, None), STEP / 8, STEP))
+    again = next(q for q in fine.resolved if q.id == s.id)
+    assert again.domain == s.domain
+    before, after = (geo.intersection(q.geometry, child.frame) for q in (s, again))
+    assert after.symmetric_difference(before).area < 0.12 * before.area
+    # Its border is longer only because it has more bends.
+    assert after.length > 1.05 * before.length
+
+
+def test_soil_follows_what_grows_on_it() -> None:
+    g = ground(2, {**HOT, "rain_m": 0.5})
+    member = np.array([row("steppe"), row("stone desert")])
+    soil = under(g, member)
+    assert soil.organic_m[0] > 2 * soil.organic_m[1]
+    assert soil.fertility[0] > soil.fertility[1]
+
+
+def test_a_buried_stream_feeds_the_same_width_of_ground_on_any_map() -> None:
+    def fed(step: float) -> float:
+        cells = int(60_000 / step)
+        held = np.zeros((9, cells))
+        held[:, cells // 2] = 0.8
+        near = seeping(held, 6_000 / step, ("nearest", "nearest"))
+        return float((near[4] > 0.4).sum()) * step
+
+    assert 0.7 < fed(1_000) / fed(3_000) < 1.4
+    assert fed(1_000) > 8_000
+
+
+def test_a_finer_map_remembers_cover_without_the_squares_of_its_parent() -> None:
+    land = level(24, 24)
+    x, y = land.points
+    # Two kinds of country meet along a slant, which this grid can only draw as steps.
+    cover = land.labels((x + 0.4 * y > 16_000).astype(np.int64))
+    nothing = np.zeros(land.shape)
+    parent = Ecosystems(
+        grid=land.grid,
+        wraps=False,
+        cover=cover,
+        soil=np.zeros_like(cover),
+        earth=Earth(*[nothing] * 5),
+        downwind=Downwind(*[nothing] * 3),
+        presence=nothing,
+        places=Family[Place](),
+        lands=Family[SoilLand](),
+    )
+    fine = np.arange(4_000, 20_000, 200, dtype=np.float64)
+    across, along = (v.ravel() for v in np.meshgrid(fine, fine))
+    share = parent.growing(np.array([1]), across, along).reshape(fine.size, fine.size)
+    border = fine[np.abs(share - 0.5).argmin(axis=1)]
+    straight = np.polyval(np.polyfit(fine, border, 1), fine)
+    # The steps of the parent are a whole cell of 1000 metres.
+    assert np.abs(border - straight).max() < 350
+    assert np.abs(np.diff(share, axis=1)).max() < 0.2
+
+
+def test_open_sea_settles_to_nothing() -> None:
+    land = level(1, 1)
+    none = np.zeros(0, dtype=np.int64)
+    sea = Country(land.grid, none, np.zeros(0), wraps=False, chart=land.chart, seed=7)
+    presence = Presence.felt(sea, Family[Place]())
+    between = Between(sea, presence)
+    calm = Flow(np.zeros((1, 1)), np.zeros((1, 1)), np.zeros((1, 1)))
+    g = between.changed(ground(0, {}), between.carried(calm))
+    assert between.common(g, np.zeros(0), np.zeros(0)).size == 0
+    assert under(g, none).wet.size == 0
+
+
+def test_an_author_chooses_landscapes_on_the_world_only() -> None:
+    run = Run(7, Scale())
+    change: Record = {"owner": "ecosystems", "controls": {"places": 0.2, "jungle": 2}}
+    chosen = process_controls(run, change, regional=False).ecosystems
+    assert (chosen.places, chosen.jungle, chosen.forest) == (0.2, 2, 1)
+    with pytest.raises(ValueError, match="on the world"):
+        process_controls(run, change, regional=True)
