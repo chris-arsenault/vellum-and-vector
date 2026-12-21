@@ -10,7 +10,12 @@ import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues.geography import Structure
-from atlas.generation.copperhead.catalogues.landforms.definition import Feature, Landforms, Section
+from atlas.generation.copperhead.catalogues.landforms.definition import (
+    Feature,
+    Landforms,
+    Section,
+    flooded,
+)
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import gaussian, gradient, smoothstep
 from atlas.generation.copperhead.subjects import Distribution
@@ -25,6 +30,8 @@ REFERENCE_SAMPLES = 192
 # The water levels of one, three and five climate cycles.
 CYCLES = ((1.0,), (1.0, 0.69, 1.18), (1.0, 0.69, 1.18, 0.81, 1.38))
 POCKETS = 1
+# Depressions with no outlet, where lakes dried and left their salt.
+CLOSED = (Section.BASIN, Section.RIFT)
 
 
 def redistribute(mobile: Field, attraction: Field, pace: Field, span: float) -> Field:
@@ -267,19 +274,25 @@ SALT = Model(
 
 
 def supports(st: Structure, forms: Landforms) -> Iterator[Distribution]:
-    """Ancient brine stock belongs to the basin, independent of modern drainage."""
+    """Ancient brine stock lies where a closed basin or rift once held a lake.
+
+    It belongs to the basin, independent of modern drainage.
+    """
     for host in forms.formations:
         basin = host.domain
-        if basin.model != Section.BASIN or basin.marine or not host.geometry.area:
+        if basin.model not in CLOSED or basin.marine or not host.geometry.area:
             continue
-        span = sqrt(host.geometry.area)
+        lake = flooded(host)
+        if not lake.area:
+            continue
+        span = sqrt(lake.area)
         depth = abs(basin.relief)
         storage = depth / (depth + 0.004 * basin.width)
         yield Distribution(
             identity(host.id, f"salt/{st.seed}"),
             host.id,
-            host.geometry,
-            host.geometry.area * storage,
+            lake,
+            lake.area * storage,
             spacing_m=0.85 * span,
             uncertainty_m=0.24 * span,
             concentration=0.5,

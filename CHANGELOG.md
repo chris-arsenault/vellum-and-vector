@@ -4,6 +4,10 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Salt lies in more places in new Copperhead worlds. Dry rift floors hold salt pans as well as
+  closed basins, so each world has a few great pans with smaller ones around them, and the
+  growth around them takes up Salt.
+
 - Magic changes what grows in new Copperhead worlds. Forest, grass, scrub, moss, reeds, mushrooms
   and desert each take up Fire, Aurora, Pressure, Salt, Greenwood or Hallowed ground in their own
   way, and ten pairs of magics make something new where they meet. Jungle can stand in frost

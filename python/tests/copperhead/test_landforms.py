@@ -13,7 +13,7 @@ from atlas.generation.copperhead.catalogues.geography import PathSystem, Strand
 from atlas.generation.copperhead.catalogues.landforms import settings
 from atlas.generation.copperhead.catalogues.landforms.constituents import constituents
 from atlas.generation.copperhead.catalogues.landforms.crests import UNGROWN
-from atlas.generation.copperhead.catalogues.landforms.definition import BUTTES, SPURS
+from atlas.generation.copperhead.catalogues.landforms.definition import BUTTES, RIFT_WALL, SPURS
 from atlas.generation.copperhead.catalogues.landforms.impacts import (
     PEAK_RING,
     SCALLOPED,
@@ -605,6 +605,38 @@ def test_only_confined_solid_salt_expands_the_grade_once() -> None:
         deposits, ids, magic.Shoreland(raised, ground.heights), ground.step
     )
     assert np.max(np.abs(inherited.metres)) < 1
+
+
+def test_a_dry_rift_lays_its_salt_on_its_floor() -> None:
+    _, st = plain(WORLD, Crust.SEDIMENTARY)
+    st = replace(st, seed=7)
+    ground = flat_ground(WORLD, 500)
+    half = 60000.0
+    rift = Formation(
+        Group.STRUCTURE,
+        "rift valley",
+        HOST,
+        Rock.SHALE,
+        0,
+        400000,
+        2 * half,
+        -1200,
+        Section.RIFT,
+        None,
+        axis=LineString([(-200000, 0), (200000, 0)]),
+    )
+    site = replace(
+        feature(identity(HOST, "rift"), Point(500000, 500000), rift),
+        body=box(300000, 500000 - 1.6 * half, 700000, 500000 + 1.6 * half),
+    )
+    forms = Landforms(1, WORLD, EMPTY, {Group.STRUCTURE: Family(subjects=(site,))})
+    pans = magic.salt_layer(st, forms, ground)
+    assert len(pans) > 0
+    assert all(p.subject.domain.host == site.id for p in pans.values())
+    # Every pan lies inside the walls, none on the shoulders beyond them.
+    assert all(abs(p.subject.centre.y - 500000) < RIFT_WALL * half for p in pans.values())
+    largest = max(p.subject.radii.extent_m for p in pans.values())
+    assert largest > half
 
 
 def test_salt_refines_a_seep_outside_the_bed_without_the_basin() -> None:

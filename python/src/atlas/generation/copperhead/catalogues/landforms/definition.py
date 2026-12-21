@@ -10,6 +10,7 @@ from uuid import UUID
 
 import numpy as np
 from shapely import LineString
+from shapely.affinity import translate
 
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.landforms.impacts import ImpactStyle
@@ -19,6 +20,7 @@ from atlas.generation.copperhead.catalogues.landforms.profiles import PlatformSe
 from atlas.generation.copperhead.catalogues.landforms.volcanics import VolcanicStyle
 from atlas.generation.copperhead.chance import Stream
 from atlas.generation.copperhead.grid import Spectrum, fractal2d, smoothstep
+from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.copperhead.subjects import Subject
 from atlas.generation.materials.rock import ROCKS, Rock
 
@@ -146,6 +148,11 @@ class ScarpButtes(Buttes):
 SPURS = Spurs(0.72, 0.58, 0.68)
 BUTTES = Buttes(1.55, 0.84, 0.82)
 SCARP_BUTTES = ScarpButtes(1.55, 0.84, 0.82)
+
+
+# A rift is at full depth out to this share of its half-width and meets the ground beside it at
+# the second. Its walls are half their height midway.
+RIFT_FLOOR, RIFT_WALL = 0.28, 0.64
 
 
 class Section(Model, StrEnum):
@@ -291,11 +298,21 @@ def section(f: Formation, frame: Frame) -> Field:
     if model == Section.BASIN:
         return smoothstep(1.0, 0.25, 2 * np.hypot(u, v)) * (1 + 0.4 * v)
     if model == Section.RIFT:
-        return smoothstep(0.64, 0.28, r) - 0.28 * np.exp(-(((r - 0.72) / 0.17) ** 2))
+        return smoothstep(RIFT_WALL, RIFT_FLOOR, r) - 0.28 * np.exp(-(((r - 0.72) / 0.17) ** 2))
     return np.exp(-((r / 0.23) ** 2))
 
 
 type Feature = Subject[Formation]
+
+
+def flooded(s: Feature) -> Geometry:
+    """The ground a rift's lake would cover if it filled to half the rift's depth."""
+    f = s.domain
+    if f.model != Section.RIFT or f.axis is None:
+        return s.geometry
+    half = float(np.mean(f.half_widths)) if f.half_widths else 0.5 * f.width
+    course = translate(f.axis, xoff=s.centre.x, yoff=s.centre.y)
+    return course.buffer(0.5 * (RIFT_FLOOR + RIFT_WALL) * half).intersection(s.geometry)
 
 
 class Landforms(Protocol):
