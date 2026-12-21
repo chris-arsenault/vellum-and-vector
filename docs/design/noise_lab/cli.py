@@ -22,6 +22,9 @@ def register_landforms(sub):
     water.add_argument("--out", type=Path, default=DEFAULT_OUT / "water")
     water.add_argument("--bounds", type=float, nargs=4)
     water.add_argument("--resume", action="store_true", help="Reuse the local pre-water terrain")
+    mouths = sub.add_parser("mouths", help="Compare river mouths, lake margins and former waterlines")
+    mouths.add_argument("--seed", type=int, default=7)
+    mouths.add_argument("--out", type=Path, default=DEFAULT_OUT / "mouths")
     rivers = sub.add_parser("river-work", help="Compare constructed reaches with generated valleys and falls")
     rivers.add_argument("--seed", type=int, default=7)
     rivers.add_argument("--out", type=Path, default=DEFAULT_OUT / "river-work")
@@ -206,6 +209,10 @@ def main():
             paths = inspect_image(args.path, args.out, args.compare, args.crop, args.channel, args.threshold)
         except (OSError, ValueError) as error:
             parser.error(str(error))
+    elif args.cmd == "mouths":
+        from .features import mouth_gallery
+
+        paths = mouth_gallery.render(args.out, args.seed)
     elif args.cmd == "river-work":
         from .features import river_gallery
 

@@ -10,7 +10,7 @@ third pass to find them on the finished map.
 ## Implementation order
 
 Ice and Water through river work and falls are implemented.
-Slice 5 describes proposed work.
+[Slice 5](#mouths-shores-and-water-history) describes proposed work.
 
 | Slice | Working result | What to demonstrate |
 | --- | --- | --- |
@@ -364,3 +364,200 @@ in `requirements` needs a unique `id`, `kind` of `waterfall`, a map
 `toleranceM` to allow the point to move onto a nearby channel. Without
 tolerance the point must already be on the course. A request with too
 little available descent fails.
+
+## Mouths, shores and water history
+
+**Proposed for slice 5.**
+
+Follow a trunk to the place where it meets standing water. From a distance
+the shape of the coast should tell you whether the river is building land,
+the sea is entering the valley, or the river simply ends there. Up close,
+you should be able to follow any wet arm out to the same receiving body.
+Ordinary outlets should be common.
+
+Finish this inside Water, with **one new family for river mouths**. Use the
+existing `delta` and `estuary` GIS kinds. An ordinary contact needs only
+the river's outlet and downstream link. Keep beaches, spits, abandoned
+arms and former waterlines on the geography that produced them. Natural
+Wonders stays last.
+
+### Start in Noise Lab
+
+The [constructed studies](noise_lab/README.md#river-mouths-and-former-shores)
+are ready for review. During integration use the same typed Python
+catalogue and composition functions in the lab
+and in Water. Start with one trunk and vary one condition at a time. Include
+several seeds per form so the examples show a range of silhouettes.
+
+| Study | What should change on the map |
+| --- | --- |
+| Sediment supply on a sheltered shelf | Low delivery leaves one channel. With enough sediment, broad roots taper into unequal fingers. Flooded hollows, islands and fragments of former channels break up the intervening ground. |
+| Same delivery, different shelf slope or river width | A steep shelf swallows more material. A narrow river can build a broad lobe while keeping a single channel. A wide trunk on a sheltered shallow shelf can sustain several passes. |
+| The same supply under stronger cross-shore and alongshore forcing | Broad, wave-worked fronts replace fingers. Alongshore transport bends the outlets and builds a spit on the receiving side. Reverse the drift and the bias reverses. |
+| A low valley open to the sea | A flared inlet tapers upstream. Flooded side valleys follow actual lows. A resistant headland can pinch the opening. A steep exposed coast with no room stays a simple outlet. |
+| The same trunk at a lake | A compact fan can enter the lake. Across the lake, sheltered shallows can stay wet while a steep rocky margin stays dry. Retain the spill, connected water and high islands. |
+| A retreating lake and a changing sea | Compare present and former extents on the same relief. Show the exposed bed, gaps in a former shoreline, a raised strand and a submerged continuation of a valley. |
+
+Show plan views with water ink on and off, oblique relief, and sections
+through dry land, channels and the receiving bed at a shared datum. Include
+a plain outlet beside the dramatic examples. Review the forms before wiring
+them into the full solve.
+
+### Build the mouth from the outlet
+
+1. In [the Water solve](../../python/src/atlas/generation/copperhead/processes/water/__init__.py),
+   use the terminal reaches after [river work](../../python/src/atlas/generation/copperhead/processes/water/earthwork.py).
+   Follow the last channel segment to its first contact with its receiving
+   polygon. Keep the reach, receiver, stage, incoming tangent and upstream
+   limit of movable ground. Resolve an ambiguous marine cell against the
+   connected sea first. A confluence, closed sink or crop exit cannot seed a
+   mouth. A dry course can leave deposits without a permanent water surface.
+2. Measure space in front of the outlet along connected shallows. For each
+   proposed lobe, integrate the height needed to bring the bed up to the
+   proposed bank across its footprint. Compare that volume with retained
+   sediment. `Earthwork.sediment` measures the remaining bulk volume in
+   cubic metres after upstream deposition. It carries no grain fractions
+   or delivery rate. Spend it once across the lobe, bars and shore drift.
+   Leave excess underwater or carry it out. The earlier lake wash estimate
+   supplies no second load. Deep water can swallow a large delivery.
+3. Sample exposure and surface drift on the **water side** of the contact
+   from `World.ocean`. Resolve local shelter against real headlands, including
+   those outside the crop. Project drift along the shore. On lakes use wind
+   fetch over connected water and the lake's own stage. Use exposure as a
+   proxy for wave action. This slice needs no tide simulation. An enclosed
+   sea keeps its marine identity. Marine access to a low valley favours an estuary.
+   A shortfall of sediment alone cannot produce one.
+4. Let the mouth catalogue weigh the feasible forms using retained volume,
+   forming flow, confinement, rock and exposure. Build along the incoming
+   course and the local shore. For an estuary, expand upstream from the sea
+   through connected low ground within the movable reach. Taper the inlet at
+   the fitted river stage and keep the deepest path on the channel.
+   Use coherent `atlas-chance` noise to displace
+   lobe fronts, favour one branch and break up bars. Follow low routes around
+   deposits. In a mature bird’s-foot delta, split the river around a bar.
+   Keep both principal passes wide and deep to open water, with one carrying
+   more flow. Smaller passes can draw from the remaining flow farther down.
+   Compare the span of buildable ground with local bar
+   spacing and channel width before allowing a split. Leave low ground
+   between the levees and taper their reach towards each outlet. The number
+   of arms follows available space, flow and physical resolution. Preserve the main
+   channel when a secondary path would climb, cross a lock or terminate on land.
+
+Keep the upstream drainage solve single-valued. A mouth owns a directed
+set of terminal arms from the last common station to the receiver. The
+trunk's existing downstream link remains the aggregate destination.
+Detailed traversal replaces the terminal part with the arms and counts
+discharge once. Give the mouth its own stable identity, a host link, a
+receiver link and an extent. Publish resolved arms as parts of that mouth
+using existing channel geometry. Never draw the superseded tail through a bar.
+Expose delivered and retained volume, exposure, form and receiving stage
+on the mouth readout so an author can tell why it looks that way.
+
+Pass the existing `RiversLakes.deltas` through
+[water_controls](../../python/src/atlas/generation/geology_editor.py) into
+Water. It biases retention among feasible outcomes. It cannot create
+sediment or turn off mouths. Reuse ocean exposure controls, authored courses,
+the shaping footprint and protected ground. Keep exact stations fixed.
+
+### Shape the present shore once
+
+Use the existing coastal reaches and lake margins as supports. Rework loose
+material into beaches and spits where drift loses strength. Exposure on a
+steep resistant margin can leave a cliff. Keep untouched reaches intact.
+Where mouths overlap, combine delivery on shared ground and reserve both
+outlet paths before spending material. Resolve competing proposals in
+stable order. Reduce or discard optional work that would seal a strait,
+merge receivers, strand an outlet or violate a pin.
+
+Store local changes to the bed, deposits, land gained or lost and lake
+coverage on [Water](../../python/src/atlas/generation/copperhead/products/water.py).
+The present carving mask excludes standing water. Give shore work explicit
+permission within its accepted footprint on both sides of the waterline.
+Keep ice, protected ground and held stages fixed. Compose with river work
+before the single [World deformation](../../python/src/atlas/generation/copperhead/processes/stages.py).
+Check the actual diverted ground, including Hallowed rims, before accepting
+the footprint. If it fails, retain the feasible river and unmodified shore.
+Report a conflict when a required connection itself is impossible.
+
+Extend [World.land and World.coast](../../python/src/atlas/generation/copperhead/processes/world.py)
+to apply Water after Ice. Update affected coastal reaches and derive
+sea polygons and the marine mask from that same boundary. Carry the
+receiver's ID through the edit instead of assigning it by polygon order.
+For a lake update outline, affected depths and basin membership
+together. Keep the stage, spill and flow balance fixed. Limit deposition
+to the margin where those commitments hold. Use the finished masks in
+[GIS vectors](../../python/src/atlas/generation/geology_features.py),
+[terrain and ice rasters](../../python/src/atlas/generation/geology_rasters.py)
+and the lake island survey. Rewinding Water restores the Ice coast.
+
+Derive wetland potential from height above connected water, flood access,
+spring supply, drainage through the substrate and drying conditions.
+Distinguish a wet backwater from a well-drained bar at the same height.
+Expose it as a spatial query with salinity and deposit context for soils
+and ecology. A wetland biome remains an ecological decision.
+
+### Leave evidence of earlier water
+
+Extend the existing distinction between the bed and the water covering
+it. For rivers retain the forming channel through dry periods. For lakes
+compare the connected low and high footprints on that bed. Their difference
+is the intermittently exposed margin. Keep the annual river regime separate
+from any claim about the month a channel runs dry.
+
+Use the same footprint comparison for older water. A former lake leaves
+exposed bed only beyond today's high footprint, excluding the active
+channel. A shoreline can survive there even if the lake dries out entirely.
+The sea uses the same comparison with marine connectivity. Only the forcing
+and the survival of the trace depend on history. Keep this work with the
+living river, basin or shore, without another process or feature family.
+
+Use `World.atmosphere.past` and retain the episode, elevation and surviving
+extent with the host basin, river or coastal reach. Give a dry basin a
+stable key at its spill or closed low point. Inherit that key across crops
+even if no lake resolves. Expose the evidence through a location query and a Noise Lab
+overlay. Keep the historical GIS kinds retired.
+
+- **Pluvial lakes.** Before [the balance](../../python/src/atlas/generation/copperhead/processes/water/balance.py)
+  discards dry hollows, retain the basin geometry and spill. Evaluate the
+  same runoff, losses and terrace fill under the pluvial rain and cooling.
+  Use a separate historical supply and carry its boundary inflow into crops.
+  Compare the result with present water. Only exposed ground below the old
+  stage can be former bed. Trace the old edge along connected contours.
+  A child inherits the former stage of a basin continuing outside its frame.
+- **Raised shores.** Trace low open coast accessible to the high sea stand.
+  Leave broken benches where material survives. Exclude isolated depressions
+  behind ridges and ground since reworked by ice or rivers.
+- **Drowned valleys.** Continue an open-sea trunk across the submerged shelf
+  along a descending trough toward the glacial low stand. Stop at a divide
+  or the shelf edge. This trace carries no present flow.
+
+Keep the history comparison separate from current supply. It cannot add
+discharge, raise a present lake or start a second erosion cycle.
+
+### Check the finished slice
+
+Use [family resolution](../../python/src/atlas/generation/copperhead/families/resolution.py)
+to retain the mouth and its broad form, then articulate channels and banks
+as their spans resolve. A crop through one arm inherits its share of flow
+and sediment, its grade and receiver even when the fork is outside. A finer
+composition replaces the parent work within its support. Extend
+[Boundary.read](../../python/src/atlas/generation/copperhead/processes/water/routing.py)
+to take crossings from the resolved arms in place of the superseded trunk
+edges. Partition both ordinary and channel-forming flow. Preserve branch
+identities from the full layout before clipping, including across longitude
+wrap. A local tributary splitting the host must leave the mouth attached
+to the piece that still meets the receiver.
+
+1. Construct a sheltered shelf, exposed inlet and spilling lake. Vary load,
+   depth, drift and rock independently. Check emerged area, open branches,
+   dry beds, protected shores and wetland contrast. Lower a former lake to
+   expose a bed without changing today's outflow.
+2. Split a trunk upstream, crop through its fork and rerun Water. Check
+   inherited identity and continuous crossings. Inspect published geometry
+   against the elevation and marine mask. A removed mouth must leave no
+   phantom coastline or duplicate deposit.
+3. On seed 7 inspect actual plain, branching and swept outlets, an inland
+   sea and a lake from world to local scale. Count outcomes by receiver
+   and show the distribution of delivered and retained sediment. Compare
+   the old and present waterlines. Separate naturally generated examples
+   from the controlled Noise Lab studies.

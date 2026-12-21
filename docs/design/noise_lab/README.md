@@ -220,6 +220,48 @@ compares the crop edge with the inherited terrain change. Shading and
 colours belong to the lab. The longitudinal plots use the surveyed
 courses, which can resolve ledges narrower than one elevation pixel.
 
+## River mouths and former shores
+
+Run `scripts/science mouths --seed 7` and open
+`.artifacts/noise-lab/out/mouths/mouths_s7.html` locally. Keep the PNGs
+beside the viewer. Select **Plan** or **Expose bed** on the first four
+studies. Click an image to magnify it or open it at full size.
+
+The [mouth experiments](features/mouths.py) use constructed terrain in
+metres, Copperhead chance streams and the river lab's oblique projection.
+The trunk enters from above. **Delivery** varies the incoming bulk sediment
+volume on one shelf. **Receiver** keeps that volume fixed and changes shelf
+slope, channel width or wave exposure independently. The lab estimates how
+far retained material can build across a sloping bed and compares that
+distance with the width of the channel and the spacing of coastal bars.
+A narrow stream can build a substantial lobe while keeping a single outlet.
+
+On a sheltered shelf a strong river can split around a bar into two broad,
+deep passes. Each turns away from the bar. Smaller channels can draw from
+the remaining trunk flow farther downstream. The lobe attaches along a broad front
+and levees taper towards open water. Low hollows and fragments of a former
+course remain between them. Exposure spreads sediment across the front.
+Drift moves it to one side.
+Estuaries flood a network of tapered tributary valleys. The lake experiment
+has a shallow bank, a resistant headland and a submerged ridge with an
+exposed summit. Green in the shallows suggests wet ground. It is a local
+height and rock proxy.
+
+**Variation** compares three seeds, shelf slopes, sediment volumes and
+exposures. **Construction** separates the bed, channel paths and deposited
+material. **Sections** locates the cuts on plan views. **Three scales**
+samples one inlet with successively finer cells. These are form studies.
+World placement, inherited GIS identities and routing through actual crop
+boundaries belong to integration.
+
+The [waterline experiment](features/waterlines.py) compares connected
+footprints on one bed. The lake uses the production runoff and lake demand
+functions with uniform catchment conditions. Its high and low levels are
+illustrative departures from the present equilibrium. The wetter episode
+uses the seed's pluvial rain and cooling. The sea study uses the high stand
+and glacial low stand from the same planetary history. A submerged valley
+or a former shore can survive beyond any present seasonal change.
+
 ## Generated Ice
 
 Run `scripts/science ice` for a world and a 280 km refinement of the

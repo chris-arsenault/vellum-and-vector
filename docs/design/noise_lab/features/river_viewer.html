@@ -25,6 +25,7 @@ img{display:block;margin:auto;width:100%;max-height:calc(100vh - 170px);object-f
 <header>
 <nav aria-label="River studies"></nav>
 <nav aria-label="View">
+<label hidden><input type="checkbox" id="plan"> Plan</label>
 <label><input type="checkbox" id="dry"> Expose bed</label>
 <a target="_blank" rel="noopener">Full size ↗</a>
 </nav>
@@ -33,7 +34,8 @@ img{display:block;margin:auto;width:100%;max-height:calc(100vh - 170px);object-f
 <p></p>
 </main>
 <script>
-const studies=[
+/* STUDY OPTIONS */
+const gallery=window.studyOptions ?? {start:6,beds:2,plans:0,studies:[
  ["Cascades","cascades","Two waterfall shapes, a cataract and rapids share one slope. Expose the bed to see the ledges beneath the foam."],
  ["Valleys","valleys","The same bends cross four settings. Follow the stepped sandstone into the canyon and look for abandoned channels on the plain."],
  ["Weathering","weather","Compare the fresh ledge with sustained exposure. Loose rock slumps first. The wind comes from the centre of the regional study. Still and reversed air isolate its effect on debris."],
@@ -43,17 +45,22 @@ const studies=[
  ["Generated course","course","Each row comes from a separate generated map. The left side hides river ink. The right side adds GIS features."],
  ["Close relief","detail","The fine grid shows the actual terrain change. The channel, brink and dry courses come from Water."],
  ["Sections","sections","Across real channels and the crop edge, compare the terrain before and after Water."]
-];
+]};
+const {studies}=gallery;
 const get=q=>document.querySelector(q);
 const figure=get("figure"),image=get("img"),dry=get("#dry");
-let selected=6;
+let selected=gallery.start;
+const plan=get("#plan");
+const bedLabel=dry.closest("label"),planLabel=plan.closest("label");
 function show(){
- const [title,key,caption]=studies[selected],canDry=selected<2;
- get("label").hidden=!canDry;
+ const [title,key,caption]=studies[selected],canDry=selected<gallery.beds;
+ bedLabel.hidden=!canDry;
+ planLabel.hidden=selected>=gallery.plans;
+ const overhead=selected<gallery.plans&&plan.checked;
  const exposed=canDry&&dry.checked;
  figure.classList.remove("zoom");
- image.src=get("a").href=key+(exposed?"_dry":"")+"_sSEED.png";
- image.alt=title+(exposed?" · exposed bed":"");
+ image.src=get("a").href=key+(overhead?"_plan":exposed?"_dry":"")+"_sSEED.png";
+ image.alt=title+(overhead?" · plan":exposed?" · exposed bed":"");
  get("p").textContent=caption+" Click the sheet to zoom.";
  document.querySelectorAll("button").forEach((el,i)=>el.setAttribute("aria-pressed",i===selected));
 }
@@ -68,7 +75,8 @@ figure.onclick=e=>{
  figure.style.setProperty("--point",((e.clientX-r.x)/r.width)*100+"% "+((e.clientY-r.y)/r.height)*100+"%");
  figure.classList.toggle("zoom");
 };
-dry.onchange=show;
+dry.onchange=()=>{if(dry.checked)plan.checked=false;show()};
+plan.onchange=()=>{if(plan.checked)dry.checked=false;show()};
 show();
 </script>
 </html>
