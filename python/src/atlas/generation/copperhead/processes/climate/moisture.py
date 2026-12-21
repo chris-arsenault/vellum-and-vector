@@ -5,14 +5,13 @@ along the wind and yields it as rain where it rises.
 """
 
 from dataclasses import dataclass
-from math import sqrt
 
 import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.catalogues.fields import Door
-from atlas.generation.copperhead.products.climate import Moisture, MoistureControls, Wind
+from atlas.generation.copperhead.products.climate import Bends, Moisture, MoistureControls, Wind
 
 from .stations import Stations
 from .vectors import smooth, unit
@@ -250,7 +249,8 @@ class Inheritance:
     def broad(self, local: Field) -> Field:
         """What the parent's stations would hold of a field this map has worked out."""
         step = self.parent.grid.step / self.stations.grid.step
-        return ndi.gaussian_filter(local, step / sqrt(6))
+        # The spread of the quadratic spline the parent is read through.
+        return ndi.gaussian_filter(local, step / 2)
 
     def held(self, field: Field) -> Field:
         return self.parent.read(field, *self.stations.points())
@@ -286,6 +286,16 @@ def moisture(
         demand = prior.share(parent.demand_mm, demand)
         season = prior.difference(parent.seasonal_contrast, season)
         fog = prior.difference(parent.fog, fog)
+    bends = Bends(seed, s.chart, s.grid.step)
     return Moisture(
-        s.grid, s.wraps, s.period, arrival.vapour, rain, demand, season, fog, controls.anchors
+        s.grid,
+        s.wraps,
+        s.period,
+        arrival.vapour,
+        rain,
+        demand,
+        season,
+        fog,
+        controls.anchors,
+        bends,
     )

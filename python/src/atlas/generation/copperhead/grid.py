@@ -21,6 +21,8 @@ from .scale import Bounds
 from .spatial import Geometry, area, union
 
 GRID_DIMENSIONS = 2
+# Rows a quadratic spline reads on either side of a point.
+SPLINE_REACH = 2
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,18 @@ class Grid:
             py = np.clip(py, 0, len(self.y) - 1)
         mode = "grid-wrap" if wraps else "nearest"
         return ndi.map_coordinates(field, np.stack((py, px)), order=1, mode=mode)
+
+    def broad(self, field: Field, x: Field, y: Field, *, wraps: bool = False) -> Field:
+        """Read a field whose samples each speak for the country round them.
+
+        A quadratic B-spline weighs nine neighbours, so contours stay round between
+        coarse samples and never pass outside the values given.
+        """
+        rows = np.pad(field, ((SPLINE_REACH, SPLINE_REACH), (0, 0)), mode="edge")
+        px = (x - self.x.item(0)) / self.step
+        py = np.clip((y - self.y.item(0)) / self.step, 0, len(self.y) - 1) + SPLINE_REACH
+        mode = "grid-wrap" if wraps else "nearest"
+        return ndi.map_coordinates(rows, np.stack((py, px)), order=2, mode=mode, prefilter=False)
 
     def strongest(self, source: Grid, values: Field, *, wraps: bool) -> Field:
         """Preserve narrow features between stations when reducing a coextensive grid."""

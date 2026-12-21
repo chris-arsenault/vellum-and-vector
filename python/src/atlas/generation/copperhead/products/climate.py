@@ -11,11 +11,18 @@ from pydantic import Field as Parameter
 
 from atlas.generation.copperhead.arrays import XY, Field
 from atlas.generation.copperhead.catalogues.fields import Drift
+from atlas.generation.copperhead.chance import fields
 from atlas.generation.copperhead.grid import Grid, smoothstep
 from atlas.generation.copperhead.planet import Planet
+from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 
 FREEZING_C = -1.8
+# The edge of a rain belt wanders by about a third of the space between stations,
+# in bends a few stations long.
+BEND_STEPS = 1.4
+BEND_LENGTH_STEPS = 3.5
+BEND_OCTAVES = 4
 
 
 @dataclass(frozen=True)
@@ -243,6 +250,29 @@ class Rainfall:
 
 
 @dataclass(frozen=True)
+class Bends:
+    """How far the weather between stations strays from the straight line joining them."""
+
+    seed: int
+    # The whole world's chart, so bends meet across the longitude join and on finer maps.
+    chart: Scale
+    step: float
+
+    def along(self, axis: str, points: Field) -> Field:
+        def evaluate(q: Field) -> Field:
+            length = BEND_LENGTH_STEPS * self.step
+            stream = f"climate.moisture.bends.{axis}"
+            return fields(stream, [self.seed % 2**64], q, length, BEND_OCTAVES).ravel()
+
+        return BEND_STEPS * self.step * self.chart.sample(points, evaluate)
+
+    def move(self, x: Field, y: Field) -> tuple[Field, Field]:
+        points = np.column_stack((np.ravel(x), np.ravel(y)))
+        east, north = (self.along(axis, points).reshape(np.shape(x)) for axis in ("east", "north"))
+        return x + east, y + north
+
+
+@dataclass(frozen=True)
 class Moisture:
     """Rain as the wind, sea and storms made it. Their magic is already in it."""
 
@@ -257,14 +287,16 @@ class Moisture:
     seasonal_contrast: Field
     fog: Field
     anchors: tuple[Bearing, ...]
+    bends: Bends
 
     def read(self, values: Field, x: Field, y: Field) -> Field:
-        return self.grid.linear(values, x, y, wraps=self.wraps)
+        return self.grid.broad(values, *self.bends.move(x, y), wraps=self.wraps)
 
     def sample(self, x: Field, y: Field) -> Rainfall:
         """Rain here after any authored rainfall, and how far it falls short of the air's thirst."""
-        rain = self.read(self.annual_mm, x, y)
+        moved = self.bends.move(x, y)
+        rain = self.grid.broad(self.annual_mm, *moved, wraps=self.wraps)
         for anchor in self.anchors:
             rain += anchor.weight(x, y, self.period) * (anchor.value - rain)
-        demand = np.maximum(self.read(self.demand_mm, x, y), 1.0)
+        demand = np.maximum(self.grid.broad(self.demand_mm, *moved, wraps=self.wraps), 1.0)
         return Rainfall(rain, np.clip(1 - rain / demand, 0.0, 1.0))

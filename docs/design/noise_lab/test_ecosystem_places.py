@@ -6,7 +6,15 @@ from functools import cache
 import numpy as np
 
 from .features.ecosystem_parts import Assembly
-from .features.ecosystem_places import FAMILIES, QUIET, SOURCES, WORDS, Vigour, country
+from .features.ecosystem_places import (
+    FAMILIES,
+    QUIET,
+    SOURCES,
+    WORDS,
+    Vigour,
+    common_ground,
+    country,
+)
 from .features.ecosystem_sites import Site
 from .features.ecosystems import Country as Land
 from .features.ecosystems import Ground
@@ -82,7 +90,18 @@ class PlaceTests(unittest.TestCase):
             c = drawn(seed)
             lead = np.array([m.dominant for m in c.assembly.members])[c.member[c.quiet]]
             self.assertGreater(np.mean(lead == "grass"), 0.15)
+            # A third of this continent is too dry for any tree, and much of the rest too cold.
             self.assertGreater(np.mean(lead == "trees"), 0.05)
+
+    def test_neither_turf_nor_closed_wood_is_favoured_everywhere(self):
+        a = Assembly.all()
+        turf = [k for k, m in enumerate(a.members) if m.dominant == "grass" and m.coping == "sod"]
+        wood = [k for k, m in enumerate(a.members) if m.dominant == "trees" and m.companion != "grass"]
+        for seed in SEEDS:
+            favour = common_ground(site(), a, seed)
+            woody = np.mean(favour[wood].mean(axis=0) > favour[turf].mean(axis=0))
+            self.assertGreater(woody, 0.12)
+            self.assertLess(woody, 0.6)
 
     def test_a_place_is_one_piece_of_ground_its_kind_can_live_on(self):
         from scipy import ndimage as ndi

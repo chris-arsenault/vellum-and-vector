@@ -86,7 +86,7 @@ def test_interiors_take_the_rain_of_the_air_above_them() -> None:
     made = climate.moisture(weather(coast, np.where(coast > 0, 20 + coast * 2e-4, -4000.0)), 3)
     dryness = made.sample(X, Y).aridity
     humid, desert = (mean(dryness, latitude, 2.8e6, 3.2e6) for latitude in (4, 26))
-    assert desert > 0.5
+    assert desert > 0.45
     assert desert > humid + 0.2
 
 
@@ -153,3 +153,40 @@ def test_an_authored_rainfall_holds() -> None:
     dry = climate.moisture(weather(coast, heights), 3, MoistureControls(anchors=(place,)))
     point = np.array([3e6]), np.array([1.5e6])
     assert abs(dry.sample(*point).annual_mm.item() - 40) < 5
+
+
+def test_rain_between_stations_is_rounded_wanders_and_invents_nothing() -> None:
+    """One wet station among dry ones is a rounded patch rather than a diamond or a square."""
+    coast, heights = shore(1e6)
+    made = climate.moisture(weather(coast, heights), 3)
+    rain = np.full_like(made.annual_mm, 100.0)
+    rain[25, 50] = 2000.0
+    lone = replace(made, annual_mm=rain)
+    angle = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+    x = GRID.x.item(50) + GRID.step * np.cos(angle)
+    y = GRID.y.item(25) + GRID.step * np.sin(angle)
+    smooth, straight = GRID.broad(rain, x, y), GRID.linear(rain, x, y)
+    assert np.std(smooth) < 0.2 * np.std(straight)
+    fine = Grid.cover((GRID.x.item(45), GRID.y.item(20), GRID.x.item(55), GRID.y.item(30)), 6000)
+    u, v = fine.points()
+    here = lone.sample(u, v).annual_mm
+    assert here.min() > 99.9
+    assert here.max() < 2000
+    assert abs((here - 100).sum() * fine.step**2 / (1900 * GRID.step**2) - 1) < 0.35
+    # Its edge wanders, so points one station out are no longer all alike.
+    assert np.std(lone.sample(x, y).annual_mm) > 3 * np.std(smooth)
+
+
+def test_rain_meets_itself_across_the_longitude_join() -> None:
+    scale = Scale()
+    grid = Grid.cover(scale.bounds, 60000)
+    x, _ = grid.points()
+    s = climate.Stations(grid, 0 * x - 4000, 0 * x - 1e6, wraps=True, chart=scale)
+    wind, _ = climate.world_wind(calm(s), 3, WindControls())
+    warmth, quiet = s.sea_level_air() + 0 * x, 0 * x
+    still = climate.Exchange(quiet, quiet)
+    air = climate.MoistureInputs(s, wind, warmth, warmth, quiet, quiet, still, ())
+    made = climate.moisture(air, 3)
+    west = made.sample(np.full(len(grid.y), 1.0), grid.y).annual_mm
+    east = made.sample(np.full(len(grid.y), scale.width - 1.0), grid.y).annual_mm
+    assert np.abs(west / east - 1).max() < 0.01
