@@ -377,6 +377,29 @@ class Boundary:
                     0, work.sediment - remaining * (work.excavated - work.deposited)
                 )
 
+    def raised(self, locked: Indices, land: Mask) -> dict[int, float]:
+        """The least level on each locked cell. A river only falls, so each stands at least at
+        every level held further down its course, up to the exit it leaves the crop by.
+        """
+        result = {
+            cell: level
+            for cell, level in self.levels.items()
+            if self.exits.item(cell) and land.item(cell)
+        }
+        for start in map(int, locked):
+            path: list[int] = []
+            i = start
+            while i not in result and i in self.course and len(path) <= len(self.course):
+                path.append(i)
+                i = self.course[i]
+            if i not in result:
+                continue
+            level = result[i]
+            for cell in reversed(path):
+                level = max(level, self.levels.get(cell, level))
+                result[cell] = level
+        return result
+
     def anchored(self, sea: Mask) -> Indices:
         """Only lock paths with a known exit. A newly blocked valley must drain afresh."""
         ends = (self.exits | sea).ravel()
@@ -500,11 +523,11 @@ def drain(bed: Ground, boundary: Boundary, seed: int) -> Paths:
     flags = outlets(bed, boundary, locked)
     z = bed.surface.heights
     height = bed.levels(boundary.standing)
-    # A raised river leaving the crop backs up its tributaries. Include it
-    # in the flood before deciding which local depressions can spill.
-    for cell, level in boundary.levels.items():
-        if boundary.exits.item(cell) and bed.land.item(cell):
-            height.flat[cell] = max(height.item(cell), level)
+    # A raised river leaving the crop backs up its tributaries, all along its
+    # inherited course. Include it in the flood before deciding which local
+    # depressions can spill.
+    for cell, level in boundary.raised(locked, bed.land).items():
+        height.flat[cell] = max(height.item(cell), level)
     levels, parents, order = atlas_native.spill_paths(
         (len(z), z.shape[1]), buffer(height), buffer(flags), bed.wraps
     )
@@ -520,7 +543,10 @@ def drain(bed: Ground, boundary: Boundary, seed: int) -> Paths:
     capture(target, locked, len(bed.grid.x))
     # A flooded component has a single balance. The first cell reached from
     # below has a path through the sill which cannot lead back into this basin.
-    labels = components((spill > z) & bed.land, wraps=bed.wraps).ravel()
+    # An inherited course is a river held at its level, never the bed of a lake.
+    course = np.zeros(z.size, dtype=bool)
+    course[locked] = True
+    labels = components((spill > z) & bed.land & ~course.reshape(z.shape), wraps=bed.wraps).ravel()
     wet = np.flatnonzero(labels)
     lips = np.zeros(int(labels.max()) + 1, dtype=np.int64)
     ordered = wet[np.argsort(rank[wet])]

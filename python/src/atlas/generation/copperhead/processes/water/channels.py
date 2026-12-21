@@ -162,8 +162,9 @@ class Channels:
         submerged_only = submerged.copy()
         submerged_only[outlets] = False
         active[submerged_only] = False
+        # An enclosed sea stands at sea level. What it spills leaves from the shore beyond its sill.
         sea = self.bed.inland()
-        active[sea & sea[graph.target]] = False
+        active[sea] = False
         regime = self.controls.regime(graph.discharge, graph.forming)
         breaks = submerged | sea | self.emergence()
         breaks[list(self.boundary.junctions)] = True

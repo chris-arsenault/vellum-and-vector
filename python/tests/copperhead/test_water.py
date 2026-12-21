@@ -22,7 +22,7 @@ from atlas.generation.copperhead.catalogues.water import (
 )
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes import water
-from atlas.generation.copperhead.processes.water.routing import join_diagonals
+from atlas.generation.copperhead.processes.water.routing import Boundary, join_diagonals
 from atlas.generation.copperhead.processes.water.sections import Carver
 from atlas.generation.copperhead.processes.world import Run
 from atlas.generation.copperhead.products.continents import Water as Sea
@@ -117,6 +117,20 @@ def test_closed_upper_lake_cannot_supply_a_lower_basin() -> None:
     wet = solve(bed(z), climate(0.18))
     assert wet.drainage.depth[5, 16] > 0
     assert wet.drainage.discharge.reshape(X.shape)[5, -1] == 0
+
+
+def test_a_hollow_beside_an_inherited_river_fills_to_the_level_the_river_keeps() -> None:
+    parent = solve(bed(valley()), climate(4))
+    grid = Grid.cover((10700, -350, 11300, 350), 100)
+    x, y = grid.points()
+    wet = np.zeros_like(x) + 4000
+    z = (23500 - x) * 0.002 + abs(y) * 0.08
+    # A hollow beside the course, deeper than the river the parent keeps there.
+    z = np.where((np.abs(x - 10800) < 150) & (np.abs(y - 200) < 150), z - 12, z)
+    child = solve(bed(z, grid), water.Supply(wet, wet * 0 + 10, wet * 0, (), wet * 0), parent)
+    kept = min(Boundary.read(bed(z, grid), parent).levels.values())
+    assert child.lakes.resolved
+    assert all(lake.domain.stage_m > kept - 0.5 for lake in child.lakes.resolved)
 
 
 def test_retained_snow_is_not_runoff_and_bed_leakage_reduces_flow() -> None:
@@ -224,7 +238,13 @@ def test_inland_sea_loses_water_then_spills_towards_the_open_coast() -> None:
     assert 4 < high.drainage.discharge.reshape(X.shape)[5, -1] < 5
     assert not high.lakes.resolved
     assert any(r.domain.downstream == basin_id for r in high.rivers.resolved)
-    assert any(r.domain.outlet == "ocean" for r in high.rivers.resolved)
+    spilled = [r for r in high.rivers.resolved if r.domain.outlet == "ocean"]
+    assert spilled
+    # The spilled water starts on the shore beyond the sill and runs down from there.
+    inland = seas[0].geometry
+    assert all(not inland.covers(geo.Point(r.geometry.coords[0])) for r in spilled)
+    surveys = [r.domain.survey for r in spilled]
+    assert all(s is not None and s.level.item(0) > 5 for s in surveys)
 
 
 def test_broad_shallow_floor_drains_while_deep_rock_basin_holds() -> None:

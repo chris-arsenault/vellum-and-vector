@@ -4,6 +4,10 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Refining some Copperhead regions failed in the rivers step. Water an inland sea spills now
+  leaves from the shore beyond its sill, and a hollow beside a river inherited from the world
+  fills to the river's level before it drains into it.
+
 - Salt lies in more places in new Copperhead worlds. Dry rift floors hold salt pans as well as
   closed basins, so each world has a few great pans with smaller ones around them, and the
   growth around them takes up Salt.
