@@ -77,6 +77,13 @@ class PlaceTests(unittest.TestCase):
             self.assertGreater(c.margin.mean(), 0.10)
             self.assertFalse((c.quiet & (c.held >= 0) & (c.presence.most > QUIET)).any())
 
+    def test_quiet_land_is_open_and_wooded_by_turns(self):
+        for seed in SEEDS:
+            c = drawn(seed)
+            lead = np.array([m.dominant for m in c.assembly.members])[c.member[c.quiet]]
+            self.assertGreater(np.mean(lead == "grass"), 0.15)
+            self.assertGreater(np.mean(lead == "trees"), 0.05)
+
     def test_a_place_is_one_piece_of_ground_its_kind_can_live_on(self):
         from scipy import ndimage as ndi
 

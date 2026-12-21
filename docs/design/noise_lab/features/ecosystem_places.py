@@ -432,10 +432,43 @@ LEAD = {m.name: m.dominant for m in Assembly.all().members}
 SENT = {"desert": "bare ground", "reeds": "moss"}
 
 
+# Herds, fire and wind keep common country open. How strongly, and over what distance it changes.
+OPENING, HERDS_M = 0.55, 170_000.0
+GRAZED = 0.45
+# How strongly rock and water underneath show through common growth.
+UNDERFOOT = 0.7
+
+
+def common_ground(site: Site, a: Assembly, seed: int) -> Field:
+    """Quiet land changes as you cross it. Open and wooded country take turns, and the ground shows through."""
+    c, g = site.country, site.ground
+    row, col = np.divmod(c.cells, c.shape[1])
+    herds = sample(seed, "quiet herds", col * c.step, row * c.step, HERDS_M, c.step) / 0.115
+    lime = np.maximum(site.signs.get("white lime", np.zeros(len(g))), ramp((g.bases - 0.7) / 0.2))
+    sour = ramp((g.sand - 0.45) / 0.3) * (1 - lime)
+    damp = np.maximum(ramp(g.wet / 0.3), ramp((site.river_m - 0.4) / 0.6))
+    result = np.zeros((len(a), len(g)))
+    for k, m in enumerate(a.members):
+        if m.dominant == "grass":
+            result[k] = OPENING * (0.6 + herds) + UNDERFOOT * lime
+            # Grazed turf holds green country that woods would take if it were left alone.
+            result[k] += GRAZED * (m.coping == "sod")
+        elif m.dominant == "trees":
+            # Grass beneath the trees means light between them.
+            result[k] = OPENING * (0.3 if m.companion == "grass" else -0.5) * herds
+            result[k] += UNDERFOOT * {"flood-rooted": damp, "needled": sour}.get(m.coping, 0.0)
+        elif m.dominant == "shrubs":
+            result[k] = 0.4 * OPENING * herds + UNDERFOOT * sour
+        elif m.dominant == "reeds":
+            result[k] = UNDERFOOT * damp
+    return np.exp(result)
+
+
 def seeded(site: Site, atlas: Atlas, presence: Presence, a: Assembly, seed: int) -> Field:
     """Between two places, growth that mixes their parts does best."""
     favour = Favour(site, seed)
     result = favour.over(a, {n: Character({}) for n in np.unique(site.land).tolist()})
+    result *= common_ground(site, a, seed)
     for i, p in enumerate(atlas.places):
         lead = LEAD[p.kind]
         sent = SENT.get(lead, lead)

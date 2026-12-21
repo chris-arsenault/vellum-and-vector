@@ -28,7 +28,9 @@ leave much of the land alone.
   salt and wet ground, and wind carries the weather further. The land between
   two places is then settled again, favouring growth that mixes their parts.
 - **Quiet land.** Between 40 and 50% of the land is common growth with no
-  outline or name.
+  outline or name. Open grass and woods take turns across it, and the ground
+  shows through: meadow on lime, pine and heath on sour sand, wet woods and
+  reeds along rivers.
 
 Soil, climate and living cover are equal partners. All three decide where a kind
 can live, any of them can make a place unique, and all three blend at a border.
