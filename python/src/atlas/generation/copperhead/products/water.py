@@ -9,6 +9,7 @@ from atlas.generation.copperhead.arrays import Field, Indices, Mask
 from atlas.generation.copperhead.catalogues.river_work import Descent, Drop
 from atlas.generation.copperhead.catalogues.water import LakeForm, RiverForm, RiverWork
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.products.shores import Margin, Mouth, Shores, Waterlines
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.copperhead.subjects import Family
 
@@ -186,6 +187,9 @@ class Drainage:
         """Wet basin identity on the surface grid."""
         return self.basins.reshape(self.depth.shape)
 
+    def resurgences(self) -> Field:
+        return self.groundwater.returned.reshape(self.depth.shape)
+
     def edges(self) -> Indices:
         """Exclude in-lake transfers to the balance node from boundary inflow."""
         return np.flatnonzero(
@@ -209,6 +213,39 @@ class Water:
     change: Field | None = None
     deposits: Field | None = None
     channel_cells: Indices | None = None
+
+    mouths: Family[Mouth] = field(default_factory=Family[Mouth])
+    shores: Shores | None = None
+    history: Waterlines | None = None
+
+    def margin(self, x: float, y: float) -> Margin | None:
+        shore, history = self.shores, self.history
+        if shore is None:
+            return None
+        grid = self.grid
+        col = round((x - grid.x.item(0)) / grid.step)
+        row = round((y - grid.y.item(0)) / grid.step)
+        if self.wraps:
+            col %= grid.x.size
+        if not 0 <= row < grid.y.size or not 0 <= col < grid.x.size:
+            return None
+        i = row * grid.x.size + col
+        trace = basin = stage = age = None
+        if history:
+            label = history.basins.item(i)
+            if label:
+                basin = history.keys[label]
+            trace, stage, age = history.evidence(i)
+        return Margin(
+            shore.wetland.item(i),
+            shore.salinity.item(i),
+            self.deposits.item(i) if self.deposits is not None else 0.0,
+            bool(history and history.intermittent.item(i)),
+            basin,
+            trace,
+            stage,
+            age,
+        )
 
     @property
     def period(self) -> float | None:

@@ -330,7 +330,10 @@ def water_controls(run: Run, request: RiversLakes) -> Run:
         water_shaping=replace(
             shaping,
             work=water.RiverWork(
-                falls=falls, incision=request.incision, floodplains=request.floodplains
+                falls=falls,
+                incision=request.incision,
+                floodplains=request.floodplains,
+                deltas=request.deltas,
             ),
         ),
         water=water.Controls(

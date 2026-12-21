@@ -1,6 +1,6 @@
 """Drain the worked bed into connected rivers and standing water."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -15,11 +15,13 @@ from atlas.generation.copperhead.families.cascades import (
 )
 from atlas.generation.copperhead.families.resolution import View, addressable
 from atlas.generation.copperhead.families.water import Waters
+from atlas.generation.copperhead.products.climate import Ocean, WorldPast
 from atlas.generation.copperhead.products.continents import Water as Sea
 from atlas.generation.copperhead.products.water import Cascade, Lake, Water
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.subjects import Family
 
+from . import history, shores
 from .balance import Balance, Supply
 from .channels import Channels, flowing, hollows, shoreland
 from .courses import author
@@ -39,10 +41,12 @@ class Inputs:
     controls: Controls
     seas: tuple[Sea, ...] = ()
     work: RiverWork = field(default_factory=RiverWork)
+    ocean: Ocean | None = None
+    past: WorldPast | None = None
 
 
 def solve(inputs: Inputs, bed: Ground, supply: Supply, parent: Water | None = None) -> Water:
-    original = bed.surface.heights
+    receiver_bed = bed
     bed = bed.connected(inputs.seas)
     boundary = Boundary.read(bed, parent)
     scale = inputs.scale
@@ -86,8 +90,25 @@ def solve(inputs: Inputs, bed: Ground, supply: Supply, parent: Water | None = No
     rivers = develop(rivers, falls, model)
     springs = channels.springs(waters, rivers, parent)
     conditioned = np.where(
-        bed.land & ~bed.inland().reshape(original.shape), bed.surface.heights - original, 0.0
+        bed.land & ~bed.inland().reshape(receiver_bed.marine.shape),
+        bed.surface.heights - receiver_bed.surface.heights,
+        0.0,
     )
     network = Water(bed.grid, bed.wraps, pools.graph, rivers, lakes, springs, conditioned, falls)
     model_ground = Carver(inputs.seed, bed, work, allowed(bed, network), material)
-    return carve(network, model_ground, boundary)
+    network = carve(network, model_ground, boundary)
+    network = shores.finish(
+        network,
+        receiver_bed,
+        shores.Forcing(inputs.seas, inputs.ocean, inputs.work.deltas, supply),
+        view,
+        parent,
+    )
+    if inputs.past:
+        network = replace(
+            network,
+            history=history.comparison(
+                network, (bed, paths), (balance, pools), (inputs.seed, inputs.past), parent
+            ),
+        )
+    return network

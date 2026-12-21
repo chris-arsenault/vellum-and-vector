@@ -251,8 +251,14 @@ height and rock proxy.
 exposures. **Construction** separates the bed, channel paths and deposited
 material. **Sections** locates the cuts on plan views. **Three scales**
 samples one inlet with successively finer cells. These are form studies.
-World placement, inherited GIS identities and routing through actual crop
-boundaries belong to integration.
+Use `scripts/science mouths --checkpoint PATH` with a Copperhead checkpoint
+after Water to inspect production geography. The generated sheet shows
+the largest resolved example of each selected form where available.
+Gold highlights high bars and teal highlights wet ground on new deposits.
+River lines have a two-pixel minimum. The history sheet shows the actual
+grid masks. The drowned-valley panel overlays present river courses in
+cream so offshore traces can be read against their outlets. Both include detail that
+can fall below the publication scale of the world map.
 
 The [waterline experiment](features/waterlines.py) compares connected
 footprints on one bed. The lake uses the production runoff and lake demand

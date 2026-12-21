@@ -14,7 +14,7 @@ from atlas.generation.copperhead.catalogues.margins import Margin as CoastalTerr
 from atlas.generation.copperhead.families.resolution import Family
 from atlas.generation.copperhead.products.origins import Mainland, Origin
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import Geometry, GroundIndex, copies, polygons
+from atlas.generation.copperhead.spatial import Geometry, GroundIndex, area, copies, polygons, union
 
 
 @dataclass(frozen=True)
@@ -79,6 +79,42 @@ class Continents:
     notices: tuple[str, ...] = ()
     footprint: Geometry | None = None
     exterior_coast: tuple[Geometry, ...] = ()
+    receivers: tuple[Water, ...] | None = None
+
+    def amended(self, gain: Geometry, loss: Geometry) -> "Continents":
+        """Attach new bars to their nearest landmass. Retain receiver identity across edits."""
+        if gain.is_empty and loss.is_empty:
+            return self
+
+        def assigned(shape: Geometry, bodies: list[Geometry]) -> dict[int, list[Geometry]]:
+            tree = geo.STRtree(bodies)
+            result: dict[int, list[Geometry]] = {}
+            for piece in polygons(shape.intersection(self.domain)):
+                result.setdefault(int(tree.nearest(piece)), []).append(piece)
+            return result
+
+        bars = assigned(gain, [m.geometry for m in self.land]) if self.land else {}
+        bays = assigned(loss, [s.geometry for s in self.waters])
+
+        def revised(shape: Geometry, remove: Geometry, add: list[Geometry]) -> Geometry:
+            if shape.intersects(remove):
+                shape = area(shape.difference(remove))
+            return area(union([shape, *add])) if add else shape
+
+        land = tuple(
+            replace(m, geometry=revised(m.geometry, loss, bars.get(i, [])))
+            for i, m in enumerate(self.land)
+        )
+        if not land and not gain.is_empty:
+            # A crop entirely offshore before Water can contain the tip of a delta.
+            land = (
+                Landmass(identity(self.seed, "emerged bars"), area(gain.intersection(self.domain))),
+            )
+        waters = tuple(
+            replace(s, geometry=revised(s.geometry, gain, bays.get(i, [])))
+            for i, s in enumerate(self.waters)
+        )
+        return replace(self, land=land, receivers=waters)
 
     @cached_property
     def domain(self) -> Geometry:
@@ -109,6 +145,8 @@ class Continents:
 
     @cached_property
     def waters(self) -> tuple[Water, ...]:
+        if self.receivers is not None:
+            return self.receivers
         result: list[Water] = []
         for i, p in enumerate(polygons(self.domain.difference(self.surface))):
             body = Water(identity(self.seed, f"water/{i}"), p, p.intersects(self.domain.boundary))

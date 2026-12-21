@@ -97,6 +97,8 @@ class Pools:
     stages: Field
     incoming: Field
     saline: Mask
+    labels: Indices
+    cost: Field
 
 
 def fill(paths: Paths, bed: Ground, cost: Field, inflow: Field) -> tuple[Field, Field]:
@@ -223,4 +225,4 @@ class Balance:
             final.forming,
             final.groundwater,
         )
-        return Pools(graph, stages, incoming[lips], saline)
+        return Pools(graph, stages, incoming[lips], saline, paths.labels, np.maximum(cost, 0))

@@ -15,6 +15,7 @@ from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask, buffer
 from atlas.generation.copperhead.chance import Spectrum, noise
 from atlas.generation.copperhead.grid import Grid, components, crossings, downhill
 from atlas.generation.copperhead.products.continents import Water as Sea
+from atlas.generation.copperhead.products.shores import Mouth
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.products.water import River, Water
 from atlas.generation.copperhead.subjects import Subject
@@ -194,6 +195,8 @@ class Boundary:
         rim[:] = np.isfinite(result.standing)
         graph = parent.drainage
         cells = graph.edges()
+        tails = result.branches(bed, parent)
+        cells = cells[~np.isin(cells, tails)]
         a, b = parent.positions(cells), parent.positions(graph.target[cells])
         take, inlet = crossings(bed.grid, a, b, parent.period)
         np.add.at(flow, inlet, graph.discharge[cells[take]])
@@ -209,6 +212,54 @@ class Boundary:
         for s in parent.rivers.resolved:
             result.seat(bed, parent, s)
         return result
+
+    def branches(self, bed: Ground, parent: Water) -> Indices:
+        """Replace each terminal edge with the approach and its directed passes."""
+        tails: list[int] = []
+        hosts = {s.id: s.domain for s in parent.rivers.resolved}
+        for site in parent.mouths.resolved:
+            mouth = site.domain
+            if not mouth.arms:
+                continue
+            river = hosts.get(mouth.host)
+            catchment = river.area_m2 if river else 0.0
+            if river:
+                cell = river.cells.item(-2)
+                tails.append(cell)
+                x, y = parent.positions(np.array([cell]))
+                end = mouth.approach.coords[-1]
+                self.passages(
+                    bed,
+                    parent,
+                    mouth,
+                    ((x, y), (np.array([end[0]]), np.array([end[1]]))),
+                    (1.0, catchment),
+                )
+            for arm in mouth.arms:
+                xy = geo.get_coordinates(arm.line)
+                a, b = (xy[:-1, 0], xy[:-1, 1]), (xy[1:, 0], xy[1:, 1])
+                self.passages(bed, parent, mouth, (a, b), (arm.share, catchment))
+        return np.array(tails, dtype=np.int64)
+
+    def passages(
+        self,
+        bed: Ground,
+        parent: Water,
+        mouth: Mouth,
+        segment: tuple[tuple[Field, Field], tuple[Field, Field]],
+        flux: tuple[float, float],
+    ) -> None:
+        a, b = segment
+        share, catchment = flux
+        _, inlets = crossings(bed.grid, a, b, parent.period)
+        _, exits = crossings(bed.grid, b, a, parent.period)
+        self.exits.ravel()[exits] = True
+        np.add.at(self.discharge, inlets, share * mouth.discharge)
+        np.add.at(self.flood, inlets, share * mouth.forming)
+        np.add.at(self.area, inlets, share * catchment)
+        for cell in map(int, inlets):
+            self.sediment[cell] = self.sediment.get(cell, 0.0) + share * mouth.sediment
+            self.levels[cell] = mouth.stage
 
     def shore(self, bed: Ground, parent: Water) -> None:
         """The water level of a lake continuing outside the crop is known."""

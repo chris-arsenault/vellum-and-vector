@@ -96,7 +96,13 @@ def test_lake_fills_to_sill_before_passing_water_and_links_to_river() -> None:
     saved = checkpoint.decode(checkpoint.encode(high))
     assert isinstance(saved, Water)
     marks = {m.id: m for m in drainage(saved)}
-    assert {m.kind for m in marks.values()} == {"river", "lake"}
+    assert {m.kind for m in marks.values()} == {"river", "lake", "delta", "channel-surface"}
+    fan = saved.mouths.resolved[0]
+    assert dict(marks[fan.id].links) == {"on-river": inlet.id, "drains-into": lake.id}
+    assert fan.domain.stage == pool.stage_m
+    assert fan.domain.gain.intersection(lake.geometry).area < 0.01
+    assert fan.domain.gain.distance(geo.Point(spill.domain.profile.xy[0, :])) > GRID.step
+    assert lake.geometry.covers(geo.Point(fan.domain.arms[0].line.coords[-1]))
     outlet = dict(marks[lake.id].links)["outlet"]
     assert marks[outlet].geometry.distance(lake.geometry) < 0.01
     assert dict(marks[inlet.id].links)["drains-into"] == lake.id

@@ -87,7 +87,7 @@ def projections(w: World) -> Iterator[Mark]:
                 body.geometry,
                 {"pinned": body.pinned},
             )
-        seasonal = sheet.grid.above(np.equal(sheet.sea, 1).astype(float), 0.5)
+        seasonal = sheet.grid.above((np.equal(sheet.sea, 1) & w.marine).astype(float), 0.5)
         if not seasonal.is_empty:
             yield Mark(
                 identity(w.seed, "seasonal sea ice"), "ice", "seasonal-sea-ice", "Sea ice", seasonal
@@ -102,6 +102,10 @@ def physical(w: World) -> Iterator[Mark]:
 
 def coastlines(w: World) -> Iterator[Mark]:
     chains: dict[UUID, list[Geometry]] = defaultdict(list)
+    edited: Geometry = geo.Polygon()
+    if (network := w.find(Water)) and (shore := network.shores):
+        edited = shore.gain.union(shore.loss)
+        geo.prepare(edited)
     for m in w.land.land:
         o = m.origin
         attrs: Record = {"origin": o.margin, "form": o.form}
@@ -120,6 +124,8 @@ def coastlines(w: World) -> Iterator[Mark]:
         )
         for i, r in enumerate(m.reaches):
             line = r.line.difference(w.ice.drowned) if w.find(Ice) else r.line
+            if edited.intersects(line):
+                line = line.difference(edited)
             if line.is_empty:
                 continue
             yield Mark(
@@ -445,12 +451,60 @@ def falls(network: Water) -> Iterator[Mark]:
         )
 
 
+def river_mouths(network: Water) -> Iterator[Mark]:
+    mouths = {s.domain.host: s for s in addressable(network.mouths)}
+    for site in mouths.values():
+        m = site.domain
+        yield Mark(
+            site.id,
+            "rivers",
+            m.kind,
+            "River mouths",
+            site.geometry,
+            {
+                "form": m.form,
+                "stageM": m.stage,
+                "receiver": m.outlet,
+                "deliveredM3": m.delivered,
+                "retainedM3": m.retained,
+                "exposure": m.exposure,
+                "drift": m.drift,
+                "outlets": sum(a.terminal for a in m.arms),
+            },
+            links=(("on-river", m.host), ("drains-into", m.receiver)),
+        )
+        for arm in m.arms:
+            yield Mark(
+                arm.id,
+                "rivers",
+                "channel-surface",
+                "Watercourses",
+                arm.channel,
+                {
+                    "widthM": arm.width,
+                    "depthM": arm.depth,
+                    "flowShare": arm.share,
+                    "dischargeM3S": arm.share * m.discharge,
+                    "channelFormingM3S": arm.share * m.forming,
+                },
+                links=(("on-river", m.host), ("part-of", site.id)),
+            )
+
+
 def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[Mark]:
     yield from falls(network)
+    yield from river_mouths(network)
+    mouths = {s.domain.host: s for s in addressable(network.mouths)}
     channels: dict[int, UUID] = {}
     for river in addressable(network.rivers):
         reach = river.domain
         channels[reach.cells.item(0)] = river.id
+        outlet = mouths.get(river.id)
+        path = river.geometry
+        if outlet and outlet.domain.arms:
+            path = geo.MultiLineString(
+                [outlet.domain.approach, *(arm.line for arm in outlet.domain.arms)]
+            )
         width, depth = reach.dimensions
         links = (("drains-into", reach.downstream),) if reach.downstream else ()
         yield Mark(
@@ -458,7 +512,7 @@ def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[
             "rivers",
             "river",
             "Watercourses",
-            river.geometry,
+            path,
             {
                 "form": reach.form.key,
                 "hierarchy": hierarchy(reach.forming),
@@ -483,7 +537,7 @@ def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[
                 "rivers",
                 "channel-surface",
                 "Watercourses",
-                work.channel,
+                outlet.domain.upstream(work.channel, width) if outlet else work.channel,
                 links=host,
             )
         if (

@@ -396,7 +396,15 @@ def make_water(w: World, parent: World | None) -> World:
         w.salt.sample(grid, "dissolved"),
         rain.aridity,
     )
-    inputs = water.Inputs(w.seed, w.scale, run.water, w.land.waters, run.water_shaping.work)
+    inputs = water.Inputs(
+        w.seed,
+        w.scale,
+        run.water,
+        w.land.waters,
+        run.water_shaping.work,
+        w.ocean,
+        w.atmosphere.past,
+    )
     prior_water = parent.find(Water) if parent else None
     network = water.solve(inputs, ground, supply, prior_water)
     change = water.amendment(ground, network, prior_water)
@@ -408,7 +416,7 @@ def make_water(w: World, parent: World | None) -> World:
 
 def make_wonders(w: World, parent: World | None) -> World:
     grid = w.terrain.grid
-    exposed = ~(w.ice.marine | (w.ice.thickness > 0) | w.water.submerged())
+    exposed = ~(w.marine | (w.ice.thickness > 0) | w.water.submerged())
     ground = Surface(grid, np.where(exposed, w.terrain.heights, -np.inf))
     view = View(w.scale, w.domain, parent.water.period if parent else None)
     protected = hallowed.ice_barrier(w.hallowed.sample(grid, "sanctity"))

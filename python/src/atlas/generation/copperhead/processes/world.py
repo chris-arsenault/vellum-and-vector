@@ -12,7 +12,7 @@ from uuid import UUID
 
 import numpy as np
 
-from atlas.generation.copperhead.arrays import XY, Field, identity
+from atlas.generation.copperhead.arrays import XY, Field, Mask, identity
 from atlas.generation.copperhead.catalogues import glaciers
 from atlas.generation.copperhead.catalogues.fields import WAKE_C, Door, MarineForce, StormGround
 from atlas.generation.copperhead.catalogues.magic import (
@@ -141,8 +141,20 @@ class World:
     def ice(self) -> Ice:
         return self.read(Ice)
 
+    @property
+    def marine(self) -> Mask:
+        water = self.find(Water)
+        return water.shores.marine if water and water.shores else self.ice.marine
+
     @cached_property
     def land(self) -> Continents:
+        base = self.ice_coast()
+        water = self.find(Water)
+        if water and water.shores:
+            return base.amended(water.shores.gain, water.shores.loss)
+        return base
+
+    def ice_coast(self) -> Continents:
         original = self.read(Continents)
         sheet = self.find(Ice)
         if not sheet or sheet.drowned.is_empty:

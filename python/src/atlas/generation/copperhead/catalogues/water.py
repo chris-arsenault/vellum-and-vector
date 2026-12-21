@@ -69,6 +69,7 @@ class RiverWork(BaseModel):
     falls: tuple[RequiredFall, ...] = ()
     incision: float = Parameter(default=0.5, ge=0, le=1)
     floodplains: float = Parameter(default=0.6, ge=0, le=1)
+    deltas: float = Parameter(default=0.5, ge=0, le=1)
 
 
 class Controls(BaseModel):

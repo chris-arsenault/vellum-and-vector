@@ -24,6 +24,7 @@ def register_landforms(sub):
     water.add_argument("--resume", action="store_true", help="Reuse the local pre-water terrain")
     mouths = sub.add_parser("mouths", help="Compare river mouths, lake margins and former waterlines")
     mouths.add_argument("--seed", type=int, default=7)
+    mouths.add_argument("--checkpoint", type=Path, help="Inspect a generated Copperhead Water checkpoint")
     mouths.add_argument("--out", type=Path, default=DEFAULT_OUT / "mouths")
     rivers = sub.add_parser("river-work", help="Compare constructed reaches with generated valleys and falls")
     rivers.add_argument("--seed", type=int, default=7)
@@ -212,7 +213,12 @@ def main():
     elif args.cmd == "mouths":
         from .features import mouth_gallery
 
-        paths = mouth_gallery.render(args.out, args.seed)
+        if args.checkpoint:
+            from .features import mouth_maps
+
+            paths = mouth_maps.render(args.out, args.checkpoint)
+        else:
+            paths = mouth_gallery.render(args.out, args.seed)
     elif args.cmd == "river-work":
         from .features import river_gallery
 

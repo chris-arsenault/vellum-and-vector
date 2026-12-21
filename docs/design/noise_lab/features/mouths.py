@@ -4,6 +4,12 @@ from dataclasses import dataclass
 
 import numpy as np
 from atlas.generation.copperhead.arrays import Field, key
+from atlas.generation.copperhead.catalogues.mouths import (
+    BAR_SPACING,
+    Delivery,
+    banks,
+    spread,
+)
 from atlas.generation.copperhead.chance import Stream
 from scipy import ndimage as ndi
 from scipy.interpolate import CubicSpline
@@ -13,7 +19,6 @@ from .river_work import Reach, ramp, sample
 
 SPAN = 12000
 COAST = -1650
-BAR_SPACING = 275
 
 
 @dataclass(frozen=True)
@@ -121,33 +126,7 @@ class Landform:
         )
 
 
-@dataclass(frozen=True)
-class Supply:
-    """Available sediment in cubic metres, incident wave action and signed drift."""
-
-    volume: float
-    exposure: float = 0
-    drift: float = 0
-    slope: float = 0.0027
-    width: float = 272
-
-    @property
-    def retained(self):
-        return self.volume / (1 + 0.48 * self.exposure + 0.20 * abs(self.drift))
-
-    @property
-    def reach(self):
-        # A widening fan over a dipping bed has roughly cubic storage.
-        return (self.retained / self.slope) ** (1 / 3)
-
-    @property
-    def branching(self):
-        # How many channel widths of shallow shelf can the retained load fill?
-        room = self.reach / np.hypot(self.width, BAR_SPACING)
-        # A narrow stream cannot keep multiple cuts open through the bars.
-        strength = ramp(self.width / BAR_SPACING)
-        return ramp((room - 5) / 4.85) * strength * (1 - self.exposure) ** 2
-
+class Supply(Delivery):
     def arms(self, site: Shelf):
         """Split the trunk into two substantial passes before any smaller breakouts."""
         rng = Stream(key(site.reach.seed, "river mouth junctions"))
@@ -172,50 +151,13 @@ class Supply:
             "trunk", [(420, -7600), (-400, -4740), (160, -3310), (0, -2260)]
         )
         main = np.vstack((upstream[:-1], axis))
-        share = np.ones(len(main))
-        lines = [(main, share)]
-        side = np.sign(rng.uniform(-1, 1))
-        # Each successive breach needs more room. Long branches leave early.
-        for i, (threshold, station) in enumerate(
-            [(0.18, 0.23), (0.54, 0.51), (0.86, 0.83)]
-        ):
-            if power < threshold:
-                break
-            start = COAST + (station + rng.uniform(-0.12, 0.12)) * run
-            index = np.argmin(abs(main[:, 1] - start))
-            a = main[index]
-            # Resistant banks can confine a marginal breakout.
-            row = np.argmin(abs(site.reach.s[:, 0] - a[1]))
-            col = np.argmin(abs(site.reach.x[0] - a[0]))
-            if power < threshold * (1 + 0.35 * site.rock[row, col]):
-                break
-            if i == 0:
-                # A mature fork carries two substantial streams. Both swing
-                # away from the bar separating them.
-                maturity = ramp((power - threshold) / 0.55)
-                part = rng.uniform(0.35, 0.395) * (0.61 + 0.39 * maturity)
-                along = (main[index:, 1] - a[1]) / run
-                main[index:, 0] -= side * part * run * 0.61 * ramp(along / 0.74)
-            else:
-                part = share[index] * rng.uniform(0.10, 0.14)
-            share[index:] -= part
-            dx = run * side * rng.uniform(0.57, 0.98) * (1 - station) ** 0.64
-            dy = run * rng.uniform(1.12, 1.57) * (1 - station) ** 0.86
-            mid = a + [dx * rng.uniform(0.34, 0.68), dy * 0.52]
-            end = a + [dx + dy * heading, dy]
-            lines.append((site.path(f"pass {i}", [a, mid, end], 1.06), part))
-            side *= -1
-        return lines
 
+        def hardness(point):
+            row = np.argmin(abs(site.reach.s[:, 0] - point[1]))
+            col = np.argmin(abs(site.reach.x[0] - point[0]))
+            return site.rock[row, col]
 
-def spread(available, bed, ceiling, weight, area):
-    """Advance through preferred shallow sites until the incoming load runs out."""
-    room = np.maximum(ceiling - bed, 0)
-    order = np.argsort(-weight.ravel())
-    cost = np.cumsum(room.ravel()[order]) * area
-    threshold = np.interp(available, cost, weight.ravel()[order])
-    fill = room * ramp((weight - threshold + 0.09) / 0.18)
-    return fill * min(1.0, available / max(area * fill.sum(), 1.0))
+        return self.divide(main, (COAST, heading), rng, hardness, site.path)
 
 
 def spit(site: Shelf, supply: Supply):
@@ -298,37 +240,16 @@ def delta(site: Shelf, supply: Supply, receiving_bed: Field | None = None):
 
 
 def deposit_banks(site, supply, bed, lines, d, q, flow, depth):
-    # Build a broad apron against the old coast. Wave action rounds its front.
     run = max(supply.width, supply.reach)
-    t = np.maximum(0, site.offshore) / run
-    cross = np.abs(site.reach.x / run - 0.55 * supply.drift * t)
-    surf = supply.exposure
-    wedge = 0.87 * cross + 0.84 * t
-    rounded = np.hypot(0.87 * cross, 0.89 * t)
-    rank = -(1 - surf) * wedge - surf * rounded
-    # Flooding builds higher banks beside the active passes. Their lateral
-    # reach runs out downstream, leaving low backwaters between the levees.
-    taper = 1 - ramp(t / 1.4)
-    belt = (0.106 + 0.19 * taper) * run * q**0.25
-    near = np.exp(-d / belt)
-    rank += near * supply.branching * (0.88 + 0.46 * t)
-    # Deposits thin as the flow escapes into open water.
-    for line, _ in lines:
-        x, y = line[-1]
-        radius = np.hypot(site.reach.x - x, site.reach.s - y)
-        rank -= 0.94 * supply.branching * (1 - ramp(radius / (0.21 * run)))
-    rank += (0.83 * site.wash + 0.24 * site.grain - 0.12 * site.rock) * (
-        1 - 0.81 * surf
+    rank, bank, near = banks(
+        supply,
+        (site.reach.x, site.reach.s, site.offshore),
+        (d, q),
+        [line[-1] for line, _ in lines],
+        (site.wash, site.grain, site.rock),
     )
     if supply.drift and supply.volume:
         rank += spit(site, supply) * 1.15
-    bank = (
-        0.22
-        + 0.71 * surf
-        + 1.72 * near**1.4
-        + 0.35 * (1 - supply.branching)
-        + (1 - surf * 0.65) * (5.2 * site.wash + 1.38 * site.grain - 0.63 * site.rock)
-    )
     # A former course on the quieter side of the lobe survives in fragments
     # where newer levees have yet to bury it.
     if len(lines) > 1:

@@ -134,12 +134,18 @@ def amendment(bed: Ground, water: Water, parent: Water | None) -> Field:
     collar = parent.grid.step * min(c - a, d - b) / (parent.grid.step + min(c - a, d - b))
     weight = np.tanh(3 * inside / collar)
     local = water.change
-    return np.where(allowed(bed, water), weight * local + (1 - weight) * inherited, local)
+    free = allowed(bed, water)
+    if water.shores:
+        free &= ~water.shores.worked
+    return np.where(free, weight * local + (1 - weight) * inherited, local)
 
 
 def validate(bed: Ground, water: Water, change: Field, turned: Field) -> Field:
     """Keep the finished stage out of held pools and protected cells after diversion."""
     result = np.where(allowed(bed, water), turned, change)
+    if water.shores:
+        # The reserved waterline and navigable beds outrank displaced rims.
+        result[water.shores.worked] = change[water.shores.worked]
     if water.channel_cells is not None:
         core = water.channel_cells
         result.ravel()[core] = np.minimum(result.ravel()[core], change.ravel()[core])

@@ -53,7 +53,7 @@ BANDS = (
     Band(
         "raster:sea-ice",
         "Sea ice",
-        lambda w: w.ice.sea,
+        lambda w: np.where(w.marine, w.ice.sea, 0.0),
         "category",
         ("None", "Seasonal", "Perennial"),
     ),
@@ -173,9 +173,7 @@ def rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
     )
     sheet = w.ice
     water = (
-        grid.nearest(sheet.marine.astype(float), x, y, wraps=w.wraps)[::-1]
-        .astype(np.uint8)
-        .tobytes()
+        grid.nearest(w.marine.astype(float), x, y, wraps=w.wraps)[::-1].astype(np.uint8).tobytes()
     )
     thickness = memoryview(
         np.ascontiguousarray(sheet.cover(x, y)[::-1] / 1000, dtype=np.float32).reshape(-1)
