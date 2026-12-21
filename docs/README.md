@@ -36,6 +36,7 @@
 | Document                                | Contents                                            |
 | --------------------------------------- | --------------------------------------------------- |
 | [Copperhead — Generation V3](design/copperhead.md) | Operational and algorithmic parity with V2, shared designs and migration criteria |
+| [Ecosystems in Copperhead](design/copperhead-ecosystems.md) | Proposed stage that settles soil, biome and living cover together |
 | [Architecture decisions](adr/README.md) | Every ADR with its status, date and what it governs |
 | [Backlog](backlog.md)                   | Planned work that is not built                      |
 | [Changelog](../CHANGELOG.md)            | Shipped behavior by version                         |

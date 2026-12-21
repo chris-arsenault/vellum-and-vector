@@ -220,6 +220,31 @@ compares the crop edge with the inherited terrain change. Shading and
 colours belong to the lab. The longitudinal plots use the surveyed
 courses, which can resolve ledges narrower than one elevation pixel.
 
+## Ecosystems
+
+Run `scripts/science ecosystems --seed 7` for the constructed studies and
+`scripts/science ecosystems --checkpoint PATH` with a Copperhead Water
+checkpoint for a world. Sheets go to `.artifacts/noise-lab/out/ecosystems`.
+
+| Sheet                        | What to look for                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------- |
+| `climates`                   | Which cover can last at each warmth and rainfall on four grounds. Hatching marks a contest    |
+| `landscapes`                 | One landscape under six climates, with its soil. The hollow turns from peat to salt to mire   |
+| `mushrooms`                  | Dry caps over a buried river, a drowned mire and a mushroom forest, each with a cross-section |
+| `feedback`                   | The same land with and without growth changing its soil and rain                              |
+| `character`                  | The same land with grass, fungi or conifers favoured                                          |
+| `world_cover`, `world_soils` | Coherent landscapes and rare soils                                                            |
+| `world_characters`           | One world under three draws of character, with the share of ordinary country in each          |
+| `world_fungus`               | The southernmost large continent given to fungi, with the causes that kept them out printed   |
+
+[Parts](features/ecosystem_parts.py) holds the traits,
+[ecosystems](features/ecosystems.py) the rule and
+[sites](features/ecosystem_sites.py) the constructed land and the world reader.
+The design is in [Ecosystems in Copperhead](../copperhead-ecosystems.md).
+
+Coastal rain in a world comes from Climate's coarse stations, where sea
+stations are far wetter than land. Some coastal borders follow that grid.
+
 ## River mouths and former shores
 
 Run `scripts/science mouths --seed 7` and open
