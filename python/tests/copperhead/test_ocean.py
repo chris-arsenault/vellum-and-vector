@@ -10,7 +10,7 @@ from worlds import calm
 
 from atlas.generation import checkpoint
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.fields import WAKE_C, MarineForce
+from atlas.generation.copperhead.catalogues.fields import WAKE_C, BeamOrigin, MarineForce
 from atlas.generation.copperhead.catalogues.magic.fields import Locus, Pressure
 from atlas.generation.copperhead.catalogues.magic.pressure import marine_force
 from atlas.generation.copperhead.grid import Grid
@@ -218,6 +218,34 @@ def test_a_storm_needs_cold_air_grows_over_fire_and_is_pinned_by_aurora() -> Non
     assert strength(30, zero, zero)[21] < 0.1 < plain[21]
     assert strength(5, 3 * inland, zero)[beyond] > plain[beyond] + 0.2
     assert strength(5, zero, inland)[beyond] < 0.1
+
+
+def test_a_storm_circling_over_fire_uses_up_the_heat_and_ends() -> None:
+    grid = Grid.cover(PLANET.bounds, 100000)
+    x, y = grid.points()
+    wind = air(grid, x * 0 + 1e5)
+    dx, dy = x - 3e6, y - 1.5e6
+    away = np.maximum(np.hypot(dx, dy), 1.0)
+    round_and_round = replace(
+        wind.surface,
+        east=(-dy - 0.2 * dx) / away,
+        north=(dx - 0.2 * dy) / away,
+        speed=np.ones_like(x),
+    )
+    wind = replace(wind, surface=round_and_round)
+    shore = continents.Coast(Surface(grid, wind.height_m), x * 0 + 1e5, np.ones_like(x))
+    land = Continents(3, PLANET, (Landmass(UUID(int=1), geo.box(*PLANET.bounds)),))
+    chart = marine(land, shore, wind, pressure(grid, x * 0)).marine_chart()
+    origin = BeamOrigin(SOURCE, (3.3e6, 1.5e6), (3.3e6, 1.5e6), (0.0, 1.0), 1.0)
+    hot = climate.StormGround(x * 0, x * 0 + 5, x * 0)
+    cold = climate.StormGround(x * 0, x * 0, x * 0)
+    fed = chart.storm(origin, origin.centre, x * 0 + 0.5, hot)
+    unfed = chart.storm(origin, origin.centre, x * 0 + 0.5, cold)
+    assert fed is not None
+    assert unfed is not None
+    assert max(fed.powers) > max(unfed.powers) + 0.2
+    assert fed.path.length > unfed.path.length
+    assert fed.powers[-1] <= 0.2
 
 
 def test_a_front_chills_the_shelf_and_leaves_a_warm_wake_in_the_deep() -> None:

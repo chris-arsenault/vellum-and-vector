@@ -196,11 +196,15 @@ class MarineChart:
     def storm(
         self, origin: BeamOrigin, birth: XY, brewing: Field, ground: StormGround
     ) -> Storm | None:
-        """Follow the wind from a storm's birthplace until it is spent."""
+        """Follow the wind from a storm's birthplace until it is spent.
+
+        A storm takes up the heat it crosses, so one that circles back finds the ground cold.
+        """
         wind = self.wind
         step = wind.grid.step
         frame = self.scale.frame
         ground_m = np.maximum(self.height_m, 0.0)
+        heat = ground.heat.copy()
 
         def read(field: Field, at: XY) -> float:
             px, py = np.array([at[0]]), np.array([at[1]])
@@ -209,6 +213,7 @@ class MarineChart:
         x, y = birth
         power = read(brewing, birth)
         points, powers = [birth], [power]
+        travelled, chilled = [0.0], 0
         while power > SPENT:
             flow = wind.sample(np.array([x]), np.array([y]))
             speed = flow.speed.item()
@@ -224,7 +229,12 @@ class MarineChart:
             climb = max(0.0, read(ground_m, here) - read(ground_m, last))
             reach = STORM_OVER_LAND_M if read(self.coast, here) > 0 else STORM_AT_SEA_M
             pinned = read(ground.curtains, here) / STORM_RESPONSE_M
-            fed = tanh(read(ground.heat, here)) / STORM_RESPONSE_M
+            travelled.append(travelled[-1] + ds * speed)
+            # The ground still under the storm is warm. What lies behind it is not.
+            while travelled[-1] - travelled[chilled] > 2 * step:
+                self.chill(heat, points[chilled])
+                chilled += 1
+            fed = tanh(read(heat, here)) / STORM_RESPONSE_M
             power *= exp(-ds * speed * (1 / reach + pinned) - climb / BARRIER_M)
             power += (1 - power) * (1 - exp(-ds * speed * fed))
             points.append(here)
@@ -239,6 +249,16 @@ class MarineChart:
             origin.id,
             tuple(powers),
         )
+
+    def chill(self, heat: Field, at: XY) -> None:
+        """Take the heat from the stations round a point."""
+        grid = self.wind.grid
+        i = int(np.floor((at[0] - grid.x.item(0)) / grid.step))
+        j = int(np.floor((at[1] - grid.y.item(0)) / grid.step))
+        rows = np.clip([j, j + 1], 0, heat.shape[0] - 1)
+        columns = np.array([i, i + 1])
+        columns = columns % heat.shape[1] if self.wind.wraps else columns.clip(0, heat.shape[1] - 1)
+        heat[np.ix_(rows, columns)] = 0.0
 
     def storminess(self, storms: tuple[Storm, ...]) -> Field:
         """The strongest storm passing each station, fading away from its track."""

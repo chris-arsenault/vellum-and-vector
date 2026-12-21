@@ -4,6 +4,9 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Some Copperhead worlds never finished generating, because a storm circled over Fire without
+  end. A storm now uses up the heat it crosses.
+
 - New Copperhead worlds have living landscapes. Each family of forest, jungle, swamp, desert,
   grassland, moor and mushroom country has a few great places and some lesser ones, and every
   place has something its relatives lack: a mushroom forest where the rain gathers, a steppe
