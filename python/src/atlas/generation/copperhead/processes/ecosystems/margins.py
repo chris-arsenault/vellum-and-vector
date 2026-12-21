@@ -9,9 +9,9 @@ from scipy.special import ndtr
 from atlas.generation.copperhead.arrays import Field, Indices, Mask, key
 from atlas.generation.copperhead.catalogues.ecosystems import (
     ALL,
+    EVERY,
     OPEN_SKY,
     SHARED,
-    SHARED_ROWS,
 )
 from atlas.generation.copperhead.catalogues.ecosystems.assembly import ORDINARY
 from atlas.generation.copperhead.catalogues.ecosystems.parts import COPING, DOMINANTS
@@ -195,12 +195,12 @@ class Between:
         points = np.column_stack(c.points)
         points += strays(key(c.seed, "remembered"), points, found.grid.step, c.step)
         shares = {
-            name: found.growing(rows, *points.T)
-            for name, rows in zip(ALL.names, ALL.rows, strict=True)
+            name: found.growing(np.flatnonzero(name == EVERY.plain), *points.T)
+            for name in ALL.names
         }
         return KEPT * np.stack([shares[m.name] for m in SHARED.members])
 
     def common(self, g: Ground, lime: Field, river_m: Field) -> Indices:
         """The row of the whole catalogue that ordinary country carries on each cell."""
         lean = self.fortune() + self.quiet(g, lime, river_m) + self.seeded() + self.remembered()
-        return SHARED_ROWS[contested(g, self.country, SHARED, np.exp(lean))]
+        return ALL.where(SHARED)[contested(g, self.country, SHARED, np.exp(lean))]

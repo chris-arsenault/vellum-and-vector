@@ -27,6 +27,11 @@ class Evidence(NamedTuple):
     river_m: Field
     mean_c: Field
 
+    def named(self) -> Indices:
+        """The row in `SOILS` that each cell answers to."""
+        tests = np.stack([soil.test(self) for soil in SOILS])
+        return np.argmax(tests, axis=0).astype(np.int64)
+
 
 type Bounds = Mapping[str, float]
 ANY: Bounds = MappingProxyType({})
@@ -67,8 +72,3 @@ SOILS = (
     Soil("red earth", above={"mean_c": 19, "leach": 0.25}),
     Soil("brown earth"),
 )
-
-
-def named(evidence: Evidence) -> Indices:
-    tests = np.stack([soil.test(evidence) for soil in SOILS])
-    return np.argmax(tests, axis=0).astype(np.int64)

@@ -4,10 +4,11 @@ from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
-from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field, Mask
+from atlas.generation.copperhead.catalogues.ecosystems import DIFFERENCES
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS
+from atlas.generation.copperhead.products.ecosystems import Felt
 from atlas.generation.materials.rock import Rock
 
 from .land import ramp
@@ -15,9 +16,6 @@ from .survey import Survey
 
 # The country someone compares a place's weather with.
 AROUND_M = 280_000.0
-# Magic sites are small. The country within a day or two of one still shows it.
-LIT_M = 40_000.0
-FELT = 0.05
 # How much of the ground beside it has to be a dead river's.
 CHANNELLED = 0.12
 # Reach over which hills wall a lowland in, and over which lakes gather.
@@ -29,13 +27,7 @@ BESIDE = 1.5
 @dataclass(frozen=True)
 class Signs:
     survey: Survey
-
-    def lit(self, magic: Field) -> Field:
-        felt = magic >= FELT
-        if not felt.any():
-            return np.zeros_like(magic)
-        away = np.asarray(ndi.distance_transform_edt(~felt), dtype=np.float64)
-        return ramp(1.6 - away * self.survey.step / LIT_M)
+    felt: Felt
 
     def rock(self, *kinds: Rock) -> Field:
         rows = [ROCK_KEYS.index(k) for k in kinds]
@@ -101,14 +93,8 @@ class Signs:
         }
 
     def magic(self) -> dict[str, Field]:
-        spells = self.survey.inputs.spells
-        return {
-            "aurora-lit": ramp((spells.aurora - 0.25) / 0.35),
-            "Greenwood roots": self.lit(spells.greenwood),
-            "Salt crystal": self.lit(spells.salt),
-            "captured Fire": self.lit(spells.fire),
-            "Hallowed": self.lit(spells.hallowed),
-        }
+        felt = self.felt._asdict()
+        return {k: felt[d.magic] for k, d in DIFFERENCES.items() if d.magic is not None}
 
     def all(self) -> dict[str, Field]:
         """One field for each difference in the catalogue."""

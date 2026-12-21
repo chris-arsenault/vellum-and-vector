@@ -4,13 +4,15 @@ An ecosystem lasts where no rival can get a foothold on the soil it keeps and
 outgrow it. Where several last, they spread from the ground only they can hold.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import atlas_native
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, Indices, Mask, buffer, unpack
-from atlas.generation.copperhead.catalogues.ecosystems import Assembly
+from atlas.generation.copperhead.catalogues.ecosystems import EVERY, Assembly, Magic
 from atlas.generation.copperhead.grid import components
 
 from .land import Country, ramp
@@ -22,6 +24,7 @@ FOOTHOLD = 0.15
 TENURE = 1.18
 # Litter that drifts into standing water from the country around it.
 DRIFT_M = 0.12
+NO_MAGIC: Mapping[Magic, Field] = MappingProxyType({})
 # Cells judged at a time, so each batch stays in the processor's cache.
 BLOCK = 4096
 
@@ -198,32 +201,70 @@ def contested(g: Ground, country: Country, a: Assembly, favour: Field) -> Indice
 
 
 @dataclass(frozen=True)
-class Vigour:
-    """How well each named landscape could do on each cell, were it given the ground."""
+class Doing:
+    """How well one landscape could do on some of the cells, and its best version on each."""
 
-    names: tuple[str, ...]
-    member: Indices
+    cells: Indices
     fit: Field
+    member: Indices
+
+
+def doing(g: Ground, a: Assembly) -> tuple[Indices, Field]:
+    """The best version of each named landscape on each cell, and how well it could do there."""
+    fits: list[Field] = []
+    best: list[Indices] = []
+    t = a.traits
+    for b in blocks(g.rain_m.size):
+        here = g.at(b)
+        soil = settle(here, t)
+        own = growth(here, t, soil, soil.unmet)
+        strength = own * t.stature
+        # Doing well counts for more where nothing does much better.
+        worth = own * np.sqrt(strength / np.maximum(strength.max(axis=0), 1e-9))
+        best.append(np.stack([r[worth[r].argmax(axis=0)] for r in a.rows]))
+        fits.append(np.stack([worth[r].max(axis=0) for r in a.rows]))
+    return np.concatenate(best, axis=1), np.concatenate(fits, axis=1)
+
+
+@dataclass(frozen=True)
+class Vigour:
+    """How well each named landscape could do on each cell, were it given the ground.
+
+    Growth that has taken up a magic is judged only where that magic is felt.
+    """
+
+    size: int
+    found: Mapping[str, Doing]
 
     @classmethod
-    def judge(cls, g: Ground, a: Assembly) -> "Vigour":
-        fits: list[Field] = []
-        best: list[Indices] = []
-        t = a.traits
-        for b in blocks(g.rain_m.size):
-            here = g.at(b)
-            soil = settle(here, t)
-            own = growth(here, t, soil, soil.unmet)
-            strength = own * t.stature
-            # Doing well counts for more where nothing does much better.
-            worth = own * np.sqrt(strength / np.maximum(strength.max(axis=0), 1e-9))
-            best.append(np.stack([r[worth[r].argmax(axis=0)] for r in a.rows]))
-            fits.append(np.stack([worth[r].max(axis=0) for r in a.rows]))
-        return cls(a.names, np.concatenate(best, axis=1), np.concatenate(fits, axis=1))
+    def judge(cls, g: Ground, strengths: Mapping[Magic, Field] = NO_MAGIC) -> "Vigour":
+        size = g.rain_m.size
+        found: dict[str, Doing] = {}
+        for magic, strength in {(): np.ones(size), **strengths}.items():
+            cells = np.flatnonzero(strength)
+            if not cells.size and magic:
+                continue
+            rows = np.array([i for i, m in enumerate(EVERY.members) if m.magic == magic])
+            some = EVERY.some(rows)
+            best, fit = doing(g.at(cells), some)
+            # The magic is one more thing the growth cannot do without.
+            fit = np.minimum(fit, strength[cells])
+            for name, member, how in zip(some.names, best, fit, strict=True):
+                found[name] = Doing(cells, how, rows[member])
+        return cls(size, found)
+
+    def best(self, name: str) -> float:
+        return float(self.found[name].fit.max()) if name in self.found else 0.0
 
     def of(self, name: str) -> Field:
-        return self.fit[self.names.index(name)]
+        result = np.zeros(self.size)
+        if name in self.found:
+            result[self.found[name].cells] = self.found[name].fit
+        return result
 
     def version(self, name: str) -> Indices:
-        """The best undergrowth and way of growing for a landscape on each cell."""
-        return self.member[self.names.index(name)]
+        """The best undergrowth and way of growing for a landscape, or -1 where none could be."""
+        result = np.full(self.size, -1, dtype=np.int64)
+        if name in self.found:
+            result[self.found[name].cells] = self.found[name].member
+        return result

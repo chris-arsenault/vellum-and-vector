@@ -445,10 +445,12 @@ def make_ecosystems(w: World, parent: World | None) -> World:
     )
     spells = ecosystems.Spells(
         w.aurora.incident,
+        w.dislocation.material(w.aurora.crystal),
         w.greenwood.sample(grid, "vitality"),
         w.salt.sample(grid, "deposit"),
         w.fire.sample(grid, "energy"),
         w.hallowed.sample(grid, "sanctity"),
+        w.pressure.intensity,
     )
     inputs = ecosystems.Inputs(
         w.seed,
@@ -461,6 +463,7 @@ def make_ecosystems(w: World, parent: World | None) -> World:
         w.ice,
         weather,
         spells,
+        w.veil.openings,
         w.run.ecosystems,
     )
     return w.adding(ecosystems.develop(inputs, parent.find(Ecosystems) if parent else None))

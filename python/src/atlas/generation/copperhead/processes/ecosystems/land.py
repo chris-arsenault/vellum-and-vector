@@ -104,9 +104,21 @@ class Country:
     def graph(self) -> memoryview[float]:
         return buffer(self.links.astype(np.float64))
 
+    def width(self, reach_m: float) -> int:
+        """Cells across the running mean that spreads values this far."""
+        return max(round(float(np.sqrt(6 * (reach_m / self.step) ** 2 + 1))), 1)
+
+    @cached_property
+    def border(self) -> Mask:
+        """Cells a blur repeats, because the map stops beside them."""
+        rows, cols = self.shape
+        row, col = np.divmod(self.cells, cols)
+        ends = (row == 0) | (row == rows - 1)
+        return ends if self.wraps else ends | (col == 0) | (col == cols - 1)
+
     def blur(self, values: Field, reach_m: float) -> Field:
         # Two passes of a running mean fall away like a bell and cost the same at any width.
-        width = max(round(float(np.sqrt(6 * (reach_m / self.step) ** 2 + 1))), 1)
+        width = self.width(reach_m)
         spread = self.raster(values)
         for _ in range(2):
             spread = ndi.uniform_filter(spread, width, mode=self.edges)

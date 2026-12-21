@@ -4,7 +4,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from atlas.generation.copperhead.catalogues.ecosystems import ALL, OPEN_SKY, SOILS, WILDS
+from atlas.generation.copperhead.catalogues.ecosystems import EVERY, LANDSCAPES, OPEN_SKY, SOILS, WILDS
 from atlas.generation.copperhead.catalogues.ecosystems.assembly import COMMON
 from atlas.generation.copperhead.processes.ecosystems.land import Country
 from atlas.generation.copperhead.processes.ecosystems.margins import Presence
@@ -30,6 +30,12 @@ HUES = {
     "mushroom": ("#c2358f", "#7435a8", "#ee5a6f", "#a99af0"),
 }
 KIND = {k: c for w in WILDS for k, c in zip(w.kinds, HUES[w.key], strict=True)}
+KIND |= {k: HUES[w.key][-1] for w in WILDS for k in w.stirred}
+# Growth keeps some of its own colour under the magic it has taken up.
+MAGIC = {
+    "fire": "#ff5a26", "aurora": "#62e6e8", "pressure": "#6f8fe8", "salt": "#fff3dc",
+    "greenwood": "#35e06a", "hallowed": "#ffd45a",
+}
 # Quiet country is pale, so that places stand out from it.
 PLAIN = {
     "grass": "#b7bf97", "dry grass": "#c9c09b", "cold grass": "#b9bba2", "scrub": "#b3a688",
@@ -52,7 +58,10 @@ class Finished:
         cells = np.flatnonzero(self.made.exposed)
         self.country = Country(grid, cells, np.ones(cells.size), w.wraps, w.chart, w.seed)
         self.presence = Presence.felt(self.country, self.made.places)
-        self.kinds = np.array([m.name for m in ALL.members])[self.made.cover.ravel()[cells]]
+        members = self.made.cover.ravel()[cells]
+        self.kinds = EVERY.plain[members]
+        self.magic = np.array(["+".join(m.magic) for m in EVERY.members])[members]
+        self.strange = self.country.at(self.made.strange)
 
     @property
     def places(self):
@@ -86,10 +95,21 @@ class Finished:
             return self.painted(quiet, grow)
         # Full colour is a place's own growth. Other ground near it takes only a tint.
         felt, near = self.presence.most[:, None], self.presence.ground.argmax(axis=0)
-        kinds = np.array([s.domain.kind for s in self.places])
+        kinds = np.array([LANDSCAPES[s.domain.kind].plain for s in self.places])
         hue = np.array([rgb(KIND[k]) for k in kinds])[near]
         own = (kinds[near] == self.kinds)[:, None] & (felt > 0)
         return self.painted(quiet + np.where(own, 0.55 + 0.45 * felt, 0.35 * felt) * (hue - quiet), grow)
+
+    def enchanted(self, grow: int = 3):
+        """Plain country in grey, and growth with magic in it by that magic."""
+        base = np.array([rgb(PLAIN.get(COMMON.get(n, n), "#b5b1aa")) for n in self.kinds])
+        base = 0.55 * (0.35 * base + 0.65 * base.mean(axis=1, keepdims=True))
+        for magic in np.unique(self.magic[self.magic != ""]):
+            here = self.magic == magic
+            hue = np.mean([rgb(MAGIC[m]) for m in magic.split("+")], axis=0)
+            base[here] = hue
+        base[self.strange] = rgb("#e04fe8")
+        return self.painted(base, grow)
 
     def classes(self, values, names, palette, grow: int):
         return self.painted(np.array([rgb(palette[n]) for n in names])[values], grow)
@@ -136,7 +156,7 @@ def gazetteer(fig, keyed, top: float, columns: int = 4):
     rows = -(-len(keyed) // columns)
     for n, (number, p) in enumerate(keyed):
         x, y = 0.035 + 0.236 * (n // rows), (top - 0.205 * (n % rows)) / height
-        fig.text(x, y, f"{number}", color=KIND[p.kind], fontsize=9.5, weight="bold")
+        fig.text(x, y, f"{number}", color=KIND[LANDSCAPES[p.kind].plain], fontsize=9.5, weight="bold")
         fig.text(x + 0.014, y, p.title, color=WHITE if p.great else "#b9c7cf", fontsize=9.5)
         fig.text(x + 0.218, y, f"{p.area_m2 / 1e9:,.0f}k", color=CYAN, fontsize=8.5, ha="right")
 
@@ -151,6 +171,24 @@ def world(path: Path, f: Finished):
     gazetteer(fig, label(ax, f, 3), 3.05)
     held = np.mean(f.presence.owner >= 0)
     fig.text(0.965, 0.922, f"Places {held:.0%}   /   in between {f.between.mean():.0%}   /   quiet {f.quiet.mean():.0%}",
+             color=AMBER, fontsize=12, ha="right")
+    save(fig, path)
+
+
+def magic(path: Path, f: Finished):
+    """Where growth has taken up a magic, and the places that made."""
+    made = [i for i, s in enumerate(f.places) if LANDSCAPES[s.domain.kind].magic]
+    fig = sheet("Where living things have taken up magic",
+                "Colour shows growth changed by a magic   /   Named places are landscapes that magic made   /   Everything else is grey",
+                f.world.seed, 12.6, 19)
+    ax = panel(fig, 0, f.enchanted(), "", cols=1, rows=1.2)
+    x, _, w, h = ax.get_position().bounds
+    ax.set_position([x, 0.905 - h, w, h])
+    f.presence = Presence(tuple(f.places[i] for i in made), f.presence.ground[made])
+    label(ax, f, 3, every=True)
+    names = [m.capitalize() for m in MAGIC] + ["Two together, blended", "Through a Veil tear"]
+    legend(fig, names, dict(zip(names, [*MAGIC.values(), "#b0a070", "#e04fe8"], strict=True)), 1.0, 8)
+    fig.text(0.965, 0.915, f"{np.mean(f.magic != ''):.1%} of the land   /   {len(made)} magical places",
              color=AMBER, fontsize=12, ha="right")
     save(fig, path)
 
@@ -208,7 +246,8 @@ def drawn(job):
 def render(out: Path, checkpoint: Path, region: Path | None = None) -> list[Path]:
     """Draw a finished world, and a map refined from it if there is one."""
     out.mkdir(parents=True, exist_ok=True)
-    jobs = [(world, out / "places.png", checkpoint), (ground, out / "places_ground.png", checkpoint)]
+    jobs = [(world, out / "places.png", checkpoint), (ground, out / "places_ground.png", checkpoint),
+            (magic, out / "places_magic.png", checkpoint)]
     if region:
         jobs.append((closer, out / "places_region.png", checkpoint, region))
     with ProcessPoolExecutor(len(jobs)) as pool:

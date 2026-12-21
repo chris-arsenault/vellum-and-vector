@@ -4,6 +4,14 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Magic changes what grows in new Copperhead worlds. Forest, grass, scrub, moss, reeds, mushrooms
+  and desert each take up Fire, Aurora, Pressure, Salt, Greenwood or Hallowed ground in their own
+  way, and ten pairs of magics make something new where they meet. Jungle can stand in frost
+  beside hot stone, and growth from one end of a Veil tear takes hold at the other. The new
+  surface Magic in living cover shows where. Copperhead maps made before this change stay
+  viewable but cannot be refined or rerun, so generate a new world.
+  [Magic in ecosystems](docs/design/copperhead-ecosystems.md#magic)
+
 - Some Copperhead worlds never finished generating, because a storm circled over Fire without
   end. A storm now uses up the heat it crosses.
 

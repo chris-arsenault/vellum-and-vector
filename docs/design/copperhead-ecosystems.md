@@ -99,21 +99,46 @@ region keeps the places it was given.
 ## Magic
 
 Climate and water already carry Aurora cooling, Pressure storms and Greenwood
-springs, so this process reads them there. It also reads two effects directly.
-Greenwood roots supply buried water and dead matter, and Salt deposits make the
-ground round them salt. Aurora, Greenwood, Salt, Fire and Hallowed ground can each
-be what sets a place apart.
+springs, so this process reads them there. Greenwood roots also supply buried
+water and dead matter, and Salt deposits make the ground round them salt.
+
+**Growth takes up magic.** A magic is a fourth part that any dominant can take.
+It lifts one limit, adds one need, and changes the form and the ground.
+
+| Magic     | What it lifts                                 | What it costs                        | How it spreads from its site   |
+| --------- | --------------------------------------------- | ------------------------------------ | ------------------------------ |
+| Fire      | Frost. Growth and rot run fast                | More water, and more fires           | A warm halo, and down rivers   |
+| Aurora    | Cold. Growth is slow, sparse and part crystal | Mild winters, where the light drains | Only as far as the light falls |
+| Pressure  | Drought, by drinking fog                      | Height                               | Ashore, with the fog           |
+| Salt      | Salt ground. The dead stand and never rot     | A starved soil                       | Blown over dry ground          |
+| Greenwood | Climate, a little of every limit              | Deep ground, and no way into desert  | Through rooted ground          |
+| Hallowed  | Fire, herds and axes                          | It turns every other magic aside     | It keeps to the sanctuary      |
+
+Where two of the first five are both strong they meet, and a meeting has an
+effect that neither has alone. Fog on hot stone keeps growth wet and stops
+fires. Aurora and Salt together leave nothing able to finish dying.
+
+**It shows in two ways.** A family can choose a magical landscape as one of its
+places, great or small, and those keep the same margins as any other. Elsewhere
+common growth changes in patches wherever a magic is strong, and the patches
+thin out as it fades. Where no magic is felt, nothing changes.
+
+**Veil works differently.** Growth from one mouth of a tear stands round the
+other, in the air that comes through with it, so a patch of jungle can stand in
+tundra. A tear with no partner opens on one of the world's places. A region
+keeps what its parent saw come through.
 
 ## On the map
 
 **World.** Places are published in the Biomes layer with what sets them apart.
 Stretches of black earth, bottomland, peat and salt crust are published in Soils.
-Living cover, soil, fertility, standing water and dead matter are surface
-fields, so quiet ground answers inspection without an outline. The fields and
+Living cover, the magic in it, soil, fertility, standing water and dead matter
+are surface fields, so quiet ground answers inspection without an outline. The fields and
 the published edges come from one result.
 
 **Region.** A region keeps its parent's places and their identities. Its borders
-follow the parent's with bends the parent was too coarse to show. Rivers, wet
+follow the parent's with bends the parent was too coarse to show. Magic from
+beyond the edge comes from the parent. Rivers, wet
 hollows and slopes are read again at the finer scale, and common country leans
 towards what the parent found growing there. Silt and weather from beyond the
 edge come from the parent.

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from atlas.generation.copperhead.arrays import Indices, identity, key
-from atlas.generation.copperhead.catalogues.ecosystems import ALL, SOILS, Evidence, named
+from atlas.generation.copperhead.catalogues.ecosystems import ALL, SOILS, Evidence
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.processes.ecosystems import under
 from atlas.generation.copperhead.processes.ecosystems.contest import Stands, contested
@@ -50,7 +50,7 @@ class Outcome:
         soil = under(g, member)
         found = Evidence(g.mantle_m + soil.organic_m, soil.organic_m, g.salt, soil.wet, soil.fertility,
                          soil.leach, site.silt_m, site.river_m, g.mean_c)
-        return cls(member, stand, soil, named(found))
+        return cls(member, stand, soil, found.named())
 
 
 def rgb(colour: str) -> np.ndarray:
@@ -276,6 +276,9 @@ def mushrooms(path, seed, dry, wet, tall):
 
 
 def render(out: Path, seed: int):
+    # The magic sheet borrows this sheet's colours.
+    from . import ecosystem_magic_gallery
+
     out.mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor(6) as pool:
         basins = list(pool.map(settled, [(seed, w) for w in WEATHERS]))
@@ -284,4 +287,4 @@ def render(out: Path, seed: int):
     climates(paths[0], seed)
     landscapes(paths[1], seed, basins)
     mushrooms(paths[2], seed, by[ARID.name], by[TROPICAL.name], by[TEMPERATE.name])
-    return paths
+    return [*paths, *ecosystem_magic_gallery.render(out, seed)]

@@ -2,12 +2,13 @@
 
 from dataclasses import dataclass
 from typing import NamedTuple
+from uuid import UUID
 
 import numpy as np
 from scipy import ndimage as ndi
 
-from atlas.generation.copperhead.arrays import Field, Indices, Mask
-from atlas.generation.copperhead.catalogues.ecosystems import ALL, DIFFERENCES, SOILS
+from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask
+from atlas.generation.copperhead.catalogues.ecosystems import DIFFERENCES, EVERY, SOILS
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.subjects import Family
 
@@ -46,7 +47,9 @@ class Place:
     @property
     def title(self) -> str:
         kind = self.kind[0].upper() + self.kind[1:]
-        return f"{kind} {DIFFERENCES[self.difference].words}"
+        difference = DIFFERENCES[self.difference]
+        # The name of a landscape already says which magic is in it.
+        return f"{kind} {difference.words}" if difference.magic is None else kind
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,38 @@ class Downwind(NamedTuple):
     grains: Field
 
 
+class Felt(NamedTuple):
+    """Each magic as growth feels it, from nought to one, with nought on water and ice."""
+
+    fire: Field
+    aurora: Field
+    pressure: Field
+    salt: Field
+    greenwood: Field
+    hallowed: Field
+
+
+class Weather(NamedTuple):
+    """The air on the other side of a tear."""
+
+    summer_c: float
+    winter_c: float
+    rain_m: float
+    demand_m: float
+    contrast: float
+
+
+@dataclass(frozen=True)
+class Stranger:
+    """Growth that came through a tear in the world, with the air it came in."""
+
+    id: UUID
+    point: XY
+    # A row of the catalogue of ecosystems.
+    member: int
+    weather: Weather
+
+
 @dataclass(frozen=True)
 class Ecosystems:
     grid: Grid
@@ -86,13 +121,17 @@ class Ecosystems:
     soil: Indices
     earth: Earth
     downwind: Downwind
+    felt: Felt
     # How strongly the nearest place is felt, from quiet country at nought.
     presence: Field
     places: Family[Place]
     lands: Family[SoilLand]
+    strangers: tuple[Stranger, ...]
+    # Ground held by what came through a tear.
+    strange: Mask
 
     def __post_init__(self) -> None:
-        if self.cover.max(initial=-1) >= ALL.size or self.soil.max(initial=-1) >= len(SOILS):
+        if self.cover.max(initial=-1) >= EVERY.size or self.soil.max(initial=-1) >= len(SOILS):
             raise ValueError("Cover and soil must name entries of their catalogues")
 
     @property

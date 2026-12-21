@@ -10,10 +10,11 @@ from scipy import ndimage as ndi
 from atlas.generation.copperhead.arrays import Field, Indices, Mask
 from atlas.generation.copperhead.catalogues.ecosystems import Controls
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS
+from atlas.generation.copperhead.catalogues.magic.veil import Opening
 from atlas.generation.copperhead.catalogues.water import YEAR
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.products.climate import Flow
-from atlas.generation.copperhead.products.ecosystems import Ecosystems
+from atlas.generation.copperhead.products.ecosystems import Ecosystems, Felt
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.products.water import Water
@@ -115,10 +116,13 @@ class Spells:
     """How strongly each magic is felt on the terrain grid."""
 
     aurora: Field
+    # Lattice that rock has already grown under the light.
+    crystal: Field
     greenwood: Field
     salt: Field
     fire: Field
     hallowed: Field
+    pressure: Field
 
 
 @dataclass(frozen=True)
@@ -135,6 +139,7 @@ class Inputs:
     ice: Ice
     air: Air
     spells: Spells
+    openings: tuple[Opening, ...]
     controls: Controls
 
     def points(self) -> tuple[Field, Field]:
@@ -158,6 +163,18 @@ class Survey:
 
     def blur(self, values: Field, reach_m: float) -> Field:
         return ndi.gaussian_filter(values, reach_m / self.step, mode=self.edges)
+
+    def below(self, cells: Indices) -> Indices:
+        """The cell that each cell drains to."""
+        return self.inputs.water.below(cells)
+
+    @cached_property
+    def arriving(self) -> Felt | None:
+        """Magic as the parent map felt it. A finer map cannot see sources beyond its edge."""
+        if self.parent is None:
+            return None
+        parent, points = self.parent, self.inputs.points()
+        return Felt._make(parent.read(v, *points) for v in parent.felt)
 
     @cached_property
     def lakes(self) -> Mask:

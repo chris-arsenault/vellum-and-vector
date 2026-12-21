@@ -104,23 +104,28 @@ NOTHING: Change = MappingProxyType({})
 
 @dataclass(frozen=True)
 class Part:
-    """Changes in the order they apply: a factor, then a step, then a least value."""
+    """Changes in the order they apply: a factor, a step, then a least and a most value."""
 
     key: str
     about: str
     times: Change = field(default=NOTHING)
     plus: Change = field(default=NOTHING)
     floor: Change = field(default=NOTHING)
+    cap: Change = field(default=NOTHING)
 
     def __post_init__(self) -> None:
-        if unknown := {*self.times, *self.plus, *self.floor} - set(Traits._fields):
+        changed = {*self.times, *self.plus, *self.floor, *self.cap}
+        if unknown := changed - set(Traits._fields):
             raise ValueError(f"{self.key} changes traits that do not exist: {sorted(unknown)}")
 
     def change(self, t: Traits[float]) -> Traits[float]:
         return Traits[float]._make(
-            max(
-                value * self.times.get(name, 1.0) + self.plus.get(name, 0.0),
-                self.floor.get(name, float("-inf")),
+            min(
+                max(
+                    value * self.times.get(name, 1.0) + self.plus.get(name, 0.0),
+                    self.floor.get(name, float("-inf")),
+                ),
+                self.cap.get(name, float("inf")),
             )
             for name, value in zip(Traits._fields, t, strict=True)
         )

@@ -7,6 +7,8 @@ from types import MappingProxyType
 from pydantic import BaseModel, ConfigDict
 from pydantic import Field as Parameter
 
+from atlas.generation.materials.rock import MagicSystem
+
 
 class Controls(BaseModel):
     """How much of the land goes to particular places, and what the author wants more of.
@@ -36,6 +38,8 @@ class Wild:
     # than woods, and marshes less.
     breadth: float
     wish: Callable[[Controls], float]
+    # Common country that only a magic in it makes worth speaking of.
+    stirred: tuple[str, ...] = ()
 
 
 WILDS = (
@@ -44,13 +48,15 @@ WILDS = (
         ("giant forest", "conifer forest", "broadleaf forest", "dry forest"),
         1.0,
         lambda c: c.forest,
+        ("broadleaf parkland", "conifer parkland"),
     ),
-    Wild("jungle", ("rainforest",), 1.0, lambda c: c.jungle),
+    Wild("jungle", ("rainforest",), 1.0, lambda c: c.jungle, ("jungle clearings",)),
     Wild(
         "swamp",
         ("swamp forest", "mangrove", "reed marsh", "salt marsh", "peat bog"),
         0.7,
         lambda c: c.swamp,
+        ("wet parkland",),
     ),
     Wild(
         "desert",
@@ -63,8 +69,9 @@ WILDS = (
         ("steppe", "cold steppe", "giant grassland", "savanna"),
         1.35,
         lambda c: c.grassland,
+        ("meadow",),
     ),
-    Wild("moor", ("heath", "tundra"), 0.7, lambda c: c.moor),
+    Wild("moor", ("heath", "tundra"), 0.7, lambda c: c.moor, ("scrub",)),
     Wild(
         "mushroom",
         ("mushroom forest", "mushroom mire", "dry mushroom country", "frostcap ground"),
@@ -81,6 +88,8 @@ class Difference:
     # In the words a traveller would use after the name of the landscape.
     words: str
     source: str
+    # The magic that has to be in the growth itself before anyone would say so.
+    magic: MagicSystem | None = None
 
 
 # Soil, weather, water, relief and magic can each make a place.
@@ -104,10 +113,11 @@ DIFFERENCES: Mapping[str, Difference] = MappingProxyType(
         "deep frost": Difference("in deep frost", "weather"),
         "high plateau": Difference("on a high plateau", "relief"),
         "mountain-walled": Difference("walled by mountains", "relief"),
-        "aurora-lit": Difference("under the Aurora", "magic"),
-        "Greenwood roots": Difference("over Greenwood roots", "magic"),
-        "Salt crystal": Difference("among Salt crystal", "magic"),
-        "captured Fire": Difference("warmed by captured Fire", "magic"),
-        "Hallowed": Difference("on Hallowed ground", "magic"),
+        "aurora-lit": Difference("under the Aurora", "magic", MagicSystem.AURORA),
+        "Greenwood roots": Difference("over Greenwood roots", "magic", MagicSystem.GREENWOOD),
+        "Salt crystal": Difference("among Salt crystal", "magic", MagicSystem.SALT),
+        "captured Fire": Difference("warmed by captured Fire", "magic", MagicSystem.FIRE),
+        "Pressure fog": Difference("where Pressure comes ashore", "magic", MagicSystem.PRESSURE),
+        "Hallowed": Difference("on Hallowed ground", "magic", MagicSystem.HALLOWED),
     }
 )

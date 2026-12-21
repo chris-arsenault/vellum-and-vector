@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from functools import cache
+from uuid import UUID
 
 import atlas_native
 import numpy as np
@@ -10,7 +11,18 @@ import shapely as geo
 
 from atlas.contracts import Record
 from atlas.generation.copperhead.arrays import Field, Indices, buffer, unpack
-from atlas.generation.copperhead.catalogues.ecosystems import ALL, DIFFERENCES, WILDS, Controls
+from atlas.generation.copperhead.catalogues.ecosystems import (
+    ALL,
+    DIFFERENCES,
+    EVERY,
+    LANDSCAPES,
+    TOUCHES,
+    WILDS,
+    Controls,
+    Magic,
+)
+from atlas.generation.copperhead.catalogues.ecosystems.assembly import touched
+from atlas.generation.copperhead.catalogues.magic.veil import Opening
 from atlas.generation.copperhead.families.places import Border, inherit
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
@@ -21,10 +33,12 @@ from atlas.generation.copperhead.processes.ecosystems.contest import (
     Vigour,
     contested,
 )
+from atlas.generation.copperhead.processes.ecosystems.doors import Doors
 from atlas.generation.copperhead.processes.ecosystems.land import Country, ramp
 from atlas.generation.copperhead.processes.ecosystems.margins import Between, Presence
 from atlas.generation.copperhead.processes.ecosystems.placing import Ledger, places
-from atlas.generation.copperhead.processes.ecosystems.soil import Ground, settle
+from atlas.generation.copperhead.processes.ecosystems.reach import strengths, taken_up
+from atlas.generation.copperhead.processes.ecosystems.soil import Ground, growth, settle
 from atlas.generation.copperhead.processes.ecosystems.survey import seeping
 from atlas.generation.copperhead.processes.world import Run
 from atlas.generation.copperhead.products.climate import Flow
@@ -32,6 +46,7 @@ from atlas.generation.copperhead.products.ecosystems import (
     Downwind,
     Earth,
     Ecosystems,
+    Felt,
     Place,
     SoilLand,
 )
@@ -212,12 +227,26 @@ def continent(seed: int) -> tuple[Country, Ground, dict[str, Field]]:
         },
     )
     marks = {k: ramp((land.pattern(f"test {k}", 500_000) - 1.1) / 0.6) for k in DIFFERENCES}
+    marks |= {
+        k: ramp((land.pattern(f"test {(d.magic,)}", 400_000) - 1.5) / 0.5)
+        for k, d in DIFFERENCES.items()
+        if d.magic is not None
+    }
     return land, g, marks
 
 
 @cache
+def sites(seed: int) -> dict[Magic, Field]:
+    """Each magic reaches a few stretches of the continent and fades out round them."""
+    land = continent(seed)[0]
+    return {
+        m: ramp((land.pattern(f"test {m}", 400_000) - 1.5) / 0.5) for m in TOUCHES if len(m) == 1
+    }
+
+
+@cache
 def vigour(seed: int) -> Vigour:
-    return Vigour.judge(continent(seed)[1], ALL)
+    return Vigour.judge(continent(seed)[1], sites(seed))
 
 
 def placed(seed: int, controls: Controls) -> Family[Place]:
@@ -369,6 +398,9 @@ def test_a_finer_map_remembers_cover_without_the_squares_of_its_parent() -> None
         presence=nothing,
         places=Family[Place](),
         lands=Family[SoilLand](),
+        felt=Felt(*[nothing] * 6),
+        strangers=(),
+        strange=nothing > 0,
     )
     fine = np.arange(4_000, 20_000, 200, dtype=np.float64)
     across, along = (v.ravel() for v in np.meshgrid(fine, fine))
@@ -399,3 +431,123 @@ def test_an_author_chooses_landscapes_on_the_world_only() -> None:
     assert (chosen.places, chosen.jungle, chosen.forest) == (0.2, 2, 1)
     with pytest.raises(ValueError, match="on the world"):
         process_controls(run, change, regional=True)
+
+
+def lives(g: Ground, plain: str, magic: Magic = ()) -> Field:
+    """How well the best version of a landscape does on each cell with a magic in it."""
+    rows = [i for i, m in enumerate(EVERY.members) if m.plain == plain and m.magic == magic]
+    t = EVERY.some(np.array(rows)).traits
+    soil = settle(g, t)
+    return growth(g, t, soil, soil.unmet).max(axis=0)
+
+
+FIRE, AURORA, PRESSURE, SALT, GREENWOOD, HALLOWED = (m for m in TOUCHES if len(m) == 1)
+
+
+def test_every_magic_makes_different_growth_and_never_a_recolour() -> None:
+    spread = np.ptp([m.traits for m in EVERY.members], axis=0) + 1e-9
+    assert len({m.magic for m in EVERY.members}) == 1 + len(TOUCHES)
+    for plain in ALL.members[:-1]:
+        found = [plain, *(touched(plain, m) for m in TOUCHES)]
+        forms = np.array([m.traits for m in found if m is not None]) / spread
+        assert len(forms) > len(TOUCHES) / 2
+        apart = np.abs(forms[:, None] - forms[None]).sum(axis=2) + np.eye(len(forms))
+        assert apart.min() > 0.2
+
+
+def test_each_magic_lifts_a_limit_and_asks_for_something() -> None:
+    frost = ground(1, {"summer_c": 9.0, "winter_c": -22.0, "demand_m": 0.4, "rain_m": 1.4})
+    assert lives(frost, "rainforest")[0] == 0
+    assert lives(frost, "rainforest", FIRE)[0] > 0.2
+    dry = ground(1, {"rain_m": 0.42})
+    for magic in (PRESSURE, GREENWOOD):
+        assert lives(dry, "broadleaf forest", magic)[0] > lives(dry, "broadleaf forest")[0] + 0.1
+    # Greenwood needs depth, and Aurora drains away into warm ground.
+    thin = ground(1, {"rain_m": 1.0, "mantle_m": 0.1})
+    assert lives(thin, "conifer forest", GREENWOOD)[0] < lives(thin, "conifer forest")[0]
+    warm = ground(1, {**HOT, "rain_m": 0.6})
+    assert lives(warm, "steppe", AURORA)[0] < lives(warm, "steppe")[0] - 0.1
+    salted = ground(1, {"salt": 0.8})
+    assert lives(salted, "broadleaf forest", SALT)[0] > lives(salted, "broadleaf forest")[0] + 0.1
+
+
+def test_magic_changes_the_ground_under_growth() -> None:
+    def soil(magic: Magic) -> tuple[float, float]:
+        found = LANDSCAPES[
+            next(
+                m.name for m in EVERY.members if m.plain == "broadleaf forest" and m.magic == magic
+            )
+        ]
+        made = under(ground(1, {}), np.array([EVERY.members.index(found)]))
+        return made.organic_m.item(), made.fertility.item()
+
+    dead, rich = soil(())
+    assert soil(SALT)[1] < rich - 0.05
+    assert soil(HALLOWED)[0] > 1.1 * dead
+    assert soil(FIRE)[1] > rich
+
+
+def test_two_magics_meet_only_where_both_are_felt() -> None:
+    land = level(1, 60)
+    column = land.points[0] / 60_000
+    nothing = np.zeros(60)
+    felt = Felt(ramp(1.5 - 2 * column), ramp(2 * column - 0.5), *[nothing] * 4)
+    found = strengths(felt._replace(**{k: v[None] for k, v in felt._asdict().items()}), land)
+    both = found[FIRE + AURORA]
+    assert both[28:33].min() > 0
+    assert both[:8].max() == both[-8:].max() == 0
+    assert found[FIRE][:8].min() > found[FIRE][25:35].max()
+
+
+def test_growth_takes_up_magic_where_it_is_strong_and_nowhere_without_it() -> None:
+    land = continent(7)[0]
+    lead = Between(land, drawn(7)[1])
+    member = lead.common(continent(7)[1], np.zeros(land.cells.size), np.zeros(land.cells.size))
+    found = taken_up(member, vigour(7), sites(7), land)
+    changed = found != member
+    most = np.max(list(sites(7).values()), axis=0)
+    assert not changed[most == 0].any()
+    assert changed[most > 0.9].mean() > 2 * changed[(most > 0) & (most < 0.5)].mean() > 0
+    before, after = (EVERY.plain[v] for v in (member, found))
+    assert (before == after).all()
+
+
+def test_magical_places_stand_on_their_magic() -> None:
+    touched = 0
+    for seed in SEEDS:
+        family, presence = drawn(seed)
+        for i, s in enumerate(family.resolved):
+            magic = LANDSCAPES[s.domain.kind].magic
+            touched += bool(magic)
+            if magic:
+                assert sites(seed)[magic][presence.owner == i].min() > 0
+    placed_in_all = sum(len(drawn(seed)[0].resolved) for seed in SEEDS)
+    assert 0.04 < touched / placed_in_all < 0.45
+
+
+def test_a_tear_lets_jungle_stand_in_the_cold() -> None:
+    land = level(1, 400)
+    x, _ = land.points
+    hot = x < 200_000
+    climate = {"rain_m": np.where(hot, 2.4, 0.5), "summer_c": np.where(hot, 30.0, 5.0)}
+    climate |= {"winter_c": np.where(hot, 21.0, -20.0), "demand_m": np.where(hot, 1.2, 0.4)}
+    g = ground(400, climate)
+    # What holds each half before anything comes through.
+    member = contested(g, land, ALL, even(g))
+    jungle, tundra = member.item(100), member.item(300)
+    assert names(member[[100, 300]]) == ["rainforest", "tundra"]
+    member = np.where(hot, jungle, tundra)
+    a, b = UUID(int=1), UUID(int=2)
+    mouths = (Opening(a, a, (50_000.0, 500.0), b), Opening(b, b, (320_000.0, 500.0), a))
+    empty = Presence.felt(land, Family[Place]())
+    doors = Doors(land, g, member, mouths)
+    strangers = tuple(doors.strangers(empty))
+    after, found, strange = doors.through(strangers)
+    beside, beyond = np.abs(x - 320_000) < 8_000, x > 380_000
+    assert np.mean(found[beside] == jungle) > 0.6
+    assert after.winter_c[beside & strange].min() > 5
+    assert not strange[beyond].any()
+    assert (found[beyond] == tundra).all()
+    # A finer map keeps what its parent saw come through, even when it cannot see the far side.
+    near = Doors(land, g, np.full(400, tundra), mouths[1:], strangers)
+    assert next(near.strangers(empty)).member == jungle

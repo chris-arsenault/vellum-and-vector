@@ -20,7 +20,16 @@ from atlas.generation.ports import Revision
 from atlas.maps.layout import PackedDescriptor
 from atlas.maps.rasters import TERRAIN, Sheet
 
-from .ecosystem_layers import COVER_COLOURS, SOIL_COLOURS, SOIL_NAMES, cover, soil
+from .ecosystem_layers import (
+    COVER_COLOURS,
+    MAGIC_COLOURS,
+    MAGIC_NAMES,
+    SOIL_COLOURS,
+    SOIL_NAMES,
+    cover,
+    magic,
+    soil,
+)
 
 
 @dataclass(frozen=True)
@@ -146,6 +155,14 @@ BANDS = (
     Band("raster:magic:veil:east", "Veil displacement east", lambda w: moved(w, east=True), "m"),
     Band("raster:magic:veil:north", "Veil displacement north", lambda w: moved(w, east=False), "m"),
     Band("raster:ecology:cover", "Living cover", cover, "category", ALL.names, COVER_COLOURS),
+    Band(
+        "raster:ecology:magic",
+        "Magic in living cover",
+        magic,
+        "category",
+        MAGIC_NAMES,
+        MAGIC_COLOURS,
+    ),
     Band("raster:ecology:soil", "Soil", soil, "category", SOIL_NAMES, SOIL_COLOURS),
     Band(
         "raster:ecology:fertility",

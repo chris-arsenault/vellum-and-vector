@@ -251,6 +251,10 @@ class Water:
     def period(self) -> float | None:
         return self.grid.step * self.grid.x.size if self.wraps else None
 
+    def below(self, cells: Indices) -> Indices:
+        """The cell that each cell drains to."""
+        return self.drainage.target[cells]
+
     def submerged(self) -> Mask:
         """Include standing water too small to publish as an individual lake."""
         return self.drainage.depth > 0

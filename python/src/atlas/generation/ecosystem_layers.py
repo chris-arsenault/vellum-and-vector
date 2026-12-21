@@ -6,7 +6,13 @@ import numpy as np
 
 from atlas.contracts import Record
 from atlas.generation.copperhead.arrays import Field
-from atlas.generation.copperhead.catalogues.ecosystems import ALL, DIFFERENCES, SOILS
+from atlas.generation.copperhead.catalogues.ecosystems import (
+    ALL,
+    DIFFERENCES,
+    EVERY,
+    SOILS,
+)
+from atlas.generation.copperhead.catalogues.ecosystems import LANDSCAPES as NAMED
 from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.ecosystems import Ecosystems
@@ -67,13 +73,48 @@ SOIL_COLOURS = {
     "brown earth": "#94694a",
 }
 SOIL_NAMES = tuple(s.key for s in SOILS)
-LANDSCAPES = np.array([ALL.names.index(m.name) for m in ALL.members], dtype=np.int64)
+LANDSCAPES = np.array([ALL.names.index(name) for name in EVERY.plain.tolist()], dtype=np.int64)
+MAGIC_COLOURS = {
+    "none": "#d8d4ca",
+    "Fire": "#e2502a",
+    "Aurora": "#53c9d2",
+    "Pressure": "#6f86d6",
+    "Salt": "#f3e3c3",
+    "Greenwood": "#35a857",
+    "Hallowed": "#e8bf45",
+    "Fire and Aurora": "#8f6f9e",
+    "Fire and Pressure": "#b88aa0",
+    "Fire and Salt": "#f09a62",
+    "Fire and Greenwood": "#8c5a1e",
+    "Aurora and Pressure": "#a5c8f0",
+    "Aurora and Salt": "#c9f0ea",
+    "Aurora and Greenwood": "#2f8f8a",
+    "Pressure and Salt": "#a7b3c4",
+    "Pressure and Greenwood": "#4c7f8c",
+    "Salt and Greenwood": "#a8a35c",
+    "Veil": "#b84fc4",
+}
+MAGIC_NAMES = tuple(MAGIC_COLOURS)
+TAKEN = np.array(
+    [
+        MAGIC_NAMES.index(" and ".join(system.capitalize() for system in m.magic) or "none")
+        for m in EVERY.members
+    ],
+    dtype=np.int64,
+)
 
 
 def cover(w: World) -> Field:
     """The named landscape on each cell. Water and ice are left out by the mask."""
     found = np.maximum(w.read(Ecosystems).cover, 0)
     return LANDSCAPES[found].astype(np.float64)
+
+
+def magic(w: World) -> Field:
+    """Which magic the growth on each cell has taken up, or that it came through a tear."""
+    made = w.read(Ecosystems)
+    taken = TAKEN[np.maximum(made.cover, 0)]
+    return np.where(made.strange, MAGIC_NAMES.index("Veil"), taken).astype(np.float64)
 
 
 def soil(w: World) -> Field:
@@ -96,12 +137,13 @@ def landscapes(w: World) -> Iterator[Mark]:
             "setApartBy": difference.words,
             "source": difference.source,
             "great": place.great,
+            "magic": [m.title() for m in NAMED[place.kind].magic],
             "areaKm2": place.area_m2 / 1e6,
         }
         yield GroupedMark(
             site.id,
             "biomes",
-            kind(place.kind),
+            kind(NAMED[place.kind].plain),
             "Landscapes",
             dry(site.geometry),
             attrs,

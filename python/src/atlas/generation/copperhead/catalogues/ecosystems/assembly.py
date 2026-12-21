@@ -1,15 +1,17 @@
 """Every ecosystem the parts can make, and the names people give them."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import product
 from types import MappingProxyType
 
 import numpy as np
+from numpy.typing import NDArray
 
 from atlas.generation.copperhead.arrays import Field, Indices
 
+from .magic import TOUCHES, Magic, called, touches
 from .parts import ALONE, BARREN, BONDS, COMPANIONS, COPING, DOMINANTS, Dominant, Traits
 
 BARE = "bare ground"
@@ -109,6 +111,9 @@ class Ecosystem:
     name: str
     # The companion it sends out beneath its neighbours' own growth.
     sends: str
+    # The landscape it would be with no magic in it, and the magic it has taken up.
+    plain: str
+    magic: Magic = ()
 
     def led_by(self, part: str) -> bool:
         """Whether the part dominates or shapes it. Fungi beneath a forest do not make it fungal."""
@@ -120,7 +125,7 @@ class Ecosystem:
         return self.name if plain else f"{self.name} with {self.companion}"
 
 
-BARREN_GROUND = Ecosystem(BARE, "none", BARE, BARREN, "barren", BARE)
+BARREN_GROUND = Ecosystem(BARE, "none", BARE, BARREN, "barren", BARE, "barren")
 
 
 def composed(dominant: Dominant, coping: str, companion: str) -> Ecosystem:
@@ -136,7 +141,18 @@ def composed(dominant: Dominant, coping: str, companion: str) -> Ecosystem:
     name = NAMES[dominant.key, coping]
     if companion == "grass":
         name = OPEN.get(name, name)
-    return Ecosystem(dominant.key, coping, companion, traits, name, dominant.sends)
+    return Ecosystem(dominant.key, coping, companion, traits, name, dominant.sends, name)
+
+
+def touched(plain: Ecosystem, magic: Magic) -> Ecosystem | None:
+    """The same growth once it has taken up a magic, or nothing if the magic has no way in."""
+    changes = touches(magic)
+    if any(plain.dominant in c.closed for c in changes):
+        return None
+    traits = plain.traits
+    for change in changes:
+        traits = change.part.change(traits)
+    return replace(plain, traits=traits, name=called(magic, plain.name), magic=magic)
 
 
 @dataclass(frozen=True)
@@ -169,6 +185,15 @@ class Assembly:
             for name in self.names
         )
 
+    @cached_property
+    def plain(self) -> NDArray[np.str_]:
+        """What each member would be called with no magic in it."""
+        return np.array([m.plain for m in self.members])
+
+    def where(self, part: "Assembly") -> Indices:
+        """The rows here that hold the members of a smaller assembly."""
+        return np.array([self.members.index(m) for m in part.members], dtype=np.int64)
+
     def some(self, rows: Indices) -> "Assembly":
         return Assembly(tuple(self.members[i] for i in map(int, rows)))
 
@@ -186,7 +211,20 @@ ALL = Assembly(
         BARREN_GROUND,
     )
 )
+# The same growth under every magic and every meeting that can enter it. Plain growth comes
+# first, in the order above, so a row of `ALL` is the same row here.
+EVERY = Assembly(
+    (
+        *ALL.members,
+        *(
+            changed
+            for magic in TOUCHES
+            for plain in ALL.members[:-1]
+            if (changed := touched(plain, magic)) is not None
+        ),
+    )
+)
+# One version of every named landscape, to say what it is and what magic is in it.
+LANDSCAPES: Mapping[str, Ecosystem] = MappingProxyType({m.name: m for m in EVERY.members})
 # Rare growth belongs to particular places. The land between them keeps to common kinds.
 SHARED = Assembly(tuple(m for m in ALL.members if m.name in COMMON or m is BARREN_GROUND))
-# Where each member of the common country stands among them all.
-SHARED_ROWS = np.array([ALL.members.index(m) for m in SHARED.members], dtype=np.int64)
