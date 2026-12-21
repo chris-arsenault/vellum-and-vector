@@ -237,6 +237,18 @@ checkpoint for a world. Sheets go to `.artifacts/noise-lab/out/ecosystems`.
 | `world_characters`           | One world under three draws of character, with the share of ordinary country in each          |
 | `world_fungus`               | The southernmost large continent given to fungi, with the causes that kept them out printed   |
 
+Run `scripts/science places --checkpoint PATH` for the placed landscapes. It
+draws the same world three times, with sheets in the same folder.
+
+| Sheet            | What to look for                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------ |
+| `places`         | Great and lesser places with what sets each apart. Pale ground is quiet country            |
+| `places_ground`  | Soil under the finished cover, and the rain that places raise or lose downwind             |
+| `places_margins` | What grows, falls as rain and gathers in the soil at each distance from three great places |
+
+The world sheets above give every cell to its strongest ecosystem and are kept
+for comparison. [Places](features/ecosystem_places.py) holds the placing rule.
+
 [Parts](features/ecosystem_parts.py) holds the traits,
 [ecosystems](features/ecosystems.py) the rule and
 [sites](features/ecosystem_sites.py) the constructed land and the world reader.

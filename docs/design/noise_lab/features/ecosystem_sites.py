@@ -1,6 +1,6 @@
 """Ground for the ecosystem studies, built by hand or read from a generated world."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from atlas.generation.copperhead.arrays import Field, Mask, identity, key
@@ -41,21 +41,23 @@ def weathered(yields: Field, mean_c: Field, rain_m: Field, slope: Field) -> Fiel
     return MANTLE_M * yields * pace * np.exp(-slope / STRIPPING)
 
 
-def dust(source: Field, east: Field, north: Field, step: float, *, wraps: bool) -> Field:
+def dust(
+    source: Field, east: Field, north: Field, step: float, *, wraps: bool, half_m: float = DUST_M
+) -> Field:
     """Follow the wind back to every place that could have supplied this one."""
     rows, cols = np.indices(source.shape).astype(float)
     speed = np.maximum(np.hypot(east, north), 1e-9)
     u, v = east / speed, north / speed
-    stride = max(1.0, DUST_M / step / 10)
+    stride = max(1.0, half_m / step / 10)
     total = np.zeros_like(source)
     mode = "grid-wrap" if wraps else "constant"
     for k in range(30):
         at = (rows, cols)
         rows = rows - stride * ndi.map_coordinates(v, at, order=1, mode="nearest")
         cols = cols - stride * ndi.map_coordinates(u, at, order=1, mode="nearest")
-        fallen = 0.5 ** ((k + 1) * stride * step / DUST_M)
+        fallen = 0.5 ** ((k + 1) * stride * step / half_m)
         total += fallen * ndi.map_coordinates(source, (rows, cols), order=1, mode=mode)
-    return total * stride * step / DUST_M
+    return total * stride * step / half_m
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,9 @@ class Site:
     silt_m: Field
     river_m: Field
     land: Field
+    # Eastward and northward wind over the whole map, and what is unusual about each cell.
+    wind: tuple[Field, Field] = ()
+    signs: dict[str, Field] = field(default_factory=dict)
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -309,8 +314,51 @@ def world_site(w) -> Site:
     country = Country(cells, shape, step, toll.ravel()[cells], wraps=w.wraps)
     lands = landmasses(w.land.land, x, y)
     flat = Ground(**{k: v.ravel()[cells] for k, v in vars(fields).items()})
+    signs = world_signs(w, fields, exposed, rock, silt, river, lake, old, blur)
     return Site(flat, country, height, marine | lake, ice & ~marine, silt.ravel()[cells],
-                river.ravel()[cells], lands.ravel()[cells])
+                river.ravel()[cells], lands.ravel()[cells], (breeze.east, breeze.north),
+                {k: np.asarray(v, dtype=float).ravel()[cells] for k, v in signs.items()})
+
+
+def world_signs(w, g: Ground, exposed, rock, silt, river, lake, old, blur) -> dict[str, Field]:
+    """How strongly each cell shows something a traveller would remark on, from nought to one."""
+    grid = w.terrain.grid
+    x, y = grid.points()
+    cells = lambda metres: metres / grid.step  # noqa: E731
+    is_rock = lambda *names: np.isin(rock, [ROCK_KEYS.index(n) for n in names])  # noqa: E731
+    ratio = g.rain_m / g.demand_m
+    weight = np.maximum(blur(exposed.astype(float), cells(280_000)), 1e-3)
+    around = lambda v: blur(np.where(exposed, v, 0), cells(280_000)) / weight  # noqa: E731
+    height = np.where(w.marine, 0, w.terrain.heights)
+    # Magic sites are small. The country within a day or two of one still shows it.
+    lit = lambda v: ramp(1.6 - ndi.distance_transform_edt(v < 0.05) / cells(40_000)) * (v.max() > 0.05)  # noqa: E731
+    # Ground lying well below the country around it, with that country close by.
+    walled = ramp((blur(height, cells(110_000)) - height - 120) / 300)
+    return {
+        "black earth": ramp((silt - 0.5) / 0.6) * ramp((g.bases - 0.45) / 0.2),
+        "white lime": is_rock(Rock.LIMESTONE, Rock.MARBLE) * ramp((1.6 - g.mantle_m) / 0.8),
+        "black basalt": is_rock(Rock.BASALT),
+        "old ash": is_rock(Rock.TUFF),
+        "salt ground": ramp((g.salt - 0.12) / 0.2),
+        "ice-scoured": ramp((w.ice.relict - 500) / 500),
+        "dead rivers": blur(old, 1.5) > 0.12,
+        "buried water": ramp((g.deep - 0.35) / 0.25),
+        "great river": ramp((river - 1.6) / 1.2),
+        "drowned": ramp((blur(g.wet, 1.5) - 0.12) / 0.2),
+        "many lakes": ramp((blur(lake.astype(float), cells(35_000)) - 0.06) / 0.12),
+        "sea fog": ramp((w.moisture.read(w.moisture.fog, x, y) - 0.16) / 0.18),
+        "storm-beaten": ramp((w.moisture.read(w.storminess, x, y) - 0.2) / 0.35),
+        "rain shadow": ramp((0.55 - ratio / np.maximum(around(ratio), 0.05)) / 0.3),
+        "rain island": ramp((ratio / np.maximum(around(ratio), 0.05) - 1.35) / 0.5),
+        "deep frost": ramp((-9 - g.winter_c) / 8),
+        "high plateau": ramp((height - 700) / 500) * ramp((0.016 - g.slope) / 0.008),
+        "mountain-walled": walled,
+        "aurora-lit": ramp((w.aurora.incident - 0.25) / 0.35),
+        "Greenwood roots": lit(w.greenwood.sample(grid, "vitality")),
+        "Salt crystal": lit(w.salt.sample(grid, "deposit")),
+        "captured Fire": lit(w.fire.sample(grid, "energy")),
+        "Hallowed": lit(w.hallowed.sample(grid, "sanctity")),
+    }
 
 
 @dataclass(frozen=True)

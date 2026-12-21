@@ -30,6 +30,9 @@ def register_landforms(sub):
     ecosystems.add_argument("--seed", type=int, default=7)
     ecosystems.add_argument("--checkpoint", type=Path, help="Read a generated Copperhead Water checkpoint")
     ecosystems.add_argument("--out", type=Path, default=DEFAULT_OUT / "ecosystems")
+    places = sub.add_parser("places", help="Place individual landscapes on a world and settle the country between")
+    places.add_argument("--checkpoint", type=Path, required=True, help="Read a generated Copperhead Water checkpoint")
+    places.add_argument("--out", type=Path, default=DEFAULT_OUT / "ecosystems")
     rivers = sub.add_parser("river-work", help="Compare constructed reaches with generated valleys and falls")
     rivers.add_argument("--seed", type=int, default=7)
     rivers.add_argument("--out", type=Path, default=DEFAULT_OUT / "river-work")
@@ -230,6 +233,10 @@ def main():
             paths = ecosystem_gallery.world(args.out, args.checkpoint)
         else:
             paths = ecosystem_gallery.render(args.out, args.seed)
+    elif args.cmd == "places":
+        from .features import ecosystem_place_gallery
+
+        paths = ecosystem_place_gallery.render(args.out, args.checkpoint)
     elif args.cmd == "river-work":
         from .features import river_gallery
 

@@ -237,6 +237,10 @@ BONDS = {
         "great herds", "In hot country herds and fire keep the wood open, and the grass feeds the herds.",
         times={"stature": 1.50}, plus={"fire": 0.2, "drought": -0.08, "summer_c": 7, "winter_c": 14},
     ),
+    ("shrubs", "cold-hardy"): Part(
+        "damp air", "Heath is slow and shallow. It lives on mist and drizzle, and dry wind browns it.",
+        plus={"drought": -0.30},
+    ),
     ("trees", "towering"): Part(
         "sea fog", "The tallest wood needs cool, even years and deep, fed ground.",
         times={"mild_c": 0.2}, plus={"winter_c": 5}, floor={"food": 0.30, "depth_m": 1.0},

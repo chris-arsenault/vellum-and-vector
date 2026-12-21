@@ -40,6 +40,7 @@ class EcosystemTests(unittest.TestCase):
         self.assertIn(holder(**HOT, rain_m=0.1), {"stone desert", "sand sea"})
         self.assertEqual(holder(**HOT, rain_m=0.1, sand=0.8), "sand sea")
         self.assertEqual(holder(summer_c=20.0, winter_c=-15.0, demand_m=0.6, rain_m=0.08), "cold desert")
+        self.assertNotEqual(holder(summer_c=12.0, winter_c=-2.0, rain_m=0.1, mantle_m=0.25), "heath")
         # A great river carries wet country through the same dry climate.
         self.assertIn(holder(**HOT, rain_m=0.1, wet=0.6, seep_m=1.0, debris_m=0.15),
                       {"swamp forest", "rainforest", "mushroom mire"})
