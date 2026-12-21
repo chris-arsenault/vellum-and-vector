@@ -117,6 +117,30 @@ def magic(w: World) -> Field:
     return np.where(made.strange, MAGIC_NAMES.index("Veil"), taken).astype(np.float64)
 
 
+# What grows beneath the leading growth, so the parts of one landscape can be told apart.
+UNDERGROWTH_COLOURS = {
+    "none": "#d8d4ca",
+    "grass": "#c9c46a",
+    "moss": "#5f8f5a",
+    "shrubs": "#9a8a5a",
+    "fungi": "#b9478f",
+    "bare ground": "#b3afa8",
+}
+UNDERGROWTH_NAMES = tuple(UNDERGROWTH_COLOURS)
+BENEATH = np.array(
+    [
+        UNDERGROWTH_NAMES.index("none" if m.companion == m.dominant else m.companion)
+        for m in EVERY.members
+    ],
+    dtype=np.int64,
+)
+
+
+def undergrowth(w: World) -> Field:
+    """What grows beneath the leading growth on each cell."""
+    return BENEATH[np.maximum(w.read(Ecosystems).cover, 0)].astype(np.float64)
+
+
 def soil(w: World) -> Field:
     return np.maximum(w.read(Ecosystems).soil, 0).astype(np.float64)
 

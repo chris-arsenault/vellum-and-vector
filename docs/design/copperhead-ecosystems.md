@@ -81,7 +81,8 @@ a finer map agree on average and no rule asks which map it is on.
   lower growth, and slips come on ground near its angle of repose. Ground
   cleared more recently than its growth takes to close holds the strongest
   lower growth that can begin there, with the same magic. The heart of a great
-  stand is sheltered from both and grows old.
+  stand is sheltered from both and grows old until its oldest trees fall. A
+  stand's age is the years since the latest of these.
 
 ## Ecosystems are composed
 
@@ -155,8 +156,11 @@ keeps what its parent saw come through.
 
 **World.** Places are published in the Biomes layer with what sets them apart.
 Stretches of black earth, bottomland, peat and salt crust are published in Soils.
-Living cover, the magic in it, soil, fertility, standing water and dead matter
-are surface fields, so quiet ground answers inspection without an outline. The fields and
+Living cover, its undergrowth, the magic in it, the years since its ground was
+last cleared, soil, fertility, standing water and dead matter are surface
+fields, so quiet ground answers inspection without an outline. Undergrowth and
+stand age show the parts inside a place: a moss floor in one corner of a dry
+forest, fungi in another, and an old heart where fire and wind seldom reach. The fields and
 the published edges come from one result.
 
 **Region.** A region keeps its parent's places and their identities. Its borders

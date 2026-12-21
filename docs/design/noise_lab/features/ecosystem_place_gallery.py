@@ -10,6 +10,7 @@ from atlas.generation.copperhead.processes.ecosystems.land import Country
 from atlas.generation.copperhead.processes.ecosystems.margins import Presence
 from atlas.generation.copperhead.processes.ecosystems.soil import sky
 from atlas.generation.copperhead.products.ecosystems import Ecosystems
+from atlas.generation.ecosystem_layers import BENEATH, UNDERGROWTH_COLOURS
 from matplotlib import patheffects
 from scipy import ndimage as ndi
 
@@ -47,6 +48,8 @@ PLAIN = {
 }
 # Ground feeling less of a place than this is quiet country.
 QUIET = 0.02
+# Stand age over which a place's growth darkens to its old heart.
+AGED_YEARS = 150.0
 
 
 class Finished:
@@ -62,6 +65,8 @@ class Finished:
         self.kinds = EVERY.plain[members]
         self.magic = np.array(["+".join(m.magic) for m in EVERY.members])[members]
         self.strange = self.country.at(self.made.strange)
+        self.beneath = BENEATH[members]
+        self.years = self.country.at(self.made.stand_years)
 
     @property
     def places(self):
@@ -98,7 +103,12 @@ class Finished:
         kinds = np.array([LANDSCAPES[s.domain.kind].plain for s in self.places])
         hue = np.array([rgb(KIND[k]) for k in kinds])[near]
         own = (kinds[near] == self.kinds)[:, None] & (felt > 0)
-        return self.painted(quiet + np.where(own, 0.55 + 0.45 * felt, 0.35 * felt) * (hue - quiet), grow)
+        colour = quiet + np.where(own, 0.55 + 0.45 * felt, 0.35 * felt) * (hue - quiet)
+        # Inside a place, its undergrowth tints the ground and old stands darken towards its heart.
+        beneath = np.array([rgb(c) for c in UNDERGROWTH_COLOURS.values()])[self.beneath]
+        aged = 1.12 - 0.22 * (1 - np.exp(-self.years / AGED_YEARS))
+        parts = (0.85 * colour + 0.15 * beneath) * aged[:, None]
+        return self.painted(np.where(own, parts, colour), grow)
 
     def enchanted(self, grow: int = 3):
         """Plain country in grey, and growth with magic in it by that magic."""

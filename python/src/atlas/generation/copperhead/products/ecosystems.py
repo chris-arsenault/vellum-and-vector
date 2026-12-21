@@ -120,6 +120,8 @@ class Ecosystems:
     cover: Indices
     soil: Indices
     earth: Earth
+    # Years since the growth on each cell was last cleared, nought where nothing stands.
+    stand_years: Field
     downwind: Downwind
     felt: Felt
     # How strongly the nearest place is felt, from quiet country at nought.

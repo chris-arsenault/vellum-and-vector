@@ -4,6 +4,9 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- New Copperhead maps publish undergrowth and the years since each stand was last cleared, so
+  the parts inside a landscape show: moss floors and fungus floors, young stands at its edges and
+  an old heart.
 - Regions and finer maps of new Copperhead worlds show detail of their own scale. Soil thins on
   crests and gathers in hollows, great rivers water broad banks, and fire, wind and slips leave
   younger stands and clearings, most at the edges of great places.

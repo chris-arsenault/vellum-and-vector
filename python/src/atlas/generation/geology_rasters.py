@@ -26,9 +26,12 @@ from .ecosystem_layers import (
     MAGIC_NAMES,
     SOIL_COLOURS,
     SOIL_NAMES,
+    UNDERGROWTH_COLOURS,
+    UNDERGROWTH_NAMES,
     cover,
     magic,
     soil,
+    undergrowth,
 )
 
 
@@ -162,6 +165,20 @@ BANDS = (
         "category",
         MAGIC_NAMES,
         MAGIC_COLOURS,
+    ),
+    Band(
+        "raster:ecology:undergrowth",
+        "Undergrowth",
+        undergrowth,
+        "category",
+        UNDERGROWTH_NAMES,
+        UNDERGROWTH_COLOURS,
+    ),
+    Band(
+        "raster:ecology:age",
+        "Years since the ground was last cleared",
+        lambda w: w.read(Ecosystems).stand_years,
+        "years",
     ),
     Band("raster:ecology:soil", "Soil", soil, "category", SOIL_NAMES, SOIL_COLOURS),
     Band(

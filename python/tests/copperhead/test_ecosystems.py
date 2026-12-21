@@ -32,6 +32,7 @@ from atlas.generation.copperhead.processes.ecosystems.ages import (
     FIRE_YEARS,
     clearings,
     first,
+    stand_years,
     young,
 )
 from atlas.generation.copperhead.processes.ecosystems.contest import (
@@ -437,7 +438,7 @@ def test_fires_clear_tall_stands_in_patches_that_a_coarse_map_cannot_show() -> N
         size = land.cells.size
         stature = np.ones(size)
         ways = clearings(land, ground(size, {}), stature, np.full(size, burn), np.zeros(size))
-        return float(young(land, stature, ways).mean())
+        return float(young(stand_years(land, stature, ways), stature).mean())
 
     chance = 1 - np.exp(-0.3 / FIRE_YEARS * CLOSING_YEARS)
     assert abs(cleared(200.0, 0.3) - chance) < 0.15
@@ -454,11 +455,28 @@ def test_a_wet_stand_burns_at_its_edge_and_grows_old_at_its_heart() -> None:
     stature = np.where(savanna, 0.3, 1.0)
     burn = np.where(savanna, 1.0, 0.0)
     ways = clearings(land, ground(size, {}), stature, burn, np.zeros(size))
-    cleared = young(land, stature, ways)
+    cleared = young(stand_years(land, stature, ways), stature)
     edge = ~savanna & (x < 12_000)
     heart = x > 40_000
     assert cleared[edge].mean() > 0.08
     assert not cleared[heart].any()
+
+
+def test_the_heart_of_a_great_stand_is_older_than_its_edge_and_bare_ground_has_no_age() -> None:
+    land = level(200, 300, 200.0)
+    x, _ = land.points
+    savanna = x < 10_000
+    size = land.cells.size
+    stature = np.where(savanna, 0.3, 1.0)
+    stature[x > 55_000] = 0.0
+    burn = np.where(savanna, 1.0, 0.0)
+    ways = clearings(land, ground(size, {}), stature, burn, np.full(size, 0.5))
+    years = stand_years(land, stature, ways)
+    edge = (x > 10_000) & (x < 12_000)
+    heart = (x > 35_000) & (x < 50_000)
+    assert np.median(years[heart]) > 2 * np.median(years[edge])
+    assert np.isfinite(years[heart]).all()
+    assert (years[x > 55_000] == 0).all()
 
 
 def test_cleared_ground_holds_lower_growth_that_comes_first() -> None:
@@ -502,6 +520,7 @@ def test_a_finer_map_remembers_cover_without_the_squares_of_its_parent() -> None
         cover=cover,
         soil=np.zeros_like(cover),
         earth=Earth(*[nothing] * 5),
+        stand_years=nothing,
         downwind=Downwind(*[nothing] * 3),
         presence=nothing,
         places=Family[Place](),

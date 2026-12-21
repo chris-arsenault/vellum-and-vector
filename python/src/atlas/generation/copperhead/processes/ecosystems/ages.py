@@ -1,8 +1,9 @@
 """Stands of different ages: ground cleared by fire, wind or a slip, and what grows first on it.
 
-Each kind of clearing has its own size and comes round at its own pace. Ground cleared more
-recently than its growth takes to close holds the lower growth that comes first. Clearings
-smaller than a cell fade into it, so a coarse map shows what most of each cell holds.
+Each kind of clearing has its own size and comes round at its own pace. A stand's age is the
+time since the latest of them. Ground cleared more recently than its growth takes to close holds
+the lower growth that comes first. Clearings smaller than a cell fade into it, so a coarse map
+shows what most of each cell holds.
 """
 
 from dataclasses import dataclass
@@ -27,8 +28,10 @@ FIRE_YEARS = 40.0
 WIND_YEARS = 250.0
 # Years between slips on ground at its angle of repose. Half that steep, it holds.
 SLIP_YEARS = 150.0
-# Usual breadth of a burn, a blowdown and a slip.
-FIRE_M, WIND_M, SLIP_M = 4_000.0, 600.0, 250.0
+# Years the trees of a closed tall stand live. Lower growth lives shorter by its stature.
+LIFESPAN_YEARS = 400.0
+# Usual breadth of a burn, a blowdown, a slip and the gap an old tree leaves when it falls.
+FIRE_M, WIND_M, SLIP_M, GAP_M = 4_000.0, 600.0, 250.0, 30.0
 # How far into a stand its exposed edge reaches, and how much more often the wind throws it.
 EDGE_M, EXPOSED = 200.0, 3.0
 # Each magic growth can take up, and the one each row of the catalogue has taken up.
@@ -51,25 +54,39 @@ def clearings(
 ) -> tuple[Clearing, ...]:
     """Fire comes in from the country around a stand as well as starting in it. Wind throws
     most where a stand rises above lower growth beside it. Deep in a great stand, neither
-    reaches far, and its heart grows old.
+    reaches far, and its heart grows old until its oldest trees fall.
     """
-    fire = 0.5 * (burn + country.blur(burn, FIRE_M))
+    # Blurring leaves a trace below nought where nothing burns.
+    fire = np.maximum(0.5 * (burn + country.blur(burn, FIRE_M)), 0.0)
     above = ramp((stature - country.blur(stature, EDGE_M)) / 0.5)
+    with np.errstate(divide="ignore"):
+        # Nothing standing has no age.
+        falls = 1 / (LIFESPAN_YEARS * stature)
     return (
         Clearing("fire", FIRE_M, fire / FIRE_YEARS),
         Clearing("wind", WIND_M, storms * stature**2 * (1 + EXPOSED * above) / WIND_YEARS),
         Clearing("slip", SLIP_M, ramp(2 * g.slope / REPOSE - 1) / SLIP_YEARS),
+        Clearing("gap", GAP_M, falls),
     )
 
 
-def young(country: Country, stature: Field, ways: tuple[Clearing, ...]) -> Mask:
-    """Ground cleared more recently than its growth takes to close."""
-    closing = CLOSING_YEARS * stature
-    result = np.zeros(stature.size, dtype=bool)
+def stand_years(country: Country, stature: Field, ways: tuple[Clearing, ...]) -> Field:
+    """Years since each cell was last cleared, by whichever way came latest.
+
+    Each way's pattern gives the share of its intervals that have passed, so a way that comes
+    seldom has usually left the ground long ago.
+    """
+    years = np.full(stature.size, np.inf)
     for way in ways:
         since = ndtr(country.pattern(f"cleared by {way.name}", way.breadth_m))
-        result |= since < 1 - np.exp(-way.pace * closing)
-    return result
+        with np.errstate(divide="ignore"):
+            years = np.minimum(years, -np.log1p(-since) / way.pace)
+    return years
+
+
+def young(years: Field, stature: Field) -> Mask:
+    """Ground cleared more recently than its growth takes to close."""
+    return years < CLOSING_YEARS * stature
 
 
 def first(g: Ground, member: Indices, cleared: Mask) -> Indices:
