@@ -1,119 +1,103 @@
-"""The families of living things, the kinds they became and the country no animal lives in."""
+"""The animal populations worth marking on a map, and the country no animal lives in."""
 
 from dataclasses import dataclass
 from uuid import UUID
 
-from atlas.generation.copperhead.arrays import XY, Field
+from atlas.generation.copperhead.arrays import XY
 from atlas.generation.copperhead.catalogues.ecosystems import Magic
 from atlas.generation.copperhead.catalogues.ecosystems.magic import touches
 from atlas.generation.copperhead.catalogues.wildlife import (
+    BODIES,
+    COPINGS,
     EVERY_REASON,
-    STOCKS,
-    WAYS,
-    Kingdom,
-    Reason,
-    Stock,
-    Way,
+    ROLES,
+    USES,
+    Body,
+    Role,
 )
+from atlas.generation.copperhead.catalogues.wildlife.animals import BEAST
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.subjects import Family
 
 
 @dataclass(frozen=True)
-class Lineage:
-    """One old family. Its body is all the country it ever reached."""
+class Animal:
+    """What lives there. Everything but its build follows from where it lives."""
 
-    stock_key: str
-    # The climate it began in.
-    mean_c: float
-    # Magics its kinds take up where they live among magical growth.
-    takes: Magic
-
-    @property
-    def stock(self) -> Stock:
-        return STOCKS[self.stock_key]
-
-    @property
-    def kingdom(self) -> Kingdom:
-        return self.stock.kingdom
-
-    @property
-    def group(self) -> str:
-        return self.kingdom.label
-
-    @property
-    def animal(self) -> bool:
-        return self.kingdom.animal
-
-    def crowd_m2(self, area_m2: float) -> float:
-        """The ranges of all its kinds together, over the country it reached."""
-        return self.kingdom.shared * area_m2
-
-    @property
-    def people(self) -> str:
-        return self.stock.people
-
-    @property
-    def title(self) -> str:
-        people = self.stock.people
-        return people[0].upper() + people[1:]
-
-
-@dataclass(frozen=True)
-class Species:
-    """One living kind. A finer map inherits all of this."""
-
-    lineage: UUID
-    stock_key: str
-    way_key: str
-    strangeness: str
-    # What people would say of this kind and of no other in the world.
-    mark: str
-    # Kilograms for creatures, metres of height for the rest.
-    size: float
-    # Kept smaller than its family would grow, because its country has no room for more.
-    dwarfed: bool
-    mean_c: float
-    range_m2: float
-    # Where the most of them gather. A finer map shows these once they are large enough.
-    haunts: tuple[XY, ...]
+    feeds: str
+    copes: str
+    build: str
+    kg: float
     magic: Magic = ()
+    body_key: str = BEAST
 
     @property
-    def stock(self) -> Stock:
-        return STOCKS[self.stock_key]
-
-    @property
-    def way(self) -> Way:
-        return WAYS[self.way_key]
-
-    @property
-    def kingdom(self) -> Kingdom:
-        return self.stock.kingdom
-
-    @property
-    def group(self) -> str:
-        return self.kingdom.label
-
-    @property
-    def said(self) -> tuple[str, str]:
-        """Its mark within its kingdom, where no other kind should share it."""
-        return self.kingdom.key, self.mark
+    def body(self) -> Body:
+        return BODIES[self.body_key]
 
     @property
     def title(self) -> str:
+        body = self.body
+        size = "giant" if self.kg >= body.giant_kg else "small" if self.kg < body.small_kg else ""
         touch = touches(self.magic)[-1].word if self.magic else ""
-        words = (self.kingdom.sized(self.size), touch, self.mark, self.stock.one, self.way.key)
+        words = (size, touch, COPINGS[self.copes].word, self.build, body.noun or self.feeds)
         title = " ".join(w for w in words if w)
         return title[0].upper() + title[1:]
 
 
 @dataclass(frozen=True)
-class Haunt:
-    """Where many of one kind are found together."""
+class Purpose:
+    """What a population does for the map, what holds it there and when."""
 
-    species: UUID
+    use_key: str
+    because: str
+    seasons: str = "Here all year"
+
+    @property
+    def use(self) -> str:
+        return USES[self.use_key]
+
+
+@dataclass(frozen=True)
+class Population:
+    """One population, what it does for the map and why it is there. A finer map inherits it."""
+
+    role_key: str
+    animal: Animal
+    purpose: Purpose
+    # The country it lives in, such as the northern steppe.
+    where: str
+    # The spot that matters most.
+    moment: XY
+    # Where details lie that only a finer map can show.
+    seats: tuple[XY, ...] = ()
+    # The population this is an offshoot of.
+    kin: UUID | None = None
+
+    @property
+    def role(self) -> Role:
+        return ROLES[self.role_key]
+
+    @property
+    def group(self) -> str:
+        return self.role.label
+
+    @property
+    def at_sea(self) -> bool:
+        return self.animal.body.at_sea
+
+    @property
+    def title(self) -> str:
+        return f"{self.animal.title} {self.role.gathering}".rstrip()
+
+
+@dataclass(frozen=True)
+class Site:
+    """Part of what a population uses: a crossing, a route, a stopover or a den."""
+
+    kind: str
     title: str
+    seasons: str = ""
 
 
 @dataclass(frozen=True)
@@ -121,26 +105,18 @@ class Silence:
     """Country where things grow and no animal lives."""
 
     reason_key: str
-    # The landscape it fills, if it fills one.
-    place: UUID | None = None
-
-    @property
-    def reason(self) -> Reason:
-        return EVERY_REASON[self.reason_key]
+    # The landscape it fills.
+    place: UUID
 
     @property
     def why(self) -> str:
-        return self.reason.words
+        return EVERY_REASON[self.reason_key].words
 
 
 @dataclass(frozen=True)
 class Biogeography:
     grid: Grid
-    lineages: Family[Lineage]
-    species: Family[Species]
-    # Populations that took up a magic the rest of their kind has not.
-    touched: Family[Species]
-    haunts: Family[Haunt]
+    populations: Family[Population]
+    # Each belongs to the population that is its parent.
+    sites: Family[Site]
     silences: Family[Silence]
-    # How many families of animals live on each cell. Nought on open ground is silent country.
-    animals: Field

@@ -1,69 +1,75 @@
 # Biogeography in Copperhead
 
 One [process](../../python/src/atlas/generation/copperhead/processes/biogeography/)
-decides which living things a world has, where each lives and where no animal
-does. It runs after [Ecosystems](copperhead-ecosystems.md) and before Natural
-Wonders. [Noise Lab](noise_lab/README.md#wildlife) draws its results.
+decides which animal populations are worth marking on a map, where each lives and
+why it is there. It runs after [Ecosystems](copperhead-ecosystems.md) and before
+Natural Wonders. [Noise Lab](noise_lab/README.md#wildlife) draws its results.
 
-## Wildlife has a geography of its own
+## A use first, then a cause
 
-Living things follow growth, climate and what they can cross. They do not follow
-which landscapes are great. A wondrous beast can roam plain grass, a famous
-forest can hold ordinary deer, and either can hold nothing at all. How strange a
-kind is comes from its own draw and never looks at where it lives.
-
-## Families
-
-A world has five to seven families of animals, three or four of plants and two or
-three of fungi. Each is one old body plan, such as hoofed beasts or webbed fungi.
-
-- **It begins anywhere it could live.** It prefers land its kingdom has not
-  reached and keeps away from the rest of its kingdom.
-- **It spreads as far as it can travel.** Country much warmer or colder than its
-  own is slow to cross, so a range above the treeline parts families and a pass
-  joins them. Desert, ice and steep ground are slow too. Straits that were dry
-  when the ice held the sea down can be crossed. Deep water stops anything that
-  walks or crawls. Fliers, seeds and spores cross at a cost.
-- **It takes up one to three magics.** Its kinds change where they live among
-  growth that holds one of those.
-
-## Kinds
-
-A kind is a family, a way of living, a size and a mark no other kind has. The
+A population is placed only where it would change a journey and where the ground
+gives a reason for it. Without both, nothing is placed. The animal is worked out
+last, from the place. Its use, its reason and its season are kept with it, so a
+map can always say why an animal is where it is. The
 [catalogue](../../python/src/atlas/generation/copperhead/catalogues/wildlife/)
-holds the parts, and any family takes any of its ways. Names describe a kind
-until cultures and the name generator can name it.
+lists the uses, the reasons and the parts of an animal.
 
-- **Ranges differ steeply.** A family has a few wide kinds and many rare ones.
-  Ranges overlap, and each grows over the growth and climate its way of living
-  needs, inside the country its family reached.
-- **Animals need room.** A kind lasts only where enough of them find food
-  together. Its range sets the largest it can be, so a great beast needs broad
-  country of any sort and a kind on an island can be a dwarf.
-- **Magic changes part of a kind, or all of it.** Animals in ember woodland become
-  the ember form of their kind. A kind that began mostly inside one magic
-  carries it everywhere. Where two magics meet, a family that takes both shows
-  what the meeting makes.
+Most land has no marked population. Great landscapes get no preference. Names wait
+for cultures and the name generator, so a title describes the animal.
+
+## Animals that move
+
+- **Travelling herds** need a pasture that fails for part of the year and another
+  that lasts through it. The way between them is the easiest walk over the ground.
+  A herd is marked only if something squeezes that way: a strait, a ford, a pass or
+  a neck of land. That spot is the point of it.
+- **Migrating birds** fly from marsh that freezes to marsh that stays mild. They
+  keep to shores and wet ground. The spot that matters is the rest beside the
+  longest stretch without one.
+- **Fish runs** follow the main stem of a river up from open water. A high fall
+  stops them and they bunch up below it. On a river without one, they gather at its
+  fiercest rapids.
+- **Shoals** lie near land, where rich water rises or a shallow shelf spreads.
+
+## Animals that stay
+
+Megafauna and resident animals settle on something that holds them: falls full of
+fish, a herd's crossing, a pass, lasting water in dry country, a wallow, an island,
+sea cliffs, rich water, strong magic, or quiet country with room enough. Movements
+are placed first, so hunters can gather where others pass. No two
+populations of a map do the same job for the same reason, so a world has fifteen or
+so and each is different.
+
+A way's worth depends on **traffic**: how many of the easiest journeys between good
+lands pass near it.
+
+## What the animal is
+
+What grows there decides how it feeds. The hardest thing about the country decides
+how it copes. Its build suits both, and differs from others on the map that feed
+alike. Its size is limited by how much food its ground holds, unless passing fish or
+herds feed it. Magic it lives in marks it, and can feed it where growth could not.
+
+Megafauna can have one or two **branches**: smaller populations of the same animal
+on ground it could have reached. A branch exists only where its country has changed
+it.
 
 ## Silent country
 
-Some country has growth and no animals. Land that no family reached is silent. So
-are one to three landscapes in each world, great or small, each with its own
-reason: the spores kill, the water is poisoned, or nobody knows why animals will
-not enter. Plants and fungi still live there.
+One to three landscapes in each world have growth and no animals, each for a reason
+of its own. Nothing settles there.
 
 ## Detail that belongs to each scale
 
-A world map shows the widest kinds. The same ranked population continues on a
-finer map, which adds the rarer relatives large enough to show there. A region
-keeps its parent's kinds, families and silences with their identities, and bends
-their borders where the parent was too coarse. It also shows gatherings: herds,
-roosts, groves and rings at seats fixed when the kind was made, so two regions
-that share a kind agree on them.
+A region keeps its parent's populations with their identities, and draws finer
+borders and trails. It adds smaller populations by the same rules, sized to its own
+extent. It also shows how known animals use their ground: calving grounds, nesting
+colonies, spawning water and dens. Their seats are fixed when the population is
+made, so two regions that share one agree on them.
 
 ## On the map
 
-**Living kinds**, **Families of living things** and **Silent country** are layers
-that start hidden, because ranges overlap. Each landscape lists the kinds that
-live in it and says if no animal does. **Families of animals** is a surface field,
-so quiet ground answers inspection too.
+**Animals**, **Places animals use** and **Silent country** are layers that start
+hidden. They answer a question about a place more than they make a picture. Each
+landscape lists the marked animals that reach it and the ordinary ones anybody would
+expect there, or says why it has none.

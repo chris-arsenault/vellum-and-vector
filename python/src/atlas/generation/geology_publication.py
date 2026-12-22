@@ -68,8 +68,8 @@ def vectors(
     layers["soils"] = ground
     hidden = layers["wildlife"].style.model_copy(update={"visible": False})
     for key, label in (
-        ("wildlife", "Living kinds"),
-        ("lineages", "Families of living things"),
+        ("wildlife", "Animals"),
+        ("animal-places", "Places animals use"),
         ("silence", "Silent country"),
     ):
         layers[key] = layers["wildlife"].model_copy(

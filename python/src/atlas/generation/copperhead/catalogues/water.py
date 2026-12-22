@@ -39,6 +39,16 @@ STORM_RUNOFF = 0.62
 DRY_FRACTION = 0.13
 SEASONAL_FRACTION = 0.55
 SPRING_SHARE = 0.6
+# Where a river can end, and whether fish can come up it from there.
+FISH_ENTER = {
+    "ocean": True,
+    "inland-sea": True,
+    "marine": True,
+    "lake": True,
+    "river": False,
+    "closed": False,
+    "external": False,
+}
 
 
 class Course(BaseModel):

@@ -1,99 +1,132 @@
-"""Settle which living things a world has, where each lives and where no animal does."""
+"""Settle which animal populations a map has, where each lives and why it is there."""
 
-from dataclasses import dataclass, replace
-from uuid import UUID
+from dataclasses import replace
 
 import numpy as np
-import shapely as geo
 
-from atlas.generation.copperhead.arrays import Field, Mask, key
-from atlas.generation.copperhead.families.places import strays
-from atlas.generation.copperhead.families.resolution import refine
-from atlas.generation.copperhead.products.biogeography import Biogeography, Lineage, Silence
-from atlas.generation.copperhead.spatial import Geometry, area, coords
+from atlas.generation.copperhead.arrays import Field, Mask
+from atlas.generation.copperhead.catalogues.wildlife import ROLES
+from atlas.generation.copperhead.catalogues.wildlife.roles import (
+    FLYWAY,
+    HERD,
+    MEGAFAUNA,
+    RESIDENT,
+    RUN,
+    SHOAL,
+)
+from atlas.generation.copperhead.products.biogeography import (
+    Biogeography,
+    Population,
+    Silence,
+    Site,
+)
 from atlas.generation.copperhead.subjects import Family, Subject
 
-from .habitat import Habitat, Inputs
-from .kinds import Kinds, kinds
-from .lineages import Founding
-from .populations import Populations, gathered
-from .silences import Silencing
+from .animals import Bestiary, Builds
+from .fish import Fish
+from .flyways import Flyways
+from .found import Chosen, Found
+from .ground import Ground, Inputs, Stream
+from .herds import Herds
+from .inherit import Finer, details
+from .kin import Kin
+from .maker import Maker
+from .silences import silenced
+from .territories import Territories
 
-__all__ = ["Inputs", "develop"]
-
-
-@dataclass(frozen=True)
-class Edges:
-    """Redraws what a parent map gave with the bends this one can show."""
-
-    habitat: Habitat
-    parent_step: float
-
-    def bend(self, s: Subject[object], body: Geometry) -> Geometry:
-        step = self.habitat.whole.step
-        # Keep enough beyond the edge that a cut never shows as a border.
-        near = area(body.intersection(self.habitat.frame.buffer(4 * self.parent_step)))
-        if near.is_empty or step >= self.parent_step:
-            return near
-        points = coords(line := geo.segmentize(near, step))
-        moved = strays(key(s.id, "border"), points, self.parent_step, step)
-        return area(geo.set_coordinates(line, points + moved))
-
-    def redrawn[D](self, family: Family[D]) -> Family[D]:
-        return refine(family, self.habitat.view, self.bend, lambda s: (s.geometry, []))
+__all__ = ["Inputs", "Stream", "develop"]
 
 
-def reached(habitat: Habitat, lineages: Family[Lineage]) -> Field:
-    """How many families of animals ever came to each cell."""
-    count = np.zeros(habitat.open.size)
-    for s in lineages.resolved:
-        if s.domain.animal:
-            count += habitat.within(s.geometry)
-    return count
+# How far beside a known run, against its length, a river still counts as the same one.
+BESIDE = 0.02
 
 
-def silenced(habitat: Habitat, silences: Family[Silence]) -> Mask:
-    silent = np.zeros(habitat.open.size, dtype=bool)
+def hushed(ground: Ground, silences: Family[Silence]) -> Mask:
+    quiet = np.zeros(ground.open.size, dtype=bool)
     for s in silences.resolved:
-        silent |= habitat.within(s.geometry)
-    return silent
+        quiet |= ground.within(s.geometry)
+    return quiet
 
 
-def settled(silences: Family[Silence], habitat: Habitat) -> Family[Silence]:
-    """A silent landscape ends exactly where the landscape does on this map."""
-    places = {s.id: s for s in habitat.places.resolved}
-    return replace(
-        silences,
-        subjects=tuple(
-            replace(s, body=places[at].body) if (at := s.domain.place) and at in places else s
-            for s in silences.subjects
-        ),
-    )
+def richest(ground: Ground) -> Field:
+    return np.max(list(ground.food.values()), axis=0)
+
+
+def settled(known: Subject[Population], found: Found) -> bool:
+    """Whether a known population of its role holds this spot, or this river if it is a run."""
+    new = found.subject
+    if known.domain.role_key != new.domain.role_key:
+        return False
+    if known.geometry.intersects(new.centre):
+        return True
+    line = not known.geometry.area and not new.geometry.area
+    return line and known.geometry.buffer(known.geometry.length * BESIDE).intersects(new.geometry)
+
+
+def placed(maker: Maker, inherited: Family[Population]) -> list[Found]:
+    """Movements first, since the animals that stay gather where the others pass."""
+    chosen = Chosen(maker.ground)
+    here = [s.domain.role_key for s in inherited.subjects if s.domain.kin is None]
+
+    def wanted(role: str) -> int:
+        return max(ROLES[role].count - here.count(role), 0)
+
+    fish = Fish(maker)
+
+    def free(options: list[Found]) -> list[Found]:
+        """Leave out what a coarser map has already settled here."""
+        return [f for f in options if not any(settled(s, f) for s in inherited.subjects)]
+
+    movements = [
+        *chosen.take(free(fish.options()), wanted(RUN)),
+        *chosen.take(free(fish.shoals()), wanted(SHOAL)),
+        *chosen.take(free(Herds(maker).options()), wanted(HERD)),
+        *chosen.take(free(Flyways(maker).options()), wanted(FLYWAY)),
+    ]
+    territories = Territories(maker, tuple(movements))
+    residents = [
+        f
+        for role in (MEGAFAUNA, RESIDENT)
+        for f in chosen.take(free(list(territories.options(role))), wanted(role))
+    ]
+    return [*movements, *residents]
+
+
+def dressed(builds: Builds, found: Found) -> Found:
+    s = found.subject
+    animal = builds.dressed(s.id, s.domain.animal)
+    return replace(found, subject=replace(s, domain=replace(s.domain, animal=animal)))
 
 
 def develop(inputs: Inputs, parent: Biogeography | None = None) -> Biogeography:
-    habitat = Habitat(inputs)
+    whole = Ground(inputs)
+    maker = Maker(whole, Bestiary(whole))
     if parent is None:
-        lineages = Founding(habitat).founded()
-        families = reached(habitat, lineages)
-        silences = Silencing(habitat, families > 0).found()
-        silent = silenced(habitat, silences)
-        species = kinds(Kinds(habitat, lineages, silent, opens=True), Family(), ())
-        inherited, known = (), set[UUID]()
-        fresh = {s.id for s in species.subjects}
+        silences = silenced(whole, richest(whole))
+        populations, sites = Family[Population](), Family[Site]()
     else:
-        edges = Edges(habitat, parent.grid.step)
-        lineages = edges.redrawn(parent.lineages)
-        families = reached(habitat, lineages)
-        silences = settled(edges.redrawn(parent.silences), habitat)
-        silent = silenced(habitat, silences)
-        redrawn = edges.redrawn(parent.species).subjects
-        population = Kinds(habitat, lineages, silent, opens=False)
-        species = kinds(population, parent.species, redrawn)
-        inherited = edges.redrawn(parent.haunts).subjects
-        known = {s.id for s in parent.haunts.subjects}
-        fresh = {s.id for s in species.subjects} - {s.id for s in redrawn}
-    populations = Populations(habitat, lineages)
-    species, touched, haunts = gathered(populations, species, known, inherited, fresh)
-    animals = np.where(silent | ~habitat.open, 0.0, families).reshape(habitat.whole.shape)
-    return Biogeography(habitat.whole.grid, lineages, species, touched, haunts, silences, animals)
+        finer = Finer(whole, parent.grid.step)
+        silences = finer.silences(parent.silences, inputs.ecosystems.places)
+        populations, sites = finer.redrawn(parent.populations), finer.redrawn(parent.sites)
+    # No animal feeds in silent country, so nothing can settle there.
+    ground = replace(whole, silent=hushed(whole, silences))
+    maker = Maker(ground, Bestiary(ground))
+    builds = Builds()
+    found = [dressed(builds, f) for f in placed(maker, populations)]
+    for f in tuple(found):
+        settled = (*populations.subjects, *(g.subject for g in found))
+        beasts = tuple(s.geometry for s in settled if s.domain.role_key in {MEGAFAUNA, RESIDENT})
+        found += Kin(maker, beasts).of(f)
+    subjects: tuple[Subject[Population], ...] = (
+        *populations.subjects,
+        *(f.subject for f in found),
+    )
+    parts = (*sites.subjects, *(s for f in found for s in f.sites))
+    known = parent.sites if parent else Family[Site]()
+    parts = (*parts, *details(maker, subjects, known))
+    return Biogeography(
+        ground.level.grid,
+        replace(populations, subjects=subjects),
+        replace(sites, subjects=parts),
+        silences,
+    )

@@ -13,8 +13,6 @@ class Reason:
     magical: bool = False
 
 
-UNREACHED = Reason("unreached", "No animal has ever reached it")
-
 REASONS = (
     Reason("shunned", "Animals will not enter it, and nobody knows why"),
     Reason("left", "Every animal left it in one season and none has come back"),
@@ -27,4 +25,4 @@ REASONS = (
     Reason("bad water", "The water poisons whatever drinks it", frozenset({"swamp", "desert"})),
     Reason("magic", "Animals turn back where the magic begins", magical=True),
 )
-EVERY_REASON = {r.key: r for r in (UNREACHED, *REASONS)}
+EVERY_REASON = {r.key: r for r in REASONS}

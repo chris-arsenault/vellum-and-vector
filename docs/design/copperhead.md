@@ -1027,9 +1027,10 @@ know the land by. It changes no terrain, climate or drainage.
 
 ### Biogeography
 
-[Biogeography](copperhead-biogeography.md) follows Ecosystems. It founds the
-families of living things, gives them their kinds and ranges, and finds the
-country no animal lives in. It changes nothing before it.
+[Biogeography](copperhead-biogeography.md) follows Ecosystems. It places
+the few animal populations that would change a journey, each where the ground
+gives a reason for it, and finds the country no animal lives in. It changes
+nothing before it.
 
 ### Natural Wonders
 

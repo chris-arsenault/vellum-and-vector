@@ -4,11 +4,13 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
-- New Copperhead worlds have wildlife. Families of animals, plants and fungi spread as far as
-  seas, cold ranges and deserts let them, and each has a few wide-ranging kinds and many rare
-  ones. Strange animals can live anywhere, and a few landscapes have no animals at all. Regions
-  keep the world's kinds and add rarer relatives and gatherings. The layers Living kinds,
-  Families of living things and Silent country start hidden.
+- New Copperhead worlds have about fifteen major animal populations, each placed where it matters
+  and where the ground gives a reason: herds crossing a strait or pass between seasonal pastures,
+  birds at the last rest before a long crossing, fish below falls, giant beasts at lasting water,
+  hunters holding a pass. A few landscapes have no animals at all. Regions keep the world's
+  populations and add smaller ones, with dens, calving grounds and nesting colonies. Landscapes
+  list the animals to expect there. The layers Animals, Places animals use and Silent country
+  start hidden.
 - New Copperhead maps publish undergrowth and the years since each stand was last cleared, so
   the parts inside a landscape show: moss floors and fungus floors, young stands at its edges and
   an old heart.

@@ -19,7 +19,7 @@ from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.spatial import Geometry, area, on_chart, union
 
 from .marks import GroupedMark, Mark, kind
-from .wildlife_layers import inhabitants, silences
+from .wildlife_layers import inhabitants, ordinary, silences, visitors
 
 # Common country is pale, so that landscapes people would name stand out from it.
 # The map outlines the same landscapes in the same colours.
@@ -154,9 +154,10 @@ def landscapes(w: World) -> Iterator[Mark]:
         seen = on_chart(shape, w.domain, w.scale)
         return area(seen.intersection(w.land.surface).difference(glaciers))
 
-    living, silent = inhabitants(w), silences(w)
+    animals, silent = visitors(w), silences(w)
     for site in addressable(made.places):
         place = site.domain
+        living = inhabitants(site.geometry, animals)
         difference = DIFFERENCES[place.difference]
         attrs: Record = {
             "family": place.family,
@@ -165,10 +166,12 @@ def landscapes(w: World) -> Iterator[Mark]:
             "great": place.great,
             "magic": [m.title() for m in NAMED[place.kind].magic],
             "areaKm2": place.area_m2 / 1e6,
-            "livesHere": [s.domain.title for s in living.get(site.id, [])],
         }
         if site.id in silent:
             attrs["noAnimals"] = silent[site.id]
+        else:
+            attrs["livesHere"] = [s.domain.title for s in living]
+            attrs["commonAnimals"] = list(ordinary(NAMED[place.kind].dominant))
         yield GroupedMark(
             site.id,
             "biomes",
@@ -176,7 +179,7 @@ def landscapes(w: World) -> Iterator[Mark]:
             "Landscapes",
             dry(site.geometry),
             attrs,
-            links=tuple(("Lives here", s.id) for s in living.get(site.id, [])),
+            links=tuple(("Lives here", s.id) for s in living),
             name=place.title,
         )
     for land in addressable(made.lands):

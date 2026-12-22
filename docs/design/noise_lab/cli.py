@@ -40,7 +40,7 @@ def register_landforms(sub):
         help="Two finer maps of one piece of the region: refined from it, and straight from the world",
     )
     places.add_argument("--out", type=Path, default=DEFAULT_OUT / "ecosystems")
-    wildlife = sub.add_parser("wildlife", help="Draw the living kinds of a finished Copperhead world")
+    wildlife = sub.add_parser("wildlife", help="Draw the animal populations of a finished Copperhead world")
     wildlife.add_argument("--checkpoint", type=Path, required=True, help="Read a finished Copperhead world")
     wildlife.add_argument("--region", type=Path, help="Add a finished map refined from that world")
     wildlife.add_argument("--out", type=Path, default=DEFAULT_OUT / "wildlife")

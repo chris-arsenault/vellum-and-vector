@@ -1,19 +1,28 @@
-"""Living kinds composed from parts, what sets each apart and why some country has no animals."""
+"""How animals live, what they do for a map and why some country has none."""
 
-from .kingdoms import KINGDOMS, STRANGENESS, Kingdom
-from .parts import STOCKS, WAYS, Stock, Way
-from .silences import EVERY_REASON, REASONS, UNREACHED, Reason
+from .animals import BODIES, BUILDS, COPINGS, FEEDINGS, ORDINARY, Body, Build, Coping, Feeding
+from .roles import ANCHORS, CROSSINGS, DETAILS, ROLES, USES, Anchor, Detail, Role
+from .silences import EVERY_REASON, REASONS, Reason
 
 __all__ = [
+    "ANCHORS",
+    "BODIES",
+    "BUILDS",
+    "COPINGS",
+    "CROSSINGS",
+    "DETAILS",
     "EVERY_REASON",
-    "KINGDOMS",
+    "FEEDINGS",
+    "ORDINARY",
     "REASONS",
-    "STOCKS",
-    "STRANGENESS",
-    "UNREACHED",
-    "WAYS",
-    "Kingdom",
+    "ROLES",
+    "USES",
+    "Anchor",
+    "Body",
+    "Build",
+    "Coping",
+    "Detail",
+    "Feeding",
     "Reason",
-    "Stock",
-    "Way",
+    "Role",
 ]

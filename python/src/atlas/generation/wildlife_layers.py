@@ -1,114 +1,108 @@
-"""Publish the families of living things, their kinds and the country no animal lives in."""
+"""Publish the animal populations of a map, what they use, and the country with none."""
 
-from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from uuid import UUID
 
 import shapely as geo
 
 from atlas.contracts import Record
-from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.catalogues.wildlife import ORDINARY
 from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.world import World
-from atlas.generation.copperhead.products.biogeography import Biogeography, Species
-from atlas.generation.copperhead.products.ecosystems import Ecosystems
-from atlas.generation.copperhead.spatial import Geometry, area, on_chart
+from atlas.generation.copperhead.products.biogeography import Biogeography, Population
+from atlas.generation.copperhead.spatial import Geometry, area, on_chart, union
 from atlas.generation.copperhead.subjects import Subject
 
 from .marks import GroupedMark, Mark, kind
 
-# A kind belongs to a landscape once it has this much of it, or keeps this much of itself there.
-FILLS, KEEPS = 0.25, 0.25
+
+def seen(w: World, s: Subject[object], *, on_land: bool) -> Geometry:
+    """What this map shows of a body. Country ends at the shore and at ice, ways and spots do not."""
+    shape = on_chart(s.geometry, w.domain, w.scale)
+    if not s.geometry.area:
+        return shape
+    land = w.land.surface
+    if not on_land:
+        return area(shape.difference(land))
+    glaciers = union(g.geometry for g in addressable(w.ice.glaciers))
+    return area(shape.intersection(land).difference(glaciers))
 
 
-def animals(w: World) -> Field:
-    """How many families of animals live on each cell."""
-    return w.read(Biogeography).animals
+def visitors(w: World) -> tuple[Subject[Population], ...]:
+    made = w.find(Biogeography)
+    return tuple(addressable(made.populations)) if made else ()
 
 
-def ashore(w: World, shape: Geometry) -> Geometry:
-    return area(on_chart(shape, w.domain, w.scale).intersection(w.land.surface))
-
-
-def inhabitants(w: World) -> dict[UUID, list[Subject[Species]]]:
-    """The kinds that live in each named landscape, the widest first."""
-    if not (made := w.find(Biogeography)):
-        return {}
-    found: dict[UUID, list[Subject[Species]]] = defaultdict(list)
-    species = sorted(addressable(made.species), key=lambda s: -s.domain.range_m2)
-    for place in addressable(w.read(Ecosystems).places):
-        geo.prepare(place.geometry)
-        for s in species:
-            if not place.geometry.intersects(s.geometry):
-                continue
-            shared = place.geometry.intersection(s.geometry).area
-            if shared >= FILLS * place.geometry.area or shared >= KEEPS * s.geometry.area:
-                found[place.id].append(s)
-    return found
+def inhabitants(
+    shape: Geometry, living: Iterable[Subject[Population]]
+) -> list[Subject[Population]]:
+    """The marked populations whose country reaches into a landscape."""
+    geo.prepare(shape)
+    return [s for s in living if shape.intersects(s.geometry)]
 
 
 def silences(w: World) -> dict[UUID, str]:
     """Why each silent landscape has no animals."""
     made = w.find(Biogeography)
-    held = made.silences.resolved if made else ()
-    return {s.domain.place: s.domain.why for s in held if s.domain.place}
+    return {s.domain.place: s.domain.why for s in made.silences.resolved} if made else {}
 
 
-def described(s: Subject[Species]) -> Record:
-    species = s.domain
+def ordinary(growth: str) -> tuple[str, ...]:
+    """The animals anybody would expect to meet where nothing remarkable lives."""
+    return ORDINARY.get(growth, ())
+
+
+def described(population: Population) -> Record:
+    animal, why = population.animal, population.purpose
     return {
-        "family": species.stock.people,
-        "way": species.way.key,
-        "strangeness": species.strangeness,
-        species.kingdom.measure: float(f"{species.size:.2g}"),
-        "dwarfed": species.dwarfed,
-        "magic": [m.title() for m in species.magic],
-        "rangeKm2": species.range_m2 / 1e6,
+        "does": why.use,
+        "whyHere": why.because,
+        "when": why.seasons,
+        "where": population.where,
+        "feeds": animal.feeds,
+        "copesWith": animal.copes,
+        "weightKg": float(f"{animal.kg:.2g}"),
+        "magic": [m.title() for m in animal.magic],
     }
 
 
 def wildlife(w: World) -> Iterator[Mark]:
     made = w.read(Biogeography)
-    for line in addressable(made.lineages):
-        yield GroupedMark(
-            line.id,
-            "lineages",
-            kind(line.domain.people),
-            line.domain.group,
-            ashore(w, line.geometry),
-            {"takesUp": [m.title() for m in line.domain.takes]},
-            name=line.domain.title,
-        )
-    for s in (*addressable(made.species), *addressable(made.touched)):
-        kin = (("Changed from", s.parent),) if s.parent else ()
+    whose = {s.id: s.domain for s in made.populations.subjects}
+    for s in addressable(made.populations):
+        population = s.domain
         yield GroupedMark(
             s.id,
             "wildlife",
-            kind(s.domain.way_key),
-            s.domain.group,
-            ashore(w, s.geometry),
-            described(s),
-            links=(("Family", s.domain.lineage), *kin),
-            name=s.domain.title,
+            kind(population.role_key),
+            population.group,
+            seen(w, s, on_land=not population.at_sea),
+            described(population),
+            links=(("Branch of", population.kin),) if population.kin else (),
+            name=population.title,
         )
-    for s in addressable(made.haunts):
+    for s in addressable(made.sites):
+        owner = s.parent
+        if owner is None:
+            continue
+        site = s.domain
         yield GroupedMark(
             s.id,
-            "wildlife",
-            "gathering",
-            "Gatherings",
-            ashore(w, s.geometry),
-            links=(("Gathering of", s.domain.species),),
-            name=s.domain.title,
+            "animal-places",
+            kind(site.kind),
+            whose[owner].group,
+            seen(w, s, on_land=True),
+            {"when": site.seasons},
+            links=(("Used by", owner),),
+            name=f"{site.title} of the {whose[owner].title.lower()}",
         )
     for s in made.silences.resolved:
-        place = s.domain.place
         yield GroupedMark(
             s.id,
             "silence",
             "silent-country",
             "No animals",
-            ashore(w, s.geometry),
+            seen(w, s, on_land=True),
             {"why": s.domain.why},
-            links=(("Fills", place),) if place else (),
+            links=(("Fills", s.domain.place),),
         )

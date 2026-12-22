@@ -1,5 +1,6 @@
 """Every process in the order it runs, with the parts of the world each one reads."""
 
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from math import ceil
@@ -15,7 +16,12 @@ from atlas.generation.copperhead.catalogues.glaciers import ERODIBILITY
 from atlas.generation.copperhead.catalogues.magic import greenwood, hallowed
 from atlas.generation.copperhead.catalogues.magic.pressure import Seabed
 from atlas.generation.copperhead.catalogues.magic.veil import coastal
-from atlas.generation.copperhead.catalogues.water import HARDNESS, PERMEABILITY, conductivity
+from atlas.generation.copperhead.catalogues.water import (
+    FISH_ENTER,
+    HARDNESS,
+    PERMEABILITY,
+    conductivity,
+)
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.patches import Deformation
@@ -472,7 +478,35 @@ def make_ecosystems(w: World, parent: World | None) -> World:
     return w.adding(ecosystems.develop(inputs, parent.find(Ecosystems) if parent else None))
 
 
+def streams(w: World) -> tuple[biogeography.Stream, ...]:
+    """The rivers as fish find them: reaches that keep their water, and the falls on them."""
+    water = w.water
+    falls: dict[UUID, list[tuple[float, float]]] = defaultdict(list)
+    for s in water.cascades.subjects:
+        falls[s.domain.host].append((s.domain.station, s.domain.drop_m))
+    return tuple(
+        biogeography.Stream(
+            s.id,
+            s.geometry,
+            s.domain.downstream,
+            FISH_ENTER[s.domain.outlet],
+            s.domain.discharge,
+            s.domain.gradient,
+            tuple(falls[s.id]),
+        )
+        for s in water.rivers.resolved
+        if s.domain.regime == "perennial"
+    )
+
+
 def make_biogeography(w: World, parent: World | None) -> World:
+    grid = w.terrain.grid
+    x, y = grid.points()
+    air, sea = w.snow_temperature(), w.ocean
+    swing = air.seasonal_range_c / 2
+    shores = w.water.shores
+    marsh = shores.wetland if shores else np.zeros(x.shape)
+    fresh = w.water.submerged() & ~w.marine
     inputs = biogeography.Inputs(
         w.seed,
         View(w.scale, w.domain, parent.water.period if parent else None),
@@ -480,7 +514,12 @@ def make_biogeography(w: World, parent: World | None) -> World:
         w.terrain,
         w.marine,
         w.ice.thickness,
-        w.snow_temperature().mean_c,
+        air.mean_c + swing,
+        air.mean_c - swing,
+        w.rainfall(x, y).aridity,
+        np.maximum(marsh, fresh).reshape(x.shape),
+        np.clip(sea.read(sea.upwelling, x, y), 0.0, 1.0),
+        streams(w),
         w.wraps,
         w.read(Ecosystems),
     )
