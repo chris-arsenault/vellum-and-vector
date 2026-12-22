@@ -8,7 +8,7 @@ import numpy as np
 from atlas.generation.copperhead.arrays import Indices, identity, key
 from atlas.generation.copperhead.catalogues.ecosystems import ALL, SOILS, Evidence
 from atlas.generation.copperhead.chance import keyed
-from atlas.generation.copperhead.processes.ecosystems import under
+from atlas.generation.copperhead.processes.ecosystems.stands import under
 from atlas.generation.copperhead.processes.ecosystems.contest import Stands, contested
 from atlas.generation.copperhead.country import ramp
 from atlas.generation.copperhead.processes.ecosystems.soil import Ground, Soil

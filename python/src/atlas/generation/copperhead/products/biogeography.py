@@ -1,34 +1,36 @@
-"""The animal populations worth marking on a map, and the country no animal lives in."""
+"""The animal populations of a map, what they have made, and the country no animal lives in."""
 
 from dataclasses import dataclass
 from uuid import UUID
 
 from atlas.generation.copperhead.arrays import XY
 from atlas.generation.copperhead.catalogues.ecosystems import Magic
-from atlas.generation.copperhead.catalogues.ecosystems.magic import touches
 from atlas.generation.copperhead.catalogues.wildlife import (
     BODIES,
-    COPINGS,
     EVERY_REASON,
-    ROLES,
-    USES,
+    REALMS,
+    TRAITS,
     Body,
-    Role,
+    Form,
+    Realm,
+    Trait,
 )
 from atlas.generation.copperhead.catalogues.wildlife.animals import BEAST
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.subjects import Family
 
+# A population more gathered than this moves as one body.
+MASSED = 0.5
+
 
 @dataclass(frozen=True)
 class Animal:
-    """What lives there. Everything but its build follows from where it lives."""
+    """The body of an animal. How it feeds and copes follows from where it lives."""
 
     feeds: str
     copes: str
     build: str
     kg: float
-    magic: Magic = ()
     body_key: str = BEAST
 
     @property
@@ -39,65 +41,58 @@ class Animal:
     def title(self) -> str:
         body = self.body
         size = "giant" if self.kg >= body.giant_kg else "small" if self.kg < body.small_kg else ""
-        touch = touches(self.magic)[-1].word if self.magic else ""
-        words = (size, touch, COPINGS[self.copes].word, self.build, body.noun or self.feeds)
-        title = " ".join(w for w in words if w)
-        return title[0].upper() + title[1:]
-
-
-@dataclass(frozen=True)
-class Purpose:
-    """What a population does for the map, what holds it there and when."""
-
-    use_key: str
-    because: str
-    seasons: str = "Here all year"
-
-    @property
-    def use(self) -> str:
-        return USES[self.use_key]
+        return " ".join(w for w in (size, self.build, body.noun or self.feeds) if w)
 
 
 @dataclass(frozen=True)
 class Population:
-    """One population, what it does for the map and why it is there. A finer map inherits it."""
+    """One population: how it lies on the land, and the facts that make it matter.
 
-    role_key: str
+    A finer map inherits it whole.
+    """
+
+    realm_key: str
+    form: Form
+    trait_keys: tuple[str, ...]
     animal: Animal
-    purpose: Purpose
     # The country it lives in, such as the northern steppe.
     where: str
-    # The spot that matters most.
-    moment: XY
-    # Where details lie that only a finer map can show.
+    # Breadth of its home in metres.
+    home_m: float
+    # The middle of its home.
+    heart: XY
+    # Magic it feeds on, and the growth of its home as a row of the catalogue of ecosystems.
+    spell: Magic = ()
+    growth: int = -1
+    # Where its young are born, which only a finer map can show.
     seats: tuple[XY, ...] = ()
-    # The population this is an offshoot of.
-    kin: UUID | None = None
 
     @property
-    def role(self) -> Role:
-        return ROLES[self.role_key]
+    def realm(self) -> Realm:
+        return REALMS[self.realm_key]
 
     @property
-    def group(self) -> str:
-        return self.role.label
-
-    @property
-    def at_sea(self) -> bool:
-        return self.animal.body.at_sea
+    def traits(self) -> tuple[Trait, ...]:
+        return tuple(TRAITS[k] for k in self.trait_keys)
 
     @property
     def title(self) -> str:
-        return f"{self.animal.title} {self.role.gathering}".rstrip()
+        """The animal by the first thing anyone would say of it."""
+        title = f"{self.traits[0].called} {self.animal.title}"
+        if self.form.gathered > MASSED:
+            title = f"{title} {self.realm.gathering}"
+        return title[0].upper() + title[1:]
 
 
 @dataclass(frozen=True)
 class Site:
-    """Part of what a population uses: a crossing, a route, a stopover or a den."""
+    """Part of what a population uses, or something it has made."""
 
+    # One of the parts of a home, or a work of one of its traits.
     kind: str
     title: str
-    seasons: str = ""
+    # How far its edge fades, or half the breadth of a way.
+    width_m: float
 
 
 @dataclass(frozen=True)

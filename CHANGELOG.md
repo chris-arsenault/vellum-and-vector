@@ -4,13 +4,17 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
-- New Copperhead worlds have about fifteen major animal populations, each placed where it matters
-  and where the ground gives a reason: herds crossing a strait or pass between seasonal pastures,
-  birds at the last rest before a long crossing, fish below falls, giant beasts at lasting water,
-  hunters holding a pass. A few landscapes have no animals at all. Regions keep the world's
-  populations and add smaller ones, with dens, calving grounds and nesting colonies. Landscapes
-  list the animals to expect there. The layers Animals, Places animals use and Silent country
-  start hidden.
+- New Copperhead worlds have about eighteen animal populations, on land, in the air and at sea.
+  Each is scattered or massed, rooted or roaming, shy or bold, and has two or three traits that
+  make it matter. Many change the world: herds that dig wells across a desert, eat a pass through
+  a range, dam a river, bring winter with them, eat magic or carry it to another country. Terrain,
+  soil and living cover change where they live. Others matter for what people will do about them.
+  Each animal lists what is true of it and what is at stake. Regions keep the world's animals and
+  what they did, and add smaller ones. A few landscapes have no animals at all. The layers
+  Animals, Places animals use and Silent country start hidden, and a new surface shows the ground
+  animals have changed. Copperhead maps made before this change stay viewable but cannot be
+  refined or rerun, so generate a new world.
+  [Biogeography](docs/design/copperhead-biogeography.md)
 - New Copperhead maps publish undergrowth and the years since each stand was last cleared, so
   the parts inside a landscape show: moss floors and fungus floors, young stands at its edges and
   an old heart.

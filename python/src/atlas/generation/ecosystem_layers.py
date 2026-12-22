@@ -15,7 +15,6 @@ from atlas.generation.copperhead.catalogues.ecosystems import (
 from atlas.generation.copperhead.catalogues.ecosystems import LANDSCAPES as NAMED
 from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.world import World
-from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.spatial import Geometry, area, on_chart, union
 
 from .marks import GroupedMark, Mark, kind
@@ -107,13 +106,13 @@ TAKEN = np.array(
 
 def cover(w: World) -> Field:
     """The named landscape on each cell. Water and ice are left out by the mask."""
-    found = np.maximum(w.read(Ecosystems).cover, 0)
+    found = np.maximum(w.living.cover, 0)
     return LANDSCAPES[found].astype(np.float64)
 
 
 def magic(w: World) -> Field:
     """Which magic the growth on each cell has taken up, or that it came through a tear."""
-    made = w.read(Ecosystems)
+    made = w.living
     taken = TAKEN[np.maximum(made.cover, 0)]
     return np.where(made.strange, MAGIC_NAMES.index("Veil"), taken).astype(np.float64)
 
@@ -139,15 +138,15 @@ BENEATH = np.array(
 
 def undergrowth(w: World) -> Field:
     """What grows beneath the leading growth on each cell."""
-    return BENEATH[np.maximum(w.read(Ecosystems).cover, 0)].astype(np.float64)
+    return BENEATH[np.maximum(w.living.cover, 0)].astype(np.float64)
 
 
 def soil(w: World) -> Field:
-    return np.maximum(w.read(Ecosystems).soil, 0).astype(np.float64)
+    return np.maximum(w.living.soil, 0).astype(np.float64)
 
 
 def landscapes(w: World) -> Iterator[Mark]:
-    made = w.read(Ecosystems)
+    made = w.living
     glaciers = union(s.geometry for s in addressable(w.ice.glaciers))
 
     def dry(shape: Geometry) -> Geometry:

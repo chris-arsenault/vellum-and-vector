@@ -3,13 +3,16 @@
 from collections.abc import Iterable, Iterator
 from uuid import UUID
 
+import numpy as np
 import shapely as geo
 
 from atlas.contracts import Record
-from atlas.generation.copperhead.catalogues.wildlife import ORDINARY
+from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.catalogues.wildlife import ORDINARY, WATER
 from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.world import World
-from atlas.generation.copperhead.products.biogeography import Biogeography, Population
+from atlas.generation.copperhead.products.biogeography import MASSED, Biogeography, Population
+from atlas.generation.copperhead.products.ecosystems import LivedIn
 from atlas.generation.copperhead.spatial import Geometry, area, on_chart, union
 from atlas.generation.copperhead.subjects import Subject
 
@@ -29,8 +32,10 @@ def seen(w: World, s: Subject[object], *, on_land: bool) -> Geometry:
 
 
 def visitors(w: World) -> tuple[Subject[Population], ...]:
+    """The marked populations that can be met on land."""
     made = w.find(Biogeography)
-    return tuple(addressable(made.populations)) if made else ()
+    found = addressable(made.populations) if made else ()
+    return tuple(s for s in found if s.domain.realm_key != WATER)
 
 
 def inhabitants(
@@ -52,17 +57,26 @@ def ordinary(growth: str) -> tuple[str, ...]:
     return ORDINARY.get(growth, ())
 
 
+def changed(w: World) -> Field:
+    """Ground whose growth animals have changed."""
+    lived = w.find(LivedIn)
+    if lived is None:
+        return np.zeros_like(w.terrain.heights)
+    return lived.changed.astype(np.float64)
+
+
 def described(population: Population) -> Record:
-    animal, why = population.animal, population.purpose
+    animal, traits = population.animal, population.traits
     return {
-        "does": why.use,
-        "whyHere": why.because,
-        "when": why.seasons,
+        "traits": [t.fact for t in traits],
+        "atStake": [t.stakes for t in traits],
+        "changesTheLand": any(t.shapes_land for t in traits),
+        "lives": population.form.words,
         "where": population.where,
         "feeds": animal.feeds,
         "copesWith": animal.copes,
         "weightKg": float(f"{animal.kg:.2g}"),
-        "magic": [m.title() for m in animal.magic],
+        "magic": [m.title() for m in population.spell],
     }
 
 
@@ -71,30 +85,29 @@ def wildlife(w: World) -> Iterator[Mark]:
     whose = {s.id: s.domain for s in made.populations.subjects}
     for s in addressable(made.populations):
         population = s.domain
+        realm = population.realm
+        gathered = population.form.gathered > MASSED
         yield GroupedMark(
             s.id,
             "wildlife",
-            kind(population.role_key),
-            population.group,
-            seen(w, s, on_land=not population.at_sea),
+            kind(realm.gathering if gathered else realm.few),
+            realm.label,
+            seen(w, s, on_land=realm.key != WATER),
             described(population),
-            links=(("Branch of", population.kin),) if population.kin else (),
             name=population.title,
         )
     for s in addressable(made.sites):
-        owner = s.parent
-        if owner is None:
+        if s.parent is None:
             continue
-        site = s.domain
+        owner = whose[s.parent]
         yield GroupedMark(
             s.id,
             "animal-places",
-            kind(site.kind),
-            whose[owner].group,
-            seen(w, s, on_land=True),
-            {"when": site.seasons},
-            links=(("Used by", owner),),
-            name=f"{site.title} of the {whose[owner].title.lower()}",
+            kind(s.domain.title),
+            owner.realm.label,
+            seen(w, s, on_land=owner.realm_key != WATER),
+            links=(("Used by", s.parent),),
+            name=f"{s.domain.title} of the {owner.title.lower()}",
         )
     for s in made.silences.resolved:
         yield GroupedMark(

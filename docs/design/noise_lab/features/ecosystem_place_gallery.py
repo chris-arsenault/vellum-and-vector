@@ -55,8 +55,8 @@ AGED_YEARS = 150.0
 class Finished:
     """A generated map read back for drawing. Nothing here changes it."""
 
-    def __init__(self, w) -> None:
-        self.world, self.made = w, w.read(Ecosystems)
+    def __init__(self, w, made: Ecosystems | None = None) -> None:
+        self.world, self.made = w, made or w.read(Ecosystems)
         grid = self.made.grid
         cells = np.flatnonzero(self.made.exposed)
         self.country = Country(grid, cells, np.ones(cells.size), w.wraps, w.chart, w.seed)

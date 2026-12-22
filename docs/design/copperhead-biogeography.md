@@ -1,58 +1,67 @@
 # Biogeography in Copperhead
 
 One [process](../../python/src/atlas/generation/copperhead/processes/biogeography/)
-decides which animal populations are worth marking on a map, where each lives and
-why it is there. It runs after [Ecosystems](copperhead-ecosystems.md) and before
-Natural Wonders. [Noise Lab](noise_lab/README.md#wildlife) draws its results.
+settles which animal populations a map has, where each lives and what it has done
+there. It runs after [Ecosystems](copperhead-ecosystems.md) and before Natural
+Wonders. [Noise Lab](noise_lab/README.md#wildlife) draws its results.
 
-## A use first, then a cause
+A population is a **form** and two or three **traits**. The form says how it lies on
+the land. The traits are facts about the animal, and they are why anyone would care
+that it is there. Its body follows from the country it settles in: what grows there
+decides how it feeds, and the hardest thing about the place decides what it has to
+cope with. Names wait for cultures and the name generator, so a title describes the
+animal.
 
-A population is placed only where it would change a journey and where the ground
-gives a reason for it. Without both, nothing is placed. The animal is worked out
-last, from the place. Its use, its reason and its season are kept with it, so a
-map can always say why an animal is where it is. The
-[catalogue](../../python/src/atlas/generation/copperhead/catalogues/wildlife/)
-lists the uses, the reasons and the parts of an animal.
+## Form
 
-Most land has no marked population. Great landscapes get no preference. Names wait
-for cultures and the name generator, so a title describes the animal.
+A form is a place on three sliding scales. Size is separate.
 
-## Animals that move
+| Scale    | From nought                     | To one                                |
+| -------- | ------------------------------- | ------------------------------------- |
+| Gathered | Spread thin over a wide country | Massed in one part of it              |
+| Roaming  | Rooted in one country           | Walking between two, by a worn road   |
+| Bold     | Hiding in cover                 | Holding its ground against all comers |
 
-- **Travelling herds** need a pasture that fails for part of the year and another
-  that lasts through it. The way between them is the easiest walk over the ground.
-  A herd is marked only if something squeezes that way: a strait, a ford, a pass or
-  a neck of land. That spot is the point of it.
-- **Migrating birds** fly from marsh that freezes to marsh that stays mild. They
-  keep to shores and wet ground. The spot that matters is the rest beside the
-  longest stretch without one.
-- **Fish runs** follow the main stem of a river up from open water. A high fall
-  stops them and they bunch up below it. On a river without one, they gather at its
-  fiercest rapids.
-- **Shoals** lie near land, where rich water rises or a shallow shelf spreads.
+Land, air and water share this model. They differ in the ground a population can
+use, what feeds it and what a journey costs. So a travelling herd, a migrating flock
+and a fish run are all roaming forms, and a lone giant is a scattered one.
 
-## Animals that stay
+## Traits
 
-Megafauna and resident animals settle on something that holds them: falls full of
-fish, a herd's crossing, a pass, lasting water in dry country, a wallow, an island,
-sea cliffs, rich water, strong magic, or quiet country with room enough. Movements
-are placed first, so hunters can gather where others pass. No two
-populations of a map do the same job for the same reason, so a world has fifteen or
-so and each is different.
+The [catalogue](../../python/src/atlas/generation/copperhead/catalogues/wildlife/traits.py)
+holds the traits. A trait can change the world, give a later stage something to use,
+or set up a situation where every choice costs somebody something. Any one of these
+is enough. Each trait records a fact and what is at stake.
 
-A way's worth depends on **traffic**: how many of the easiest journeys between good
-lands pass near it.
+A trait that changes the world lists **pushes** on shared quantities, such as springs,
+salt, warmth, magic, height or how often the ground is cleared. A push acts on the
+home, the far country, the road or a **work**: something the animals have made with a
+place of its own, such as a dammed valley or a hill of bones. Pushes add up in any
+order. Nothing reads the name of a trait, so a new trait needs no rule for how it
+meets the others.
 
-## What the animal is
+Chance draws the traits. A form tilts the odds without ruling anything out, and a
+trait already on the map is unlikely to come again.
 
-What grows there decides how it feeds. The hardest thing about the country decides
-how it copes. Its build suits both, and differs from others on the map that feed
-alike. Its size is limited by how much food its ground holds, unless passing fish or
-herds feed it. Magic it lives in marks it, and can feed it where growth could not.
+## Where they live
 
-Megafauna can have one or two **branches**: smaller populations of the same animal
-on ground it could have reached. A branch exists only where its country has changed
-it.
+Any ground kind enough to a population can hold it, and chance chooses among all of
+it. Kind ground feeds it, hides it if it is shy, and has what its traits seek. Homes
+can overlap. The greatest home on a map is several times the least, and most land has
+no marked population.
+
+## What the land does about it
+
+[Living cover settles again](../../python/src/atlas/generation/copperhead/processes/ecosystems/lived.py)
+wherever animals changed the ground. The changed ground goes through the same contest
+that settled the map. The land changes only where that gives another answer, so a
+desert with springs becomes whatever grows on watered hot ground there. The result is
+kept apart from the untouched ecosystems, so a rerun starts from clean country.
+
+Animals raise and lower terrain. Digging stops at the lowest ground near by and a reef
+stops below the surface, so neither moves a river or a coast. Rivers and lakes are
+settled before animals are. A dam therefore floods its valley with standing water and
+dries the ground beside the river below it, and the drawn river keeps its course.
 
 ## Silent country
 
@@ -61,15 +70,14 @@ of its own. Nothing settles there.
 
 ## Detail that belongs to each scale
 
-A region keeps its parent's populations with their identities, and draws finer
-borders and trails. It adds smaller populations by the same rules, sized to its own
-extent. It also shows how known animals use their ground: calving grounds, nesting
-colonies, spawning water and dens. Their seats are fixed when the population is
-made, so two regions that share one agree on them.
+A region keeps its parent's populations with their identities, countries, roads and
+works, and draws finer edges. What they did follows from those shapes, so a region
+finds the same changes in the same places. It adds smaller populations by the same
+rules, sized to its own extent. A map fine enough also shows where young are born.
 
 ## On the map
 
 **Animals**, **Places animals use** and **Silent country** are layers that start
-hidden. They answer a question about a place more than they make a picture. Each
-landscape lists the marked animals that reach it and the ordinary ones anybody would
-expect there, or says why it has none.
+hidden. An animal lists its traits and what is at stake. Each landscape lists the
+animals that reach it and the ordinary ones anybody would expect there, or says why it
+has none. A surface shows the ground whose growth animals have changed.

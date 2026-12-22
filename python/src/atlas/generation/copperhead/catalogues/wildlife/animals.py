@@ -14,15 +14,6 @@ class Feeding:
     key: str
     # The leading growth it feeds in, and how well.
     homes: Mapping[str, float]
-    # Square kilometres that keep one tonne of it alive.
-    room_km2: float
-
-
-@dataclass(frozen=True)
-class Coping:
-    key: str
-    # How people would describe an animal that copes this way.
-    word: str
 
 
 @dataclass(frozen=True)
@@ -32,39 +23,28 @@ class Build:
     copes: frozenset[str]
 
 
-def feeding(key: str, room_km2: float, **homes: float) -> Feeding:
-    return Feeding(key, MappingProxyType(homes), room_km2)
+def feeding(key: str, **homes: float) -> Feeding:
+    return Feeding(key, MappingProxyType(homes))
 
 
 FEEDINGS: Mapping[str, Feeding] = MappingProxyType(
     {
         f.key: f
         for f in (
-            feeding("grazer", 6, grass=1.0, moss=0.7, reeds=0.5, shrubs=0.4),
-            feeding("browser", 8, trees=1.0, shrubs=0.9, fungi=0.3),
-            feeding("rooter", 9, fungi=1.0, trees=0.7, reeds=0.4),
-            feeding("wader", 6, reeds=1.0, moss=0.8, fungi=0.3),
+            feeding("grazer", grass=1.0, moss=0.7, reeds=0.5, shrubs=0.4),
+            feeding("browser", trees=1.0, shrubs=0.9, fungi=0.3),
+            feeding("rooter", fungi=1.0, trees=0.7, reeds=0.4),
+            feeding("wader", reeds=1.0, moss=0.8, fungi=0.3),
             feeding(
-                "hunter", 60, grass=1.0, trees=0.9, shrubs=0.9, moss=0.8, fungi=0.7, reeds=0.7,
+                "hunter", grass=1.0, trees=0.9, shrubs=0.9, moss=0.8, fungi=0.7, reeds=0.7,
                 desert=0.35,
             ),
         )
     }
 )  # fmt: skip
 
-COPINGS: Mapping[str, Coping] = MappingProxyType(
-    {
-        c.key: c
-        for c in (
-            Coping("cold", "shaggy"),
-            Coping("heat", "pale"),
-            Coping("drought", "hump-backed"),
-            Coping("flood", "broad-footed"),
-            Coping("steep ground", "sure-footed"),
-            Coping("nothing", ""),
-        )
-    }
-)
+# What an animal can find hardest about its country.
+COPINGS = ("cold", "heat", "drought", "flood", "steep ground", "nothing")
 
 
 def build(key: str, feeds: str, copes: str) -> Build:

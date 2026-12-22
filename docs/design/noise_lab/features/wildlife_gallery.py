@@ -1,12 +1,14 @@
-"""Draw where a map's animal populations are and what holds each of them there."""
+"""Draw where a map's animals live, and what each of them has done to the country."""
 
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from textwrap import shorten
+from textwrap import fill
 
 import numpy as np
 import shapely as geo
+from atlas.generation.copperhead.catalogues.wildlife import AIR, LAND, ROAD, WATER
 from atlas.generation.copperhead.products.biogeography import Biogeography
+from atlas.generation.copperhead.products.ecosystems import Ecosystems, LivedIn
 from atlas.generation.copperhead.spatial import copies
 from atlas.generation.wildlife_layers import seen
 from matplotlib import patheffects
@@ -18,22 +20,30 @@ from .ice import CYAN, WHITE
 from .mouth_gallery import panel
 from .river_gallery import save, sheet
 
-HUES = {"run": "#46d3e0", "shoal": "#5b9dff", "herd": "#ffd24a", "flyway": "#f4f1ff",
-        "megafauna": "#ff7a45", "resident": "#7ee081"}
+HUES = {LAND: "#ff9a45", AIR: "#f4f1ff", WATER: "#5fd4ea"}
+WORK = "#ffe14d"
 SILENT = "#0c0f12"
 EDGE = [patheffects.withStroke(linewidth=3, foreground="#0b1720")]
 WIDTH = 19.0
+# Populations shown before and after, and pictures across.
+CLOSE, ACROSS = 8, 4
 
 
 class Living(Finished):
-    def __init__(self, w) -> None:
-        super().__init__(w)
-        self.life = w.read(Biogeography)
+    """A map with its animals. Pictures show the country as they have made it."""
 
-    def grey(self, grow: int):
+    def __init__(self, w) -> None:
+        super().__init__(w, w.living)
+        self.life = w.read(Biogeography)
+        self.changed = w.read(LivedIn).changed
+        self.parts: dict = {}
+        for s in self.life.sites.resolved:
+            self.parts.setdefault(s.parent, []).append(s)
+
+    def faded(self, grow: int):
         """The land by its living cover, faded so animals can be drawn over it."""
         image = self.cover(grow)
-        image = 0.45 * image + 0.16 * image.mean(axis=2, keepdims=True) + 0.05
+        image = 0.5 * image + 0.16 * image.mean(axis=2, keepdims=True) + 0.05
         for s in self.life.silences.resolved:
             x, y = self.made.grid.points()
             hush = geo.contains_xy(s.geometry, x, y) & self.made.exposed
@@ -45,139 +55,108 @@ class Living(Finished):
         return grow * (points[:, 0] - grid.x[0]) / grid.step, grow * (grid.y[-1] - points[:, 1]) / grid.step
 
 
-def draw(ax, f: Living, shape, grow: int, hue: str, *, width: float = 1.4, fill: float = 0.18, dashed=False) -> None:
+def draw(ax, f: Living, shape, grow: int, hue: str, *, width: float = 1.4, alpha: float = 0.18, dashed=False) -> None:
     """One body, way or spot in the picture's own pixels."""
     parts = [p for image in copies(shape, f.world.scale) for p in geo.get_parts(image)]
     for part in parts:
+        if part.is_empty:
+            continue
         if part.geom_type == "Point":
             x, y = f.at(geo.get_coordinates(part), grow)
-            ax.plot(x, y, "o", ms=6, color=hue, mec="#0b1720", mew=1)
+            ax.plot(x, y, "o", ms=4, color=hue, mec="#0b1720", mew=1)
             continue
         line = part.exterior if part.geom_type == "Polygon" else part
         x, y = f.at(geo.get_coordinates(line), grow)
         if part.geom_type == "Polygon":
-            ax.fill(x, y, color=hue, alpha=fill, lw=0)
+            ax.fill(x, y, color=hue, alpha=alpha, lw=0)
         ax.plot(x, y, color=hue, lw=width, ls=(0, (4, 2)) if dashed else "-")
 
 
-def held(f: Living, s):
-    return seen(f.world, s, on_land=not s.domain.at_sea)
+def uses(ax, f: Living, s, grow: int, *, width: float, alpha: float) -> None:
+    """The countries, road and works of one population."""
+    p = s.domain
+    works = {w.key for t in p.traits for w in t.works}
+    for part in f.parts.get(s.id, []):
+        kind = part.domain.kind
+        shape = part.geometry if kind == ROAD else seen(f.world, part, on_land=p.realm_key != WATER)
+        hue = WORK if kind in works else HUES[p.realm_key]
+        draw(ax, f, shape, grow, hue, width=width, alpha=alpha, dashed=kind == ROAD)
 
 
 def populations(path: Path, f: Living, title: str, known=frozenset()):
-    """Every population with its ways and spots, and why each is where it is."""
-    found = f.life.populations.subjects
-    order = list(HUES)
-    found = sorted(found, key=lambda s: (s.domain.kin is not None, order.index(s.domain.role_key)))
-    parts: dict = {}
-    for s in f.life.sites.subjects:
-        parts.setdefault(s.parent, []).append(s)
+    """Every population with its countries and road, and what is true of it."""
+    found = sorted(f.life.populations.subjects, key=lambda s: -s.domain.home_m)
+    found = [s for s in found if s.geometry.intersects(f.world.domain)]
     grow = 2
-    picture = f.grey(grow)
+    picture = f.faded(grow)
     tall = WIDTH * 0.93 * picture.shape[0] / picture.shape[1]
-    height = 1.7 + tall + 0.36 * -(-len(found) // 2)
-    fig = sheet(title, "Areas are country an animal holds   /   Dashed lines are journeys   /   Numbers mark the spot that matters   /   Black has no animals",
+    per, row = -(-len(found) // 2), 0.78
+    height = 1.9 + tall + row * per
+    fig = sheet(title, "Orange walks   /   White flies   /   Blue swims   /   Yellow is something the animals made   /   Black has no animals",
                 f.world.seed, height, WIDTH)
     ax = panel(fig, 0, picture, "", cols=1, rows=1.0)
     ax.set_position([0.035, 1 - (1.15 + tall) / height, 0.93, tall / height])
     for s in found:
-        hue = HUES[s.domain.role_key]
-        old = s.id in known
-        draw(ax, f, held(f, s), grow, hue, width=0.8 if s.domain.kin or old else 1.6,
-             fill=0.10 if s.domain.kin else 0.24)
-        for part in parts.get(s.id, []):
-            if part.domain.kind in {"trail", "flyway"}:
-                draw(ax, f, part.geometry, grow, hue, width=1.7, dashed=True)
-            elif part.geometry.geom_type == "Point":
-                draw(ax, f, part.geometry, grow, hue)
+        uses(ax, f, s, grow, width=0.9 if s.id in known else 1.6, alpha=0.22)
     for i, s in enumerate(found):
-        x, y = f.at(np.array([s.domain.moment]), grow)
+        x, y = f.at(np.array([s.domain.heart]), grow)
         if 0 <= x[0] <= picture.shape[1] and 0 <= y[0] <= picture.shape[0]:
-            ax.text(x[0], y[0], str(i + 1), color=HUES[s.domain.role_key], fontsize=14, weight="bold",
+            ax.text(x[0], y[0], str(i + 1), color=HUES[s.domain.realm_key], fontsize=14, weight="bold",
                     ha="center", va="center", path_effects=EDGE)
     ax.set_xlim(0, picture.shape[1])
     ax.set_ylim(picture.shape[0], 0)
-    per = -(-len(found) // 2)
     for i, s in enumerate(found):
         d = s.domain
-        x, y = 0.035 + 0.475 * (i // per), (height - 1.55 - tall - 0.36 * (i % per)) / height
-        hue = HUES[d.role_key]
-        fig.text(x, y, str(i + 1), color=hue, fontsize=11, weight="bold")
-        fig.text(x + 0.018, y, f"{d.title}, {d.where}", color=WHITE if d.kin is None else "#9fb0b9", fontsize=10)
-        fig.text(x + 0.018, y - 0.15 / height, shorten(f"{d.purpose.because}. {d.purpose.use}.", 110), color=CYAN, fontsize=8.5)
+        x, y = 0.035 + 0.475 * (i // per), (height - 1.6 - tall - row * (i % per)) / height
+        fig.text(x, y, str(i + 1), color=HUES[d.realm_key], fontsize=11, weight="bold")
+        fig.text(x + 0.018, y, f"{d.title}, {d.where}", color=WHITE, fontsize=10.5)
+        facts = fill(". ".join(t.fact for t in d.traits), 125)
+        fig.text(x + 0.018, y - 0.09 / height, facts, color=CYAN, fontsize=8.5, va="top")
         if s.id in known:
             fig.text(x + 0.45, y, "from the world map", color=AMBER, fontsize=8, ha="right")
     save(fig, path)
 
 
-def reach(f: Living, s, parts):
-    """The box round everything a population uses, unrolled past the map's own cut."""
-    width = f.world.scale.width
-    middle = s.domain.moment[0]
-    boxes = []
-    for shape in (s.geometry, *(p.geometry for p in parts)):
-        for g in geo.get_parts(shape):
-            west, south, east, north = g.bounds
-            turn = round((middle - (west + east) / 2) / width) * width if f.world.wraps else 0
-            boxes.append((west + turn, south, east + turn, north))
-    b = np.array(boxes)
-    return b[:, 0].min(), b[:, 1].min(), b[:, 2].max(), b[:, 3].max()
+def struck(f: Living, s) -> int:
+    """Cells of its country whose growth is not what it would have been."""
+    x, y = f.made.grid.points()
+    return int((geo.contains_xy(s.geometry, x, y) & f.changed).sum())
 
 
-KINDS = {"megafauna": "Megafauna", "herd": "Travelling herd", "flyway": "Migrating birds", "run": "Fish run"}
-
-
-def closer(path: Path, f: Living):
-    """One of each kind, close enough to see why it is where it is."""
-    height, tall = 21.6, 8.6
-    fig = sheet("Why these animals are here", "One of each kind, with the country each one uses", f.world.seed, height, WIDTH)
-    grow = 4
-    picture = f.grey(grow)
-    found = f.life.populations.subjects
-    for i, (role, label) in enumerate(KINDS.items()):
-        s = next((s for s in found if s.domain.role_key == role and not s.domain.animal.body_key == "sea beast"), None)
-        if s is None:
-            continue
-        uses = [p for p in f.life.sites.subjects if p.parent == s.id]
-        west, south, east, north = reach(f, s, uses)
-        cx, cy = (west + east) / 2, (south + north) / 2
-        half = 0.62 * max(east - west, (north - south) * 1.1, 0.12 * f.world.scale.width)
-        ax = fig.add_axes((0.035 + 0.475 * (i % 2), 1 - (1.5 + tall + (i // 2) * (tall + 1.35)) / height, 0.455, tall / height))
-        x, y = f.at(np.array([[cx - half, cy + half / 1.005], [cx + half, cy - half / 1.005]]), grow)
-        roll = int(round(x[0])) if f.world.wraps else 0
-        ax.imshow(np.roll(picture, -roll, axis=1), extent=(roll, roll + picture.shape[1], picture.shape[0], 0), interpolation="nearest")
-        hue = HUES[role]
-        draw(ax, f, held(f, s), grow, hue, width=2, fill=0.25)
-        if role == "megafauna":
-            for other in found:
-                if other.domain.role_key == "run":
-                    draw(ax, f, other.geometry, grow, HUES["run"], width=1.6)
-        for p in uses:
-            way = p.domain.kind in {"trail", "flyway"}
-            if way or p.geometry.geom_type == "Point":
-                draw(ax, f, p.geometry, grow, hue, width=2, dashed=way)
-        named = {}
-        for p in uses:
-            if p.domain.kind not in {"trail", "flyway"}:
-                named.setdefault(p.domain.title, p)
-        named.setdefault("Heart of its ground", None) if role == "megafauna" else None
-        for title, p in named.items():
-            for turn in (-1, 0, 1):
-                spot = p.geometry.representative_point() if p else geo.Point(s.domain.moment)
-                px, py = f.at(np.array([[spot.x + turn * f.world.scale.width, spot.y]]), grow)
-                ax.text(px[0], py[0] - 10, title, color=WHITE, fontsize=10, ha="center", path_effects=EDGE, clip_on=True)
-        ax.set_xlim(x[0], x[1])
-        ax.set_ylim(y[1], y[0])
-        ax.set_axis_off()
-        top = 1 - (1.5 + tall + (i // 2) * (tall + 1.35)) / height
-        d = s.domain
-        fig.text(0.035 + 0.475 * (i % 2), top - 0.27 / height, f"{label}: {d.title}, {d.where}", color=hue, fontsize=12, weight="bold")
-        fig.text(0.035 + 0.475 * (i % 2), top - 0.5 / height, f"{d.purpose.because}. {d.purpose.use}. {d.purpose.seasons}.", color=CYAN, fontsize=9.5)
+def changes(path: Path, f: Living):
+    """The country of the hardest hitters without them, and with them."""
+    before = Finished(f.world, f.world.read(Ecosystems))
+    grow = 5
+    was, now = before.cover(grow), f.cover(grow)
+    found = sorted(f.life.populations.subjects, key=lambda s: -struck(f, s))[:CLOSE]
+    size = WIDTH * 0.94 / ACROSS
+    block, rows = size + 1.45, len(found) // 2
+    height = 1.3 + block * rows
+    fig = sheet("What the animals did", "The same country without them on the left, and with them on the right", f.world.seed, height, WIDTH)
+    for i, s in enumerate(found):
+        cx, cy = f.at(np.array([s.domain.heart]), grow)
+        half = 0.8 * s.domain.home_m / f.made.grid.step * grow
+        top = 1.3 + block * (i // 2)
+        for k, image in enumerate((was, now)):
+            left = 0.03 + (2 * (i % 2) + k) * 0.94 / ACROSS
+            ax = fig.add_axes((left, 1 - (top + 1.15 + size) / height, 0.94 / ACROSS - 0.006, size / height))
+            wide = image.shape[1]
+            for turn in (-1, 0, 1) if f.world.wraps else (0,):
+                ax.imshow(image, extent=(turn * wide, (turn + 1) * wide, image.shape[0], 0), interpolation="nearest")
+            if k:
+                uses(ax, f, s, grow, width=1.2, alpha=0.0)
+            ax.set_xlim(cx[0] - half, cx[0] + half)
+            ax.set_ylim(cy[0] + half, cy[0] - half)
+            ax.set_axis_off()
+        d, left = s.domain, 0.03 + 2 * (i % 2) * 0.94 / ACROSS
+        fig.text(left, 1 - (top + 0.2) / height, f"{d.title}, {d.where}", color=HUES[d.realm_key], fontsize=12, weight="bold")
+        facts = fill(". ".join(t.fact for t in d.traits), 105)
+        fig.text(left, 1 - (top + 0.32) / height, facts, color=CYAN, fontsize=9, va="top")
     save(fig, path)
 
 
 def world(path: Path, f: Living):
-    populations(path, f, "The animals this world turns on")
+    populations(path, f, "The animals of a world")
 
 
 def region(path: Path, f: Living, child: Living):
@@ -196,7 +175,7 @@ def drawn(job):
 
 def render(out: Path, checkpoint: Path, finer: Path | None = None) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
-    jobs = [(world, out / "populations.png", checkpoint), (closer, out / "why-here.png", checkpoint)]
+    jobs = [(world, out / "populations.png", checkpoint), (changes, out / "changes.png", checkpoint)]
     if finer:
         jobs.append((region, out / "region.png", checkpoint, finer))
     with ProcessPoolExecutor(len(jobs)) as pool:

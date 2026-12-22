@@ -28,7 +28,7 @@ from atlas.generation.copperhead.patches import Deformation
 from atlas.generation.copperhead.products.biogeography import Biogeography
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
-from atlas.generation.copperhead.products.ecosystems import Ecosystems
+from atlas.generation.copperhead.products.ecosystems import Ecosystems, LivedIn
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.landforms import Landforms, Raised
 from atlas.generation.copperhead.products.magic import (
@@ -437,7 +437,8 @@ def make_water(w: World, parent: World | None) -> World:
     return final.adding(replace(network, change=applied))
 
 
-def make_ecosystems(w: World, parent: World | None) -> World:
+def survey_life(w: World, parent: World | None) -> ecosystems.Inputs:
+    """What living things find on the ground, in the air and in the magic of a map."""
     grid, period = w.terrain.grid, parent.water.period if parent else None
     x, y = grid.points()
     air, wet = w.snow_temperature(), w.moisture
@@ -461,7 +462,7 @@ def make_ecosystems(w: World, parent: World | None) -> World:
         w.hallowed.sample(grid, "sanctity"),
         w.pressure.intensity,
     )
-    inputs = ecosystems.Inputs(
+    return ecosystems.Inputs(
         w.seed,
         View(w.scale, w.domain, period),
         w.chart,
@@ -475,7 +476,11 @@ def make_ecosystems(w: World, parent: World | None) -> World:
         w.veil.openings,
         w.run.ecosystems,
     )
-    return w.adding(ecosystems.develop(inputs, parent.find(Ecosystems) if parent else None))
+
+
+def make_ecosystems(w: World, parent: World | None) -> World:
+    known = parent.find(Ecosystems) if parent else None
+    return w.adding(ecosystems.develop(survey_life(w, parent), known))
 
 
 def streams(w: World) -> tuple[biogeography.Stream, ...]:
@@ -524,7 +529,17 @@ def make_biogeography(w: World, parent: World | None) -> World:
         w.read(Ecosystems),
     )
     known = parent.find(Biogeography) if parent else None
-    return w.adding(biogeography.develop(inputs, known))
+    made = biogeography.develop(inputs, known)
+    worn, brought = biogeography.worn(inputs, made)
+    lived = ecosystems.lived_in(
+        survey_life(w, parent),
+        w.read(Ecosystems),
+        (worn, brought),
+        parent.find(Ecosystems) if parent else None,
+        parent.find(LivedIn) if parent else None,
+    )
+    raised = w.terrain.raised(worn.height_m.reshape(x.shape))
+    return w.settle("biogeography", raised).adding(made, lived)
 
 
 def make_wonders(w: World, parent: World | None) -> World:
@@ -569,7 +584,7 @@ STAGES = (
     Stage("ice", (Ice,), make_ice),
     Stage("rivers-lakes", (Water,), make_water),
     Stage("ecosystems", (Ecosystems,), make_ecosystems),
-    Stage("biogeography", (Biogeography,), make_biogeography),
+    Stage("biogeography", (Biogeography, LivedIn), make_biogeography),
     # Keep the finder last so it sees the geography that will be published.
     Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )

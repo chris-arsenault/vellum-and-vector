@@ -20,9 +20,6 @@ COLD_C, BITTER_C = 0.0, -14.0
 HOT_C, SCORCHING_C = 28.0, 40.0
 # Slope against the usual slope of a map's land.
 STEEP, SHEER = 2.0, 6.0
-# Animals that must find food together before a population can last.
-LASTING = 150.0
-KG_PER_TONNE, M2_PER_KM2 = 1000.0, 1e6
 WINDS = (
     "eastern", "northeastern", "northern", "northwestern",
     "western", "southwestern", "southern", "southeastern",
@@ -63,12 +60,6 @@ class Bestiary:
         own = held & self.ground.open
         food = {k: float(self.ground.food[k][own].sum()) for k in FEEDINGS if k != "hunter"}
         return max(food, key=lambda k: food[k])
-
-    def room(self, held: Mask, feeds: str) -> float:
-        """Kilograms each animal can reach where only so many can feed."""
-        fed = np.maximum(self.ground.food[feeds], self.ground.spell)[held].sum()
-        tonnes = fed * self.ground.cell_m2 / M2_PER_KM2 / FEEDINGS[feeds].room_km2
-        return KG_PER_TONNE * float(tonnes) / LASTING
 
     def ashore(self, cell: int) -> int:
         """The nearest living ground to a spot."""

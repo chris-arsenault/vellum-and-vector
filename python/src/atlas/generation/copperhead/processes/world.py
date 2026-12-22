@@ -44,6 +44,7 @@ from atlas.generation.copperhead.products.climate import (
     WindControls,
 )
 from atlas.generation.copperhead.products.continents import Continents, Landmass
+from atlas.generation.copperhead.products.ecosystems import Earth, Ecosystems, LivedIn
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.ice import Instructions as IceInstructions
 from atlas.generation.copperhead.products.landforms import Feature, Landforms, Raised
@@ -142,6 +143,16 @@ class World:
     @property
     def ice(self) -> Ice:
         return self.read(Ice)
+
+    @property
+    def living(self) -> Ecosystems:
+        """Living cover and soil as they are now, with whatever animals have done to them."""
+        trodden = self.find(LivedIn)
+        return trodden.ecosystems if trodden else self.read(Ecosystems)
+
+    @property
+    def earth(self) -> Earth:
+        return self.living.earth
 
     @property
     def marine(self) -> Mask:
@@ -352,7 +363,7 @@ class World:
 
     @cached_property
     def climate_ground(self) -> Surface:
-        return self.elevation.before(frozenset({"ice", "rivers-lakes"})).surface
+        return self.elevation.before(frozenset({"ice", "rivers-lakes", "biogeography"})).surface
 
     @cached_property
     def stations(self) -> Stations:

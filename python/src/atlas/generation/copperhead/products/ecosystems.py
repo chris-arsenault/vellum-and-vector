@@ -8,7 +8,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask
-from atlas.generation.copperhead.catalogues.ecosystems import DIFFERENCES, EVERY, SOILS
+from atlas.generation.copperhead.catalogues.ecosystems import DIFFERENCES, EVERY, SOILS, Magic
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.subjects import Family
 
@@ -112,6 +112,39 @@ class Stranger:
     weather: Weather
 
 
+class Worn(NamedTuple):
+    """What animals have done to each cell, as pushes that add up in any order.
+
+    Degrees, metres, rates and logarithms add to what was there. The rest pull a share
+    towards one or nought, each against all the others.
+    """
+
+    winter_c: Field
+    summer_c: Field
+    rain: Field
+    springs: Field
+    parched: Field
+    flooded: Field
+    drained: Field
+    fed: Field
+    starved: Field
+    salted: Field
+    stripped: Field
+    height_m: Field
+    dispelled: Field
+    spellbound: Field
+    cleared: Field
+    roofed: Field
+    sown: Field
+
+
+class Brought(NamedTuple):
+    """Growth or magic carried in from somewhere else, and how strongly on each cell."""
+
+    seeds: tuple[tuple[int, Field], ...]
+    spells: tuple[tuple[Magic, Field], ...]
+
+
 @dataclass(frozen=True)
 class Ecosystems:
     grid: Grid
@@ -149,3 +182,12 @@ class Ecosystems:
         across = "wrap" if self.wraps else "nearest"
         rounded = ndi.gaussian_filter(held, SHARED_CELLS, mode=("nearest", across))
         return self.read(rounded, x, y)
+
+
+@dataclass(frozen=True)
+class LivedIn:
+    """Living cover and soil once the animals of the map have changed the ground beneath them."""
+
+    ecosystems: Ecosystems
+    # Ground whose growth is no longer what soil and weather alone would keep there.
+    changed: Mask

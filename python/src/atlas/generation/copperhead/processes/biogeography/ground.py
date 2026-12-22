@@ -17,6 +17,7 @@ from atlas.generation.copperhead.arrays import Field, Indices, Mask, buffer, unp
 from atlas.generation.copperhead.catalogues.ecosystems import EVERY, Magic
 from atlas.generation.copperhead.catalogues.ecosystems.magic import TOUCHES
 from atlas.generation.copperhead.catalogues.wildlife import FEEDINGS
+from atlas.generation.copperhead.catalogues.wildlife import Ground as Kind
 from atlas.generation.copperhead.country import Country, ramp
 from atlas.generation.copperhead.families.places import Outlines
 from atlas.generation.copperhead.families.resolution import View
@@ -48,12 +49,14 @@ WADING, DESERT, HUNGER = 3.0, 4.0, 2.0
 FORDING = 12.0
 # Rivers smaller than this, against the greatest of the map, are crossed anywhere.
 GREAT = 0.3
-# Ground this dear to cross counts as a wall when judging how narrow a way is.
-WALL = 4.0
 # Degrees over which winter goes from starving animals to feeding them.
 STARVING_C, FEEDING_C = -8.0, 6.0
 # Aridity over which a dry season drives animals to water.
 DRY, PARCHED = 0.35, 0.8
+# Depth over which a shelf stops counting as shallow, and how near land a shoal keeps.
+SHELF_M, OFFSHORE = 400.0, 0.05
+# How far round a spot its foot is looked for.
+FOOT_M = 60_000.0
 # How far chance can lift one spot over another.
 CHANCE = 0.45
 # Cells an outline runs on over water, so a finer shore still finds itself inside.
@@ -168,6 +171,11 @@ class Ground:
     def sea(self) -> Mask:
         return self.inputs.marine.ravel()
 
+    @property
+    def rich(self) -> Field:
+        """How much life the sea brings up from below."""
+        return self.inputs.rich_sea.ravel()
+
     @cached_property
     def cover(self) -> Indices:
         return self.living.cover.ravel()
@@ -202,11 +210,17 @@ class Ground:
         }
 
     @cached_property
+    def loud(self) -> Field:
+        """Nought in silent country and one elsewhere."""
+        if self.silent is None:
+            return np.ones(self.open.size)
+        return (~self.silent).astype(np.float64)
+
+    @cached_property
     def food(self) -> Mapping[str, Field]:
         """How well each way of feeding does on every cell. Water and ice give it nothing."""
-        loud = 1.0 if self.silent is None else (~self.silent).astype(np.float64)
         return {
-            f.key: loud
+            f.key: self.loud
             * np.minimum(np.sum([v * self.shares[k] for k, v in f.homes.items()], axis=0), 1.0)
             for f in FEEDINGS.values()
         }
@@ -287,14 +301,43 @@ class Ground:
         return over * (1 - 0.45 * shore) * self.rough
 
     @cached_property
-    def room(self) -> Field:
-        """Metres from each cell to the nearest ground a walker cannot use."""
-        shape = self.level.shape
-        free = ((self.walking > 0) & (self.walking / self.rough < WALL)).reshape(shape)
-        pad = shape[1] // 2 if self.inputs.wraps else 1
-        wide = np.pad(free, ((0, 0), (pad, pad)), mode="wrap" if self.inputs.wraps else "edge")
-        away = np.asarray(ndi.distance_transform_edt(wide), dtype=np.float64)
-        return self.level.step * away[:, pad:-pad].ravel()
+    def swimming(self) -> Field:
+        return np.where(self.sea, 1.0, 0.0) * self.rough
+
+    @cached_property
+    def shallows(self) -> Field:
+        """Sea close to land and not deep, from nought to one."""
+        shelf = np.exp(-np.maximum(-self.heights, 0.0) / SHELF_M)
+        coastal = self.level.blur(self.open.astype(np.float64), OFFSHORE * self.width)
+        return np.where(self.sea, shelf * np.minimum(6 * coastal, 1.0), 0.0)
+
+    def of(self, kind: Kind) -> Field:
+        """How much each cell is one kind of ground, from nought to one."""
+        found = {
+            Kind.RIVER: lambda: np.where(self.sea, 0.0, self.channel),
+            Kind.HEIGHTS: lambda: ramp(self.rises / max(self.tall, 1e-9)) * self.open,
+            Kind.WOODS: lambda: self.shares["trees"],
+            Kind.DRY: lambda: np.where(self.open, self.drought, 0.0),
+            Kind.MARSH: lambda: self.wet,
+            Kind.COLD: lambda: np.where(self.open, 1 - self.winter, 0.0),
+            Kind.MAGIC: lambda: self.spell,
+            Kind.SHALLOWS: lambda: self.shallows,
+            Kind.ANYWHERE: lambda: np.ones(self.open.size),
+        }
+        return found[kind]()
+
+    @cached_property
+    def rises(self) -> Field:
+        """Metres each cell stands above the lowest ground or shore near it."""
+        level = np.where(self.inputs.marine, 0.0, self.surface.heights)
+        reach = round(FOOT_M / self.step) * 2 + 1
+        low = ndi.minimum_filter(level, reach, mode=self.level.edges)
+        return np.asarray(level - low, dtype=np.float64).ravel()
+
+    @cached_property
+    def tall(self) -> float:
+        """A rise that only the highest twentieth of the land passes."""
+        return float(np.quantile(self.rises[self.open], 0.95)) if self.open.any() else 0.0
 
     def arrival(self, seat: int, pace: Field) -> Field:
         """The cost in metres of good ground to reach each cell. Unreached cells are infinite."""

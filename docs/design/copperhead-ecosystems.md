@@ -170,5 +170,6 @@ and clearings are read again at the finer scale, and common country leans
 towards what the parent found growing there. Silt and weather from beyond the
 edge come from the parent.
 
-[Biogeography](copperhead-biogeography.md) adds living kinds afterwards. Map
+[Biogeography](copperhead-biogeography.md) adds animals afterwards. Where they
+change the ground, its cover and soil settle again by these same rules. Map
 segmentation can read the landscapes and supplies nothing to this process.

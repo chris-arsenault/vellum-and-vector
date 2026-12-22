@@ -1,28 +1,34 @@
-"""How animals live, what they do for a map and why some country has none."""
+"""How animals live, what makes each of them matter and why some country has none."""
 
-from .animals import BODIES, BUILDS, COPINGS, FEEDINGS, ORDINARY, Body, Build, Coping, Feeding
-from .roles import ANCHORS, CROSSINGS, DETAILS, ROLES, USES, Anchor, Detail, Role
+from .animals import BODIES, BUILDS, FEEDINGS, ORDINARY, Body, Build, Feeding
+from .forms import AIR, LAND, REALMS, WATER, Form, Realm
 from .silences import EVERY_REASON, REASONS, Reason
+from .traits import FAR, HOME, ROAD, TRAITS, Ground, Push, Quantity, Trait, Work
 
 __all__ = [
-    "ANCHORS",
+    "AIR",
     "BODIES",
     "BUILDS",
-    "COPINGS",
-    "CROSSINGS",
-    "DETAILS",
     "EVERY_REASON",
+    "FAR",
     "FEEDINGS",
+    "HOME",
+    "LAND",
     "ORDINARY",
+    "REALMS",
     "REASONS",
-    "ROLES",
-    "USES",
-    "Anchor",
+    "ROAD",
+    "TRAITS",
+    "WATER",
     "Body",
     "Build",
-    "Coping",
-    "Detail",
     "Feeding",
+    "Form",
+    "Ground",
+    "Push",
+    "Quantity",
+    "Realm",
     "Reason",
-    "Role",
+    "Trait",
+    "Work",
 ]

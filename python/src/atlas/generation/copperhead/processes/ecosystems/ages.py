@@ -79,7 +79,7 @@ def stand_years(country: Country, stature: Field, ways: tuple[Clearing, ...]) ->
     years = np.full(stature.size, np.inf)
     for way in ways:
         since = ndtr(country.pattern(f"cleared by {way.name}", way.breadth_m))
-        with np.errstate(divide="ignore"):
+        with np.errstate(divide="ignore", over="ignore"):
             years = np.minimum(years, -np.log1p(-since) / way.pace)
     return years
 

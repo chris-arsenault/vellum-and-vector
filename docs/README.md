@@ -33,14 +33,14 @@
 
 ## Decisions and change
 
-| Document                                                        | Contents                                                                                    |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| [Copperhead — Generation V3](design/copperhead.md)              | Operational and algorithmic parity with V2, shared designs and migration criteria           |
-| [Biogeography in Copperhead](design/copperhead-biogeography.md) | Which animal populations a map marks, what each is for, why it is there and where none live |
-| [Ecosystems in Copperhead](design/copperhead-ecosystems.md)     | How soil, biome and living cover are settled together, and how landscapes are placed        |
-| [Architecture decisions](adr/README.md)                         | Every ADR with its status, date and what it governs                                         |
-| [Backlog](backlog.md)                                           | Planned work that is not built                                                              |
-| [Changelog](../CHANGELOG.md)                                    | Shipped behavior by version                                                                 |
+| Document                                                        | Contents                                                                               |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [Copperhead — Generation V3](design/copperhead.md)              | Operational and algorithmic parity with V2, shared designs and migration criteria      |
+| [Biogeography in Copperhead](design/copperhead-biogeography.md) | How animals live, what makes them matter, what they do to the land and where none live |
+| [Ecosystems in Copperhead](design/copperhead-ecosystems.md)     | How soil, biome and living cover are settled together, and how landscapes are placed   |
+| [Architecture decisions](adr/README.md)                         | Every ADR with its status, date and what it governs                                    |
+| [Backlog](backlog.md)                                           | Planned work that is not built                                                         |
+| [Changelog](../CHANGELOG.md)                                    | Shipped behavior by version                                                            |
 
 ## Historical generator
 

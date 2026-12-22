@@ -299,7 +299,7 @@ authorities = ["docs/design/copperhead-ecosystems.md"]
 
 [components."copperhead.processes.biogeography"]
 role = "process"
-responsibility = "Place the animal populations a map turns on, each with its use and its cause, and find the country no animal lives in."
+responsibility = "Settle which animal populations a map has, where each lives and what it has done to the ground, and find the country no animal lives in."
 paths = ["python/src/atlas/generation/copperhead/processes/biogeography/**/*.py"]
 exclude_paths = []
 public_contracts = ["atlas.generation.copperhead.processes.biogeography"]

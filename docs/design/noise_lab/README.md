@@ -254,11 +254,11 @@ Run `scripts/science wildlife --checkpoint PATH` with a finished Copperhead worl
 and add `--region PATH` for a map refined from it. Sheets go to
 `.artifacts/noise-lab/out/wildlife`.
 
-| Sheet         | What to look for                                                              |
-| ------------- | ----------------------------------------------------------------------------- |
-| `populations` | Every marked population, what it does for the map and why it is there         |
-| `why-here`    | One beast, herd, bird route and fish run, close enough to see what holds them |
-| `region`      | The world's populations on a finer map, and the smaller ones it adds          |
+| Sheet         | What to look for                                                        |
+| ------------- | ----------------------------------------------------------------------- |
+| `populations` | Every population, the country and road it uses and what is true of it   |
+| `changes`     | The country of eight populations without them, and as they have made it |
+| `region`      | The world's populations on a finer map, and the smaller ones it adds    |
 
 The rules are in [Biogeography in Copperhead](../copperhead-biogeography.md).
 

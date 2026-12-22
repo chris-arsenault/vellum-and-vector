@@ -12,7 +12,6 @@ from atlas.contracts import RECORD
 from atlas.generation.copperhead.arrays import Field, Indices, buffer
 from atlas.generation.copperhead.catalogues.ecosystems import ALL
 from atlas.generation.copperhead.processes.world import World
-from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS
@@ -33,6 +32,7 @@ from .ecosystem_layers import (
     soil,
     undergrowth,
 )
+from .wildlife_layers import changed
 
 
 @dataclass(frozen=True)
@@ -177,26 +177,32 @@ BANDS = (
     Band(
         "raster:ecology:age",
         "Years since the ground was last cleared",
-        lambda w: w.read(Ecosystems).stand_years,
+        lambda w: w.living.stand_years,
         "years",
     ),
     Band("raster:ecology:soil", "Soil", soil, "category", SOIL_NAMES, SOIL_COLOURS),
     Band(
         "raster:ecology:fertility",
         "Soil fertility",
-        lambda w: w.read(Ecosystems).earth.fertility,
+        lambda w: w.earth.fertility,
     ),
     Band(
         "raster:ecology:wetness",
         "Ground under water through the year",
-        lambda w: w.read(Ecosystems).earth.wet,
+        lambda w: w.earth.wet,
         "share",
     ),
     Band(
         "raster:ecology:organic",
         "Dead matter in the soil",
-        lambda w: w.read(Ecosystems).earth.organic_m,
+        lambda w: w.earth.organic_m,
         "m",
+    ),
+    Band(
+        "raster:ecology:animals",
+        "Ground that animals have changed",
+        changed,
+        "share",
     ),
 )
 
@@ -231,7 +237,8 @@ def rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
     mask = (
         geo.intersects_xy(w.domain, x, y)[::-1].tobytes() if w.land.footprint is not None else None
     )
-    open_ground = grid.nearest(w.read(Ecosystems).exposed.astype(float), x, y, wraps=w.wraps) > 0
+    exposed = w.living.exposed
+    open_ground = grid.nearest(exposed.astype(float), x, y, wraps=w.wraps) > 0
     ground = (open_ground & geo.intersects_xy(w.domain, x, y))[::-1].tobytes()
     heights = memoryview(
         np.ascontiguousarray(terrain.sample(x, y, wraps=w.wraps)[::-1], dtype=np.float32).reshape(

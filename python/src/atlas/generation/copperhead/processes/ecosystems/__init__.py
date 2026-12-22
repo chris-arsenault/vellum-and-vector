@@ -2,36 +2,34 @@
 
 from dataclasses import dataclass
 
-import numpy as np
-
-from atlas.generation.copperhead.arrays import Field, Indices
-from atlas.generation.copperhead.catalogues.ecosystems import EVERY, Evidence, Magic, Traits
+from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.catalogues.ecosystems import EVERY, Magic
 from atlas.generation.copperhead.country import Country
 from atlas.generation.copperhead.families.places import Border, inherit
-from atlas.generation.copperhead.products.ecosystems import Earth, Ecosystems, Felt, Place
+from atlas.generation.copperhead.products.ecosystems import (
+    Brought,
+    Earth,
+    Ecosystems,
+    Felt,
+    LivedIn,
+    Place,
+    Worn,
+)
 from atlas.generation.copperhead.subjects import Family
 
-from .ages import clearings, first, stand_years, young
-from .contest import Vigour, blocks
+from .contest import Vigour
 from .doors import Doors
 from .lands import Lands
+from .lived import Lived
 from .margins import Between, Presence
 from .placing import Ledger, places
 from .reach import Reach, strengths, taken_up
 from .signs import Signs
-from .soil import Ground, Soil, settle, sky
+from .soil import Ground, sky
+from .stands import named, regrown
 from .survey import Air, Inputs, Spells, Survey
 
-__all__ = ["Air", "Inputs", "Spells", "develop"]
-
-
-def under(g: Ground, member: Indices) -> Soil:
-    """Every cell's soil beneath what finally grows there."""
-    made: list[Soil] = []
-    for b in blocks(member.size):
-        t = Traits[Field]._make(column[member[b], 0] for column in EVERY.traits)
-        made.append(settle(g.at(b), t))
-    return Soil._make(np.concatenate(v) for v in zip(*made, strict=True))
+__all__ = ["Air", "Inputs", "Spells", "develop", "lived_in"]
 
 
 @dataclass(frozen=True)
@@ -65,23 +63,6 @@ class Settling:
         ledger = Ledger.opened(self.country, self.vigour, signs)
         return places(ledger, self.ground, inputs.controls)
 
-    def regrown(self, ground: Ground, member: Indices) -> tuple[Indices, Soil, Field]:
-        """Ground cleared too lately to have closed again holds the growth that comes first.
-
-        Also gives each stand's age, the years since its ground was last cleared.
-        """
-        soil = under(ground, member)
-        stature = EVERY.traits.stature[member, 0]
-        storms = self.country.at(self.survey.storms)
-        ways = clearings(self.country, ground, stature, soil.burn, storms)
-        years = stand_years(self.country, stature, ways)
-        regrown = first(ground, member, young(years, stature))
-        changed = np.flatnonzero(regrown != member)
-        again = under(ground.at(changed), regrown[changed])
-        for whole, part in zip(soil, again, strict=True):
-            whole[changed] = part
-        return regrown, soil, years
-
     def finished(self) -> Ecosystems:
         survey, c = self.survey, self.country
         inputs = survey.inputs
@@ -101,19 +82,9 @@ class Settling:
         doors = Doors(c, ground, member, inputs.openings, known)
         strangers = tuple(doors.strangers(presence))
         ground, member, strange = doors.through(strangers)
-        member, soil, years = self.regrown(ground, member)
+        member, soil, years = regrown(c, ground, member, c.at(survey.storms))
         silt = c.at(survey.silt_m)
-        kinds = Evidence(
-            ground.mantle_m + soil.organic_m,
-            soil.organic_m,
-            ground.salt,
-            soil.wet,
-            soil.fertility,
-            soil.leach,
-            silt,
-            river,
-            ground.mean_c,
-        ).named()
+        kinds = named(ground, soil, silt, river)
         rain = ground.rain_m * sky(EVERY.traits.shade[member, 0])
         earth = Earth(
             c.raster(soil.fertility),
@@ -142,3 +113,14 @@ class Settling:
 
 def develop(inputs: Inputs, parent: Ecosystems | None = None) -> Ecosystems:
     return Settling.opened(Survey(inputs, parent)).finished()
+
+
+def lived_in(
+    inputs: Inputs,
+    made: Ecosystems,
+    trodden: tuple[Worn, Brought],
+    parent: Ecosystems | None = None,
+    known: LivedIn | None = None,
+) -> LivedIn:
+    """The same country once animals have lived in it."""
+    return Lived.opened(Survey(inputs, parent), made, *trodden).settled(known)
