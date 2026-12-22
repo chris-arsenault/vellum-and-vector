@@ -9,6 +9,7 @@ from scipy import ndimage as ndi
 
 from atlas.generation.copperhead.arrays import Field, Indices, identity
 from atlas.generation.copperhead.catalogues.ecosystems import SOILS
+from atlas.generation.copperhead.country import Country
 from atlas.generation.copperhead.families.places import HALF, ROUNDING
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.families.water import family
@@ -16,8 +17,6 @@ from atlas.generation.copperhead.grid import components
 from atlas.generation.copperhead.products.ecosystems import SoilLand
 from atlas.generation.copperhead.spatial import Geometry, area
 from atlas.generation.copperhead.subjects import Family, Radii, Subject
-
-from .land import Country
 
 # The least width of a stretch worth remarking on, against the smallest feature of the map.
 REMARKED = 2.5

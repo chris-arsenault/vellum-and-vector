@@ -170,5 +170,5 @@ and clearings are read again at the finer scale, and common country leans
 towards what the parent found growing there. Silt and weather from beyond the
 edge come from the parent.
 
-[Biogeography](generation-v2/directions.md) adds species afterwards. Map
+[Biogeography](copperhead-biogeography.md) adds living kinds afterwards. Map
 segmentation can read the landscapes and supplies nothing to this process.

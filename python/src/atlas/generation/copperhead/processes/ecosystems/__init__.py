@@ -6,6 +6,7 @@ import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, Indices
 from atlas.generation.copperhead.catalogues.ecosystems import EVERY, Evidence, Magic, Traits
+from atlas.generation.copperhead.country import Country
 from atlas.generation.copperhead.families.places import Border, inherit
 from atlas.generation.copperhead.products.ecosystems import Earth, Ecosystems, Felt, Place
 from atlas.generation.copperhead.subjects import Family
@@ -13,7 +14,6 @@ from atlas.generation.copperhead.subjects import Family
 from .ages import clearings, first, stand_years, young
 from .contest import Vigour, blocks
 from .doors import Doors
-from .land import Country
 from .lands import Lands
 from .margins import Between, Presence
 from .placing import Ledger, places

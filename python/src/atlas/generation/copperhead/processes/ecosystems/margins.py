@@ -15,6 +15,7 @@ from atlas.generation.copperhead.catalogues.ecosystems import (
 )
 from atlas.generation.copperhead.catalogues.ecosystems.assembly import ORDINARY
 from atlas.generation.copperhead.catalogues.ecosystems.parts import COPING, DOMINANTS
+from atlas.generation.copperhead.country import Country, ramp
 from atlas.generation.copperhead.families.places import REACH, strays
 from atlas.generation.copperhead.products.climate import Flow
 from atlas.generation.copperhead.products.ecosystems import Downwind, Ecosystems, Place
@@ -22,7 +23,6 @@ from atlas.generation.copperhead.spatial import GroundIndex
 from atlas.generation.copperhead.subjects import Family, Subject
 
 from .contest import Vigour, contested
-from .land import Country, ramp
 from .placing import LIVES
 from .soil import Ground, sky
 from .survey import dust

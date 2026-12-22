@@ -19,6 +19,7 @@ from atlas.generation.copperhead.catalogues.water import HARDNESS, PERMEABILITY,
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.patches import Deformation
+from atlas.generation.copperhead.products.biogeography import Biogeography
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.ecosystems import Ecosystems
@@ -42,6 +43,7 @@ from atlas.generation.copperhead.scale import Bounds, Scale
 from atlas.generation.copperhead.spatial import union
 
 from . import (
+    biogeography,
     climate,
     coherence,
     continents,
@@ -470,6 +472,22 @@ def make_ecosystems(w: World, parent: World | None) -> World:
     return w.adding(ecosystems.develop(inputs, parent.find(Ecosystems) if parent else None))
 
 
+def make_biogeography(w: World, parent: World | None) -> World:
+    inputs = biogeography.Inputs(
+        w.seed,
+        View(w.scale, w.domain, parent.water.period if parent else None),
+        w.chart,
+        w.terrain,
+        w.marine,
+        w.ice.thickness,
+        w.snow_temperature().mean_c,
+        w.wraps,
+        w.read(Ecosystems),
+    )
+    known = parent.find(Biogeography) if parent else None
+    return w.adding(biogeography.develop(inputs, known))
+
+
 def make_wonders(w: World, parent: World | None) -> World:
     grid = w.terrain.grid
     exposed = ~(w.marine | (w.ice.thickness > 0) | w.water.submerged())
@@ -512,6 +530,7 @@ STAGES = (
     Stage("ice", (Ice,), make_ice),
     Stage("rivers-lakes", (Water,), make_water),
     Stage("ecosystems", (Ecosystems,), make_ecosystems),
+    Stage("biogeography", (Biogeography,), make_biogeography),
     # Keep the finder last so it sees the geography that will be published.
     Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )

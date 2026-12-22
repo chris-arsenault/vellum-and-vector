@@ -10,8 +10,7 @@ import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, Indices
 from atlas.generation.copperhead.catalogues.ecosystems import OPEN_SKY, Traits
-
-from .land import ramp
+from atlas.generation.copperhead.country import ramp
 
 # Water stored by a metre of clay and by a metre of sand.
 CLAY_STORE, SAND_STORE = 0.21, 0.07

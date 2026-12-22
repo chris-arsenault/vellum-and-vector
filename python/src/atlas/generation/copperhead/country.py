@@ -1,4 +1,4 @@
-"""The exposed cells an ecosystem can hold, and how the land between them connects."""
+"""Some cells of a map that life can hold or cross, and how they connect."""
 
 from __future__ import annotations
 

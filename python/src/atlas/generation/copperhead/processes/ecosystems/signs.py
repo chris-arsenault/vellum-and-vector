@@ -8,10 +8,10 @@ import numpy as np
 from atlas.generation.copperhead.arrays import Field, Mask
 from atlas.generation.copperhead.catalogues.ecosystems import DIFFERENCES
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS
+from atlas.generation.copperhead.country import ramp
 from atlas.generation.copperhead.products.ecosystems import Felt
 from atlas.generation.materials.rock import Rock
 
-from .land import ramp
 from .survey import Survey
 
 # The country someone compares a place's weather with.

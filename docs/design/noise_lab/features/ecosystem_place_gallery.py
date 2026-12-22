@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 from atlas.generation.copperhead.catalogues.ecosystems import EVERY, LANDSCAPES, OPEN_SKY, SOILS, WILDS
 from atlas.generation.copperhead.catalogues.ecosystems.assembly import COMMON
-from atlas.generation.copperhead.processes.ecosystems.land import Country
+from atlas.generation.copperhead.country import Country
 from atlas.generation.copperhead.processes.ecosystems.margins import Presence
 from atlas.generation.copperhead.processes.ecosystems.soil import sky
 from atlas.generation.copperhead.products.ecosystems import Ecosystems

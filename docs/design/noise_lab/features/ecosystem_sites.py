@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from atlas.generation.copperhead.arrays import Field
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes.ecosystems.land import Country, ramp
+from atlas.generation.copperhead.country import Country, ramp
 from atlas.generation.copperhead.processes.ecosystems.soil import Ground
 from atlas.generation.copperhead.processes.ecosystems.survey import SLOPE_REACH_M, weathered
 from atlas.generation.copperhead.scale import Scale

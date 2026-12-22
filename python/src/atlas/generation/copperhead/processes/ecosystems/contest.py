@@ -13,9 +13,9 @@ import numpy as np
 
 from atlas.generation.copperhead.arrays import Field, Indices, Mask, buffer, unpack
 from atlas.generation.copperhead.catalogues.ecosystems import EVERY, Assembly, Magic
+from atlas.generation.copperhead.country import Country, ramp
 from atlas.generation.copperhead.grid import components
 
-from .land import Country, ramp
 from .soil import Ground, Soil, growth, kept, settle, sky, thirst
 
 # A rival needs this much of its best growth to gain a foothold on held ground.

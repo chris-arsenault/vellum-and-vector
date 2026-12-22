@@ -12,6 +12,7 @@ from atlas.generation.copperhead.catalogues.ecosystems import Controls
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS
 from atlas.generation.copperhead.catalogues.magic.veil import Opening
 from atlas.generation.copperhead.catalogues.water import YEAR
+from atlas.generation.copperhead.country import Country, Edge, edges, ramp
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.products.climate import Flow
 from atlas.generation.copperhead.products.ecosystems import Ecosystems, Felt
@@ -21,7 +22,6 @@ from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.scale import Scale
 from atlas.generation.materials.rock import ROCKS
 
-from .land import Country, Edge, edges, ramp
 from .soil import SOME, Ground
 
 SOIL_YIELD = np.array([ROCKS[k].soil_yield for k in ROCK_KEYS])

@@ -66,6 +66,15 @@ def vectors(
         )
     ground = layers["biomes"].model_copy(update={"id": "soils", "name": "Soils"})
     layers["soils"] = ground
+    hidden = layers["wildlife"].style.model_copy(update={"visible": False})
+    for key, label in (
+        ("wildlife", "Living kinds"),
+        ("lineages", "Families of living things"),
+        ("silence", "Silent country"),
+    ):
+        layers[key] = layers["wildlife"].model_copy(
+            update={"id": key, "name": label, "style": hidden}
+        )
     names = {m.id: m.title for m, _ in marks}
     types: dict[str, dict[str, FeatureType]] = defaultdict(dict)
     rows: dict[str, list[PackedFeature]] = defaultdict(list)

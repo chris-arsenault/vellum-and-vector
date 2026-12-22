@@ -14,6 +14,7 @@ from atlas.generation.copperhead.catalogues.water import hierarchy
 from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.world import World
+from atlas.generation.copperhead.products.biogeography import Biogeography
 from atlas.generation.copperhead.products.climate import Passage
 from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.ice import Ice
@@ -25,6 +26,7 @@ from atlas.generation.copperhead.spatial import Geometry, on_chart
 
 from .ecosystem_layers import landscapes
 from .marks import GroupedMark, Mark, kind
+from .wildlife_layers import wildlife
 
 
 def projections(w: World) -> Iterator[Mark]:
@@ -34,6 +36,8 @@ def projections(w: World) -> Iterator[Mark]:
     yield from currents(w)
     if w.find(Ecosystems):
         yield from landscapes(w)
+    if w.find(Biogeography):
+        yield from wildlife(w)
     if network := w.find(Water):
         yield from drainage(network, w.find(NaturalWonders))
     if sheet := w.find(Ice):

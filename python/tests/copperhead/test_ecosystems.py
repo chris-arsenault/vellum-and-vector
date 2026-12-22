@@ -23,6 +23,7 @@ from atlas.generation.copperhead.catalogues.ecosystems import (
 )
 from atlas.generation.copperhead.catalogues.ecosystems.assembly import touched
 from atlas.generation.copperhead.catalogues.magic.veil import Opening
+from atlas.generation.copperhead.country import Country, ramp
 from atlas.generation.copperhead.families.places import Border, inherit
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
@@ -42,7 +43,6 @@ from atlas.generation.copperhead.processes.ecosystems.contest import (
     contested,
 )
 from atlas.generation.copperhead.processes.ecosystems.doors import Doors
-from atlas.generation.copperhead.processes.ecosystems.land import Country, ramp
 from atlas.generation.copperhead.processes.ecosystems.margins import Between, Presence
 from atlas.generation.copperhead.processes.ecosystems.placing import Ledger, places
 from atlas.generation.copperhead.processes.ecosystems.reach import strengths, taken_up

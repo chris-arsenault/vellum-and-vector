@@ -1025,6 +1025,12 @@ forms and two lake forms shape the same inputs.
 cover and the soil beneath it together, and places the landscapes people
 know the land by. It changes no terrain, climate or drainage.
 
+### Biogeography
+
+[Biogeography](copperhead-biogeography.md) follows Ecosystems. It founds the
+families of living things, gives them their kinds and ranges, and finds the
+country no animal lives in. It changes nothing before it.
+
 ### Natural Wonders
 
 The [finder](../../python/src/atlas/generation/copperhead/processes/wonders.py)

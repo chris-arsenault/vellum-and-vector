@@ -10,7 +10,7 @@ from atlas.generation.copperhead.catalogues.ecosystems import ALL, SOILS, Eviden
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.processes.ecosystems import under
 from atlas.generation.copperhead.processes.ecosystems.contest import Stands, contested
-from atlas.generation.copperhead.processes.ecosystems.land import ramp
+from atlas.generation.copperhead.country import ramp
 from atlas.generation.copperhead.processes.ecosystems.soil import Ground, Soil
 from atlas.generation.ecosystem_layers import COVER_COLOURS as COVER
 from atlas.generation.ecosystem_layers import SOIL_COLOURS as GROUND

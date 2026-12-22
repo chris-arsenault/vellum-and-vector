@@ -248,6 +248,21 @@ Every sheet uses the production process. [Sites](features/ecosystem_sites.py)
 holds the constructed land. The design is in
 [Ecosystems in Copperhead](../copperhead-ecosystems.md).
 
+## Wildlife
+
+Run `scripts/science wildlife --checkpoint PATH` with a finished Copperhead world,
+and add `--region PATH` for a map refined from it. Sheets go to
+`.artifacts/noise-lab/out/wildlife`.
+
+| Sheet      | What to look for                                                                    |
+| ---------- | ----------------------------------------------------------------------------------- |
+| `families` | How far each family spread from where it began, and what stopped it                 |
+| `animals`  | Every animal's range, with silent country in black. Strange kinds can live anywhere |
+| `plants`   | The same for plants                                                                 |
+| `region`   | Rarer kinds, changed populations and gatherings that a region is the first to show  |
+
+The rules are in [Biogeography in Copperhead](../copperhead-biogeography.md).
+
 ## River mouths and former shores
 
 Run `scripts/science mouths --seed 7` and open

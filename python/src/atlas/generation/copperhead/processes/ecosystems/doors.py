@@ -10,9 +10,9 @@ from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask, key
 from atlas.generation.copperhead.catalogues.ecosystems import ALL, EVERY
 from atlas.generation.copperhead.catalogues.magic.veil import Opening
 from atlas.generation.copperhead.chance import Stream
+from atlas.generation.copperhead.country import Country, ramp
 from atlas.generation.copperhead.products.ecosystems import Stranger, Weather
 
-from .land import Country, ramp
 from .margins import Presence
 from .reach import LIVES
 from .soil import Ground, growth, settle

@@ -14,9 +14,9 @@ from scipy.special import ndtr
 from atlas.generation.copperhead.arrays import Field, Indices, Mask
 from atlas.generation.copperhead.catalogues.ecosystems import EVERY, Magic
 from atlas.generation.copperhead.catalogues.ecosystems.assembly import BARREN_GROUND
+from atlas.generation.copperhead.country import Country, ramp
 
 from .contest import Trial, blocks
-from .land import Country, ramp
 from .soil import Ground
 from .survey import REPOSE
 

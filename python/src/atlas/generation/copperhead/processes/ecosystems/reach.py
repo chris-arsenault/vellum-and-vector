@@ -14,11 +14,11 @@ from scipy.special import ndtr
 
 from atlas.generation.copperhead.arrays import Field, Indices, Mask, buffer, unpack
 from atlas.generation.copperhead.catalogues.ecosystems import ALL, EVERY, LANDSCAPES, TOUCHES, Magic
+from atlas.generation.copperhead.country import Country, ramp
 from atlas.generation.copperhead.products.ecosystems import Felt
 from atlas.generation.materials.rock import MagicSystem
 
 from .contest import Vigour
-from .land import Country, ramp
 from .survey import Survey
 
 # Distance over which each magic falls to a third in open ground.

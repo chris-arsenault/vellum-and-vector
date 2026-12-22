@@ -33,6 +33,7 @@ from .ecosystem_layers import (
     soil,
     undergrowth,
 )
+from .wildlife_layers import animals
 
 
 @dataclass(frozen=True)
@@ -198,6 +199,7 @@ BANDS = (
         lambda w: w.read(Ecosystems).earth.organic_m,
         "m",
     ),
+    Band("raster:ecology:animals", "Families of animals", animals, "families"),
 )
 
 

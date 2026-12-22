@@ -20,12 +20,12 @@ from atlas.generation.copperhead.catalogues.ecosystems import (
     Wild,
 )
 from atlas.generation.copperhead.chance import Stream
+from atlas.generation.copperhead.country import Country, ramp
 from atlas.generation.copperhead.families.places import REACH, Outlines, founded
 from atlas.generation.copperhead.products.ecosystems import Gifts, Place
 from atlas.generation.copperhead.subjects import Family, Subject
 
 from .contest import Vigour
-from .land import Country, ramp
 from .soil import Ground
 
 # Share of a family's land that goes to its great places, and how each great
