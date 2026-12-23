@@ -4,6 +4,11 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- New Copperhead maps show everyday supplies under **Common materials** and
+  individual deposits, groves and shell banks under **Resources**. Select a
+  source to see what it yields, how accessible it is and where else to find
+  the material. Regions keep the same sources and can reveal smaller ones.
+  [Resource geography](docs/design/copperhead.md#resources)
 - New Copperhead worlds have about eighteen animal populations, on land, in the air and at sea.
   Each is scattered or massed, rooted or roaming, shy or bold, and has two or three traits that
   make it matter. Many change the world: herds that dig wells across a desert, eat a pass through

@@ -376,6 +376,7 @@ paths = [
     "python/src/atlas/generation/planning.py",
     "python/src/atlas/generation/publication.py",
     "python/src/atlas/generation/requests.py",
+    "python/src/atlas/generation/resource_layers.py",
     "python/src/atlas/generation/schedule.py",
     "python/src/atlas/generation/wildlife_layers.py",
     "python/src/atlas/generation/workspace.py",

@@ -2,8 +2,8 @@
 
 One [process](../../python/src/atlas/generation/copperhead/processes/biogeography/)
 settles which animal populations a map has, where each lives and what it has done
-there. It runs after [Ecosystems](copperhead-ecosystems.md) and before Natural
-Wonders. [Noise Lab](noise_lab/README.md#wildlife) draws its results.
+there. It runs after [Ecosystems](copperhead-ecosystems.md) and before
+[Resources](copperhead.md#resources). [Noise Lab](noise_lab/README.md#wildlife) draws its results.
 
 A population is a **form** and two or three **traits**. The form says how it lies on
 the land. The traits are facts about the animal, and they are why anyone would care

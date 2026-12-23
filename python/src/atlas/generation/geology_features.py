@@ -20,12 +20,14 @@ from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.products.origins import Island
+from atlas.generation.copperhead.products.resources import Resources
 from atlas.generation.copperhead.products.water import River, Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
 from atlas.generation.copperhead.spatial import Geometry, on_chart
 
 from .ecosystem_layers import landscapes
 from .marks import GroupedMark, Mark, kind
+from .resource_layers import resource_marks
 from .wildlife_layers import wildlife
 
 
@@ -38,6 +40,8 @@ def projections(w: World) -> Iterator[Mark]:
         yield from landscapes(w)
     if w.find(Biogeography):
         yield from wildlife(w)
+    if stock := w.find(Resources):
+        yield from resource_marks(stock, w.scale)
     if network := w.find(Water):
         yield from drainage(network, w.find(NaturalWonders))
     if sheet := w.find(Ice):

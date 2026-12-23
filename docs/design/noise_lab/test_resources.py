@@ -3,24 +3,24 @@
 from dataclasses import replace
 
 import numpy as np
-from scipy import ndimage as ndi
-
-from .features.resource_study import (
+from atlas.generation.copperhead.catalogues.resources.forms import (
     COAL,
     COPPER,
     HARDWOOD,
     HERBS,
     OIL,
     SHELLS,
-    Ground,
     Habitat,
     Window,
 )
+from scipy import ndimage as ndi
+
+from .features.resource_study import coast, valley
 
 
 def test_sections_and_exposure_respond_to_ground_height():
     w = Window.at(7, 96)
-    g = Ground.valley(w)
+    g = valley(w)
     sheet = COAL.body.draw(w, g, 0.0)
     buried = replace(g, height=g.height + 400)
     cut = replace(g, height=g.height - 400)
@@ -32,7 +32,7 @@ def test_sections_and_exposure_respond_to_ground_height():
 
 def test_strands_have_different_cross_sections_and_composition():
     w = Window.at(7, 128)
-    g = Ground.valley(w)
+    g = valley(w)
     vein = COPPER.body.draw(w, g, 0.0)
     seam = COAL.body.draw(w, g, 0.0)
     pool = OIL.body.draw(w, g, 0.0)
@@ -47,7 +47,7 @@ def test_strands_have_different_cross_sections_and_composition():
 
 def test_living_resources_respond_to_their_surroundings():
     w = Window.at(7, 96)
-    h = Habitat.coast(w)
+    h = coast(w)
     wood = HARDWOOD.draw(w, h, 0.0)
     shell = SHELLS.draw(w, h, 0.0)
     assert wood.density.max() > 0.5 and not wood.density[h.water].any()
@@ -69,7 +69,7 @@ def test_population_has_its_own_geography_on_uniform_ground():
 
 def test_mother_lode_changes_geometry_with_the_same_draws():
     w = Window.at(7, 128)
-    g = Ground.valley(w)
+    g = valley(w)
     plain, strong, great = (COPPER.body.draw(w, g, t) for t in (0, 0.5, 1))
     assert (
         great.remaining(g).mean()
@@ -89,7 +89,7 @@ def test_mother_lode_changes_geometry_with_the_same_draws():
 
 def test_heartwood_joins_stands_and_requires_maturity():
     w = Window.at(7, 128)
-    h = Habitat.coast(w)
+    h = coast(w)
     ordinary = HARDWOOD.draw(w, h, 0.0)
     heart = HARDWOOD.heart(w, h)
     grove = HARDWOOD.draw(w, h, 1.0, heart)
@@ -101,5 +101,5 @@ def test_heartwood_joins_stands_and_requires_maturity():
     # The same heart survives a narrower view even if its neighbours are outside.
     y, x = np.unravel_index(grove.core.argmax(), grove.core.shape)
     child = Window.at(w.seed, 96, (w.x[y, x], w.y[y, x]), 25)
-    closer = HARDWOOD.draw(child, Habitat.coast(child), 1.0, heart)
+    closer = HARDWOOD.draw(child, coast(child), 1.0, heart)
     assert closer.core.mean() > 5 * grove.core.mean()

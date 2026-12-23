@@ -1032,6 +1032,36 @@ the animal populations of a map and finds the country no animal lives in. What
 its animals do can change terrain, soil, water in the ground, weather and magic,
 and living cover settles again wherever they have.
 
+### Resources
+
+After Biogeography, **Common materials** shows where ordinary building stone,
+timber, clay and peat are available together. The **Resources** layer shows
+individual sources. A grove or a shell bank can appear in country with no
+named ecosystem feature. Rock, relief, water, soil, temperature, stand age
+and Greenwood shape the choices and the extent of each source.
+
+The [catalogue](../../python/src/atlas/generation/copperhead/catalogues/resources/)
+owns the materials and the two constructions shared with
+[Noise Lab](noise_lab/README.md#resources). A mineral body has a roof and base
+at each location, with the proportions of its two materials varying across
+the body. The terrain can uncover it or cut it away. A living concentration
+has a reach, neighbouring stands, gaps and an interior. Most sources have
+little emphasis. Toward the exceptional end of the same construction,
+strands converge into a thicker, richer run or stands join around a shared
+heart. Heartwood depends on maturity.
+
+The [survey](../../python/src/atlas/generation/copperhead/families/resources.py)
+uses shared family resolution. Regions keep a source's identity, local
+coordinates, grain, height datum, emphasis and chosen heart. They sample the
+same form against finer ground and can reveal smaller sources.
+
+Inspect a source for its use, renewal, relative richness and mean depth
+below ground or water. Deposits also give mean thickness, the fraction
+exposed and the companion share. The map outlines exposed patches,
+concentrations of a companion material and rich cores separately. Each links
+to its source. Where another mapped source supplies the same material,
+a link leads to the nearest one from a point inside the occurrence.
+
 ### Natural Wonders
 
 The [finder](../../python/src/atlas/generation/copperhead/processes/wonders.py)

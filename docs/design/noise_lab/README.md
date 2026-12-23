@@ -255,7 +255,8 @@ scripts/science resources --seed 7
 scripts/science resources --seed 7 --checkpoint path/to/finished-world.chg
 ```
 
-The [lab models](features/resource_study.py) draw one occurrence at a time.
+The [production forms](../../../python/src/atlas/generation/copperhead/catalogues/resources/forms.py)
+draw one occurrence at a time on [constructed ground](features/resource_study.py).
 The first command writes five sheets under `.artifacts/noise-lab/out/resources/`.
 
 - `contrast.png` varies emphasis from ordinary to exceptional on identical
@@ -279,8 +280,8 @@ The second command adds `landscapes.png`. It places the same examples on
 three windows selected from an existing Copperhead world with living cover.
 The local mineral height datum is the median land elevation in each window.
 Blue traces follow drainage from exposed material at the checkpoint resolution.
-The examples demonstrate local responses. They leave world placement and
-regional abundance open.
+The blue traces are a lab diagnostic. [Resources](../copperhead.md#resources)
+describes placement and refinement on generated maps.
 
 ## Wildlife
 

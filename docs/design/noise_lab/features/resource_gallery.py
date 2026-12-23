@@ -6,22 +6,21 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import to_rgb
-from matplotlib.patches import Rectangle
-from scipy import ndimage as ndi
-
-from .resource_study import (
+from atlas.generation.copperhead.catalogues.resources.forms import (
     COAL,
     COPPER,
     HARDWOOD,
     HERBS,
     OIL,
     SHELLS,
-    Ground,
-    Habitat,
     Window,
     unit,
 )
+from matplotlib.colors import to_rgb
+from matplotlib.patches import Rectangle
+from scipy import ndimage as ndi
+
+from .resource_study import coast, valley
 
 BG = "#101c27"
 INK = "#f4f1e6"
@@ -239,17 +238,17 @@ def zooms(out, seed):
         "White boxes mark the next window. Gold follows the richest part of the main run, pool or stand.",
     )
     root = Window.at(seed)
-    heart = HARDWOOD.heart(root, Habitat.coast(root))
+    heart = HARDWOOD.heart(root, coast(root))
     for item, row in zip((COPPER, OIL, HARDWOOD), axes, strict=True):
         centre = np.zeros(2)
         for z, ax in zip((1, 5, 25), row, strict=True):
             w = Window.at(seed, centre=centre, zoom=z)
             if item is HARDWOOD:
-                c = HARDWOOD.draw(w, Habitat.coast(w), 1.0, heart)
+                c = HARDWOOD.draw(w, coast(w), 1.0, heart)
                 image = mix(paint(c.yield_field, GREEN), c.core, "#ffae3e")
                 field = c.core
             else:
-                g = Ground.valley(w)
+                g = valley(w)
                 d = item.body.draw(w, g, 1.0)
                 a, b = item.compose(w, g, d)
                 field = d.core * (a + b)
@@ -267,7 +266,7 @@ def zooms(out, seed):
 def render(out: Path, seed: int, checkpoint: Path | None) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     w = Window.at(seed)
-    g, h = Ground.valley(w), Habitat.coast(w)
+    g, h = valley(w), coast(w)
     paths = [
         contrast(out, w, g, h),
         minerals(out, w, g),

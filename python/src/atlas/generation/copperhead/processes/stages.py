@@ -22,6 +22,7 @@ from atlas.generation.copperhead.catalogues.water import (
     PERMEABILITY,
     conductivity,
 )
+from atlas.generation.copperhead.families import resources
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.patches import Deformation
@@ -42,6 +43,7 @@ from atlas.generation.copperhead.products.magic import (
     VeilLayer,
 )
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
+from atlas.generation.copperhead.products.resources import Resources
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
 from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
@@ -542,6 +544,22 @@ def make_biogeography(w: World, parent: World | None) -> World:
     return w.settle("biogeography", raised).adding(made, lived)
 
 
+def make_resources(w: World, parent: World | None) -> World:
+    view = View(w.scale, w.domain, parent.water.period if parent else None)
+    grid = w.terrain.grid
+    x, y = grid.points()
+    country = resources.Country(
+        w.terrain,
+        w.living,
+        w.marine,
+        w.dislocation.kinds(w.substrate.rock),
+        w.air_temperature(x, y).mean_c,
+        w.wraps,
+    )
+    survey = resources.Survey(view, country, w.structure)
+    return w.adding(survey.develop(parent.find(Resources) if parent else None))
+
+
 def make_wonders(w: World, parent: World | None) -> World:
     grid = w.terrain.grid
     exposed = ~(w.marine | (w.ice.thickness > 0) | w.water.submerged())
@@ -585,6 +603,7 @@ STAGES = (
     Stage("rivers-lakes", (Water,), make_water),
     Stage("ecosystems", (Ecosystems,), make_ecosystems),
     Stage("biogeography", (Biogeography, LivedIn), make_biogeography),
+    Stage("resources", (Resources,), make_resources),
     # Keep the finder last so it sees the geography that will be published.
     Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )

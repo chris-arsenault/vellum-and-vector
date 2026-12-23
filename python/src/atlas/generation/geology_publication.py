@@ -30,6 +30,7 @@ from atlas.maps.revisions import JobGuard
 from atlas.maps.vectors import Vocabulary, catalog, columns, feature_collection, geojson, values
 
 from .geology_rasters import rasters
+from .resource_layers import ResourceMark
 
 
 # Arconis: docs/architecture/subsystems.arconis#item=extraction
@@ -64,8 +65,7 @@ def vectors(
                 "style": layers["geology"].style.model_copy(update={"visible": False}),
             }
         )
-    ground = layers["biomes"].model_copy(update={"id": "soils", "name": "Soils"})
-    layers["soils"] = ground
+    layers["soils"] = layers["biomes"].model_copy(update={"id": "soils", "name": "Soils"})
     hidden = layers["wildlife"].style.model_copy(update={"visible": False})
     for key, label in (
         ("wildlife", "Animals"),
@@ -79,13 +79,14 @@ def vectors(
     types: dict[str, dict[str, FeatureType]] = defaultdict(dict)
     rows: dict[str, list[PackedFeature]] = defaultdict(list)
     shapes: dict[str, list[Record]] = defaultdict(list)
-    for (m, shape), original in zip(marks, vocab.described, strict=True):
-        t = original
+    for (m, shape), t in zip(marks, vocab.described, strict=True):
         attrs = m.attrs.copy()
         updates: dict[str, object] = {}
         path = m.type_path(t.path, layers[m.layer].name)
         if path != t.path:
             updates.update(label=m.label, path=path)
+        if isinstance(m, ResourceMark):
+            layers[m.layer].style.types[t.id] = m.style
         if m.layer == "magic":
             attrs.update(system=m.group.lower(), rule=m.kind)
             updates["magic_depiction"] = (
@@ -94,7 +95,7 @@ def vectors(
         by_id = types[m.layer]
         prior = by_id.get(t.id, t)
         updates["geometries"] = sorted({*prior.geometries, shape.geom_type})
-        by_id[t.id] = t = t.model_copy(update=updates)
+        by_id[t.id] = described = t.model_copy(update=updates)
         feature = PackedFeature(
             id=m.id,
             space_id=s.space,
@@ -111,7 +112,7 @@ def vectors(
                 if uid in names
             ],
             causes=[str(c) for c in m.causes],
-            catalog=values(m.title, t, attrs),
+            catalog=values(m.title, described, attrs),
         )
         rows[m.layer].append(feature)
         data = feature.model_dump(mode="json", exclude={"geometry"})

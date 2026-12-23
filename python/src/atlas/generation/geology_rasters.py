@@ -11,8 +11,10 @@ import shapely as geo
 from atlas.contracts import RECORD
 from atlas.generation.copperhead.arrays import Field, Indices, buffer
 from atlas.generation.copperhead.catalogues.ecosystems import ALL
+from atlas.generation.copperhead.catalogues.resources.common import COMBINATIONS
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.provinces import CRUST_KEYS, ROCK_KEYS
+from atlas.generation.copperhead.products.resources import Resources
 from atlas.generation.materials.crust import CRUSTS
 from atlas.generation.materials.rock import ROCKS
 from atlas.generation.ports import Revision
@@ -50,10 +52,12 @@ class Band:
     @property
     def ground(self) -> bool:
         """Whether it describes only ground that something could grow on."""
-        return self.id.startswith("raster:ecology:")
+        return self.id.startswith(("raster:ecology:", "raster:resources:"))
 
     @property
     def group(self) -> list[str]:
+        if self.id.startswith("raster:resources:"):
+            return ["Resources"]
         if self.ground:
             return ["Ecology"]
         if self.id.startswith("raster:magic:"):
@@ -157,6 +161,13 @@ BANDS = (
     ),
     Band("raster:magic:veil:east", "Veil displacement east", lambda w: moved(w, east=True), "m"),
     Band("raster:magic:veil:north", "Veil displacement north", lambda w: moved(w, east=False), "m"),
+    Band(
+        "raster:resources:common",
+        "Common materials",
+        lambda w: stock.ordinary if (stock := w.find(Resources)) else None,
+        "category",
+        COMBINATIONS,
+    ),
     Band("raster:ecology:cover", "Living cover", cover, "category", ALL.names, COVER_COLOURS),
     Band(
         "raster:ecology:magic",

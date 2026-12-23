@@ -5,6 +5,15 @@ from pathlib import Path
 import numpy as np
 from atlas.generation import checkpoint
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS
+from atlas.generation.copperhead.catalogues.resources.forms import (
+    COPPER,
+    HARDWOOD,
+    SHELLS,
+    Ground,
+    Habitat,
+    Window,
+    unit,
+)
 from atlas.generation.copperhead.processes.stages import World
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.materials.rock import ROCKS
@@ -21,7 +30,6 @@ from .resource_gallery import (
     save,
     terrain,
 )
-from .resource_study import COPPER, HARDWOOD, SHELLS, Ground, Habitat, Window, unit
 
 
 def centre(weight, radius):
