@@ -17,6 +17,7 @@ class Origin:
     strike: float
     emphasis: float
     heart: XY | None = None
+    fracture: float = 0.0
 
     @property
     def source(self) -> Source:

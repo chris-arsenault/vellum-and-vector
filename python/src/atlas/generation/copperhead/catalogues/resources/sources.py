@@ -1,13 +1,15 @@
 """What materials offer, where they belong and what a local occurrence contains."""
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from math import radians
 from typing import override
 
 import numpy as np
 
 from atlas.generation.copperhead.arrays import XY, Field, Indices
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS
+from atlas.generation.copperhead.chance import draws
 from atlas.generation.materials.rock import Rock
 
 from .forms import (
@@ -34,6 +36,8 @@ class Patch:
     rocks: Indices
     warmth: Field
     magic: Field
+    exposure: Field
+    wooded: Field
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,11 @@ class Source(ABC):
     exceptional: str
 
     @property
+    def samples(self) -> float:
+        """Local samples across the occurrence before terrain refinement."""
+        return 64.0
+
+    @property
     @abstractmethod
     def name(self) -> str: ...
 
@@ -88,6 +97,7 @@ class Source(ABC):
 class Lode(Source):
     form: Mineral
     hosts: tuple[Rock, ...]
+    cover_m: float = 310.0  # burial on undisturbed ground
 
     @property
     @override
@@ -114,10 +124,31 @@ class Lode(Source):
             * ~patch.habitat.water
         )
 
+    @property
+    @override
+    def samples(self) -> float:
+        # Thin strands need at least two samples across their typical diameter.
+        return max(super().samples, 2.25 / self.form.body.radius)
+
+    def local_body(self, seed: int, ground: Ground) -> tuple[Body, Ground]:
+        """Keep the regional grain. Broken ground splays and interrupts the runs."""
+        a, b, c, turn, depth, strands = draws(seed, "resources.fabric", 1, 6).ravel().tolist()
+        f = ground.fracture
+        base = self.form.body
+        body = Body(
+            arrangement=0.52 * base.arrangement + 0.35 * f + 0.13 * a,
+            continuity=base.continuity * (1 - 0.38 * f) * (0.86 + 0.14 * b),
+            breadth=base.breadth + (c - 0.2 - 0.25 * f) * base.breadth * (1 - base.breadth),
+            strand_count=round(3 + 4 * strands + 2 * f),
+        )
+        bearing = ground.strike + radians(8 + 34 * f) * (2 * turn - 1)
+        burial = self.cover_m * depth**2 * (1 - 0.72 * f)
+        return body, replace(ground, height=ground.height + burial, strike=bearing)
+
     @override
     def draw(self, w: Window, patch: Patch, emphasis: float, heart: XY | None) -> Contents:
-        g = patch.ground
-        d = self.form.body.draw(w, g, emphasis)
+        body, g = self.local_body(w.seed, patch.ground)
+        d = body.draw(w, g, emphasis)
         main, second = self.form.compose(w, g, d)
         # Adjacent rock can carry the vein beyond its preferred host.
         affinity = 0.35 + 0.65 * self.weight(patch) / self.frequency
@@ -136,6 +167,8 @@ class Stand(Source):
     form: Living
     warmth: float
     magical: float = 0.0
+    exposure: float | None = None
+    woodland: float = 0.0
 
     @property
     @override
@@ -154,7 +187,11 @@ class Stand(Source):
 
     def climate(self, patch: Patch) -> Field:
         temperature = np.exp(-(((patch.warmth - self.warmth) / 16) ** 2))
-        return temperature * (1 - self.magical + self.magical * unit(patch.magic))
+        if self.exposure is not None:
+            return temperature * np.exp(-(((patch.exposure - self.exposure) / 0.45) ** 2))
+        # Mature woods favour timber, but isolated groves can also occupy open ground.
+        cover = 1 - self.woodland * (1 - patch.wooded)
+        return temperature * cover * (1 - self.magical + self.magical * unit(patch.magic))
 
     @override
     def weight(self, patch: Patch) -> Field:
@@ -307,11 +344,11 @@ MINERALS = (
         BEDS,
     ),
     Lode("Fuel", "Fuel", "Finite", 1.4, "Great seam", COAL, BEDS),
-    Lode("Fuel", "Fuel and pitch", "Finite", 0.9, "Deep reservoir", OIL, BEDS),
+    Lode("Fuel", "Fuel and pitch", "Finite", 0.9, "Deep reservoir", OIL, BEDS, cover_m=940),
 )
 
 TIMBER = (
-    Stand("Timber", "Joinery", "Generations", 1.45, "Heartwood", HARDWOOD, 14),
+    Stand("Timber", "Joinery", "Generations", 1.45, "Heartwood", HARDWOOD, 14, woodland=0.36),
     Stand(
         "Timber",
         "Masts and beams",
@@ -320,6 +357,7 @@ TIMBER = (
         "Tall stands",
         Living("Straight timber", 0.22, 0.48, 0.8),
         6,
+        woodland=0.45,
     ),
     Stand(
         "Timber",
@@ -329,6 +367,7 @@ TIMBER = (
         "Fragrant heartwood",
         Living("Sandalwood", 0.16, 0.22, 0.75),
         23,
+        woodland=0.24,
     ),
     Stand(
         "Timber",
@@ -338,6 +377,7 @@ TIMBER = (
         "Iron heartwood",
         Living("Ironwood", 0.14, 0.43, 0.9),
         21,
+        woodland=0.38,
     ),
 )
 GROWTH = (
@@ -350,6 +390,7 @@ GROWTH = (
         "Resin grove",
         Living("Resin", 0.19, 0.17, 0.63),
         9,
+        woodland=0.35,
     ),
     Stand("Botanicals", "Medicine", "Seasonal", 1, "Medicinal thicket", HERBS, 17),
     Stand(
@@ -387,6 +428,7 @@ GROWTH = (
         "Fruiting ground",
         Living("Edible fungi", 0.17, 0.55, 0.45),
         9,
+        woodland=0.25,
     ),
     Stand(
         "Fungi",
@@ -396,6 +438,7 @@ GROWTH = (
         "Spore bed",
         Living("Healing fungi", 0.12, 0.71, 0.65),
         17,
+        woodland=0.18,
     ),
     Stand("Fuel", "Fuel", "Centuries", 1, "Deep bog", Living("Peat", 0.32, 0.94, 0.62), 7),
     Stand(
@@ -407,18 +450,20 @@ GROWTH = (
         Living("Greenwood timber", 0.16, 0.46, 0.8),
         15,
         1,
+        woodland=0.3,
     ),
 )
 SEA = (
-    Stand("Marine", "Pearls and inlay", "Years", 1, "Pearl bank", SHELLS, 22),
+    Stand("Marine", "Pearls and inlay", "Years", 1, "Pearl bank", SHELLS, 22, exposure=0.18),
     Stand(
         "Marine",
         "Cloth dye",
         "Years",
         1,
         "Dye bank",
-        Living("Dye shell", 0.19, 0, 0, marine=True),
+        Living("Dye shell", 0.19, 0, 0, marine=True, depth_m=32, depth_range_m=23),
         15,
+        exposure=0.72,
     ),
     Stand(
         "Marine",
@@ -426,8 +471,9 @@ SEA = (
         "Generations",
         0.9,
         "Coral garden",
-        Living("Coral", 0.26, 0, 0, marine=True),
+        Living("Coral", 0.26, 0, 0, marine=True, depth_m=7, depth_range_m=10),
         26,
+        exposure=0.51,
     ),
 )
 SOURCES: dict[str, Source] = {

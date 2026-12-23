@@ -2,7 +2,9 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from functools import cached_property
 from math import hypot, sqrt
+from math import pow as power
 from uuid import UUID
 
 import numpy as np
@@ -10,7 +12,7 @@ from shapely import Point
 
 from atlas.generation.copperhead.arrays import Field, Indices, Mask, identity, key
 from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS
-from atlas.generation.copperhead.catalogues.resources.common import ordinary
+from atlas.generation.copperhead.catalogues.resources.common import ordinary, woodland
 from atlas.generation.copperhead.catalogues.resources.forms import Ground, Habitat, Window, unit
 from atlas.generation.copperhead.catalogues.resources.sources import (
     GROWTH,
@@ -20,7 +22,7 @@ from atlas.generation.copperhead.catalogues.resources.sources import (
     Patch,
     Source,
 )
-from atlas.generation.copperhead.chance import keyed
+from atlas.generation.copperhead.chance import fields, keyed
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.provinces import Structure
@@ -33,8 +35,6 @@ from atlas.generation.materials.rock import ROCKS
 from .population import members
 from .resolution import Localization, Search, Site, View, resolve
 
-# The local window resolves a narrow strand even before the terrain grid does.
-FORM_SAMPLES = 44
 # Below this share the source is too dilute to outline.
 TRACE = 0.07
 # Rich parts and associated materials stand out against the body.
@@ -43,8 +43,9 @@ RICH, SECONDARY = 0.20, 0.14
 MATURE_YEARS = 180.0
 # Alternative locations per population member, including its nominal point.
 PROBES = 13
-# Material preference shared across a whole world, independent of local ground.
-REGIONAL_VARIATION = 2.8
+# Broad patches of relative abundance, sampled in the original world coordinates.
+REGIONAL_VARIATION = 4.2
+REGIONAL_SPAN = 0.27
 
 
 @dataclass(frozen=True)
@@ -54,9 +55,16 @@ class Country:
     marine: Mask
     rock: Indices
     temperature: Field
+    exposure: Field
     wraps: bool
 
-    def read(self, x: Field, y: Field, datum: float = 0.0, strike: float = 0.0) -> Patch:
+    @cached_property
+    def wooded(self) -> Field:
+        return woodland(self.life.cover).astype(float)
+
+    def read(
+        self, x: Field, y: Field, datum: float = 0.0, strike: float = 0.0, fracture: float = 0.0
+    ) -> Patch:
         grid = self.terrain.grid
 
         def sample(values: Field) -> Field:
@@ -75,11 +83,13 @@ class Country:
             unit(sample(self.life.stand_years) / MATURE_YEARS),
         )
         return Patch(
-            Ground(raw - datum, joints, strike),
+            Ground(raw - datum, joints, strike, fracture),
             habitat,
             rocks,
             sample(self.temperature),
             sample(self.life.felt.greenwood),
+            sample(self.exposure),
+            sample(self.wooded),
         )
 
     def common(self) -> Field:
@@ -94,14 +104,16 @@ class Range:
     coverage: float
     spacing: float
 
-    def weights(self, seed: int, patch: Patch) -> Field:
-        draws = keyed(seed, "resource prevalence", [key(seed, s.name) for s in self.entries])
-        return np.stack(
-            [
-                s.weight(patch) * np.exp(REGIONAL_VARIATION * (draws.item(i) - 0.5))
-                for i, s in enumerate(self.entries)
-            ]
-        )
+    def weights(self, structure: Structure, points: Field, patch: Patch) -> Field:
+        chart = structure.chart
+        keys = [key(structure.seed, s.name) for s in self.entries]
+
+        def prevalence(xy: Field) -> Field:
+            return fields("resource prevalence", keys, xy, chart.span * REGIONAL_SPAN, 3).T
+
+        regional = chart.sample(points, prevalence).T
+        suitable = np.stack([s.weight(patch) for s in self.entries])
+        return suitable * np.exp(REGIONAL_VARIATION * regional)
 
 
 # Independent populations can share a place. Spacing is relative to the span surveyed.
@@ -154,7 +166,7 @@ class Population:
             -1, 2
         )
         patch = self.country.read(points[:, 0], points[:, 1])
-        weights = self.group.weights(self.structure.seed, patch)
+        weights = self.group.weights(self.structure, points, patch)
         total = weights.sum(axis=0)
         groups: list[list[Site]] = [[] for _ in searches]
         for i in range(total.size):
@@ -163,6 +175,16 @@ class Population:
                 groups[i // PROBES].append(Site(point, total.item(i), 0.0))
         return groups
 
+    def fracture(self, points: Field, patch: Patch) -> Field:
+        """Joints and proximity to an existing tectonic trace break up bedded rock."""
+        rows, paths, distance = self.structure.influences(points)
+        widths = np.array([path.domain.width for path in self.structure.paths])
+        reach = np.zeros(len(points))
+        np.maximum.at(reach, rows, 1 - distance / widths[paths])
+        bedding = np.array([ROCKS[r].bedding for r in ROCK_KEYS] + [0.0])[patch.rocks]
+        jointed = patch.ground.joints * (1 - 0.75 * bedding)
+        return jointed + (1 - jointed) * reach
+
     def localize(self, choices: list[tuple[Member, Site]]) -> list[Subject[Origin]]:
         if not choices:
             return []
@@ -170,22 +192,34 @@ class Population:
         strikes = self.structure.grain(points)
         patch = self.country.read(points[:, 0], points[:, 1])
         heights = patch.ground.height
+        fracture = self.fracture(points, patch)
         draws = keyed(
             self.structure.seed, "resource emphasis", [key(m.id, "emphasis") for m, _ in choices]
         )
-        weights = self.group.weights(self.structure.seed, patch)
+        weights = self.group.weights(self.structure, points, patch)
         draws_for_kind = keyed(
             self.structure.seed, "resource kind", [key(m.id, "kind") for m, _ in choices]
         ).ravel()
         chosen = (weights.cumsum(axis=0) < draws_for_kind * weights.sum(axis=0)).sum(axis=0)
         result: list[Subject[Origin]] = []
         for i, (m, site) in enumerate(choices):
-            source = self.group.entries[chosen.item(i)]
-            # Cubing the draw favours ordinary sources while leaving the extreme reachable.
+            index = chosen.item(i)
+            source = self.group.entries[index]
+            # A favourable site can fill its whole allotted span. The rare strong
+            # emphasis is likelier there, even for a globally uncommon material.
+            affinity = weights.item(index, i) / source.frequency
+            strength = affinity / (1 + affinity)
+            accent = power(draws.item(i), 9 - 5 * strength)
+            emphasis = accent * accent * (3 - 2 * accent)
             origin = Origin(
-                source.name, key(m.id, "form"), heights.item(i), strikes.item(i), draws.item(i) ** 3
+                source.name,
+                key(m.id, "form"),
+                heights.item(i),
+                strikes.item(i),
+                emphasis,
+                fracture=fracture.item(i),
             )
-            span = self.largest_span(m.magnitude)
+            span = self.largest_span(m.magnitude) * (0.64 + 0.36 * strength)
             result.append(Subject(m.id, site.point, Radii(span, span), origin))
         return result
 
@@ -199,7 +233,8 @@ class Survey:
     def sample(self, s: Subject[Origin]) -> tuple[Grid, Contents]:
         half = s.radii.extent_m / 2
         centre = s.centre
-        step = 1 / hypot(FORM_SAMPLES / (2 * half), 1 / self.view.scale.detail)
+        o = s.domain
+        step = 1 / hypot(o.source.samples / (2 * half), 1 / self.view.scale.detail)
         left, bottom, right, top = self.view.frame.bounds
         x, y = centre.x, centre.y
         if self.country.wraps:
@@ -213,9 +248,8 @@ class Survey:
         )
         grid = Grid.cover(bounds, step)
         a, b = grid.points()
-        o = s.domain
         w = Window((a - x) / half, (b - y) / half, o.seed)
-        patch = self.country.read(a, b, o.datum_m, o.strike)
+        patch = self.country.read(a, b, o.datum_m, o.strike, o.fracture)
         return grid, o.source.draw(w, patch, o.emphasis, o.heart)
 
     def draw(self, s: Subject[Origin]) -> tuple[Subject[Origin], Occurrence] | None:

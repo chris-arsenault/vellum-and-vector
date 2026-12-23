@@ -1040,11 +1040,21 @@ individual sources. A grove or a shell bank can appear in country with no
 named ecosystem feature. Rock, relief, water, soil, temperature, stand age
 and Greenwood shape the choices and the extent of each source.
 
+Each material has broad areas of abundance and scarcity that follow the
+same coordinates through regional maps and around the longitude seam.
+Where local conditions suit the material, sources can occupy more of their
+allotted space and are more likely to develop a rich core. Existing woods
+favour timber and fungi. Marine banks respond to sea temperature, current
+speed and coastal exposure, with a different depth preference for each.
+
 The [catalogue](../../python/src/atlas/generation/copperhead/catalogues/resources/)
 owns the materials and the two constructions shared with
 [Noise Lab](noise_lab/README.md#resources). A mineral body has a roof and base
 at each location, with the proportions of its two materials varying across
-the body. The terrain can uncover it or cut it away. A living concentration
+the body. Bedding, jointing and nearby tectonic traces influence how far
+strands diverge from the regional grain, how continuous they are and how
+deeply they lie. A whole deposit can remain buried. The terrain can also
+uncover it or cut it away. A living concentration
 has a reach, neighbouring stands, gaps and an interior. Most sources have
 little emphasis. Toward the exceptional end of the same construction,
 strands converge into a thicker, richer run or stands join around a shared

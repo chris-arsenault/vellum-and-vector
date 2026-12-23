@@ -107,6 +107,8 @@ class Scale(BaseModel):
         q[:, 0] = (q[:, 0] - self.bounds[0]) % self.width + self.bounds[0]
         t = (q[:, 0] - self.bounds[0]) / self.width
         a, b = np.split(evaluate(np.vstack((q, q - [self.width, 0.0]))), 2)
+        # Each point has the same blend across all sampled fields.
+        t = t.reshape((len(t),) + (1,) * (a.ndim - 1))
         return a + (b - a) * t * t * (3 - 2 * t)
 
     def margin(self, x: float, y: float) -> float:

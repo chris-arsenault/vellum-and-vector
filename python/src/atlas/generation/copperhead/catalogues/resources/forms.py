@@ -49,6 +49,7 @@ class Ground:
     height: Field  # metres above a local datum
     joints: Field
     strike: float
+    fracture: float = 0.0  # structural disruption at the original site
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,12 @@ class Body:
     arrangement: float  # from parallel to splayed
     continuity: float
     breadth: float
+    strand_count: int = 7
+
+    @property
+    def radius(self) -> float:
+        """Typical strand radius in local coordinates."""
+        return 0.011 + 0.135 * self.breadth
 
     def strands(self, w: Window, g: Ground, emphasis: float) -> tuple[Field, Field, Field, Field]:
         """Bow a bundle along strike. Each strand can split, swell and close again."""
@@ -70,9 +77,9 @@ class Body:
         reach = np.zeros_like(u)
         contours = np.zeros_like(u)
         # Draws set the endpoints, offset and fork direction in occurrence coordinates.
-        strands = draws(w.seed, "resources.strands", 7, 5)
+        strands = draws(w.seed, "resources.strands", self.strand_count, 5)
         # Follow the longest run, gathering neighbouring strands into its middle.
-        lanes = (np.arange(len(strands)) - 3) / 3
+        lanes = np.linspace(-1.0, 1.0, self.strand_count)
         principal = int(np.argmax(0.34 * strands[:, 1] - 0.11 * abs(lanes)))
         start, tilt = strands.item(principal, 0), strands.item(principal, 2)
         major = lanes.item(principal)
@@ -85,7 +92,7 @@ class Body:
         richness = np.zeros_like(u)
         for i in range(len(strands)):
             a, b, c, d, e = (strands.item(i, j) for j in range(5))
-            lane = (i - 3) / 3
+            lane = lanes.item(i)
             centre = lane * (0.70 - 0.16 * self.breadth)
             along = (u - (1.26 - self.continuity) * (a - 0.5)) / (
                 0.16 + 0.5 * self.continuity + 0.34 * b - 0.11 * abs(lane)
@@ -97,7 +104,7 @@ class Body:
             fork = unit((u * copysign(1, d - 0.5) + e - 0.5) * 1.6)
             split = t - fan * fork * (0.25 + 0.16 * c) * copysign(1, b - 0.5)
             cross = np.minimum(abs(t), abs(split) * 1.65 + 0.008)
-            radius = (0.011 + 0.135 * self.breadth) * (0.8 + 0.4 * c)
+            radius = self.radius * (0.8 + 0.4 * c)
             if i == principal:
                 radius += gather * (0.094 + 0.12 * self.breadth)
                 along = along / (1 + 0.32 * emphasis)
@@ -201,10 +208,14 @@ class Living:
     wetness: float
     age_weight: float
     marine: bool = False
+    depth_m: float = 17.0
+    depth_range_m: float = 16.0
 
     def affinity(self, h: Habitat) -> Field:
         if self.marine:
-            return h.water.astype(float) * np.exp(-(((h.elevation + 17) / 16) ** 2))
+            return h.water.astype(float) * np.exp(
+                -(((h.elevation + self.depth_m) / self.depth_range_m) ** 2)
+            )
         moisture = np.exp(-(((h.wet - self.wetness) / 0.35) ** 2))
         return (~h.water & np.isfinite(h.elevation)) * moisture * (0.32 + 0.68 * h.fertility)
 

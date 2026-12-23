@@ -19,10 +19,14 @@ COMBINATIONS = tuple(
 WORKABLE, FINE, DAMP, ORGANIC_M, BOGGY = 0.38, 0.45, 0.18, 0.35, 0.55
 
 
+def woodland(cover: Indices) -> Mask:
+    return np.array([m.dominant == "trees" for m in EVERY.members] + [False])[cover]
+
+
 def ordinary(rock: Indices, cover: Indices, wet: Field, organic: Field, exposed: Mask) -> Field:
     durable = np.array([ROCKS[k].hardness for k in ROCK_KEYS] + [0.0])[rock]
     fine = np.array([ROCKS[k].weathered_texture for k in ROCK_KEYS] + [0.0])[rock]
-    wooded = np.array([m.dominant == "trees" for m in EVERY.members] + [False])[cover]
+    wooded = woodland(cover)
     stone = durable > WORKABLE
     clay = (fine < FINE) & (wet > DAMP)
     peat = (organic > ORGANIC_M) & (wet > BOGGY)

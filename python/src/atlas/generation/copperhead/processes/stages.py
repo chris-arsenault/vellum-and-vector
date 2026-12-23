@@ -548,12 +548,16 @@ def make_resources(w: World, parent: World | None) -> World:
     view = View(w.scale, w.domain, parent.water.period if parent else None)
     grid = w.terrain.grid
     x, y = grid.points()
+    ocean = w.ocean
+    speed = ocean.sample(x, y).speed
+    exposure = (ocean.read(ocean.exposure, x, y) + speed / (1 + speed)) / 2
     country = resources.Country(
         w.terrain,
         w.living,
         w.marine,
         w.dislocation.kinds(w.substrate.rock),
-        w.air_temperature(x, y).mean_c,
+        np.where(w.marine, w.sea_temperature(x, y), w.air_temperature(x, y).mean_c),
+        exposure,
         w.wraps,
     )
     survey = resources.Survey(view, country, w.structure)
