@@ -248,6 +248,40 @@ Every sheet uses the production process. [Sites](features/ecosystem_sites.py)
 holds the constructed land. The design is in
 [Ecosystems in Copperhead](../copperhead-ecosystems.md).
 
+## Resources
+
+```sh
+scripts/science resources --seed 7
+scripts/science resources --seed 7 --checkpoint path/to/finished-world.chg
+```
+
+The [lab models](features/resource_study.py) draw one occurrence at a time.
+The first command writes five sheets under `.artifacts/noise-lab/out/resources/`.
+
+- `contrast.png` varies emphasis from ordinary to exceptional on identical
+  ground with a fixed seed. Nearby strands converge on a widening, deeper,
+  richer main run. Neighbouring groves join around a suitable mature stand.
+  Gold highlights the concentrated part of the result. The remaining sheets
+  use the exceptional end of the range to examine it closely.
+- `mineral-bodies.png` shows concentrations, exposures and a section along
+  the dashed line. Orange and cyan represent the two materials in each body.
+  Each location has one roof and base. Composition varies across the plan
+  and stays uniform through depth.
+- `living-concentrations.png` holds the seed and coastline steady. Compare
+  potential habitat, occupied patches and relative yield. Coral marks the
+  concentrated share of that yield, including heartwood in old stands.
+- `construction.png` follows copper and hardwood through their intermediate forms.
+- `detail.png` samples the construction again within each white box. Coordinates
+  stay relative to the whole occurrence. Production map inheritance is outside
+  this study.
+
+The second command adds `landscapes.png`. It places the same examples on
+three windows selected from an existing Copperhead world with living cover.
+The local mineral height datum is the median land elevation in each window.
+Blue traces follow drainage from exposed material at the checkpoint resolution.
+The examples demonstrate local responses. They leave world placement and
+regional abundance open.
+
 ## Wildlife
 
 Run `scripts/science wildlife --checkpoint PATH` with a finished Copperhead world,
