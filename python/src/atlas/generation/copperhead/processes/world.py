@@ -27,6 +27,7 @@ from atlas.generation.copperhead.catalogues.magic import (
     veil,
 )
 from atlas.generation.copperhead.catalogues.magic.hallowed import Diversion, Parting
+from atlas.generation.copperhead.catalogues.settlements import SettlementControls
 from atlas.generation.copperhead.catalogues.water import Controls as WaterControls
 from atlas.generation.copperhead.controls import Controls
 from atlas.generation.copperhead.patches import Deformation
@@ -101,6 +102,7 @@ class Run:
     water_shaping: Shaping = field(default_factory=Shaping)
     ecosystems: EcosystemControls = field(default_factory=EcosystemControls)
     cultures: CultureControls = field(default_factory=CultureControls)
+    settlements: SettlementControls = field(default_factory=SettlementControls)
 
     def within(self, bounds: Bounds, sampling: Scale | None = None) -> Self:
         """The same choices for a map inside this one, drawn to its own limits."""

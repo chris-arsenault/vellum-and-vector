@@ -9,7 +9,16 @@ from pydantic import Field, JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, Record
 
-from .copperhead.catalogues import chains, coasts, glaciers, islands, plans, tectonics, water
+from .copperhead.catalogues import (
+    chains,
+    coasts,
+    glaciers,
+    islands,
+    plans,
+    settlements,
+    tectonics,
+    water,
+)
 from .copperhead.catalogues.kinds import ChainKind, CoastKind, IslandKind
 from .copperhead.catalogues.landforms import profiles, settings
 from .copperhead.catalogues.magic import systems
@@ -171,6 +180,15 @@ TABLES: tuple[Listed, ...] = (
         group="magic",
         rows=systems.SYSTEMS,
         key=rock.MagicSystem,
+    ),
+    Table(
+        id="settlementRoles",
+        name="Settlement roles",
+        about="Why a settlement takes root at a physical site, its economic character and how local supports weigh each role.",
+        group="towns",
+        rows=settlements.ROLES,
+        key=settlements.SettlementRole,
+        odds=Weighing(settlements.TYPICAL_SITE, settlements.RoleSpec.weight),
     ),
 )
 

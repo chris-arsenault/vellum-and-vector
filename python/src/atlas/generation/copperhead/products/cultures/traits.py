@@ -9,6 +9,7 @@ from enum import StrEnum
 from math import exp
 from uuid import UUID
 
+from atlas.generation.copperhead.catalogues.cultures.domains import HabitatBias
 from atlas.generation.copperhead.catalogues.cultures.land import Craft, Land
 
 MAX_UNIT = 1.0
@@ -91,6 +92,16 @@ class Affinity:
         water_match = MAX_UNIT - 0.50 * abs(water - self.water_bias)
         relief_match = MAX_UNIT - 0.50 * abs(land.broken - self.elevation_bias)
         return max(0.05, self.climate_fit(land) * water_match * relief_match)
+
+    def bias_for(self, land: Land) -> HabitatBias:
+        """Project this cultural Affinity onto a HabitatBias for catalogue curves."""
+        return HabitatBias(
+            climate_fit=self.climate_fit(land),
+            water_bias=self.water_bias,
+            elevation_bias=self.elevation_bias,
+            inertia=self.inertia,
+            resources=frozenset(self.resources),
+        )
 
 
 @dataclass(frozen=True)

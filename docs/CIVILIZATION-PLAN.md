@@ -31,14 +31,29 @@ stages a curated non-geolocated cast:
 
 Full mechanism: [Peoples and culture in Copperhead](design/copperhead-cultures.md).
 
-### Next: settlements, roads and Age-of-Discovery realization
+## M2 · Settlements (complete)
 
-Do not draw cultural territories from 425 coarse survey stations or pre-place proto-capitals
-in M1. Next milestones place towns, ports, cities, roads, and sea lanes first on the full
-high-resolution physical grid (140k+ dry cells), then populate them from M1's abstract roster:
+M2 places world-scale settlements directly on the full high-resolution physical grid (`424 × 849`
++ discrete rivers, mouths, lakes, springs, resource deposits, Hallowed sanctuaries, Veil doors,
+sheltered embayments, fertile basins, mountain saddles, and `Ecosystems.places` polygons):
 
-- Major cities and ports host many/most reachable cosmopolitan and diaspora cultures.
-- Most settled provinces and towns carry multi-cultural mixes (local affinity + ruling polity
-  + merchant diasporas + historical substrates).
-- Only `ISOLATIONIST` cultures hold compact single-culture heartlands.
-- Road-building empires project administrative reach along engineered highways and sea lanes.
+- **UI-visible `settlementRoles` catalogue:** Declared with the repository's `Table` / `Weighing`
+  primitive (`group="towns"` in `atlas.generation.catalogues`) with 9 extensible roles (`harbor`,
+  `river-hub`, `market`, `oasis`, `spore-haven`, `mining`, `fortress`, `sanctuary`, `arcane-port`).
+- **Continuous physics, zero hard caps:** Smooth logistic thermal/aridity/hinterland curves,
+  logarithmic pre-rail transport catchments, uncapped heavy-tailed Zipf/Pareto populations with
+  derived `SettlementTier`, and the `10,000` `urban_capable` City-vs-Street gate.
+- **Hierarchical clustering & biome realization:** Hub-orbit satellite gravity (`parent_id`),
+  land-checked pre-road corridors, warm desert oasis siting around arid lakes/rivers/springs, and
+  exotic biome adaptation (`ecosystem` + `built_character` for ember/fog/mire mushroom forests and
+  deserts).
+- **Regionally coherent Age-of-Discovery population:** Spatial hearth gravity + two-pass
+  parent-to-satellite cultural inheritance + continuous population/openness quarter thresholds
+  and unique NameForge settlement names.
+
+### Next: M3 · Roads and realms
+
+Route real terrain-cost highways, riverways and sea lanes over M2's settlements and corridors, then
+form multi-cultural polities and empires projecting administrative reach along roads and harbors
+using M1's cultural governance/martial tendencies (`Authority`, `War`, `Trade`) and M2's regional
+cultural coherence.

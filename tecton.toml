@@ -314,7 +314,7 @@ authorities = ["docs/design/copperhead-biogeography.md"]
 
 [components."copperhead.processes.cultures"]
 role = "process"
-responsibility = "Develop peoples by eight processes with a reason for every change, then find each a home on the finished map."
+responsibility = "Develop non-geolocated cultures and independent faiths via substantive pre-history DAG and memetic diffusion."
 paths = ["python/src/atlas/generation/copperhead/processes/cultures/**/*.py"]
 exclude_paths = []
 public_contracts = [
@@ -329,6 +329,24 @@ forbid_depend_on = [
     "atlas.generation",
 ]
 authorities = ["docs/design/copperhead-cultures.md"]
+
+[components."copperhead.processes.settlements"]
+role = "process"
+responsibility = "Site physical settlements by multi-support loci and density-driven competing catchments, populated from M1 cultures and faiths."
+paths = ["python/src/atlas/generation/copperhead/processes/settlements/**/*.py"]
+exclude_paths = []
+public_contracts = [
+    "atlas.generation.copperhead.processes.settlements",
+    "atlas.generation.copperhead.processes.settlements.ground",
+]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/CIVILIZATION-PLAN.md", "docs/design/generation-v2/city-and-street-directions.md"]
 
 [components."copperhead.processes.wonders"]
 role = "process"

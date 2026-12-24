@@ -10,6 +10,7 @@ from uuid import UUID
 import atlas_native
 import numpy as np
 import shapely as geo
+from shapely.geometry.base import BaseGeometry
 
 from atlas.generation.copperhead.arrays import Mask
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
@@ -25,7 +26,13 @@ from atlas.generation.copperhead.catalogues.water import (
     PERMEABILITY,
     conductivity,
 )
-from atlas.generation.copperhead.families import peoples, resources
+from atlas.generation.copperhead.families import (
+    peoples,
+    resources,
+)
+from atlas.generation.copperhead.families import (
+    settlements as settlement_family,
+)
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.patches import Deformation
@@ -48,6 +55,7 @@ from atlas.generation.copperhead.products.magic import (
 )
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.resources import Resources
+from atlas.generation.copperhead.products.settlements import Settlements
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
 from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
@@ -65,6 +73,7 @@ from . import (
     landforms,
     magic,
     provinces,
+    settlements,
     water,
     wonders,
 )
@@ -73,6 +82,7 @@ from .coherence import Summits
 from .continents import Coast
 from .cultures.sampling import Atlas, touched
 from .magic.tears import Contacts, dislocate, tears
+from .settlements.ground import EcosystemRegion, LocusKind, PhysicalLocus, SettlementGround
 from .world import Run, World, total
 
 MIN_GRID_CELLS = 2
@@ -630,6 +640,153 @@ def make_cultures(w: World, parent: World | None) -> World:
     return w.adding(cultures.settle(view, survey, w.seed, w.run.cultures))
 
 
+MIN_LAKE_KM2 = 80.0
+MIN_ARID_LAKE_KM2 = 18.0
+ARID_OASIS_MIN = 0.48
+EXOTIC_RIVER_M3S = 18.0
+MIN_RESOURCE_RICHNESS = 0.20
+
+
+def _centroid_xy(geom: BaseGeometry) -> tuple[float, float]:
+    pt = geom.centroid
+    return (float(pt.x), float(pt.y))
+
+
+def _endpoint_xy(geom: BaseGeometry) -> tuple[float, float] | None:
+    coords = geo.get_coordinates(geom)
+    if len(coords) == 0:
+        return None
+    end = coords[-1]
+    return (float(end[0]), float(end[1]))
+
+
+def _aridity_at(atlas: Atlas, point: tuple[float, float]) -> float:
+    grid = atlas.grid
+    col = int(np.clip(round((point[0] - float(grid.x[0])) / grid.step), 0, len(grid.x) - 1))
+    row = int(np.clip(round((point[1] - float(grid.y[0])) / grid.step), 0, len(grid.y) - 1))
+    return float(atlas.weather["aridity"][row, col])
+
+
+def _water_loci(water: Water, atlas: Atlas) -> list[PhysicalLocus]:
+    loci: list[PhysicalLocus] = []
+    for mouth_subj in water.mouths.resolved:
+        m = mouth_subj.domain
+        shelter = max(0.0, 1.0 - float(m.exposure))
+        flow = min(1.0, float(m.discharge) / (float(m.discharge) + GREAT_M3S))
+        strength = min(1.0, 0.28 + 0.42 * shelter + 0.30 * flow)
+        loci.append(
+            PhysicalLocus(_centroid_xy(mouth_subj.geometry), LocusKind.MOUTH, strength, m.form)
+        )
+
+    for riv_subj in water.rivers.resolved:
+        r = riv_subj.domain
+        discharge = float(r.discharge)
+        end = _endpoint_xy(riv_subj.geometry)
+        if end is None:
+            continue
+        is_arid = _aridity_at(atlas, end) >= ARID_OASIS_MIN
+        min_flow = EXOTIC_RIVER_M3S if is_arid else GREAT_M3S * 0.12
+        if (r.downstream is None and not is_arid) or discharge < min_flow:
+            continue
+        flow = min(1.0, discharge / (discharge + GREAT_M3S * 0.6))
+        strength = min(1.0, (0.58 if is_arid else 0.35) + 0.50 * flow)
+        loci.append(PhysicalLocus(end, LocusKind.CONFLUENCE, strength))
+
+    for lake_subj in water.lakes.resolved:
+        pt = lake_subj.geometry.representative_point()
+        xy = (float(pt.x), float(pt.y))
+        area_km2 = float(lake_subj.geometry.area) / 1e6
+        is_arid = _aridity_at(atlas, xy) >= ARID_OASIS_MIN
+        min_area = MIN_ARID_LAKE_KM2 if is_arid else MIN_LAKE_KM2
+        if area_km2 >= min_area:
+            base = 0.56 if is_arid else 0.40
+            strength = min(1.0, base + 0.44 * min(1.0, area_km2 / 2500.0))
+            loci.append(PhysicalLocus(xy, LocusKind.LAKE_OUTLET, strength))
+
+    loci.extend(
+        PhysicalLocus(_centroid_xy(sp.geometry), LocusKind.SPRING, 0.78)
+        for sp in water.springs.resolved
+    )
+    return loci
+
+
+def _feature_loci(w: World) -> list[PhysicalLocus]:
+    loci: list[PhysicalLocus] = []
+    res = w.read(Resources)
+    for src in res.sources:
+        occ = res.details[src.id]
+        rich = float(occ.yield_.richness)
+        if rich >= MIN_RESOURCE_RICHNESS:
+            loci.append(
+                PhysicalLocus(
+                    _centroid_xy(src.geometry),
+                    LocusKind.RESOURCE,
+                    min(1.0, 0.40 + 0.60 * rich),
+                    src.domain.material,
+                )
+            )
+
+    hallowed_layer = w.hallowed
+    sancs = hallowed_layer.family.resolved
+    max_sanc_area = max((float(s.geometry.area) for s in sancs), default=1.0) or 1.0
+    loci.extend(
+        PhysicalLocus(
+            _centroid_xy(sanc.geometry),
+            LocusKind.SANCTUARY,
+            0.66 + 0.30 * min(1.0, (float(sanc.geometry.area) / max_sanc_area) ** 0.65),
+        )
+        for sanc in sancs
+    )
+
+    loci.extend(
+        PhysicalLocus((float(pt[0]), float(pt[1])), LocusKind.VEIL_DOOR, 0.96)
+        for door in w.doors()
+        for pt in (door.entry, door.exit)
+    )
+    return loci
+
+
+VEIL_PEAK_MIN = 0.45
+
+
+def _veil_field_loci(atlas: Atlas) -> list[PhysicalLocus]:
+    veil = atlas.magic.get(Craft.VEIL)
+    if veil is None:
+        return []
+    hits = np.argwhere(atlas.dry & (veil >= VEIL_PEAK_MIN))
+    if len(hits) == 0:
+        return []
+    grid = atlas.grid
+    xs, ys = grid.x, grid.y
+    return [
+        PhysicalLocus(
+            (float(xs[int(c)]), float(ys[int(r)])),
+            LocusKind.VEIL_DOOR,
+            min(1.0, 0.72 + 0.28 * float(veil[int(r), int(c)])),
+        )
+        for r, c in hits
+    ]
+
+
+def settlement_ground(w: World) -> SettlementGround:
+    """Assemble high-resolution physical rasters, ecosystems and discrete loci for M2 Settlements."""
+    atlas = cultural_atlas(w)
+    loci = [*_water_loci(w.water, atlas), *_feature_loci(w), *_veil_field_loci(atlas)]
+    eco = w.read(Ecosystems)
+    eco_places = eco.places
+    regions = tuple(EcosystemRegion(p.geometry, p.domain.kind) for p in eco_places.resolved)
+    area_km2 = float(atlas.dry.sum()) * (atlas.grid.step / 1000.0) ** 2
+    return SettlementGround(atlas=atlas, loci=tuple(loci), area_km2=area_km2, ecosystems=regions)
+
+
+def make_settlements(w: World, parent: World | None) -> World:
+    view = View(w.scale, w.domain, parent.period if parent else w.period)
+    if parent and (prior := parent.find(Settlements)):
+        return w.adding(settlement_family.refine(view, prior))
+    ground = settlement_ground(w)
+    return w.adding(settlements.place(view, ground, w.read(Cultures), w.seed, w.run.settlements))
+
+
 def make_wonders(w: World, parent: World | None) -> World:
     grid = w.terrain.grid
     exposed = ~(w.marine | (w.ice.thickness > 0) | w.water.submerged())
@@ -675,6 +832,7 @@ STAGES = (
     Stage("biogeography", (Biogeography, LivedIn), make_biogeography),
     Stage("resources", (Resources,), make_resources),
     Stage("cultures", (Cultures,), make_cultures),
+    Stage("settlements", (Settlements,), make_settlements),
     # Keep the finder last so it sees the geography that will be published.
     Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )

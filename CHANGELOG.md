@@ -4,6 +4,14 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Copperhead now places **Settlements** (`M2`) on the full high-resolution
+  terrain, water, resource, magic, and ecosystem layers — with a UI-visible
+  `settlementRoles` catalogue (including desert **Oases** and giant-mushroom
+  **Spore Havens**), continuous density-driven hierarchical clustering without
+  hard caps, uncapped Zipf populations with derived tiers and the `10,000`
+  urban-capable gate, land-checked pre-road corridors, regionally coherent
+  Age-of-Discovery cultural/faith mixes, and unique NameForge names.
+
 - Copperhead now generates a non-geolocated **Peoples and Faiths** roster via
   substantive pre-history (9-stage DAG, correlated noise, anisotropic memetic
   diffusion, emergent habitat affinity without racial stat blocks, first-class
