@@ -14,6 +14,7 @@ import numpy as np
 
 from atlas.generation.copperhead.arrays import XY, Field, Mask, identity
 from atlas.generation.copperhead.catalogues import glaciers
+from atlas.generation.copperhead.catalogues.cultures.controls import CultureControls
 from atlas.generation.copperhead.catalogues.ecosystems import Controls as EcosystemControls
 from atlas.generation.copperhead.catalogues.fields import WAKE_C, Door, MarineForce, StormGround
 from atlas.generation.copperhead.catalogues.magic import (
@@ -99,6 +100,7 @@ class Run:
     water: WaterControls = field(default_factory=WaterControls)
     water_shaping: Shaping = field(default_factory=Shaping)
     ecosystems: EcosystemControls = field(default_factory=EcosystemControls)
+    cultures: CultureControls = field(default_factory=CultureControls)
 
     def within(self, bounds: Bounds, sampling: Scale | None = None) -> Self:
         """The same choices for a map inside this one, drawn to its own limits."""
@@ -306,7 +308,9 @@ class World:
 
     @property
     def scale(self) -> Scale:
-        return self.land.scale
+        # Shore amendments change land bodies only. Asking for the map frame
+        # must not rebuild the coast after each stage or checkpoint reload.
+        return self.read(Continents).scale
 
     @property
     def chart(self) -> Scale:
@@ -315,7 +319,7 @@ class World:
 
     @property
     def domain(self) -> Geometry:
-        return self.land.domain
+        return self.read(Continents).domain
 
     @property
     def wraps(self) -> bool:

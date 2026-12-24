@@ -4,6 +4,13 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Copperhead now generates a non-geolocated **Peoples and Faiths** roster via
+  substantive pre-history (9-stage DAG, correlated noise, anisotropic memetic
+  diffusion, emergent habitat affinity without racial stat blocks, first-class
+  independent faiths, NameForge voice evolution, 8 high-contrast Major Pillars,
+  lineages and named substrates), ready for downstream settlement and polity
+  stages. [Peoples and culture](docs/design/copperhead-cultures.md)
+
 - New Copperhead maps show everyday supplies under **Common materials** and
   individual deposits, groves and shell banks under **Resources**. Select a
   source to see what it yields, how accessible it is and where else to find

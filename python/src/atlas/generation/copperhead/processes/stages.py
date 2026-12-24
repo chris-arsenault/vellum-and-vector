@@ -12,23 +12,27 @@ import numpy as np
 import shapely as geo
 
 from atlas.generation.copperhead.arrays import Mask
+from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.glaciers import ERODIBILITY
 from atlas.generation.copperhead.catalogues.magic import greenwood, hallowed
 from atlas.generation.copperhead.catalogues.magic.pressure import Seabed
 from atlas.generation.copperhead.catalogues.magic.veil import coastal
+from atlas.generation.copperhead.catalogues.resources.common import COMBINATIONS, GOODS
+from atlas.generation.copperhead.catalogues.resources.sources import SOURCES
 from atlas.generation.copperhead.catalogues.water import (
     FISH_ENTER,
     HARDNESS,
     PERMEABILITY,
     conductivity,
 )
-from atlas.generation.copperhead.families import resources
+from atlas.generation.copperhead.families import peoples, resources
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.patches import Deformation
 from atlas.generation.copperhead.products.biogeography import Biogeography
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.cultures.people import Cultures
 from atlas.generation.copperhead.products.ecosystems import Ecosystems, LivedIn
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.landforms import Landforms, Raised
@@ -55,6 +59,7 @@ from . import (
     climate,
     coherence,
     continents,
+    cultures,
     ecosystems,
     ice,
     landforms,
@@ -66,6 +71,7 @@ from . import (
 from .climate import AirInputs, MoistureInputs, SeaInputs, ThermalInputs
 from .coherence import Summits
 from .continents import Coast
+from .cultures.sampling import Atlas, touched
 from .magic.tears import Contacts, dislocate, tears
 from .world import Run, World, total
 
@@ -73,6 +79,10 @@ MIN_GRID_CELLS = 2
 MM = 1000.0
 # Air so cold it takes almost no water still takes this much in a year.
 LEAST_DEMAND_M = 0.05
+# Boldness at which animals trouble the people who live beside them.
+BOLD = 0.9
+# Flow of a river that is halfway to feeding and carrying everyone beside it.
+GREAT_M3S = 800.0
 
 
 def lattice(scale: Scale) -> Grid:
@@ -564,6 +574,62 @@ def make_resources(w: World, parent: World | None) -> World:
     return w.adding(survey.develop(parent.find(Resources) if parent else None))
 
 
+def cultural_atlas(w: World) -> Atlas:
+    """The finished map as the culture processes read it."""
+    grid, life, resources = w.terrain.grid, w.living, w.read(Resources)
+    x, y = grid.points()
+    air = w.air_temperature(x, y)
+    goods = np.array([[g in c for g in GOODS] for c in COMBINATIONS])[
+        resources.ordinary.astype(int)
+    ]
+    water = w.water
+    rivers = [r for r in water.rivers.resolved if r.domain.regime == "perennial"]
+    greatness = [r.domain.discharge / (r.domain.discharge + GREAT_M3S) for r in rivers]
+    ores = [
+        resources.details[s.id].exposed
+        for s in resources.sources
+        if SOURCES[s.domain.material].group == "Metals"
+    ]
+    bold = [s.geometry for s in w.read(Biogeography).populations.resolved if s.domain.bold > BOLD]
+    doors = [geo.Point(o.point) for o in w.veil.openings]
+    felt = {Craft[k.upper()]: v for k, v in life.felt._asdict().items()}
+    dry = life.exposed & ~w.marine & ~water.submerged()
+    return Atlas(
+        grid,
+        life.wraps,
+        dry,
+        w.marine,
+        np.maximum(0.0, w.terrain.heights),
+        {
+            "warmth_c": air.mean_c,
+            "season_c": air.seasonal_range_c,
+            "rain_m": life.earth.rain_m,
+            "aridity": w.rainfall(x, y).aridity,
+        },
+        {
+            "fertility": life.earth.fertility,
+            "wooded": goods[..., GOODS.index("Timber")].astype(float),
+            "stone": goods[..., GOODS.index("Building stone")].astype(float),
+            "clay": goods[..., GOODS.index("Clay")].astype(float),
+            "metal": touched(grid, ores),
+        },
+        {
+            "coast": w.marine.astype(float),
+            "river": touched(grid, [r.geometry for r in rivers], greatness),
+            "beasts": touched(grid, bold),
+        },
+        {**felt, Craft.VEIL: touched(grid, doors)},
+    )
+
+
+def make_cultures(w: World, parent: World | None) -> World:
+    view = View(w.scale, w.domain, parent.period if parent else w.period)
+    if parent and (prior := parent.find(Cultures)):
+        return w.adding(peoples.refine(view, prior))
+    survey = cultural_atlas(w).survey(w.seed)
+    return w.adding(cultures.settle(view, survey, w.seed, w.run.cultures))
+
+
 def make_wonders(w: World, parent: World | None) -> World:
     grid = w.terrain.grid
     exposed = ~(w.marine | (w.ice.thickness > 0) | w.water.submerged())
@@ -608,6 +674,7 @@ STAGES = (
     Stage("ecosystems", (Ecosystems,), make_ecosystems),
     Stage("biogeography", (Biogeography, LivedIn), make_biogeography),
     Stage("resources", (Resources,), make_resources),
+    Stage("cultures", (Cultures,), make_cultures),
     # Keep the finder last so it sees the geography that will be published.
     Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )

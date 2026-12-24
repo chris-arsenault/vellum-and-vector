@@ -16,6 +16,7 @@ from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.biogeography import Biogeography
 from atlas.generation.copperhead.products.climate import Passage
+from atlas.generation.copperhead.products.cultures.people import Cultures, Placed
 from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.magic import Occurrence
@@ -42,6 +43,8 @@ def projections(w: World) -> Iterator[Mark]:
         yield from wildlife(w)
     if stock := w.find(Resources):
         yield from resource_marks(stock, w.scale)
+    if peoples := w.find(Cultures):
+        yield from cultural_origins(peoples)
     if network := w.find(Water):
         yield from drainage(network, w.find(NaturalWonders))
     if sheet := w.find(Ice):
@@ -563,4 +566,29 @@ def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[
             },
             links=((("outlet", channel),) if channel else ())
             + tuple(("contains-island", uid) for uid in islands[lake.id]),
+        )
+
+
+def cultural_facts(placed: Placed) -> Record:
+    """Structured nine-domain cultural facts and placement notes for a published origin."""
+    return placed.facts()
+
+
+def cultural_origins(cultures: Cultures) -> Iterator[Mark]:
+    living = {s.id for s in cultures.origins.resolved}
+    for s in addressable(cultures.origins):
+        placed = s.domain
+        links: list[tuple[str, UUID]] = []
+        if placed.parent and placed.parent in living:
+            links.append(("Parted from", placed.parent))
+        links.extend((n.relation.value, n.other) for n in placed.partners if n.other in living)
+        yield GroupedMark(
+            s.id,
+            "cultures",
+            "major-culture" if placed.major else "minor-culture",
+            "Cultural origins",
+            s.geometry,
+            cultural_facts(placed),
+            links=tuple(links),
+            name=placed.name,
         )

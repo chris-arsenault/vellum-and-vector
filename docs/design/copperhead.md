@@ -1072,6 +1072,14 @@ concentrations of a companion material and rich cores separately. Each links
 to its source. Where another mapped source supplies the same material,
 a link leads to the nearest one from a point inside the occurrence.
 
+### Peoples and culture
+
+A 9-stage per-era pre-history DAG develops pure peoples (with emergent habitat affinity,
+correlated noise, and anisotropic memetic diffusion) alongside first-class independent faiths,
+then wipes pre-history territories into a non-geolocated roster of Major Pillars, lineages,
+and substrates for later settlement and polity stages.
+[Peoples and culture in Copperhead](copperhead-cultures.md) describes them.
+
 ### Natural Wonders
 
 The [finder](../../python/src/atlas/generation/copperhead/processes/wonders.py)

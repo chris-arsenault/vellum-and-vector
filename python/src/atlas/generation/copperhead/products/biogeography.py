@@ -72,6 +72,10 @@ class Population:
         return REALMS[self.realm_key]
 
     @property
+    def bold(self) -> float:
+        return self.form.bold
+
+    @property
     def traits(self) -> tuple[Trait, ...]:
         return tuple(TRAITS[k] for k in self.trait_keys)
 

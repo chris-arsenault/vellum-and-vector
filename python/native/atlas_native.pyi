@@ -1,6 +1,10 @@
 from collections.abc import Callable, Mapping
 from typing import Protocol
 
+def naming_profiles() -> list[str]: ...
+def culture_names(
+    rows: list[tuple[str, str, str | None, str | None, list[tuple[str, float]]]],
+) -> list[str]: ...
 def process_seeds(seed: int, area: bytes, streams: list[tuple[str, int]]) -> list[int]: ...
 def noise_grid(
     seed: int,

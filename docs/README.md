@@ -37,6 +37,7 @@
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | [Copperhead — Generation V3](design/copperhead.md)              | Operational and algorithmic parity with V2, shared designs and migration criteria      |
 | [Biogeography in Copperhead](design/copperhead-biogeography.md) | How animals live, what makes them matter, what they do to the land and where none live |
+| [Peoples and culture in Copperhead](design/copperhead-cultures.md) | Substantive pre-history DAG, emergent affinity, first-class faiths and non-geolocated roster |
 | [Ecosystems in Copperhead](design/copperhead-ecosystems.md)     | How soil, biome and living cover are settled together, and how landscapes are placed   |
 | [Architecture decisions](adr/README.md)                         | Every ADR with its status, date and what it governs                                    |
 | [Backlog](backlog.md)                                           | Planned work that is not built                                                         |

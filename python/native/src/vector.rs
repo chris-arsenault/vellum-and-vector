@@ -35,6 +35,68 @@ impl FeatureSource for Source {
     }
 }
 struct Names;
+
+/// Existing NameForge profiles, independent of the peoples that speak them.
+#[pyfunction]
+pub fn naming_profiles() -> Vec<String> {
+    use atlas_catalogue::{CatalogueItem, Closed};
+    atlas_names::Culture::KEYS
+        .iter()
+        .map(|c| c.item().id())
+        .collect()
+}
+
+type NameRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Vec<(String, f64)>,
+);
+
+#[pyfunction]
+pub fn culture_names(rows: Vec<NameRow>) -> PyResult<Vec<String>> {
+    use atlas_catalogue::Closed;
+    use atlas_names::{Culture, Drift, Request, VoiceSpec};
+    let profile =
+        |id: &str| Culture::from_id(id).ok_or_else(|| invalid(format!("Unknown speech {id}")));
+    rows.into_iter()
+        .map(|(seed, base, drift, old, partners)| {
+            let blend = partners
+                .iter()
+                .map(|(id, w)| Ok((profile(id)?, *w)))
+                .collect::<PyResult<Vec<_>>>()?;
+            let drift = drift
+                .as_deref()
+                .map(|d| match d {
+                    "lenition" => Ok(Drift::Lenition),
+                    "fortition" => Ok(Drift::Fortition),
+                    "raise" => Ok(Drift::VowelRaise),
+                    "open" => Ok(Drift::VowelOpen),
+                    "palatalize" => Ok(Drift::Palatalize),
+                    "apocope" => Ok(Drift::Apocope),
+                    _ => Err(invalid(format!("Unknown drift {d}"))),
+                })
+                .transpose()?;
+            let voice = VoiceSpec {
+                culture: profile(&base)?,
+                drift,
+                blend: &blend,
+                substrate: old.as_deref().map(profile).transpose()?,
+            };
+            let request = Request {
+                seed: &seed,
+                kind: "culture",
+                subkind: None,
+                term: "",
+            };
+            atlas_names::Names::atlas()
+                .generate_voice(&voice, request)
+                .map_err(invalid)
+        })
+        .collect()
+}
+
 impl town::TownNames for Names {
     fn work(&self, culture: Option<&str>, work: &str, seed: &str) -> io::Result<String> {
         atlas_names::work_name(culture, work, seed)
