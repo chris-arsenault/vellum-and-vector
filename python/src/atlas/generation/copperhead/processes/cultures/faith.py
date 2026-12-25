@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from math import log1p
 from uuid import UUID, uuid5
 
 from atlas.generation.copperhead.catalogues.cultures.land import Craft, Land
@@ -28,10 +29,11 @@ MAX_FAITHS_PER_PEOPLE = 3
 SPREAD_PACE = 0.60
 ESTABLISHED_HOLDINGS = 0.05
 FAR_TIE_DAMP = 0.28
-OVEREXTEND_ADHERENTS = 4
-OVEREXTEND_DRAG = 0.16
+OVEREXTEND_SHARE = 0.52
+OVEREXTEND_DRAG = 0.28
+NETWORK_MOMENTUM = 0.12
 MIN_PULL = 0.03
-REFORM_CHANCE = 0.24
+REFORM_CHANCE = 0.26
 REFORM_OPEN = 0.34
 REFORM_COVENANT_OPEN = 0.48
 REFORM_RULER_ODDS = 0.42
@@ -39,8 +41,8 @@ REFORM_HERO_WAR = 0.22
 REFORM_HERO_ODDS = 0.55
 REFORM_CRAFT_ODDS = 0.45
 REFORM_MONASTIC_ODDS = 0.55
-SCHISM_CHANCE = 0.12
-SCHISM_MIN_ADHERENTS = 3
+SCHISM_CHANCE = 0.16
+SCHISM_MIN_ADHERENTS = 4
 SCHISM_WAR_MIN = 0.26
 SCHISM_OPEN_ODDS = 0.60
 INIT_SYNCRETIC_ODDS = 0.65
@@ -211,7 +213,11 @@ def _spread_shares(
         border, strength = tie_lookup.get((person.id, nb.id), (False, 0.35))
         geo_damp = (0.55 + 0.45 * strength) if border else (FAR_TIE_DAMP * strength)
         size = len(ctx.adherents.get(nb_faith.id, ()))
-        cap_size = max(OVEREXTEND_ADHERENTS, len(ctx.adherents) // 2)
+        total_peoples = max(1, sum(len(v) for v in ctx.adherents.values()))
+        # Network momentum: established missionary/open faiths snowball across linked peoples,
+        # gently damped past OVEREXTEND_SHARE so a single creed never swallows the entire map.
+        momentum = MAX_UNIT + NETWORK_MOMENTUM * log1p(max(0, size - 1))
+        cap_size = max(4, int(OVEREXTEND_SHARE * total_peoples))
         size_damp = MAX_UNIT / (MAX_UNIT + OVEREXTEND_DRAG * max(0, size - cap_size))
         channel = _spread_channel(link.relation, link.trade, link.marriage)
         prestige = (
@@ -225,6 +231,7 @@ def _spread_shares(
             SPREAD_PACE
             * drive
             * geo_damp
+            * momentum
             * size_damp
             * channel
             * prestige
@@ -237,7 +244,7 @@ def _spread_shares(
             shares[nb_faith.id] = shares.get(nb_faith.id, 0.0) + pull
 
     if own_faith and own_faith.jealous:
-        shares[own_faith.id] = shares.get(own_faith.id, 0.0) + 0.14
+        shares[own_faith.id] = shares.get(own_faith.id, 0.0) + 0.13
     return _normalize_shares(shares)
 
 

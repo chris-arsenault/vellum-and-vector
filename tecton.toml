@@ -1,7 +1,3 @@
-# Canonical software architecture manifest maintained through `tecton`.
-# Expresses target Clean Architecture, SOLID OOP, and Clean Code invariants without
-# accommodating legacy or unrefactored migration shortcuts.
-
 [project]
 name = "Vellum & Vector (Copperhead)"
 description = "Typed Python generation domain, polymorphic catalogues, progressive scale resolution, isolated GIS storage, and batched Rust numerical kernels."
@@ -15,381 +11,209 @@ require_component_coverage = ["python/src/atlas"]
 forbid_inline_suppressions = true
 forbid_component_cycles = true
 forbid_module_cycles = true
-
-[roles.foundation]
-summary = "Domain-agnostic computational, spatial, coordinate, chance, shaper, contract, and native batch primitives."
-tier = "foundation"
-immutability = "unrestricted"
-require_override = true
-max_stateful_lcom4 = 1
-max_chain_depth = 2
-may_depend_on_roles = ["foundation"]
+discriminator_fields = [
+    "kind",
+    "type",
+    "tag",
+    "mode",
+    "role",
+    "key",
+    "form",
+    "style",
+    "system",
+    "variant",
+]
+registry_identifiers = [
+    "BY_KEY",
+    "REGISTRY",
+]
 
 [roles.catalogue]
 summary = "Open/closed polymorphic domain facts, calibrated curves, eligibility weights, and geometric constructions."
 tier = "domain-value"
 immutability = "frozen-types"
-polymorphic_roots = ["Entry", "Island", "Coast", "ChainForm", "Plan"]
+polymorphic_roots = [
+    "Entry",
+    "Island",
+    "Coast",
+    "ChainForm",
+    "Plan",
+]
 require_override = true
 forbid_tag_switches = true
 max_stateful_lcom4 = 1
 max_chain_depth = 2
-may_depend_on_roles = ["foundation", "catalogue"]
-
-[roles.resolver]
-summary = "Shared progressive geographic resolution mechanisms and narrow family capability protocols."
-tier = "domain-mechanism"
-immutability = "unrestricted"
-require_override = true
-forbid_tag_switches = true
-max_protocol_methods = 6
-max_stateful_lcom4 = 1
-max_chain_depth = 2
-may_depend_on_roles = ["foundation", "resolver"]
-
-[roles.product]
-summary = "Immutable geographic products, physical units, and spatial indices answering downstream and child-crop queries."
-tier = "domain-mechanism"
-immutability = "frozen-types"
-require_override = true
-forbid_tag_switches = true
-max_stateful_lcom4 = 1
-max_chain_depth = 2
-may_depend_on_roles = ["foundation", "catalogue", "resolver", "product"]
-
-[roles.family]
-summary = "Feature family policies supplying population habitats, settlement, physical articulation, or course-attached terrain refinement."
-tier = "domain-policy"
-immutability = "unrestricted"
-require_override = true
-forbid_tag_switches = true
-max_stateful_lcom4 = 1
-max_chain_depth = 2
-may_depend_on_roles = ["foundation", "catalogue", "resolver", "product", "family"]
-
-[roles.process]
-summary = "Outcome-owning generation processes orchestrating world creation and immediate-parent regional refinement."
-tier = "application"
-immutability = "unrestricted"
-require_override = true
-forbid_tag_switches = true
-max_stateful_lcom4 = 1
-max_chain_depth = 2
-may_depend_on_roles = ["foundation", "catalogue", "resolver", "product", "family", "process"]
-
-[roles.gis]
-summary = "Published-map GIS storage, queries, inspection, and vector/raster editing independent of generation and hosts."
-tier = "application"
-immutability = "unrestricted"
-require_override = true
-forbid_tag_switches = true
-max_stateful_lcom4 = 1
-max_chain_depth = 2
-may_depend_on_roles = ["foundation", "gis"]
-forbid_depend_on_roles = ["catalogue", "resolver", "product", "family", "process", "host"]
-
-[roles.host]
-summary = "Outer HTTP, MCP, LAN, and AWS Lambda delivery adapters."
-tier = "delivery"
-immutability = "unrestricted"
-require_override = true
-max_stateful_lcom4 = 1
-max_chain_depth = 2
-may_depend_on_roles = ["foundation", "catalogue", "resolver", "product", "family", "process", "gis", "host"]
+may_depend_on_roles = [
+    "foundation",
+    "catalogue",
+]
+forbid_depend_on_roles = []
 
 [roles.comparison]
 summary = "Retired V2 comparison bindings kept isolated from shared code with no fixes, tests, or lint."
 tier = "delivery"
 immutability = "unrestricted"
-may_depend_on_roles = ["foundation", "host", "comparison"]
+polymorphic_roots = []
+require_override = true
+forbid_tag_switches = false
+may_depend_on_roles = [
+    "foundation",
+    "host",
+    "comparison",
+]
+forbid_depend_on_roles = []
+
+[roles.family]
+summary = "Feature family policies supplying population habitats, settlement, physical articulation, or course-attached terrain refinement."
+tier = "domain-policy"
+immutability = "unrestricted"
+polymorphic_roots = []
+require_override = true
+forbid_tag_switches = true
+max_stateful_lcom4 = 1
+max_chain_depth = 2
+may_depend_on_roles = [
+    "foundation",
+    "catalogue",
+    "resolver",
+    "product",
+    "family",
+]
+forbid_depend_on_roles = []
+
+[roles.foundation]
+summary = "Domain-agnostic computational, spatial, coordinate, chance, shaper, contract, and native batch primitives."
+tier = "foundation"
+immutability = "unrestricted"
+polymorphic_roots = []
+require_override = true
+forbid_tag_switches = false
+max_stateful_lcom4 = 1
+max_chain_depth = 2
+may_depend_on_roles = ["foundation"]
+forbid_depend_on_roles = []
+
+[roles.gis]
+summary = "Published-map GIS storage, queries, inspection, and vector/raster editing independent of generation and hosts."
+tier = "application"
+immutability = "unrestricted"
+polymorphic_roots = []
+require_override = true
+forbid_tag_switches = true
+max_stateful_lcom4 = 1
+max_chain_depth = 2
+may_depend_on_roles = [
+    "foundation",
+    "gis",
+]
+forbid_depend_on_roles = [
+    "catalogue",
+    "resolver",
+    "product",
+    "family",
+    "process",
+    "host",
+]
+
+[roles.host]
+summary = "Outer HTTP, MCP, LAN, and AWS Lambda delivery adapters."
+tier = "delivery"
+immutability = "unrestricted"
+polymorphic_roots = []
+require_override = true
+forbid_tag_switches = false
+max_stateful_lcom4 = 1
+max_chain_depth = 2
+may_depend_on_roles = [
+    "foundation",
+    "catalogue",
+    "resolver",
+    "product",
+    "family",
+    "process",
+    "gis",
+    "host",
+]
+forbid_depend_on_roles = []
+
+[roles.process]
+summary = "Outcome-owning generation processes orchestrating world creation and immediate-parent regional refinement."
+tier = "application"
+immutability = "unrestricted"
+polymorphic_roots = []
+require_override = true
+forbid_tag_switches = true
+max_stateful_lcom4 = 1
+max_chain_depth = 2
+may_depend_on_roles = [
+    "foundation",
+    "catalogue",
+    "resolver",
+    "product",
+    "family",
+    "process",
+]
+forbid_depend_on_roles = []
+
+[roles.product]
+summary = "Immutable geographic products, physical units, and spatial indices answering downstream and child-crop queries."
+tier = "domain-mechanism"
+immutability = "frozen-types"
+polymorphic_roots = []
+require_override = true
+forbid_tag_switches = true
+max_stateful_lcom4 = 1
+max_chain_depth = 2
+may_depend_on_roles = [
+    "foundation",
+    "catalogue",
+    "resolver",
+    "product",
+]
+forbid_depend_on_roles = []
+
+[roles.resolver]
+summary = "Shared progressive geographic resolution mechanisms and narrow family capability protocols."
+tier = "domain-mechanism"
+immutability = "unrestricted"
+polymorphic_roots = []
+require_override = true
+forbid_tag_switches = true
+max_protocol_methods = 6
+max_stateful_lcom4 = 1
+max_chain_depth = 2
+may_depend_on_roles = [
+    "foundation",
+    "resolver",
+]
+forbid_depend_on_roles = []
 
 [components."atlas.contracts"]
-forbid_depend_on = ["copperhead.primitives", "native.kernels", "native.gis"]
 role = "foundation"
 responsibility = "Shared wire and map contracts across GIS, hosts, and generation."
 paths = ["python/src/atlas/*.py"]
-
-[components."atlas.maps"]
-forbid_depend_on = ["copperhead.primitives", "native.kernels", "native.gis"]
-role = "foundation"
-responsibility = "Descriptions of a published map: geometry, layers, feature rows, raster listings and revisions. No storage and no generation."
-paths = ["python/src/atlas/maps/*.py"]
-authorities = ["docs/architecture.md"]
-
-[components."native.kernels"]
-forbid_depend_on = ["native.gis", "native.registration", "native.v2"]
-role = "foundation"
-responsibility = "Batched PyO3 numerical, chance, contour, surface, and form-growth kernels shared with Python."
-paths = [
-    "python/native/src/science.rs",
-    "python/native/src/landforms.rs",
-    "python/native/src/surface.rs",
-    "python/native/src/measure.rs",
-    "python/native/src/forms.rs",
-    "python/native/src/dynamics.rs",
-]
-authorities = ["docs/adr/0035-generation-domain-ownership.md", "docs/design/copperhead.md"]
-
-[components."copperhead.primitives"]
-role = "foundation"
-responsibility = "Domain-neutral arrays, chance, scale, grids, shape operations, contacts and spatial indexes. Typed controls are shared across layers."
-paths = ["python/src/atlas/generation/copperhead/*.py"]
-authorities = [
-    "docs/process-noise.md",
-    "docs/adr/0032-shape-profiles-generic-shaper-and-feature-catalogues.md",
-    "docs/design/copperhead.md",
-]
-
-[components."materials.catalogues"]
-role = "catalogue"
-responsibility = "Authored crust suites, arrangements, and rock material property catalogues."
-paths = ["python/src/atlas/generation/materials/**/*.py"]
-authorities = ["docs/adr/0027-catalogue-contract.md"]
-
-[components."copperhead.catalogues"]
-role = "catalogue"
-responsibility = "Coastlines, island and chain constructions, tectonic settings, and calibrated selection policies."
-paths = ["python/src/atlas/generation/copperhead/catalogues/**/*.py"]
-authorities = [
-    "docs/adr/0027-catalogue-contract.md",
-    "docs/adr/0028-catalogue-facts-and-draws-as-named-data.md",
-    "docs/adr/0032-shape-profiles-generic-shaper-and-feature-catalogues.md",
-]
-
-[components."copperhead.resolution"]
-role = "resolver"
-responsibility = "Library-owned progressive geographic resolution (`resolve`, `refine`), ranked populations, and `Population`/`Settlement` protocols."
-paths = [
-    "python/src/atlas/generation/copperhead/families/resolution.py",
-    "python/src/atlas/generation/copperhead/families/population.py",
-]
-public_contracts = [
-    "atlas.generation.copperhead.families.resolution",
-    "atlas.generation.copperhead.families.population",
-]
-authorities = ["docs/adr/0031-library-owned-scale-resolution.md", "docs/design/copperhead.md"]
-
-[components."copperhead.products"]
-role = "product"
-responsibility = "Realized land, crust, tectonic topology, formations and continuous fields used as inputs by subsequent processes."
-paths = ["python/src/atlas/generation/copperhead/products/**/*.py"]
-authorities = ["docs/adr/0034-living-parent-boundary-and-multiscale-refinement.md", "docs/design/copperhead.md"]
-
-[components."copperhead.families"]
-role = "family"
-responsibility = "Scale-persistent islands, coastal margins, provinces, tectonic paths, landforms and discrete magic. Family policies localize and articulate subjects through the shared resolver."
-paths = ["python/src/atlas/generation/copperhead/families/*.py"]
-exclude_paths = [
-    "python/src/atlas/generation/copperhead/families/resolution.py",
-    "python/src/atlas/generation/copperhead/families/population.py",
-]
-authorities = ["docs/adr/0031-library-owned-scale-resolution.md", "docs/design/copperhead.md"]
-
-[components."copperhead.processes.world"]
-role = "process"
-responsibility = "Hold the products and ground of one map, and answer physical questions with the laws of magic applied."
-paths = ["python/src/atlas/generation/copperhead/processes/world.py", "python/src/atlas/generation/copperhead/processes/__init__.py"]
 exclude_paths = []
-public_contracts = ["atlas.generation.copperhead.processes.world"]
+public_contracts = []
 may_depend_on = []
 forbid_depend_on = [
-    "atlas.generation",
-    "atlas.generation.adapters",
+    "copperhead.primitives",
+    "native.kernels",
+    "native.gis",
 ]
-authorities = ["docs/design/copperhead.md"]
-
-[components."copperhead.processes.climate"]
-role = "process"
-responsibility = "Realize planetary history, wind, ocean circulation and air temperature on finished geology, refining from the immediate parent."
-paths = ["python/src/atlas/generation/copperhead/processes/climate/**/*.py"]
-exclude_paths = []
-public_contracts = ["atlas.generation.copperhead.processes.climate"]
-may_depend_on = []
-forbid_depend_on = [
-    "atlas.generation",
-    "atlas.generation.adapters",
-    "copperhead.magic.models",
-    "copperhead.magic.layers",
-    "copperhead.processes.magic",
-    "copperhead.processes.stages",
-    "copperhead.processes.world",
-    "copperhead.families",
-    "copperhead.landforms",
-]
-authorities = ["docs/design/copperhead.md"]
-
-[components."copperhead.processes.continents"]
-forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
-role = "process"
-responsibility = "Continental formation outcome: land allocation, competitive growth, rifting, coast shaping, and island family resolution."
-paths = ["python/src/atlas/generation/copperhead/processes/continents/**/*.py"]
-public_contracts = [
-    "atlas.generation.copperhead.processes.continents",
-    "atlas.generation.copperhead.processes.continents.controls",
-]
-authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
-
-[components."copperhead.processes.provinces"]
-forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
-role = "process"
-responsibility = "Geological structure outcome: continental/marine crust partitions, deformation bands, and linked tectonic path systems."
-paths = ["python/src/atlas/generation/copperhead/processes/provinces/**/*.py"]
-public_contracts = [
-    "atlas.generation.copperhead.processes.provinces",
-    "atlas.generation.copperhead.processes.provinces.controls",
-]
-authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
-
-[components."copperhead.processes.ice"]
-role = "process"
-responsibility = "Resolve connected ice, glacial work and inland meltwater from weather, ground and incoming flow."
-paths = ["python/src/atlas/generation/copperhead/processes/ice/**/*.py"]
-exclude_paths = []
-public_contracts = ["atlas.generation.copperhead.processes.ice"]
-may_depend_on = []
-forbid_depend_on = [
-    "copperhead.processes.world",
-    "copperhead.processes.stages",
-]
-authorities = ["docs/design/copperhead-hydrology.md"]
-
-[components."copperhead.processes.water"]
-role = "process"
-responsibility = "Drain worked ground, balance standing water and route river discharge through lake outlets."
-paths = ["python/src/atlas/generation/copperhead/processes/water/**/*.py"]
-exclude_paths = []
-public_contracts = ["atlas.generation.copperhead.processes.water"]
-may_depend_on = []
-forbid_depend_on = [
-    "copperhead.processes.world",
-    "copperhead.processes.stages",
-]
-authorities = ["docs/design/copperhead-hydrology.md"]
-
-[components."copperhead.processes.landforms"]
-forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
-role = "process"
-responsibility = "Landform family outline and terrain synthesis outcome."
-paths = ["python/src/atlas/generation/copperhead/processes/landforms/**/*.py"]
-public_contracts = ["atlas.generation.copperhead.processes.landforms"]
-authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
-
-[components."copperhead.processes.coherence"]
-forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
-role = "process"
-responsibility = "Reconcile finished ground with its parent, shoreline and authored grades, then measure summits."
-paths = ["python/src/atlas/generation/copperhead/processes/coherence.py"]
-public_contracts = ["atlas.generation.copperhead.processes.coherence"]
-authorities = ["docs/design/copperhead.md"]
-
-[components."copperhead.processes.ecosystems"]
-role = "process"
-responsibility = "Settle living cover and the soil beneath it together, and place the landscapes people know the land by."
-paths = ["python/src/atlas/generation/copperhead/processes/ecosystems/**/*.py"]
-exclude_paths = []
-public_contracts = ["atlas.generation.copperhead.processes.ecosystems"]
-may_depend_on = []
-forbid_depend_on = [
-    "copperhead.processes.world",
-    "copperhead.processes.stages",
-    "atlas.generation.adapters",
-    "atlas.generation",
-]
-authorities = ["docs/design/copperhead-ecosystems.md"]
-
-[components."copperhead.processes.biogeography"]
-role = "process"
-responsibility = "Settle which animal populations a map has, where each lives and what it has done to the ground, and find the country no animal lives in."
-paths = ["python/src/atlas/generation/copperhead/processes/biogeography/**/*.py"]
-exclude_paths = []
-public_contracts = ["atlas.generation.copperhead.processes.biogeography"]
-may_depend_on = []
-forbid_depend_on = [
-    "copperhead.processes.world",
-    "copperhead.processes.stages",
-    "atlas.generation.adapters",
-    "atlas.generation",
-]
-authorities = ["docs/design/copperhead-biogeography.md"]
-
-[components."copperhead.processes.cultures"]
-role = "process"
-responsibility = "Develop non-geolocated cultures and independent faiths via substantive pre-history DAG and memetic diffusion."
-paths = ["python/src/atlas/generation/copperhead/processes/cultures/**/*.py"]
-exclude_paths = []
-public_contracts = [
-    "atlas.generation.copperhead.processes.cultures",
-    "atlas.generation.copperhead.processes.cultures.sampling",
-]
-may_depend_on = []
-forbid_depend_on = [
-    "copperhead.processes.world",
-    "copperhead.processes.stages",
-    "atlas.generation.adapters",
-    "atlas.generation",
-]
-authorities = ["docs/design/copperhead-cultures.md"]
-
-[components."copperhead.processes.settlements"]
-role = "process"
-responsibility = "Site physical settlements by multi-support loci and density-driven competing catchments, populated from M1 cultures and faiths."
-paths = ["python/src/atlas/generation/copperhead/processes/settlements/**/*.py"]
-exclude_paths = []
-public_contracts = [
-    "atlas.generation.copperhead.processes.settlements",
-    "atlas.generation.copperhead.processes.settlements.ground",
-]
-may_depend_on = []
-forbid_depend_on = [
-    "copperhead.processes.world",
-    "copperhead.processes.stages",
-    "atlas.generation.adapters",
-    "atlas.generation",
-]
-authorities = ["docs/CIVILIZATION-PLAN.md", "docs/design/generation-v2/city-and-street-directions.md"]
-
-[components."copperhead.processes.wonders"]
-role = "process"
-responsibility = "Find natural wonders on finished geography and preserve verified discoveries during refinement."
-paths = ["python/src/atlas/generation/copperhead/processes/wonders.py"]
-exclude_paths = []
-public_contracts = ["atlas.generation.copperhead.processes.wonders"]
-may_depend_on = []
-forbid_depend_on = [
-    "copperhead.processes.world",
-    "copperhead.processes.stages",
-    "atlas.generation.adapters",
-    "atlas.generation",
-]
-authorities = ["docs/design/copperhead.md"]
-
-[components."copperhead.processes.stages"]
-forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
-role = "process"
-responsibility = "Run every stage in one visible order, rewind to a named stage, and refine a child map."
-paths = ["python/src/atlas/generation/copperhead/processes/stages.py"]
-public_contracts = ["atlas.generation.copperhead.processes.stages"]
-authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/design/copperhead.md"]
+authorities = []
 
 [components."atlas.generation"]
-forbid_depend_on = ["atlas.generation.adapters"]
 role = "process"
 responsibility = "Generation scheduling vocabulary, private checkpoints, packed storage and the ports through which hosts supply published maps."
 paths = ["python/src/atlas/generation/*.py"]
-authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
-
-[components."atlas.gis"]
-role = "gis"
-responsibility = "Published-map PostGIS reading, inspection, vector/raster editing, and asset storage with generation absent."
-paths = ["python/src/atlas/gis/**/*.py"]
-forbid_depend_on = ["atlas.generation", "atlas.hosts", "copperhead.primitives", "atlas.generation.adapters", "atlas.worker"]
-authorities = ["docs/adr/0015-finished-maps-and-execution-hosts.md", "docs/adr/0017-gis-native-storage-and-rust-native-data.md"]
-
-[components."atlas.hosts"]
-role = "host"
-responsibility = "Outer LAN HTTP server, AWS Lambda handlers, RDS adapters, and MCP endpoints."
-paths = ["python/src/atlas/hosts/**/*.py"]
-authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = ["atlas.generation.adapters"]
+authorities = [
+    "docs/adr/0033-server-execution.md",
+    "docs/architecture.md",
+]
 
 [components."atlas.generation.adapters"]
 role = "process"
@@ -417,13 +241,104 @@ paths = [
     "python/src/atlas/generation/wildlife_layers.py",
     "python/src/atlas/generation/workspace.py",
 ]
-forbid_depend_on = ["atlas.gis", "atlas.hosts", "atlas.worker"]
-authorities = ["docs/adr/0033-server-execution.md", "docs/architecture.md"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.gis",
+    "atlas.hosts",
+    "atlas.worker",
+]
+authorities = [
+    "docs/adr/0033-server-execution.md",
+    "docs/architecture.md",
+]
+
+[components."atlas.gis"]
+role = "gis"
+responsibility = "Published-map PostGIS reading, inspection, vector/raster editing, and asset storage with generation absent."
+paths = ["python/src/atlas/gis/**/*.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.hosts",
+    "copperhead.primitives",
+    "atlas.generation.adapters",
+    "atlas.worker",
+]
+authorities = [
+    "docs/adr/0015-finished-maps-and-execution-hosts.md",
+    "docs/adr/0017-gis-native-storage-and-rust-native-data.md",
+]
+
+[components."atlas.hosts"]
+role = "host"
+responsibility = "Outer LAN HTTP server, AWS Lambda handlers, RDS adapters, and MCP endpoints."
+paths = ["python/src/atlas/hosts/**/*.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = [
+    "docs/adr/0033-server-execution.md",
+    "docs/architecture.md",
+]
+
+[components."atlas.maps"]
+role = "foundation"
+responsibility = "Descriptions of a published map: geometry, layers, feature rows, raster listings and revisions. No storage and no generation."
+paths = ["python/src/atlas/maps/*.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.primitives",
+    "native.kernels",
+    "native.gis",
+]
+authorities = ["docs/architecture.md"]
 
 [components."atlas.worker"]
 role = "host"
 responsibility = "Lambda stage entry point, RDS connections and job coordination."
 paths = ["python/src/atlas/hosts/worker.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = []
+
+[components."copperhead.catalogues"]
+role = "catalogue"
+responsibility = "Coastlines, island and chain constructions, tectonic settings, and calibrated selection policies."
+paths = ["python/src/atlas/generation/copperhead/catalogues/**/*.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = [
+    "docs/adr/0027-catalogue-contract.md",
+    "docs/adr/0028-catalogue-facts-and-draws-as-named-data.md",
+    "docs/adr/0032-shape-profiles-generic-shaper-and-feature-catalogues.md",
+]
+
+[components."copperhead.families"]
+role = "family"
+responsibility = "Scale-persistent islands, coastal margins, provinces, tectonic paths, landforms and discrete magic. Family policies localize and articulate subjects through the shared resolver."
+paths = ["python/src/atlas/generation/copperhead/families/*.py"]
+exclude_paths = [
+    "python/src/atlas/generation/copperhead/families/resolution.py",
+    "python/src/atlas/generation/copperhead/families/population.py",
+]
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = [
+    "docs/adr/0031-library-owned-scale-resolution.md",
+    "docs/design/copperhead.md",
+]
 
 [components."copperhead.landforms"]
 role = "catalogue"
@@ -432,32 +347,348 @@ paths = [
     "python/src/atlas/generation/copperhead/catalogues/landforms/**/*.py",
     "python/src/atlas/generation/copperhead/catalogues/substrate.py",
 ]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = []
 
 [components."copperhead.magic.layers"]
 role = "product"
 responsibility = "Realized discrete magical occurrences, their lineage and sampleable layers."
 paths = ["python/src/atlas/generation/copperhead/products/magic.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = []
 
 [components."copperhead.magic.models"]
 role = "catalogue"
 responsibility = "Physical magic recipes read geological substrates, field values, and resolution contracts. They never run generation or own family policies."
 paths = ["python/src/atlas/generation/copperhead/catalogues/magic/**/*.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = []
+
+[components."copperhead.primitives"]
+role = "foundation"
+responsibility = "Domain-neutral arrays, chance, scale, grids, shape operations, contacts and spatial indexes. Typed controls are shared across layers."
+paths = ["python/src/atlas/generation/copperhead/*.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = [
+    "docs/process-noise.md",
+    "docs/adr/0032-shape-profiles-generic-shaper-and-feature-catalogues.md",
+    "docs/design/copperhead.md",
+]
+
+[components."copperhead.processes.biogeography"]
+role = "process"
+responsibility = "Settle which animal populations a map has, where each lives and what it has done to the ground, and find the country no animal lives in."
+paths = ["python/src/atlas/generation/copperhead/processes/biogeography/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.biogeography"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/design/copperhead-biogeography.md"]
+
+[components."copperhead.processes.climate"]
+role = "process"
+responsibility = "Realize planetary history, wind, ocean circulation and air temperature on finished geology, refining from the immediate parent."
+paths = ["python/src/atlas/generation/copperhead/processes/climate/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.climate"]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+    "copperhead.magic.models",
+    "copperhead.magic.layers",
+    "copperhead.processes.magic",
+    "copperhead.processes.stages",
+    "copperhead.processes.world",
+    "copperhead.families",
+    "copperhead.landforms",
+]
+authorities = ["docs/design/copperhead.md"]
+
+[components."copperhead.processes.coherence"]
+role = "process"
+responsibility = "Reconcile finished ground with its parent, shoreline and authored grades, then measure summits."
+paths = ["python/src/atlas/generation/copperhead/processes/coherence.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.coherence"]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = ["docs/design/copperhead.md"]
+
+[components."copperhead.processes.continents"]
+role = "process"
+responsibility = "Continental formation outcome: land allocation, competitive growth, rifting, coast shaping, and island family resolution."
+paths = ["python/src/atlas/generation/copperhead/processes/continents/**/*.py"]
+exclude_paths = []
+public_contracts = [
+    "atlas.generation.copperhead.processes.continents",
+    "atlas.generation.copperhead.processes.continents.controls",
+]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = [
+    "docs/adr/0020-current-generation-outcome-owning-processes.md",
+    "docs/design/copperhead.md",
+]
+
+[components."copperhead.processes.cultures"]
+role = "process"
+responsibility = "Develop non-geolocated cultures and independent faiths via substantive pre-history DAG and memetic diffusion."
+paths = ["python/src/atlas/generation/copperhead/processes/cultures/**/*.py"]
+exclude_paths = []
+public_contracts = [
+    "atlas.generation.copperhead.processes.cultures",
+    "atlas.generation.copperhead.processes.cultures.sampling",
+]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/design/copperhead-cultures.md"]
+
+[components."copperhead.processes.ecosystems"]
+role = "process"
+responsibility = "Settle living cover and the soil beneath it together, and place the landscapes people know the land by."
+paths = ["python/src/atlas/generation/copperhead/processes/ecosystems/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.ecosystems"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/design/copperhead-ecosystems.md"]
+
+[components."copperhead.processes.ice"]
+role = "process"
+responsibility = "Resolve connected ice, glacial work and inland meltwater from weather, ground and incoming flow."
+paths = ["python/src/atlas/generation/copperhead/processes/ice/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.ice"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+]
+authorities = ["docs/design/copperhead-hydrology.md"]
+
+[components."copperhead.processes.landforms"]
+role = "process"
+responsibility = "Landform family outline and terrain synthesis outcome."
+paths = ["python/src/atlas/generation/copperhead/processes/landforms/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.landforms"]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = [
+    "docs/adr/0020-current-generation-outcome-owning-processes.md",
+    "docs/design/copperhead.md",
+]
 
 [components."copperhead.processes.magic"]
 role = "process"
 responsibility = "Compose all seven magic systems on realized geology. Resolve contact tears and apply displacement."
 paths = ["python/src/atlas/generation/copperhead/processes/magic/**/*.py"]
+exclude_paths = []
 public_contracts = [
     "atlas.generation.copperhead.processes.magic",
     "atlas.generation.copperhead.processes.magic.tears",
 ]
-forbid_depend_on = ["atlas.generation", "atlas.generation.adapters"]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
 authorities = ["docs/design/copperhead.md"]
+
+[components."copperhead.processes.provinces"]
+role = "process"
+responsibility = "Geological structure outcome: continental/marine crust partitions, deformation bands, and linked tectonic path systems."
+paths = ["python/src/atlas/generation/copperhead/processes/provinces/**/*.py"]
+exclude_paths = []
+public_contracts = [
+    "atlas.generation.copperhead.processes.provinces",
+    "atlas.generation.copperhead.processes.provinces.controls",
+]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = [
+    "docs/adr/0020-current-generation-outcome-owning-processes.md",
+    "docs/design/copperhead.md",
+]
+
+[components."copperhead.processes.realms"]
+role = "process"
+responsibility = "Route multimodal trade ways over terrain, weather, hazards and resources, and form multi-cultural realms with imperial road reach."
+paths = ["python/src/atlas/generation/copperhead/processes/realms/**/*.py"]
+exclude_paths = []
+public_contracts = [
+    "atlas.generation.copperhead.processes.realms",
+    "atlas.generation.copperhead.processes.realms.ground",
+]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/CIVILIZATION-PLAN.md"]
+
+[components."copperhead.processes.settlements"]
+role = "process"
+responsibility = "Site physical settlements by multi-support loci and density-driven competing catchments, populated from M1 cultures and faiths."
+paths = ["python/src/atlas/generation/copperhead/processes/settlements/**/*.py"]
+exclude_paths = []
+public_contracts = [
+    "atlas.generation.copperhead.processes.settlements",
+    "atlas.generation.copperhead.processes.settlements.ground",
+]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = [
+    "docs/CIVILIZATION-PLAN.md",
+    "docs/design/generation-v2/city-and-street-directions.md",
+]
+
+[components."copperhead.processes.stages"]
+role = "process"
+responsibility = "Run every stage in one visible order, rewind to a named stage, and refine a child map."
+paths = ["python/src/atlas/generation/copperhead/processes/stages.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.stages"]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = [
+    "docs/adr/0020-current-generation-outcome-owning-processes.md",
+    "docs/design/copperhead.md",
+]
+
+[components."copperhead.processes.water"]
+role = "process"
+responsibility = "Drain worked ground, balance standing water and route river discharge through lake outlets."
+paths = ["python/src/atlas/generation/copperhead/processes/water/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.water"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+]
+authorities = ["docs/design/copperhead-hydrology.md"]
+
+[components."copperhead.processes.wonders"]
+role = "process"
+responsibility = "Find natural wonders on finished geography and preserve verified discoveries during refinement."
+paths = ["python/src/atlas/generation/copperhead/processes/wonders.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.wonders"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/design/copperhead.md"]
+
+[components."copperhead.processes.world"]
+role = "process"
+responsibility = "Hold the products and ground of one map, and answer physical questions with the laws of magic applied."
+paths = [
+    "python/src/atlas/generation/copperhead/processes/world.py",
+    "python/src/atlas/generation/copperhead/processes/__init__.py",
+]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.world"]
+may_depend_on = []
+forbid_depend_on = [
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = ["docs/design/copperhead.md"]
+
+[components."copperhead.products"]
+role = "product"
+responsibility = "Realized land, crust, tectonic topology, formations and continuous fields used as inputs by subsequent processes."
+paths = ["python/src/atlas/generation/copperhead/products/**/*.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = [
+    "docs/adr/0034-living-parent-boundary-and-multiscale-refinement.md",
+    "docs/design/copperhead.md",
+]
+
+[components."copperhead.resolution"]
+role = "resolver"
+responsibility = "Library-owned progressive geographic resolution (`resolve`, `refine`), ranked populations, and `Population`/`Settlement` protocols."
+paths = [
+    "python/src/atlas/generation/copperhead/families/resolution.py",
+    "python/src/atlas/generation/copperhead/families/population.py",
+]
+exclude_paths = []
+public_contracts = [
+    "atlas.generation.copperhead.families.resolution",
+    "atlas.generation.copperhead.families.population",
+]
+may_depend_on = []
+forbid_depend_on = []
+authorities = [
+    "docs/adr/0031-library-owned-scale-resolution.md",
+    "docs/design/copperhead.md",
+]
 
 [components."copperhead.terrain"]
 role = "product"
 responsibility = "Physical terrain windows, field patches, edits and surface operations, independent of feature policies."
 paths = ["python/src/atlas/generation/copperhead/products/terrain.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
 forbid_depend_on = [
     "copperhead.catalogues",
     "copperhead.products",
@@ -466,6 +697,17 @@ forbid_depend_on = [
     "copperhead.landforms",
     "copperhead.resolution",
 ]
+authorities = []
+
+[components."materials.catalogues"]
+role = "catalogue"
+responsibility = "Authored crust suites, arrangements, and rock material property catalogues."
+paths = ["python/src/atlas/generation/materials/**/*.py"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = ["docs/adr/0027-catalogue-contract.md"]
 
 [components."native.gis"]
 role = "foundation"
@@ -479,76 +721,59 @@ paths = [
     "python/native/src/regions.rs",
     "python/native/src/vector.rs",
 ]
-forbid_depend_on = ["native.v2", "native.registration", "copperhead.primitives"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = [
+    "native.v2",
+    "native.registration",
+    "copperhead.primitives",
+]
 authorities = ["docs/adr/0017-gis-native-storage-and-rust-native-data.md"]
+
+[components."native.kernels"]
+role = "foundation"
+responsibility = "Batched PyO3 numerical, chance, contour, surface, and form-growth kernels shared with Python."
+paths = [
+    "python/native/src/science.rs",
+    "python/native/src/landforms.rs",
+    "python/native/src/surface.rs",
+    "python/native/src/measure.rs",
+    "python/native/src/forms.rs",
+    "python/native/src/dynamics.rs",
+]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = [
+    "native.gis",
+    "native.registration",
+    "native.v2",
+]
+authorities = [
+    "docs/adr/0035-generation-domain-ownership.md",
+    "docs/design/copperhead.md",
+]
 
 [components."native.registration"]
 role = "host"
 responsibility = "PyO3 module registration and shared wheel entry points for the installed engine."
 paths = ["python/native/src/lib.rs"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = []
 
 [components."native.v2"]
 role = "comparison"
 responsibility = "Optional bindings for the V2 comparison build, isolated from everything shared."
 paths = ["python/native/src/v2/*.rs"]
-
-[patterns.family-population-occurrence]
-role = "family"
-title = "Population-driven geographic occurrence"
-when_to_use = "Discover ranked populations on a physical habitat, localize occurrences within inherited uncertainty, settle sites, articulate bodies, and decompose satellites across scales."
-contracts = [
-    "python/src/atlas/generation/copperhead/families/resolution.py:Population",
-    "python/src/atlas/generation/copperhead/families/resolution.py:Settlement",
-    "python/src/atlas/generation/copperhead/families/resolution.py:resolve",
-]
-references = [
-    "python/src/atlas/generation/copperhead/families/islands.py:Islands",
-    "python/src/atlas/generation/copperhead/families/population.py:Distribution",
-]
-guarantees = [
-    "Unresolved distributions retain full carrier geometry so member ranks and UUIDs survive crops.",
-    "Localization (resolve_m), articulation (detail), and decomposition (constituent_m) stay independent.",
-    "Offscreen subjects whose body or effect reaches the child frame are retained.",
-]
-authorities = ["docs/adr/0031-library-owned-scale-resolution.md", "docs/design/copperhead.md"]
-
-[patterns.family-established-mosaic-or-network]
-role = "family"
-title = "Established mosaic or linked network refinement"
-when_to_use = "Refine already-delineated areal partitions (provinces) or linked path systems (tectonic arcs, trenches, ridges, fault splays) one generation at a time."
-contracts = [
-    "python/src/atlas/generation/copperhead/families/resolution.py:refine",
-    "python/src/atlas/generation/copperhead/families/resolution.py:Subject",
-]
-references = [
-    "python/src/atlas/generation/copperhead/families/provinces.py:subdivide",
-    "python/src/atlas/generation/copperhead/families/systems.py:branch",
-]
-guarantees = [
-    "Immediate-parent refinement across periodic longitude seams.",
-    "Subdivisions inherit host bedding and rock layout until the crust suite changes.",
-    "Pinned subjects remain undivided.",
-]
-authorities = ["docs/adr/0031-library-owned-scale-resolution.md", "docs/design/copperhead.md"]
-
-[patterns.family-course-attached-margin]
-role = "family"
-title = "Course-attached local margin terrain"
-when_to_use = "Fit local alongshore/inland terrain fields or coupled inlet/sound/cape systems to established reaches and sample inherited coverage smoothly in child crops."
-contracts = [
-    "python/src/atlas/generation/copperhead/products/continents.py:CoastalReach",
-    "python/src/atlas/generation/copperhead/grid.py:Grid",
-]
-references = [
-    "python/src/atlas/generation/copperhead/families/coasts.py:establish",
-    "python/src/atlas/generation/copperhead/families/coasts.py:form",
-]
-guarantees = [
-    "Parent accepted waterline stays authoritative via smoothed inherited coverage.",
-    "Fields centred outside a child border still shape visible shore inside the crop.",
-    "Newly exposed land clears neighbouring landmasses and protected channels.",
-]
-authorities = ["docs/adr/0034-living-parent-boundary-and-multiscale-refinement.md", "docs/design/copperhead.md"]
+exclude_paths = []
+public_contracts = []
+may_depend_on = []
+forbid_depend_on = []
+authorities = []
 
 [patterns.catalogue-polymorphic-entry]
 role = "catalogue"
@@ -568,15 +793,83 @@ guarantees = [
     "Open/Closed: adding an entry requires zero `if/elif/match` switches in processes or families.",
     "All catalogue records are frozen immutable types using `@override` on subtype methods.",
 ]
-authorities = ["docs/adr/0027-catalogue-contract.md", "docs/adr/0028-catalogue-facts-and-draws-as-named-data.md"]
+authorities = [
+    "docs/adr/0027-catalogue-contract.md",
+    "docs/adr/0028-catalogue-facts-and-draws-as-named-data.md",
+]
+
+[patterns.family-course-attached-margin]
+role = "family"
+title = "Course-attached local margin terrain"
+when_to_use = "Fit local alongshore/inland terrain fields or coupled inlet/sound/cape systems to established reaches and sample inherited coverage smoothly in child crops."
+contracts = [
+    "python/src/atlas/generation/copperhead/products/continents.py:CoastalReach",
+    "python/src/atlas/generation/copperhead/grid.py:Grid",
+]
+references = [
+    "python/src/atlas/generation/copperhead/families/coasts.py:establish",
+    "python/src/atlas/generation/copperhead/families/coasts.py:form",
+]
+guarantees = [
+    "Parent accepted waterline stays authoritative via smoothed inherited coverage.",
+    "Fields centred outside a child border still shape visible shore inside the crop.",
+    "Newly exposed land clears neighbouring landmasses and protected channels.",
+]
+authorities = [
+    "docs/adr/0034-living-parent-boundary-and-multiscale-refinement.md",
+    "docs/design/copperhead.md",
+]
+
+[patterns.family-established-mosaic-or-network]
+role = "family"
+title = "Established mosaic or linked network refinement"
+when_to_use = "Refine already-delineated areal partitions (provinces) or linked path systems (tectonic arcs, trenches, ridges, fault splays) one generation at a time."
+contracts = [
+    "python/src/atlas/generation/copperhead/families/resolution.py:refine",
+    "python/src/atlas/generation/copperhead/families/resolution.py:Subject",
+]
+references = [
+    "python/src/atlas/generation/copperhead/families/provinces.py:subdivide",
+    "python/src/atlas/generation/copperhead/families/systems.py:branch",
+]
+guarantees = [
+    "Immediate-parent refinement across periodic longitude seams.",
+    "Subdivisions inherit host bedding and rock layout until the crust suite changes.",
+    "Pinned subjects remain undivided.",
+]
+authorities = [
+    "docs/adr/0031-library-owned-scale-resolution.md",
+    "docs/design/copperhead.md",
+]
+
+[patterns.family-population-occurrence]
+role = "family"
+title = "Population-driven geographic occurrence"
+when_to_use = "Discover ranked populations on a physical habitat, localize occurrences within inherited uncertainty, settle sites, articulate bodies, and decompose satellites across scales."
+contracts = [
+    "python/src/atlas/generation/copperhead/families/resolution.py:Population",
+    "python/src/atlas/generation/copperhead/families/resolution.py:Settlement",
+    "python/src/atlas/generation/copperhead/families/resolution.py:resolve",
+]
+references = [
+    "python/src/atlas/generation/copperhead/families/islands.py:Islands",
+    "python/src/atlas/generation/copperhead/families/population.py:Distribution",
+]
+guarantees = [
+    "Unresolved distributions retain full carrier geometry so member ranks and UUIDs survive crops.",
+    "Localization (resolve_m), articulation (detail), and decomposition (constituent_m) stay independent.",
+    "Offscreen subjects whose body or effect reaches the child frame are retained.",
+]
+authorities = [
+    "docs/adr/0031-library-owned-scale-resolution.md",
+    "docs/design/copperhead.md",
+]
 
 [patterns.process-outcome-slice]
 role = "process"
 title = "Outcome-owning generation process"
 when_to_use = "Introduce a new generation stage exposing world and immediate-parent region entry points shared by production hosts and the science harness."
-contracts = [
-    "python/src/atlas/generation/copperhead/scale.py:Scale",
-]
+contracts = ["python/src/atlas/generation/copperhead/scale.py:Scale"]
 references = [
     "python/src/atlas/generation/copperhead/processes/continents/__init__.py:world",
     "python/src/atlas/generation/copperhead/processes/provinces/__init__.py:world",
@@ -586,7 +879,10 @@ guarantees = [
     "Regional refinement reads the immediate parent product without walking ancestors.",
     "Internal solver meshes stay private behind the process package's public contract.",
 ]
-authorities = ["docs/adr/0020-current-generation-outcome-owning-processes.md", "docs/adr/0035-generation-domain-ownership.md"]
+authorities = [
+    "docs/adr/0020-current-generation-outcome-owning-processes.md",
+    "docs/adr/0035-generation-domain-ownership.md",
+]
 
 [[rules]]
 id = "ARCH-CHANCE-001"
@@ -594,17 +890,35 @@ principle = "Deterministic Stochasticity"
 description = "Generation code must obtain all draws and fields from atlas-chance (`copperhead.chance`), never stdlib or OS randomness."
 remedy = "Use named deterministic streams in `atlas.generation.copperhead.chance` (`draws`, `keyed`, `ranked`, `fields`, `bands`)."
 authority = "docs/process-noise.md"
+applies_to_components = []
 applies_to_paths = ["python/src/atlas/generation/**/*.py"]
-forbid_imports = ["random", "secrets", "urandom"]
-forbid_calls_or_attrs = ["random", "urandom"]
+forbid_imports = [
+    "random",
+    "secrets",
+    "urandom",
+]
+forbid_calls_or_attrs = [
+    "random",
+    "urandom",
+]
+forbid_identifiers = []
 
 [[rules]]
 id = "ARCH-MODEL-001"
 principle = "Schema Validation Integrity"
 description = "Never bypass Pydantic validation with `model_construct` or `.construct`."
 remedy = "Construct models through validated constructors so domain invariants hold at every boundary."
-applies_to_paths = ["python/src/**/*.py", "python/tests/**/*.py"]
-forbid_calls_or_attrs = ["model_construct", ".construct"]
+applies_to_components = []
+applies_to_paths = [
+    "python/src/**/*.py",
+    "python/tests/**/*.py",
+]
+forbid_imports = []
+forbid_calls_or_attrs = [
+    "model_construct",
+    ".construct",
+]
+forbid_identifiers = []
 
 [[rules]]
 id = "ARCH-LAB-001"
@@ -612,8 +926,11 @@ principle = "Production / Harness Direction"
 description = "Production packages must never import experimental `noise_lab` modules."
 remedy = "Move shared domain models into `atlas.generation.copperhead` and have `docs/design/noise_lab` import production code."
 authority = "docs/design/copperhead.md"
+applies_to_components = []
 applies_to_paths = ["python/src/**/*.py"]
 forbid_imports = ["noise_lab"]
+forbid_calls_or_attrs = []
+forbid_identifiers = []
 
 [[rules]]
 id = "ARCH-PUB-001"
@@ -621,9 +938,17 @@ principle = "Generation / Published GIS Separation"
 description = "Generation must read typed generation products, never published GIS raster inspection services."
 remedy = "Query typed upstream generation products directly instead of `inspection` or `raster_samples`."
 authority = "docs/adr/0017-gis-native-storage-and-rust-native-data.md"
+applies_to_components = []
 applies_to_paths = ["python/src/atlas/generation/**/*.py"]
-forbid_imports = ["inspection", "raster_samples"]
-forbid_calls_or_attrs = ["inspection", "raster_samples"]
+forbid_imports = [
+    "inspection",
+    "raster_samples",
+]
+forbid_calls_or_attrs = [
+    "inspection",
+    "raster_samples",
+]
+forbid_identifiers = []
 
 [[rules]]
 id = "ARCH-KERNEL-001"
@@ -632,6 +957,9 @@ description = "Shared Rust kernels in `python/native` must remain reusable batch
 remedy = "Keep domain decisions and catalogue polymorphism in Python; pass packed numeric/geometric batches to Rust."
 authority = "docs/adr/0035-generation-domain-ownership.md"
 applies_to_components = ["native.kernels"]
+applies_to_paths = []
+forbid_imports = []
+forbid_calls_or_attrs = []
 forbid_identifiers = [
     "Continents",
     "Landmass",
@@ -650,10 +978,10 @@ description = "Climate processes take composed physical inputs and never read ma
 remedy = "Take the physical quantity as an input. Write the law in its magic catalogue and apply it in World."
 authority = "docs/design/copperhead.md"
 applies_to_components = ["copperhead.processes.climate"]
+applies_to_paths = []
 forbid_imports = ["magic"]
-
-# Accepted findings. Rows which state the same kind of record are named by that record, so
-# editing one needs no change here. Duplicated logic goes by its structural hash and still fails.
+forbid_calls_or_attrs = []
+forbid_identifiers = []
 
 [[exemptions]]
 rule = "ARCH-QLTY-DUP"

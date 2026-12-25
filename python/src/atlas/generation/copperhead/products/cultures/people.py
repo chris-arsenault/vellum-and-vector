@@ -201,6 +201,37 @@ class Placed:
         return self.people.major
 
     @property
+    def trade_openness(self) -> float:
+        return self.people.trade.openness
+
+    @property
+    def homeland_closure(self) -> float:
+        return self.people.homeland.closure
+
+    @property
+    def livelihood_mobility(self) -> float:
+        return self.people.livelihood.mobility
+
+    @property
+    def livelihood_density_km2(self) -> float:
+        return self.people.livelihood.density_km2
+
+    @property
+    def primary_faith(self) -> UUID:
+        return self.people.faith.primary
+
+    @property
+    def faith_shares(self) -> tuple[tuple[UUID, float], ...]:
+        return self.people.faith.shares
+
+    def link_to(self, other: UUID) -> NeighborLink | None:
+        return self.people.trade.link(other)
+
+    def voice_spec(self) -> tuple[str, str | None, str | None, list[tuple[str, float]]]:
+        lang = self.people.language
+        return lang.profile, lang.drift, lang.substrate, list(lang.blend)
+
+    @property
     def parent(self) -> UUID | None:
         return self.people.parent
 

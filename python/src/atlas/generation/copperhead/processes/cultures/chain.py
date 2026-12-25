@@ -54,6 +54,9 @@ def develop(survey: Survey, seed: int, options: CultureControls) -> Society:
         peoples, faiths = _advance_era(peoples, faiths, ties, era, seed)
         peoples, ties = step_lineage(peoples, ties, gone, LineageStep(survey, era, seed))
 
+    # Drop any faith orphaned by a final-era lineage ending/merge so downstream stages see only living faiths.
+    living_faiths = {fid for person in peoples.values() for fid, _ in person.faith.shares}
+    faiths = {fid: faith for fid, faith in faiths.items() if fid in living_faiths}
     return Society(people=peoples, ties=ties, faiths=faiths, gone=tuple(gone))
 
 

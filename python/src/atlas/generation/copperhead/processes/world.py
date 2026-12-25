@@ -27,6 +27,7 @@ from atlas.generation.copperhead.catalogues.magic import (
     veil,
 )
 from atlas.generation.copperhead.catalogues.magic.hallowed import Diversion, Parting
+from atlas.generation.copperhead.catalogues.realms import RealmsControls
 from atlas.generation.copperhead.catalogues.settlements import SettlementControls
 from atlas.generation.copperhead.catalogues.water import Controls as WaterControls
 from atlas.generation.copperhead.controls import Controls
@@ -103,6 +104,7 @@ class Run:
     ecosystems: EcosystemControls = field(default_factory=EcosystemControls)
     cultures: CultureControls = field(default_factory=CultureControls)
     settlements: SettlementControls = field(default_factory=SettlementControls)
+    realms: RealmsControls = field(default_factory=RealmsControls)
 
     def within(self, bounds: Bounds, sampling: Scale | None = None) -> Self:
         """The same choices for a map inside this one, drawn to its own limits."""

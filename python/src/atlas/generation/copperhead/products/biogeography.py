@@ -21,6 +21,8 @@ from atlas.generation.copperhead.subjects import Family
 
 # A population more gathered than this moves as one body.
 MASSED = 0.5
+HUNTER_DANGER_BOLD = 0.62
+GIANT_DANGER_BOLD = 0.78
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,15 @@ class Population:
     @property
     def bold(self) -> float:
         return self.form.bold
+
+    @property
+    def is_dangerous(self) -> bool:
+        """True for bold apex hunters or giant aggressive beasts (excludes peaceful shoals/flocks)."""
+        is_hunter = self.animal.feeds == "hunter"
+        is_giant = self.animal.kg >= self.animal.body.giant_kg
+        return (is_hunter and self.bold >= HUNTER_DANGER_BOLD) or (
+            is_giant and self.bold >= GIANT_DANGER_BOLD
+        )
 
     @property
     def traits(self) -> tuple[Trait, ...]:

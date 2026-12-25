@@ -64,6 +64,14 @@ class Settlement:
     def primary_faith(self) -> UUID | None:
         return self.faith_shares[0][0] if self.faith_shares else None
 
+    def is_port(self, min_harbor: float = 0.45) -> bool:
+        """True when this settlement functions as a harbor or strong coastal anchorage."""
+        return (
+            self.role is SettlementRole.HARBOR
+            or SettlementRole.HARBOR in self.secondary_roles
+            or self.supports.harbor >= min_harbor
+        )
+
     def facts(self) -> Record:
         """Compact structured inspection record for maps and downstream readers."""
         return {

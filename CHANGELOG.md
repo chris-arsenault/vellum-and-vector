@@ -4,6 +4,16 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Copperhead now generates **Ways, Trade & Realms** (`M3`) via a 4-pass
+  co-evolutionary pipeline over physical terrain, rivers, glaciers, ocean
+  currents, winds, resources, ecosystems, hazards, and magic — with UI-visible
+  `wayKinds` and `polityForms` catalogues, directed anisotropic multimodal
+  routing with mask-safe sea lanes and Veil shortcuts, 4-round empirical-scarcity
+  spatial trade equilibrium, 5-era Turchin polity dynamics with live
+  institutional physics and unclaimed frontier outposts, cross-border faith and
+  cultural diffusion decoupling polity/culture/faith, and non-circular
+  geomorphic borders.
+
 - Copperhead now places **Settlements** (`M2`) on the full high-resolution
   terrain, water, resource, magic, and ecosystem layers — with a UI-visible
   `settlementRoles` catalogue (including desert **Oases** and giant-mushroom

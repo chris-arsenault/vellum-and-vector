@@ -47,13 +47,42 @@ sheltered embayments, fertile basins, mountain saddles, and `Ecosystems.places` 
   land-checked pre-road corridors, warm desert oasis siting around arid lakes/rivers/springs, and
   exotic biome adaptation (`ecosystem` + `built_character` for ember/fog/mire mushroom forests and
   deserts).
-- **Regionally coherent Age-of-Discovery population:** Spatial hearth gravity + two-pass
-  parent-to-satellite cultural inheritance + continuous population/openness quarter thresholds
-  and unique NameForge settlement names.
+- **Regionally coherent Age-of-Discovery population:** Habitat-seeded macro-hearths
+  (`ROLE_REACH`), scale-invariant cosmopolitan diaspora blending, seat-anchored independent
+  faith mission spheres, parent-to-satellite inheritance, and unique NameForge names.
 
-### Next: M3 · Roads and realms
+## M3 · Ways, trade and realms (complete)
 
-Route real terrain-cost highways, riverways and sea lanes over M2's settlements and corridors, then
-form multi-cultural polities and empires projecting administrative reach along roads and harbors
-using M1's cultural governance/martial tendencies (`Authority`, `War`, `Trade`) and M2's regional
-cultural coherence.
+M3 runs a 4-pass co-evolutionary pipeline (`travel` → `trade` → `realms & diffusion` → `ways` +
+trade/reach feedback) over the full physical, ecological, wildlife, magic and resource world:
+
+- **UI-visible `wayKinds` & `polityForms` catalogues:** Declared with `Table` / `Weighing`
+  (`group="towns"` in `atlas.generation.catalogues`) with 7 strict medium-gated corridor kinds
+  (`imperial-highway`, `trade-road`, `caravan-track`, `riverway`, `coastal-lane`, `ocean-lane`,
+  `veil-crossing`) and 7 smooth logistic-scaled polity forms (`imperial-bureaucracy`,
+  `feudal-kingdom`, `merchant-league`, `theocratic-domain`, `city-state`, `steppe-confederacy`,
+  `frontier-march`).
+- **Pass 1 — Anisotropic multimodal routing (`travel.py`):** High-resolution directed Dijkstra
+  integrating Tobler slope, ridge walls, winter high-pass penalties, ecosystem drag, traversable
+  glaciers vs. blocking sea ice, navigable rivers, magnitude-preserving ocean currents & prevailing
+  winds, storminess, bold apex-predator / Silent-country / extreme raw-magic hazards, shortest-path
+  Veil door shortcuts, prominence-scaled maritime spokes pruned before trade, and mask-safe
+  Chaikin sea geometry.
+- **Pass 2 — Iterative spatial trade (`trade.py`):** 4-round directed price-gradient &
+  entrepôt-relay solver over all 26 physical materials, provisions, industrial/naval synergies,
+  and distinct Fire/Aurora specialties with empirical world scarcity (`1 / sqrt(producers)`) and
+  physical-km wrapped sampling.
+- **Pass 3 & 3b — 5-era Turchin realms, diffusion & geomorphic borders (`realms.py`, `diffusion.py`, `borders.py`):**
+  Compounding realm mass, live `PolitySpec` institutional physics (`reach_bonus`,
+  `maritime_projection`, `multi_cultural_tolerance`), annexation, continuous overextension
+  secession, unclaimed wild frontier outposts, cross-border top-K faith & cultural diffusion
+  (decoupling polity, culture and faith), rural carrying-capacity population, and lineage-keyed
+  non-circular borders along ridges, river banks, upgraded highway spines, glaciers and magic
+  biomes.
+- **Pass 4 — State-backed engineering feedback (`ways.py`):** State investment & `WaySpec.reach_bonus`
+  upgrade imperial highways and feed back into a trade refresh, reach update and border spines.
+
+### Next: M4–M6 · Cities, districts and local civilization
+
+Build urban district composition, street/landmark structure, and local historical remains on top
+of M1–M3's realized cultures, faiths, trade ledgers, and polities.

@@ -15,6 +15,7 @@ from .copperhead.catalogues import (
     glaciers,
     islands,
     plans,
+    realms,
     settlements,
     tectonics,
     water,
@@ -189,6 +190,24 @@ TABLES: tuple[Listed, ...] = (
         rows=settlements.ROLES,
         key=settlements.SettlementRole,
         odds=Weighing(settlements.TYPICAL_SITE, settlements.RoleSpec.weight),
+    ),
+    Table(
+        id="wayKinds",
+        name="Way kinds",
+        about="Overland roads, riverways, sea lanes and Veil crossings shaped by terrain, weather, hazards, trade volume and imperial investment.",
+        group="towns",
+        rows=realms.WAYS,
+        key=realms.WayKind,
+        odds=Weighing(realms.TYPICAL_WAY, realms.WaySpec.weight),
+    ),
+    Table(
+        id="polityForms",
+        name="Polity forms",
+        about="Multi-cultural sovereign forms emerging from governance traditions, trade networks, faith seats, mobility and frontier threats.",
+        group="towns",
+        rows=realms.POLITIES,
+        key=realms.PolityForm,
+        odds=Weighing(realms.TYPICAL_POLITY, realms.PolitySpec.weight),
     ),
 )
 
