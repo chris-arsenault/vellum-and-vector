@@ -186,7 +186,10 @@ def discover_candidates(
         supports, top_craft = _score_supports(item, land, ground, controls, eco_kind)
         prelim.append((item, land, supports, top_craft, eco_kind))
 
-    access_scores = _potential_access(prelim, ref_m)
+    access_scores = [
+        _along_the_river(near, land, ground.irrigation.at(item.point))
+        for near, (item, land, *_) in zip(_potential_access(prelim, ref_m), prelim, strict=True)
+    ]
     candidates: list[Candidate] = []
     for idx, (item, land, sup, top_craft, eco_kind) in enumerate(prelim):
         full_sup = SiteSupports(
@@ -457,7 +460,9 @@ def _score_supports(
 
     temp_fit = float(np.exp(-(((land.weather.warmth_c - WARM_OPT_C) / WARM_SPAN_C) ** 2)))
     flat = max(0.0, MAX_UNIT - 0.45 * land.broken)
-    watered = min(MAX_UNIT, land.watered + 0.35 * land.river + 0.30 * spring_s)
+    rained = min(MAX_UNIT, land.watered + 0.35 * land.river + 0.30 * spring_s)
+    # A river waters what the rain leaves dry, so it matters most in a desert.
+    watered = rained + (MAX_UNIT - rained) * ground.irrigation.at(item.point)
     canopy_damp = 1.0 - 0.35 * fungal
     farmland = min(
         MAX_UNIT,
@@ -551,6 +556,11 @@ def _strongest_craft(land: Land, door_s: float) -> tuple[Craft | None, float]:
             best_v = effective
             best_c = craft
     return best_c, best_v
+
+
+def _along_the_river(near: float, land: Land, irrigated: float) -> float:
+    """Access where the river is the one watered way through dry country, so all traffic takes it."""
+    return near + (MAX_UNIT - near) * irrigated * (MAX_UNIT - land.watered)
 
 
 def _potential_access(

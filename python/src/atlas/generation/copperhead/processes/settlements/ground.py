@@ -20,6 +20,7 @@ from atlas.generation.copperhead.catalogues.cultures.land import (
     Weather,
 )
 from atlas.generation.copperhead.catalogues.fields import Door
+from atlas.generation.copperhead.catalogues.water import YEAR
 from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes.cultures.sampling import Atlas, touched
@@ -46,6 +47,12 @@ MIN_RESOURCE_RICHNESS = 0.22
 RESOURCE_REF_RICHNESS = 0.58
 VEIL_PEAK_MIN = 0.45
 ICE_THICKNESS_MIN_M = 1.0
+# Canals and floods water a valley this far from its river, as they do along the Nile.
+CANALS_M = 20_000.0
+# Water a field needs in a year where no rain falls, with what the canals lose on the way.
+DUTY_M = 1.2
+# Watered fields that feed a city and all the villages that serve it: half a million people.
+FED_M2 = 2_500e6
 
 
 class LocusKind(StrEnum):
@@ -73,6 +80,33 @@ class PhysicalLocus:
     tag: str = ""
     breadth_m: float = 0.0
     """How far the feature itself spreads, where that decides what it can support."""
+
+
+@dataclass(frozen=True)
+class Stream:
+    """A river that runs for some or all of the year, and the water it brings."""
+
+    geometry: BaseGeometry
+    discharge: float
+
+    @property
+    def irrigates(self) -> float:
+        """How far its yearly flow goes toward watering the fields that feed a city."""
+        fields = self.discharge * YEAR / DUTY_M
+        return fields / (fields + FED_M2)
+
+
+@dataclass(frozen=True)
+class Irrigation:
+    """The rivers people could lead onto their fields."""
+
+    streams: tuple[Stream, ...] = ()
+
+    def at(self, point: tuple[float, float]) -> float:
+        """How far the best river in reach of canals could water the fields here."""
+        here = Point(point)
+        reached = (s for s in self.streams if geo.dwithin(s.geometry, here, CANALS_M))
+        return max((s.irrigates for s in reached), default=0.0)
 
 
 @dataclass(frozen=True)
@@ -107,6 +141,7 @@ class SettlementGround:
     ice_mask: Mask | None = None
     river_geoms: tuple[BaseGeometry, ...] = ()
     shore_geoms: tuple[BaseGeometry, ...] = ()
+    irrigation: Irrigation = Irrigation()
     wildlife_richness: Field | None = None
     haunts: tuple[Haunt, ...] = ()
     silences: tuple[BaseGeometry, ...] = ()
@@ -302,6 +337,16 @@ def _river_geoms_for(water: Water) -> tuple[BaseGeometry, ...]:
     return tuple(riv.geometry for riv in addressable(water.rivers) if not riv.geometry.is_empty)
 
 
+def _irrigation_for(water: Water) -> Irrigation:
+    return Irrigation(
+        tuple(
+            Stream(river.geometry, float(river.domain.discharge))
+            for river in addressable(water.rivers)
+            if river.domain.regime != "dry" and not river.geometry.is_empty
+        )
+    )
+
+
 @dataclass(frozen=True)
 class SettlementGroundInputs:
     """World products required to assemble high-resolution M2 settlement ground."""
@@ -337,6 +382,7 @@ class SettlementGroundInputs:
             chart=self.chart,
             ice_mask=_ice_mask_for(self.ice, atlas),
             river_geoms=_river_geoms_for(self.water),
+            irrigation=_irrigation_for(self.water),
             shore_geoms=_shore_geoms_for(self.water, self.coast),
             wildlife_richness=_wildlife_richness_for(self.biogeography, atlas),
             haunts=_haunts_for(self.biogeography),

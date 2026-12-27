@@ -58,9 +58,11 @@ from atlas.generation.copperhead.processes.settlements.develop import (
 )
 from atlas.generation.copperhead.processes.settlements.ground import (
     EcosystemRegion,
+    Irrigation,
     LocusKind,
     PhysicalLocus,
     SettlementGround,
+    Stream,
 )
 from atlas.generation.copperhead.processes.settlements.land import Land as Lie
 from atlas.generation.copperhead.processes.settlements.land import Road, Town
@@ -306,6 +308,33 @@ def test_desert_oasis_and_mushroom_forest_settlements_emerge() -> None:
     spore = next(item for item in settled if item.role is SettlementRole.SPORE_HAVEN)
     assert spore.ecosystem == "ember mushroom forest"
     assert "stipe" in spore.built_character or "chitin" in spore.built_character
+
+
+def test_a_great_river_draws_people_in_a_desert_and_changes_little_in_wet_country() -> None:
+    base = _synthetic_ground()
+    here = PhysicalLocus((500_000.0, 0.0), LocusKind.CONFLUENCE, 0.7)
+    valley = LineString([(500_000.0, -300_000.0), (500_000.0, 300_000.0)])
+
+    def supports(rain_m: float, flow: float) -> SiteSupports:
+        weather = {**base.atlas.weather, "rain_m": np.full(base.shape, rain_m)}
+        access = {**base.atlas.access, "river": np.zeros(base.shape)}
+        ground = replace(
+            base,
+            atlas=replace(base.atlas, weather=weather, access=access),
+            loci=(here,),
+            irrigation=Irrigation((Stream(valley, flow),)),
+        )
+        found = discover_candidates(ground, 29, SettlementControls())
+        site = next(c for c in found if c.primary_locus is LocusKind.CONFLUENCE)
+        return site.supports
+
+    bare, brook, great = (supports(0.05, flow) for flow in (0.0, 5.0, 300.0))
+    wet_bare, wet_great = supports(1.2, 0.0), supports(1.2, 300.0)
+    assert great.farmland > 2 * bare.farmland
+    assert great.farmland > brook.farmland > bare.farmland
+    assert great.access > brook.access > bare.access
+    assert wet_great.farmland - wet_bare.farmland < 0.1 * (great.farmland - bare.farmland)
+    assert wet_great.access - wet_bare.access < 0.1 * (great.access - bare.access)
 
 
 def test_physical_and_cultural_integrity_invariants() -> None:

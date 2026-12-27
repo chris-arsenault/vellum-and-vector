@@ -1133,6 +1133,12 @@ A finer map keeps the same calls, and someone founds a harbour where ships put i
 local boats between its own harbours. These too are sailed from quay to quay, and put in at a
 harbour that lies on their way.
 
+On the world map a river
+[waters the fields](../../python/src/atlas/generation/copperhead/processes/settlements/ground.py)
+within reach of its canals, as far as its yearly flow stretches. Where rain already waters them it
+adds little. In dry country it makes the valley the farmland and the road for everyone around, so
+great desert rivers draw cities.
+
 [River boats](../../python/src/atlas/generation/copperhead/processes/roads/rivers.py) use a river
 only where the river is deep enough to float them and slow enough to haul one back up. Boatmen
 build for their river: a shallow one takes small boats, which cost more for each load. A river that

@@ -4,6 +4,9 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Great rivers through dry country now draw **cities** on the world map, because
+  they water the fields along their banks and carry the traffic of the desert.
+
 - Copperhead regions now inherit a **civilization field** built over the world's
   towns, roads, realms, climate and ecology. Finer maps found lesser places for
   a stated reason, such as a mine a distant city wants or a landing on a lake.
