@@ -69,6 +69,7 @@ from . import (
     ice,
     landforms,
     magic,
+    markets,
     provinces,
     realms,
     settlements,
@@ -700,7 +701,15 @@ def make_settlements(w: World, parent: World | None) -> World:
             parent_realms=polities,
         )
         return w.adding(settlements.refine(view, prior, ground, w.read(Cultures), ctx))
-    return w.adding(settlements.place(view, ground, w.read(Cultures), w.seed, w.run.settlements))
+    return w.adding(
+        markets.settle(
+            view,
+            markets.WorldCountry(ground, realm_ground(w), carriage(w.water, w.terrain.grid)),
+            w.read(Cultures),
+            w.seed,
+            w.run.settlements,
+        )
+    )
 
 
 def realm_ground(w: World) -> RealmGround:

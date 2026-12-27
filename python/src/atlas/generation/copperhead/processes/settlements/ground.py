@@ -8,6 +8,7 @@ from uuid import UUID
 
 import numpy as np
 import shapely as geo
+from scipy import ndimage as ndi
 from shapely import Point
 from shapely.geometry.base import BaseGeometry
 
@@ -107,6 +108,28 @@ class Irrigation:
         here = Point(point)
         reached = (s for s in self.streams if geo.dwithin(s.geometry, here, CANALS_M))
         return max((s.irrigates for s in reached), default=0.0)
+
+    def field(self, grid: Grid) -> Field:
+        """Raster of canal irrigation reach [0, 1] across the terrain grid."""
+        shape = (len(grid.y), len(grid.x))
+        if not self.streams:
+            return np.zeros(shape, dtype=np.float64)
+
+        shapes = [s.geometry for s in self.streams]
+        strengths = [s.irrigates for s in self.streams]
+        direct = touched(grid, shapes, strengths)
+        if not np.any(direct > 0.0):
+            return direct
+        # Spread each river's irrigation across its canal belt (CANALS_M) by nearest bank.
+        dist_cells, indices = ndi.distance_transform_edt(
+            direct <= 0.0, return_distances=True, return_indices=True
+        )
+        dist_m = np.asarray(dist_cells, dtype=np.float64) * grid.step
+        nearest_r = np.asarray(indices[0], dtype=np.intp)
+        nearest_c = np.asarray(indices[1], dtype=np.intp)
+        bank_val = direct[nearest_r, nearest_c]
+        reach = np.clip(1.0 - dist_m / CANALS_M, 0.0, 1.0)
+        return np.asarray(bank_val * (reach * reach * (3.0 - 2.0 * reach)), dtype=np.float64)
 
 
 @dataclass(frozen=True)
@@ -441,15 +464,32 @@ def _water_loci(water: Water, atlas: Atlas) -> list[PhysicalLocus]:
         loci.append(PhysicalLocus(end, LocusKind.CONFLUENCE, strength))
 
     for lake_subj in addressable(water.lakes):
-        pt = lake_subj.geometry.representative_point()
+        geom = lake_subj.geometry
+        pt = geom.representative_point()
         xy = (float(pt.x), float(pt.y))
-        area_km2 = float(lake_subj.geometry.area) / 1e6
+        area_km2 = float(geom.area) / 1e6
         is_arid = _aridity_at(atlas, xy) >= ARID_OASIS_MIN
         min_area = cell_km2 * (ARID_LAKE_CELLS if is_arid else HUMID_LAKE_CELLS)
-        if area_km2 >= min_area:
-            base = 0.56 if is_arid else 0.40
-            norm_area = max(min_area * 10.0, cell_km2 * LAKE_STRENGTH_CELLS)
-            strength = min(1.0, base + 0.44 * min(1.0, area_km2 / norm_area))
+        if area_km2 < min_area:
+            continue
+        base = 0.56 if is_arid else 0.40
+        norm_area = max(min_area * 10.0, cell_km2 * LAKE_STRENGTH_CELLS)
+        strength = min(1.0, base + 0.44 * min(1.0, area_km2 / norm_area))
+        boundary = geom.boundary
+        perimeter = float(boundary.length) if not boundary.is_empty else 0.0
+        if perimeter > 8.0 * step_m:
+            # Offer candidates along distinct shores of a large lake so trade decides where harbours stand.
+            count = min(8, max(3, round(perimeter / max(4.0 * step_m, 45_000.0))))
+            for i in range(count):
+                shore_pt = boundary.interpolate((i + 0.5) / count, normalized=True)
+                loci.append(
+                    PhysicalLocus(
+                        (float(shore_pt.x), float(shore_pt.y)),
+                        LocusKind.LAKE_OUTLET,
+                        strength,
+                    )
+                )
+        else:
             loci.append(PhysicalLocus(xy, LocusKind.LAKE_OUTLET, strength))
 
     loci.extend(

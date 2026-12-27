@@ -179,6 +179,10 @@ class Survey:
     def shape(self) -> tuple[int, int]:
         return self.ground.shape
 
+    @property
+    def cultures(self) -> Cultures:
+        return self.society.cultures
+
     @cached_property
     def broken(self) -> Field:
         """Gullies, thickets and bogs too small to map. A finer map adds smaller ones."""
@@ -249,7 +253,7 @@ class Survey:
             )
         made, _ = self.roads
         walk = np.where(made > 0, np.minimum(walk, ROAD_GOING / np.maximum(made, 0.1)), walk)
-        sail = SAIL_GOING * (1 + g.ocean_storminess)
+        sail = SAIL_GOING * (1 + g.ocean_storminess + ICE_GOING * g.ice_mask)
         return np.where(self.afloat, sail, walk)
 
     @cached_property
@@ -575,11 +579,18 @@ def refuses(people: People | None, craft: Craft) -> bool:
 
 
 __all__ = [
+    "CARRIED_M",
+    "DOOR_M",
+    "EMBARK_M",
     "ROUGHNESS",
+    "TRADED_M",
     "WALKED_M",
+    "Journeys",
     "Network",
     "Society",
     "Sources",
     "Survey",
+    "cells_of",
+    "easiest",
     "rim",
 ]

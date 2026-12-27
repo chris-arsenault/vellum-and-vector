@@ -1082,11 +1082,21 @@ and substrates for later settlement and polity stages.
 
 ### The civilization field
 
-World settlements, roads and realms come first. The
-[field](../../python/src/atlas/generation/copperhead/processes/civilization/__init__.py)
-is then built over them from the ground, climate, water, ecosystems, animals, magic, roads,
-borders and peoples. It holds strengths, never head counts, and no map has to match its
-parent's totals.
+World settlements, their sizes and their trade links are resolved together over the shared
+[physical travel network](../../python/src/atlas/generation/copperhead/processes/markets/__init__.py)
+(climb, ecosystems, sub-grid roughness, ice, desert thirst, hazards, navigable river barges,
+lakes, seas and Veil doors). Over bounded rounds, candidate sites compete for productive
+hinterland (including canal-irrigated river valleys, pastures, fisheries, woodland, wildlife
+and fungal canopy), exchange staples and scarce extracted or magical goods with empirical
+scarcity and industrial synergies, wear in overland trunk corridors, and earn transit and
+break-of-bulk income at harbors, river landings, lake shores, mountain passes and Veil doors.
+Redundant neighbors consolidate in travel cost while preserving distinctive mines, sanctuaries,
+pass fortresses, oases, spore havens, coastal ports and author pins.
+
+The [civilization field](../../python/src/atlas/generation/copperhead/processes/civilization/__init__.py)
+is then built over the finished world towns, roads and realms from the ground, climate, water,
+ecosystems, animals, magic, roads, borders and peoples. It holds strengths, never head counts,
+and no map has to match its parent's totals.
 
 Country people travel to town by the easiest ground. Their paths join like streams, and the
 country divides sharply where two towns' journeys meet. The field records which town each

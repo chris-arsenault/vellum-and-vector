@@ -209,6 +209,10 @@ class Placed:
         return self.people.trade.openness
 
     @property
+    def broker_share(self) -> float:
+        return self.people.trade.broker_share
+
+    @property
     def homeland_closure(self) -> float:
         return self.people.homeland.closure
 

@@ -405,6 +405,21 @@ forbid_depend_on = [
 ]
 authorities = ["docs/design/copperhead-biogeography.md"]
 
+[components."copperhead.processes.civilization"]
+role = "process"
+responsibility = "Build one civilization field over a map's towns, roads, realms, climate and ecology, and inherit it from the parent map."
+paths = ["python/src/atlas/generation/copperhead/processes/civilization/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.civilization"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/CIVILIZATION-PLAN.md"]
+
 [components."copperhead.processes.climate"]
 role = "process"
 responsibility = "Realize planetary history, wind, ocean circulation and air temperature on finished geology, refining from the immediate parent."
@@ -535,6 +550,21 @@ forbid_depend_on = [
 ]
 authorities = ["docs/design/copperhead.md"]
 
+[components."copperhead.processes.markets"]
+role = "process"
+responsibility = "Jointly select and size world settlements over the shared physical travel network using land endowment, multi-commodity trade and transit."
+paths = ["python/src/atlas/generation/copperhead/processes/markets/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.markets"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/design/copperhead.md"]
+
 [components."copperhead.processes.provinces"]
 role = "process"
 responsibility = "Geological structure outcome: continental/marine crust partitions, deformation bands, and linked tectonic path systems."
@@ -563,21 +593,6 @@ public_contracts = [
     "atlas.generation.copperhead.processes.realms",
     "atlas.generation.copperhead.processes.realms.ground",
 ]
-may_depend_on = []
-forbid_depend_on = [
-    "copperhead.processes.world",
-    "copperhead.processes.stages",
-    "atlas.generation.adapters",
-    "atlas.generation",
-]
-authorities = ["docs/CIVILIZATION-PLAN.md"]
-
-[components."copperhead.processes.civilization"]
-role = "process"
-responsibility = "Build one civilization field over a map's towns, roads, realms, climate and ecology, and inherit it from the parent map."
-paths = ["python/src/atlas/generation/copperhead/processes/civilization/**/*.py"]
-exclude_paths = []
-public_contracts = ["atlas.generation.copperhead.processes.civilization"]
 may_depend_on = []
 forbid_depend_on = [
     "copperhead.processes.world",

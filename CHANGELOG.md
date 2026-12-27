@@ -4,6 +4,13 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- World settlements in Copperhead are now **sited and sized jointly with shared physical travel
+  and multi-commodity trade** (`copperhead.processes.markets`). Towns compete for productive
+  hinterland over real terrain, navigable river barges, lakes, sea sailing and Veil doors,
+  exchange scarce resources and synergies, and earn transit and break-of-bulk value at harbors,
+  river mouths, lake shores and mountain passes—replacing static cell-score and straight-line
+  exclusion siting while preserving site reasons, regional refinement and the civilization field.
+
 - Great rivers through dry country now draw **cities** on the world map, because
   they water the fields along their banks and carry the traffic of the desert.
 
