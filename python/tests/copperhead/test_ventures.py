@@ -230,6 +230,31 @@ def test_a_harbour_grows_where_ships_put_in() -> None:
     assert not ports(replace(lane, calls=()))
 
 
+def test_a_standing_metropolis_serves_ports_inside_its_built_footprint() -> None:
+    """A ship call on a standing city's own waterfront does not spawn a duplicate harbor inside it."""
+    plain = _country()
+    x, _ = plain.grid.points()
+    coast = replace(plain, atlas=replace(plain.atlas, dry=x < 60_000.0, marine=x >= 60_000.0))
+    city_at = Point(56_500.0, 30_000.0)
+    metropolis = Town(UUID(int=99), city_at, 250_000, devout=False, extent_m=8_500.0)
+    dock_call = (59_000.0, 30_000.0)
+    distant_call = (59_000.0, -35_000.0)
+    lane = Road(
+        LineString([(90_000.0, -60_000.0), distant_call, dock_call, (90_000.0, 60_000.0)]),
+        80.0,
+        (),
+        (dock_call, distant_call),
+    )
+    quiet, _ = _ventures(coast)
+    land = replace(quiet, towns=(metropolis,), lanes=(lane,))
+    sent = Prospectus(3, box(*FRAME), land, Powers((), {}, {}), RESOLVE_M).ventures()
+    places = Settling(land, RESOLVE_M, frozenset()).found(sent)
+    harbours = [p for p in places if _aims((p,), Aim.PROVISION)]
+    assert harbours
+    assert all(p.at.distance(city_at) > metropolis.extent_m for p in harbours)
+    assert any(p.at.distance(Point(distant_call)) < 15_000.0 for p in harbours)
+
+
 def test_a_town_grows_where_goods_change_from_cart_to_barge() -> None:
     plain = _country()
     landing = (-59_000.0, 30_000.0)

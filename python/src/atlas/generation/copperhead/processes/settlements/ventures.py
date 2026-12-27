@@ -684,21 +684,38 @@ class Settling:
         worth, i = max(offers)
         return -i if worth >= GOOD_ENOUGH * best else None
 
+    @cached_property
+    def built_ground(self) -> Mask:
+        """Ground already occupied by standing towns' physical urban footprints."""
+        occupied = np.zeros(self.land.shape, dtype=bool)
+        x, y = self.land.lines
+        for town in self.land.towns:
+            radius_m = max(self.resolve_m, town.extent_m) if town.extent_m > 0.0 else 0.0
+            if radius_m <= 0.0:
+                continue
+            occupied |= np.hypot(x - town.at.x, y - town.at.y) <= radius_m
+        return occupied
+
     def served(self, venture: Venture) -> bool:
-        """A standing town in the right spot takes up the work itself."""
+        """A standing town in the right spot (or whose built footprint covers it) takes up the work."""
         grid = self.land.ground
         best = float(venture.worth.max())
+        threshold = GOOD_ENOUGH * best
+        if self.built_ground.any() and bool((venture.worth[self.built_ground] >= threshold).any()):
+            return True
         inside = [t for t in self.land.towns if self.on_map(t.at)]
         cells = [grid.cell_of((t.at.x, t.at.y)) for t in inside]
-        return any(venture.worth.item(c) >= GOOD_ENOUGH * best for c in cells)
+        return any(venture.worth.item(c) >= threshold for c in cells)
 
     def on_map(self, at: Point) -> bool:
         x, y = self.land.grid.x, self.land.grid.y
         return x.item(0) <= at.x <= x.item(-1) and y.item(0) <= at.y <= y.item(-1)
 
     def new(self, venture: Venture, others: Field, roll: float) -> Founded:
-        """Settle on good ground, and better still where others will want to join."""
-        r, c = pick(venture.worth * (1 + np.maximum(others, 0.0) / venture.people), roll)
+        """Settle on good ground outside standing urban footprints, better where others join."""
+        worth = np.where(self.built_ground, 0.0, venture.worth)
+        usable = worth if float(worth.max()) > 0.0 else venture.worth
+        r, c = pick(usable * (1 + np.maximum(others, 0.0) / venture.people), roll)
         x, y = self.land.lines
         at = Point(x.item(r, c), y.item(r, c))
         return Founded(at, (r, c), (venture,), self.breadth(venture.people, (r, c)))

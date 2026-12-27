@@ -101,7 +101,13 @@ class Standing:
 
     def towns(self) -> tuple[Town, ...]:
         old = [
-            Town(s.id, s.centre, s.domain.population, bool(s.domain.faith_shares))
+            Town(
+                s.id,
+                s.centre,
+                s.domain.population,
+                bool(s.domain.faith_shares),
+                settlements.urban_diameter_m(s.domain),
+            )
             for s in self.places
         ]
         return (*old, *(Town(p.id, Point(p.point), p.population, devout=False) for p in self.pins))

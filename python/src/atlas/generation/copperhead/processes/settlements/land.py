@@ -83,6 +83,8 @@ class Town:
     at: Point
     population: int
     devout: bool
+    extent_m: float = 0.0
+    """Physical built-up diameter in metres, kept clear of duplicate regional foundings."""
 
     @property
     def reach_m(self) -> float:
