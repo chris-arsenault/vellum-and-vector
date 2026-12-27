@@ -73,7 +73,8 @@ def database(*, with_fixture: bool = True) -> Generator[Database]:
                 db.execute((ROOT / "python/tests/published.sql").read_bytes())
             yield db
     finally:
-        run(["docker", "rm", "-f", container], check=True)
+        # The image keeps its data in an unnamed volume, which outlives the container without -v.
+        run(["docker", "rm", "-f", "-v", container], check=True)
 
 
 def test_client(db: Database, root: Path) -> None:
