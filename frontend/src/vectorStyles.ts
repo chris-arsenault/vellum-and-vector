@@ -9,6 +9,7 @@ import { kindFamilies } from "./biomePresentation";
 import { magicPlaceStyle } from "./magicStyles";
 import { settlementStyle } from "./settlementStyles";
 import { waterStyle } from "./waterStyles";
+import { atlasColour } from "./drawnSymbols";
 
 const wellKnownMarks: Record<MagicPlaceSymbol, WellKnownName> = {
   circle: "circle",
@@ -42,7 +43,18 @@ export function defaultSymbolStyle(
 ): SymbolStyle {
   const kinds = new Set(geometries);
   const layerId = style.layerId.replace(/^vector:/, "");
-  const areas = ["ecology", "biomes", "soils", "magic", "ice", "wildlife", "resources", "hazards"];
+  const areas = [
+    "ecology",
+    "biomes",
+    "soils",
+    "magic",
+    "ice",
+    "wildlife",
+    "resources",
+    "hazards",
+    "realms",
+    "cultures",
+  ];
   if (areas.includes(layerId)) kinds.add("Polygon");
   const symbolizers: Symbolizer[] = [];
   if ([...kinds].some((kind) => kind.includes("Polygon")))
@@ -93,6 +105,27 @@ function labelling(feature: RenderFeature, style: LayerStyle): LayerStyle {
     ? { ...style, labels: false }
     : style;
 }
+function politicalRegionStyle(feature: RenderFeature, style: LayerStyle) {
+  return new Style({
+    stroke: new Stroke({ color: style.color, width: 0.7, lineDash: [6, 4] }),
+    text: style.labels
+      ? new Text({
+          text: feature.name,
+          font: "11px system-ui",
+          fill: new Fill({ color: style.color }),
+        })
+      : undefined,
+  });
+}
+function domainFeatureStyle(feature: RenderFeature, layerStyle: LayerStyle, style: LayerStyle) {
+  if (feature.kind === "settlement") return settlementStyle(feature, style);
+  if (feature.kind === "politicalRegion") return politicalRegionStyle(feature, style);
+  const family = layerStyle.layerId.replace(/^vector:/, "");
+  if (family === "realms" || feature.kind === "realm") return realmStyle(feature, style);
+  if (family === "magic" && typeof feature.attributes.rule === "string")
+    return magicPlaceStyle(feature, layerStyle);
+  return null;
+}
 export function featureStyle(
   feature: RenderFeature,
   layerStyle: LayerStyle,
@@ -101,31 +134,58 @@ export function featureStyle(
 ) {
   const style = labelling(feature, layerStyle);
   if (!matchesTextFilter(feature, style)) return [];
-  if (feature.kind === "settlement") return settlementStyle(feature, style);
-  if (feature.kind === "politicalRegion")
-    return new Style({
-      stroke: new Stroke({ color: style.color, width: 0.7, lineDash: [6, 4] }),
-      text: style.labels
-        ? new Text({
-            text: feature.name,
-            font: "11px system-ui",
-            fill: new Fill({ color: style.color }),
-          })
-        : undefined,
-    });
-  const family = layerStyle.layerId.replace(/^vector:/, "");
-  if (family === "magic" && typeof feature.attributes.rule === "string")
-    return magicPlaceStyle(feature, layerStyle);
   return (
+    domainFeatureStyle(feature, layerStyle, style) ??
     outlinedCityRoad(feature, resolution, style.color, style.labels) ??
     cityGroundStyle(feature, false, style.labels, realScale ? resolution : undefined) ??
     geographicStyle(feature, style, resolution)
   );
 }
+function realmIdentity(feature: RenderFeature) {
+  const relation = feature.relations.find((r) =>
+    ["sovereign", "controlledBy", "claimedBy", "administeredBy"].includes(r.kind)
+  )?.targetId;
+  if (relation) return relation;
+  const entityId = (feature as { entityId?: unknown }).entityId;
+  return typeof entityId === "string" && entityId ? entityId : feature.id;
+}
+function realmStyle(feature: RenderFeature, style: LayerStyle) {
+  const color = atlasColour(realmIdentity(feature));
+  const claim = feature.kind === "claim";
+  return new Style({
+    fill: new Fill({ color: color + (claim ? "28" : "52") }),
+    stroke: new Stroke({
+      color,
+      width: claim ? 1.5 : 2,
+      lineDash: claim ? [7, 5] : undefined,
+    }),
+    text: style.labels
+      ? new Text({
+          text: feature.name.toUpperCase(),
+          font: "600 12px Georgia, serif",
+          fill: new Fill({ color }),
+          stroke: new Stroke({ color: "#203739", width: 3 }),
+        })
+      : undefined,
+  });
+}
+function featureColor(feature: RenderFeature, style: LayerStyle) {
+  const route = routeVisual(feature);
+  if (route?.color) return route.color;
+  const eco = ecologicalColor(feature);
+  if (eco) return eco;
+  if (feature.layerId === "cultures") return atlasColour(realmIdentity(feature));
+  return style.color;
+}
+function featureLineDash(feature: RenderFeature) {
+  if (feature.kind === "fault") return [6, 4];
+  if (feature.layerId === "claims") return [7, 5];
+  return routeLineDash(feature);
+}
 function geographicStyle(feature: RenderFeature, style: LayerStyle, resolution: number) {
   const water = waterStyle(feature, style, resolution);
   if (water) return water;
-  const color = ecologicalColor(feature) ?? style.color;
+  const color = featureColor(feature, style);
   const result = new Style({
     text: style.labels
       ? new Text({
@@ -138,12 +198,7 @@ function geographicStyle(feature: RenderFeature, style: LayerStyle, resolution: 
     stroke: new Stroke({
       color,
       width: featureStrokeWidth(feature, resolution),
-      lineDash:
-        feature.kind === "fault"
-          ? [6, 4]
-          : feature.layerId === "claims"
-            ? [7, 5]
-            : routeLineDash(feature),
+      lineDash: featureLineDash(feature),
     }),
     fill: new Fill({ color: color + (feature.layerId === "geology" ? "18" : "64") }),
     image: new Circle({
@@ -211,11 +266,34 @@ function physicalStrokeWidth(feature: RenderFeature, resolution: number) {
   if (feature.kind !== "river") return 2;
   return channelStrokeWidth(riverWidth(feature), resolution);
 }
-/** Routes read by class: a track is thin, a road fuller, a highway bold, a lane light. */
-const routeWidths: Record<string, number> = { track: 0.9, road: 1.8, highway: 2.8, lane: 1.2 };
+/** Routes read by class and kind: highways bold, roads solid, trails dashed, water blue, veil violet. */
+interface RouteVisual {
+  color?: string;
+  width: number;
+  lineDash?: number[];
+}
+const routeVisuals: Record<string, RouteVisual> = {
+  highway: { color: "#a64532", width: 2.8 },
+  road: { width: 1.8 },
+  track: { color: "#8f7754", width: 1.0, lineDash: [4, 4] },
+  trail: { color: "#8f7754", width: 1.0, lineDash: [4, 4] },
+  river: { color: "#3b7ea1", width: 1.8 },
+  "river-route": { color: "#3b7ea1", width: 1.8 },
+  coastal: { color: "#2f6c8f", width: 1.5, lineDash: [6, 4, 2, 4] },
+  ocean: { color: "#245a7a", width: 1.3, lineDash: [2, 5] },
+  "sea-lane": { color: "#2f6c8f", width: 1.4, lineDash: [6, 4, 2, 4] },
+  lane: { width: 1.2, lineDash: [6, 6] },
+  veil: { color: "#8d5ec2", width: 2.0, lineDash: [8, 4, 2, 4] },
+  "veil-crossing": { color: "#8d5ec2", width: 2.0, lineDash: [8, 4, 2, 4] },
+};
+function routeVisual(feature: RenderFeature): RouteVisual | null {
+  if (feature.layerId !== "roads") return null;
+  const roadClass =
+    typeof feature.attributes.roadClass === "string" ? feature.attributes.roadClass : null;
+  return (roadClass && routeVisuals[roadClass]) || routeVisuals[feature.kind] || routeVisuals.road;
+}
 function routeStrokeWidth(feature: RenderFeature) {
-  if (feature.kind === "lane") return routeWidths.lane;
-  return routeWidths[String(feature.attributes.roadClass ?? "road")] ?? routeWidths.road;
+  return routeVisual(feature)?.width ?? routeVisuals.road.width;
 }
 /** A river that runs only in its wet season is a broken line; a bed with no river is dotted. */
 const seasonalDash = [8, 5],
@@ -231,12 +309,10 @@ function stretchDash(feature: RenderFeature, i: number) {
   const flowing = Math.min(Number(months[i]), Number(months[i + 1]));
   return flowing >= 11.5 ? undefined : flowing >= 0.5 ? seasonalDash : dryDash;
 }
-/** Tracks and sea lanes are broken lines; roads and highways are solid. */
+/** Trails, sea lanes and veil crossings are patterned; roads, highways and river routes are solid. */
 function routeLineDash(feature: RenderFeature) {
   if (feature.layerId === "rivers") return waterLineDash(feature);
-  if (feature.layerId !== "roads") return undefined;
-  if (feature.kind === "lane") return [6, 6];
-  return feature.attributes.roadClass === "track" ? [3, 3] : undefined;
+  return routeVisual(feature)?.lineDash;
 }
 function riverWidth(feature: RenderFeature) {
   const samples = feature.attributes.widths;

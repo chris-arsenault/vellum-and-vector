@@ -1,22 +1,10 @@
 """Kinds of country a world offers, as people who must live there would judge them."""
 
 from dataclasses import dataclass
-from enum import StrEnum
 from functools import cached_property
 from math import acos, cos, exp, hypot, pi, tanh
 
-
-class Craft(StrEnum):
-    """The seven magics, as something people can practise."""
-
-    FIRE = "Fire"
-    AURORA = "Aurora"
-    PRESSURE = "Pressure"
-    GREENWOOD = "Greenwood"
-    SALT = "Salt"
-    VEIL = "Veil"
-    HALLOWED = "Hallowed"
-
+from atlas.generation.materials.rock import MagicSystem as Craft
 
 # Crops grow while the air is warmer than this.
 GROWING_C = 5.0

@@ -297,6 +297,34 @@ and add `--region PATH` for a map refined from it. Sheets go to
 
 The rules are in [Biogeography in Copperhead](../copperhead-biogeography.md).
 
+## Civilization (Cultures, Settlements & Realms)
+
+Inspect M1 (`cultures`), M2 (`settlements`), and M3 (`realms`) on any finished Copperhead
+checkpoint (`World` or published `Saved` pack). To compare the canonical `SUBDIVISION = 25`
+(`×5` linear per level) multi-scale pyramid — `1×` world, `5×` region, `25×` nested
+(`1×→5×→25×`), and `25×` direct (`1×→25×`) — on identical ground, build and cache the
+pyramid once with `civilization-scales` (or pass `--prepare-scales --resume` to `realms`):
+
+```sh
+scripts/science civilization-scales --checkpoint WORLD.ckpt --out .artifacts/noise-lab/out/civ-scales --resume
+scripts/science cultures --checkpoint WORLD.ckpt --region REGION.ckpt --finer THROUGH.ckpt STRAIGHT.ckpt
+scripts/science settlements --checkpoint WORLD.ckpt --region REGION.ckpt --finer THROUGH.ckpt STRAIGHT.ckpt
+scripts/science realms --checkpoint WORLD.ckpt --region REGION.ckpt --finer THROUGH.ckpt STRAIGHT.ckpt
+```
+
+When `--focus X_M Y_M` is omitted, `civilization-scales` automatically picks a populated
+coastal or border centre. Sheets go to `.artifacts/noise-lab/out/{cultures,settlements,realms}`.
+
+| Command       | Sheet / Artifact           | What to look for                                                                                           |
+| ------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `cultures`    | `cultures_domain.png`      | 28-dim PCA domain space, livelihood × authority × magic matrix, faith traditions/roles and origin/seat map |
+| `cultures`    | `cultures_scales.png`      | World cast preservation, regional folk branches, local sects and origins across `1× / 5× / 25×`            |
+| `settlements` | `settlements_world.png`    | Hillshaded settlement map sized by Zipf population & colored by role, plus Zipf slope, role and tier bars  |
+| `settlements` | `settlements_scales.png`   | 4-panel `1× / 5× / 25× Nested / 25× Direct` showing inherited parent hubs vs new towns/outposts & density  |
+| `realms`      | `realms_atlas.png`         | 4-panel atlas: Realms & Ways (with interior lake holes preserved), Cultural Mix, Faith Mix, Trade & Wealth |
+| `realms`      | `realms_scales.png`        | 4-panel `1× / 5× / 25× Nested / 25× Direct` borders, coastline/lake holes, inherited trunk vs feeder ways  |
+| `realms`      | `civilization_scales.json` | Quantitative cross-scale preservation, density ratio, nested-vs-direct IoU and water-leak metrics          |
+
 ## River mouths and former shores
 
 Run `scripts/science mouths --seed 7` and open

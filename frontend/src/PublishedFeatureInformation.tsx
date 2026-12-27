@@ -34,6 +34,12 @@ export function PublishedFeatureInformation({
     </section>
   );
 }
+function featureAreaKm2(feature: PublishedFeature): number | null {
+  const raw = feature.catalog.values.areaKm2 ?? feature.attributes.areaKm2;
+  if (raw === null || raw === undefined || raw === "") return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
 function FeatureLocation({
   map,
   feature,
@@ -41,6 +47,7 @@ function FeatureLocation({
 }: Pick<Parameters<typeof PublishedFeatureInformation>[0], "map" | "feature" | "region">) {
   const footprint = feature.footprint ?? feature.geometry;
   const enclosed = ["Polygon", "MultiPolygon"].includes(footprint.type);
+  const areaKm2 = enclosed ? featureAreaKm2(feature) : null;
   return (
     <>
       <p className="eyebrow">
@@ -54,10 +61,10 @@ function FeatureLocation({
         </dd>
         <dt>Map</dt>
         <dd>{map.name}</dd>
-        {enclosed && (
+        {areaKm2 !== null && (
           <>
             <dt>Area</dt>
-            <dd>{Number(feature.catalog.values.areaKm2).toLocaleString()} km²</dd>
+            <dd>{areaKm2.toLocaleString()} km²</dd>
           </>
         )}
       </dl>

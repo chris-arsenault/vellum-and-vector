@@ -12,7 +12,17 @@ from pydantic.json_schema import JsonSchemaMode
 
 from atlas.contracts import RECORD, Contract, Record
 
-Group = Literal["ground", "continents", "landforms", "magic", "towns", "maps", "v2"]
+Group = Literal[
+    "ground",
+    "continents",
+    "landforms",
+    "magic",
+    "peoples",
+    "towns",
+    "realms",
+    "maps",
+    "v2",
+]
 
 DEFINITIONS = TypeAdapter(dict[str, Record])
 RECORDS = TypeAdapter(list[Record])

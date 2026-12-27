@@ -80,6 +80,10 @@ class People:
     def pervasive_craft_key(self) -> str | None:
         return self.magic.pervasive_key
 
+    def habitat_fit(self, land: Land) -> float:
+        """How well a local land matches this people's cultural habitat affinity."""
+        return self.affinity.habitat_fit(land)
+
     def domain_vector(self) -> tuple[float, ...]:
         """Normalized position in cultural domain space across all nine domains."""
         live = self.livelihood
@@ -234,6 +238,10 @@ class Placed:
     @property
     def parent(self) -> UUID | None:
         return self.people.parent
+
+    def habitat_fit(self, land: Land) -> float:
+        """How well a local land matches this people's cultural habitat affinity."""
+        return self.people.habitat_fit(land)
 
     @property
     def partners(self) -> tuple[NeighborLink, ...]:

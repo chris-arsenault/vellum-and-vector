@@ -8,21 +8,27 @@ import numpy as np
 from scipy import ndimage as ndi
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
-from shapely import LineString, MultiLineString
+from shapely import LineString, MultiLineString, Point
 from shapely.geometry.base import BaseGeometry
 
-from atlas.generation.copperhead.arrays import XY, Field, Mask
+from atlas.generation.copperhead.arrays import XY, Field, Mask, key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
-from atlas.generation.copperhead.catalogues.realms import RealmsControls
+from atlas.generation.copperhead.catalogues.realms import (
+    RIVER_WAY_MIN_SHARE,
+    RealmsControls,
+    WayMedium,
+)
 from atlas.generation.copperhead.chance import fields
 from atlas.generation.copperhead.products.settlements import Settlement, Settlements
+from atlas.generation.copperhead.scale import Scale
+from atlas.generation.copperhead.spatial import cut_at_seam
 from atlas.generation.copperhead.subjects import Subject
 
 from .ground import METRES_PER_KM, RealmGround
 
 TARGET_ROUTING_NODES = 65_000
 LAND_BASE_KM_PER_DAY = 32.0
-RIVER_SPEED_GAIN = 2.45
+RIVER_SPEED_GAIN = 2.65
 COASTAL_KM_PER_DAY = 105.0
 OCEAN_KM_PER_DAY = 128.0
 HARBOR_EMBARK_DAYS = 1.15
@@ -30,16 +36,29 @@ SHORE_EMBARK_DAYS = 11.5
 # Glaciated land is traversable cold fantasy ground (not an impassable void); sea ice blocks ships.
 ICE_LAND_PENALTY = 2.25
 ICE_SEA_PENALTY = 14.0
+PERIMETER_BORDER_CELLS = 2
+PERIMETER_PENALTY = 6.0
 COLD_PASS_HEIGHT_M = 850.0
 VEIL_REACH_KM = 240.0
 VEIL_TRANSIT_DAYS = 1.6
 GABRIEL_POWER = 1.92
 GABRIEL_SLACK = 1.00
+# Neighbours tried at once. This changes speed only.
+GABRIEL_BATCH = 32
 COASTAL_SHELF_KM = 115.0
 MIN_PAIR_COUNT = 2
 MIN_SMOOTH_POINTS = 3
 SEA_SMOOTH_PASSES = 3
-LAND_SMOOTH_PASSES = 2
+LAND_SMOOTH_PASSES = 3
+RIVER_SMOOTH_PASSES = 2
+LAND_SIMPLIFY_STEPS = 0.90
+RIVER_SIMPLIFY_STEPS = 0.65
+SEA_SIMPLIFY_STEPS = 1.80
+SEA_ENDPOINT_GUARD_STEPS = 1.25
+RIVER_CHANNEL_NAV_MIN = 0.15
+RIVER_CHANNEL_GAIN = 3.5
+RIVER_OFF_CHANNEL_PENALTY = 4.5
+RIVER_RETRACE_DETOUR_MAX = 1.65
 RIVER_NAV_CORRIDOR_MIN = 0.22
 RIVER_BRIDGE_MIN = 0.25
 HAZARD_NOTE_MIN = 0.22
@@ -47,6 +66,10 @@ SEA_STORM_SHARE_MIN = 0.50
 SEA_STORM_HAZARD_MIN = 0.35
 SEA_MASK_MIN_SHARE = 0.08
 PORT_HARBOR_MIN = 0.50
+MAJOR_PORT_POP_MIN = 25_000
+SPOKE_DETOUR_RATIO = 1.25
+MIN_SEG_LEN_M = 1e-9
+MEDIUM_SNAP_RADIUS = 12
 NEIGHBORS: tuple[tuple[int, int, float], ...] = (
     (-1, 0, 1.0),
     (1, 0, 1.0),
@@ -92,6 +115,7 @@ class RoutingGrid:
     magic_aurora: Field
     magic_greenwood: Field
     magic_hallowed: Field
+    chart: Scale
 
     @property
     def size(self) -> int:
@@ -104,9 +128,55 @@ class RoutingGrid:
         row = int(np.clip(round((point[1] - float(self.y[0])) / step_m), 0, self.rows - 1))
         return row * self.cols + col
 
+    def covers(self, point: Point) -> bool:
+        """Whether a place stands on this grid, give or take half a cell."""
+        half = self.step_km * METRES_PER_KM / 2
+        east = self.x.item(0) - half <= point.x <= self.x.item(-1) + half
+        return east and self.y.item(0) - half <= point.y <= self.y.item(-1) + half
+
     def xy_of(self, node: int) -> XY:
         row, col = divmod(node, self.cols)
         return float(self.x[col]), float(self.y[row])
+
+    def flat_land(self) -> Mask:
+        """Flattened boolean land mask aligned with CSR graph node indices."""
+        return self.land.ravel()
+
+    def nearest_medium_node(self, pt: XY, *, want_land: bool) -> int | None:
+        """Find the nearest routing node matching the requested land/sea medium."""
+        base = self.node_of(pt)
+        r0, c0 = divmod(base, self.cols)
+        if bool(self.land[r0, c0]) is want_land:
+            return base
+        for radius in range(1, MEDIUM_SNAP_RADIUS + 1):
+            found = self._ring_medium_node(r0, c0, radius, want_land=want_land)
+            if found is not None:
+                return found
+        return None
+
+    def _ring_medium_node(self, r0: int, c0: int, radius: int, *, want_land: bool) -> int | None:
+        best_node: int | None = None
+        best_d2 = 2 * radius * radius + 1
+        for dr, dc in _ring_offsets(radius):
+            nr = r0 + dr
+            if not (0 <= nr < self.rows):
+                continue
+            nc = (c0 + dc) % self.cols if self.wraps else c0 + dc
+            if not (0 <= nc < self.cols):
+                continue
+            if bool(self.land[nr, nc]) is want_land and dr * dr + dc * dc < best_d2:
+                best_d2 = dr * dr + dc * dc
+                best_node = nr * self.cols + nc
+        return best_node
+
+
+def _ring_offsets(radius: int) -> list[tuple[int, int]]:
+    return [
+        (dr, dc)
+        for dr in range(-radius, radius + 1)
+        for dc in range(-radius, radius + 1)
+        if max(abs(dr), abs(dc)) == radius
+    ]
 
 
 @dataclass(frozen=True)
@@ -150,6 +220,7 @@ class _RoutingContext:
 
     ground: RealmGround
     rgrid: RoutingGrid
+    graph: csr_matrix
     resolved: tuple[Subject[Settlement], ...]
     nodes: tuple[int, ...]
     pair_days: Field
@@ -182,7 +253,7 @@ def build_travel_network(
     )
     pair_days = np.asarray(dist_matrix[:, node_arr], dtype=np.float64)
     veil_edges = _veil_shortcuts(ground, resolved, pair_days)
-    ctx = _RoutingContext(ground, rgrid, resolved, nodes, pair_days)
+    ctx = _RoutingContext(ground, rgrid, graph, resolved, nodes, pair_days)
     corridors = _extract_corridors(ctx, predecessors, veil_edges)
     return TravelNetwork(
         grid=rgrid,
@@ -237,13 +308,22 @@ def _downsample_grid(ground: RealmGround, seed: int) -> RoutingGrid:
     shelf_iters = max(2, round(COASTAL_SHELF_KM / max(10.0, step_km)))
     coastal_sea = (~land) & ndi.binary_dilation(land, iterations=shelf_iters)
 
-    # Multi-scale correlated passability field (broad + fine octaves) for organic sweeping paths.
+    # Multi-scale correlated passability field scaled continuously from map span and grid step.
     xx, yy = np.meshgrid(x, y)
     pts = np.column_stack((xx.ravel(), yy.ravel()))
-    broad_m = max(ground.step_m * 36.0, 620_000.0)
-    fine_m = max(ground.step_m * 11.0, 180_000.0)
-    w_broad = fields("realms.travel.broad", [seed % 2**64], pts, broad_m, 3).reshape(len(y), len(x))
-    w_fine = fields("realms.travel.fine", [seed % 2**64], pts, fine_m, 3).reshape(len(y), len(x))
+    step_m = step_km * METRES_PER_KM
+    map_span_m = sqrt(max(1.0, (len(x) * step_m) * (len(y) * step_m)))
+    broad_m = max(step_m * 24.0, 0.28 * map_span_m)
+    fine_m = max(step_m * 8.0, 0.085 * map_span_m)
+    chart = ground.effective_chart()
+    k_broad = key(seed, "realms.travel.broad")
+    k_fine = key(seed, "realms.travel.fine")
+    w_broad = chart.sample(
+        pts, lambda q: fields("realms.travel.broad", [k_broad], q, broad_m, 3)[0]
+    ).reshape(len(y), len(x))
+    w_fine = chart.sample(
+        pts, lambda q: fields("realms.travel.fine", [k_fine], q, fine_m, 3)[0]
+    ).reshape(len(y), len(x))
     wander = np.clip(1.0 + 0.22 * w_broad + 0.14 * w_fine, 0.68, 1.38)
 
     return RoutingGrid(
@@ -276,6 +356,7 @@ def _downsample_grid(ground: RealmGround, seed: int) -> RoutingGrid:
         magic_aurora=ground.magic_field(Craft.AURORA)[np.ix_(r_idx, c_idx)],
         magic_greenwood=ground.magic_field(Craft.GREENWOOD)[np.ix_(r_idx, c_idx)],
         magic_hallowed=ground.magic_field(Craft.HALLOWED)[np.ix_(r_idx, c_idx)],
+        chart=chart,
     )
 
 
@@ -371,6 +452,19 @@ def _neighbor_slices(
     return sr, sc, sr + dr, sc + dc
 
 
+def _perimeter_mask(rgrid: RoutingGrid) -> Mask | None:
+    """Flag outer border cells on non-wrapping grids so regional roads stay off crop edges."""
+    min_dim = 2 * PERIMETER_BORDER_CELLS + 1
+    if rgrid.wraps or rgrid.rows < min_dim or rgrid.cols < min_dim:
+        return None
+    mask = np.zeros((rgrid.rows, rgrid.cols), dtype=bool)
+    mask[:PERIMETER_BORDER_CELLS, :] = True
+    mask[-PERIMETER_BORDER_CELLS:, :] = True
+    mask[:, :PERIMETER_BORDER_CELLS] = True
+    mask[:, -PERIMETER_BORDER_CELLS:] = True
+    return mask
+
+
 def _assemble_sparse_graph(
     rgrid: RoutingGrid,
     harbor_mask: Mask,
@@ -379,6 +473,7 @@ def _assemble_sparse_graph(
     """Assemble vectorized 8-neighbor directed CSR graph encoding land, glacier, river & sea."""
     n_nodes = rgrid.size
     land_cell, sea_cell = _cell_impedances(rgrid, controls)
+    perimeter = _perimeter_mask(rgrid)
     src_chunks: list[np.ndarray] = []
     dst_chunks: list[np.ndarray] = []
     wt_chunks: list[np.ndarray] = []
@@ -414,6 +509,9 @@ def _assemble_sparse_graph(
         both_land = s_land & t_land
         both_sea = (~s_land) & (~t_land)
         weight = np.where(both_land, land_cost, np.where(both_sea, sea_cost, coast_cost))
+        if perimeter is not None:
+            on_edge = perimeter[sr, sc] | perimeter[tr, tc]
+            weight = np.where(on_edge, weight * PERIMETER_PENALTY, weight)
 
         src_chunks.append((sr * rgrid.cols + sc).ravel())
         dst_chunks.append((tr * rgrid.cols + tc).ravel())
@@ -422,6 +520,30 @@ def _assemble_sparse_graph(
     return csr_matrix(
         (np.concatenate(wt_chunks), (np.concatenate(src_chunks), np.concatenate(dst_chunks))),
         shape=(n_nodes, n_nodes),
+        dtype=np.float64,
+    )
+
+
+def river_biased_subgraph(rgrid: RoutingGrid, graph: csr_matrix) -> csr_matrix:
+    """Land-only routing graph strongly hugging navigable river channels without crossing lakes."""
+    coo = graph.tocoo()
+    flat_land = rgrid.flat_land()
+    keep = flat_land[coo.row] & flat_land[coo.col]
+    rows = coo.row[keep]
+    cols = coo.col[keep]
+    flat_river = rgrid.river_nav.ravel()
+    r_u = flat_river[rows]
+    r_v = flat_river[cols]
+    on_river = (r_u > RIVER_CHANNEL_NAV_MIN) & (r_v > RIVER_CHANNEL_NAV_MIN)
+    r_min = np.minimum(r_u, r_v)
+    river_mult = np.where(
+        on_river,
+        1.0 / (1.0 + RIVER_CHANNEL_GAIN * r_min),
+        RIVER_OFF_CHANNEL_PENALTY,
+    )
+    return csr_matrix(
+        (coo.data[keep] * river_mult, (rows, cols)),
+        shape=graph.shape,
         dtype=np.float64,
     )
 
@@ -457,21 +579,63 @@ def _veil_shortcuts(
 
 
 def _gabriel_pairs(n: int, sym: Field) -> set[tuple[int, int]]:
+    """Join two places directly when no third place lies more or less between them."""
     pairs: set[tuple[int, int]] = set()
+    power = sym**GABRIEL_POWER
+    slack = GABRIEL_SLACK**GABRIEL_POWER
     for i in range(n):
-        for j in range(i + 1, n):
-            dij = float(sym[i, j])
-            if not np.isfinite(dij) or dij <= 0.0:
-                continue
-            limit = (GABRIEL_SLACK * dij) ** GABRIEL_POWER
-            blocked = any(
-                (float(sym[i, k]) ** GABRIEL_POWER + float(sym[k, j]) ** GABRIEL_POWER) < limit
-                for k in range(n)
-                if k not in (i, j)
-            )
-            if not blocked:
-                pairs.add((i, j))
+        later = np.arange(i + 1, n)
+        days = sym[i, i + 1 :]
+        open_to = later[np.isfinite(days) & (days > 0.0)]
+        # Near neighbours stand between most pairs, so trying them first settles nearly all.
+        order = np.argsort(sym[i], kind="stable")
+        order = order[order != i]
+        for start in range(0, n, GABRIEL_BATCH):
+            between = order[start : start + GABRIEL_BATCH]
+            if not open_to.size or not between.size:
+                break
+            via = power[i, between][:, None] + power[np.ix_(between, open_to)]
+            via[between[:, None] == open_to] = np.inf
+            open_to = open_to[via.min(axis=0) >= slack * power[i, open_to]]
+        pairs.update((i, j) for j in open_to.tolist())
     return pairs
+
+
+def _selected_shortest_days(
+    n: int,
+    sym: Field,
+    selected: set[tuple[int, int]],
+    source: int,
+) -> np.ndarray:
+    """Compute shortest travel days from source over the currently selected corridor network."""
+    if not selected:
+        return np.full(n, np.inf, dtype=np.float64)
+    rows: list[int] = []
+    cols: list[int] = []
+    wts: list[float] = []
+    for u, v in selected:
+        w = float(sym[u, v])
+        if np.isfinite(w) and w > 0.0:
+            rows.extend((u, v))
+            cols.extend((v, u))
+            wts.extend((w, w))
+    net = csr_matrix((wts, (rows, cols)), shape=(n, n), dtype=np.float64)
+    return np.asarray(dijkstra(net, directed=False, indices=source), dtype=np.float64)
+
+
+def _is_valid_spoke_target(
+    i: int,
+    j: int,
+    selected: set[tuple[int, int]],
+    dist_info: tuple[float, float, float],
+) -> bool:
+    """True when port j is a non-redundant trans-oceanic spoke candidate from port i."""
+    direct_days, existing_days, horizon = dist_info
+    if j == i or (min(i, j), max(i, j)) in selected:
+        return False
+    if not np.isfinite(direct_days) or direct_days >= horizon:
+        return False
+    return existing_days > SPOKE_DETOUR_RATIO * direct_days
 
 
 def _add_harbor_spokes(
@@ -480,25 +644,32 @@ def _add_harbor_spokes(
     selected: set[tuple[int, int]],
     rgrid: RoutingGrid,
 ) -> None:
-    """Add prominence-scaled direct maritime spokes cleanly inside Pass 1 before trade & realms."""
-    harbor_idx = [i for i, subj in enumerate(resolved) if subj.domain.is_port(PORT_HARBOR_MIN)]
-    if len(harbor_idx) < MIN_PAIR_COUNT:
+    """Add at most 1 non-redundant trans-oceanic trunk spoke per major urban port."""
+    major_ports = sorted(
+        (
+            i
+            for i, subj in enumerate(resolved)
+            if subj.domain.population >= MAJOR_PORT_POP_MIN and subj.domain.is_port(PORT_HARBOR_MIN)
+        ),
+        key=lambda i: (-resolved[i].domain.population, str(resolved[i].id)),
+    )
+    if len(major_ports) < MIN_PAIR_COUNT:
         return
     world_km = float(rgrid.cols) * rgrid.step_km
-    base_horizon = max(14.0, (0.38 * world_km) / OCEAN_KM_PER_DAY)
-    max_pop = max(float(resolved[i].domain.population) for i in harbor_idx) or 1.0
-    for i in harbor_idx:
-        st = resolved[i].domain
-        prominence = 0.55 * (st.population / max_pop) ** 0.35 + 0.45 * st.supports.harbor
-        spoke_budget = max(1, round(0.8 + 2.0 * prominence))
-        horizon = base_horizon * (0.70 + 0.55 * prominence)
+    horizon = max(14.0, (0.42 * world_km) / OCEAN_KM_PER_DAY)
+    n = len(resolved)
+    for i in major_ports:
+        existing = _selected_shortest_days(n, sym, selected, i)
         candidates = sorted(
             (float(sym[i, j]), j)
-            for j in harbor_idx
-            if j != i and np.isfinite(sym[i, j]) and float(sym[i, j]) < horizon
+            for j in major_ports
+            if _is_valid_spoke_target(
+                i, j, selected, (float(sym[i, j]), float(existing[j]), horizon)
+            )
         )
-        for _, j in candidates[:spoke_budget]:
-            selected.add((min(i, j), max(i, j)))
+        if candidates:
+            _, best_j = candidates[0]
+            selected.add((min(i, best_j), max(i, best_j)))
 
 
 def _extract_corridors(
@@ -515,6 +686,7 @@ def _extract_corridors(
     _ensure_mst(n, sym, selected)
     _add_harbor_spokes(ctx.resolved, sym, selected, ctx.rgrid)
 
+    river_graph_box: list[csr_matrix | None] = [None]
     corridors: list[RoutedCorridor] = []
     for i, j in sorted(selected):
         veil_strength = veil_edges.get((i, j), 0.0)
@@ -526,7 +698,7 @@ def _extract_corridors(
         path_nodes = _reconstruct_nodes(predecessors[i], ctx.nodes[i], ctx.nodes[j])
         if len(path_nodes) < MIN_PAIR_COUNT:
             continue
-        corridors.append(_measure_corridor(ctx, i, j, path_nodes))
+        corridors.append(_measure_corridor(ctx, i, j, path_nodes, river_graph_box))
     return tuple(corridors)
 
 
@@ -545,12 +717,9 @@ def _ensure_mst(n: int, sym: Field, selected: set[tuple[int, int]]) -> None:
         if ri != rj:
             parent[ri] = rj
 
-    edges = sorted(
-        (float(sym[i, j]), i, j)
-        for i in range(n)
-        for j in range(i + 1, n)
-        if np.isfinite(sym[i, j]) and (i, j) not in selected
-    )
+    part = np.array([find(i) for i in range(n)])
+    rows, cols = np.nonzero(np.triu(np.isfinite(sym) & (part[:, None] != part), 1))
+    edges = sorted(zip(sym[rows, cols].tolist(), rows.tolist(), cols.tolist(), strict=True))
     for _, i, j in edges:
         ri, rj = find(i), find(j)
         if ri != rj:
@@ -585,11 +754,7 @@ def _build_veil_corridor(
     p1 = (float(first.centre.x), float(first.centre.y))
     p2 = (float(second.centre.x), float(second.centre.y))
     dist_km = ground.wrapped_distance_km(p1, p2)
-    geom = _wrapped_geometry(
-        (p1, p2),
-        (ground.wraps, ground.period, ground.step_m),
-        passes=LAND_SMOOTH_PASSES,
-    )
+    geom = _split_wrapped_runs((p1, p2), ground.effective_chart())
     return RoutedCorridor(
         first=first.id,
         second=second.id,
@@ -624,7 +789,7 @@ class _PathStats:
     has_bridge: bool
 
 
-def _accumulate_path_stats(
+def accumulate_path_stats(
     ground: RealmGround,
     rgrid: RoutingGrid,
     path_nodes: tuple[int, ...],
@@ -677,19 +842,68 @@ def _accumulate_path_stats(
     )
 
 
+def _corridor_medium(stats: _PathStats) -> WayMedium:
+    denom = max(1.0, stats.total_km)
+    sea_share = (stats.coastal_km + stats.ocean_km) / denom
+    if (
+        sea_share >= SEA_MASK_MIN_SHARE
+        and sea_share >= 0.25 * (stats.land_km + stats.river_km) / denom
+    ):
+        return WayMedium.SEA
+    river_share = stats.river_km / denom
+    land_share = stats.land_km / denom
+    if river_share >= RIVER_WAY_MIN_SHARE and river_share >= land_share:
+        return WayMedium.RIVER
+    return WayMedium.LAND
+
+
+def _retrace_riverway(
+    ctx: _RoutingContext,
+    src_node: int,
+    dst_node: int,
+    base_stats: _PathStats,
+    river_graph_box: list[csr_matrix | None],
+) -> tuple[tuple[int, ...], _PathStats] | None:
+    """Re-trace a riverway strictly along land + navigable river cells, never crossing lakes/bays."""
+    if river_graph_box[0] is None:
+        river_graph_box[0] = river_biased_subgraph(ctx.rgrid, ctx.graph)
+    _, preds = dijkstra(
+        river_graph_box[0],
+        directed=True,
+        indices=src_node,
+        return_predecessors=True,
+    )
+    r_nodes = _reconstruct_nodes(preds, src_node, dst_node)
+    if len(r_nodes) < MIN_PAIR_COUNT:
+        return None
+    r_stats = accumulate_path_stats(ctx.ground, ctx.rgrid, r_nodes)
+    had_water = (base_stats.coastal_km + base_stats.ocean_km) > 0.0
+    if had_water or r_stats.total_km <= base_stats.total_km * RIVER_RETRACE_DETOUR_MAX:
+        return r_nodes, r_stats
+    return None
+
+
 def _measure_corridor(
     ctx: _RoutingContext,
     i: int,
     j: int,
     path_nodes: tuple[int, ...],
+    river_graph_box: list[csr_matrix | None],
 ) -> RoutedCorridor:
     """Measure physical mode shares, hazard exposure, relief and clean sweeping geometry."""
     first, second = ctx.resolved[i], ctx.resolved[j]
     p_start = (float(first.centre.x), float(first.centre.y))
     p_end = (float(second.centre.x), float(second.centre.y))
-    coords = (p_start, *(ctx.rgrid.xy_of(n) for n in path_nodes[1:-1]), p_end)
-    stats = _accumulate_path_stats(ctx.ground, ctx.rgrid, path_nodes)
+    stats = accumulate_path_stats(ctx.ground, ctx.rgrid, path_nodes)
+    medium = _corridor_medium(stats)
 
+    if medium is WayMedium.RIVER:
+        retraced = _retrace_riverway(ctx, ctx.nodes[i], ctx.nodes[j], stats, river_graph_box)
+        if retraced is not None:
+            path_nodes, stats = retraced
+            medium = _corridor_medium(stats)
+
+    coords = (p_start, *(ctx.rgrid.xy_of(n) for n in path_nodes[1:-1]), p_end)
     denom = max(1.0, stats.total_km)
     sample_pts = coords[:: max(1, len(coords) // 10)]
     hazard_note = (
@@ -703,17 +917,7 @@ def _measure_corridor(
     ):
         hazard_note = "Storm belt"
 
-    is_sea = (
-        sea_share >= SEA_MASK_MIN_SHARE
-        and sea_share >= 0.25 * (stats.land_km + stats.river_km) / denom
-    )
-    passes = SEA_SMOOTH_PASSES if is_sea else LAND_SMOOTH_PASSES
-    geom = _wrapped_geometry(
-        coords,
-        (ctx.rgrid.wraps, ctx.rgrid.period, ctx.rgrid.step_km * METRES_PER_KM),
-        passes=passes,
-        land_guard=(ctx.rgrid if is_sea else None),
-    )
+    geom = smooth_cartographic_path(coords, ctx.rgrid, medium)
     return RoutedCorridor(
         first=first.id,
         second=second.id,
@@ -735,85 +939,161 @@ def _measure_corridor(
     )
 
 
-def _wrapped_geometry(
+def _split_wrapped_runs(
     coords: tuple[XY, ...],
-    wrap_spec: tuple[bool, float | None, float],
-    *,
-    passes: int = LAND_SMOOTH_PASSES,
-    land_guard: RoutingGrid | None = None,
+    chart: Scale,
 ) -> BaseGeometry:
-    """Split a polyline at longitude-wrap jumps and smooth while respecting land/water topology."""
-    wraps, period, step_m = wrap_spec
     if len(coords) < MIN_PAIR_COUNT:
         return LineString(coords)
-    runs: list[list[XY]] = [[coords[0]]]
-    half_period = 0.5 * period if (wraps and period and period > 0.0) else None
-    for pt in coords[1:]:
-        prev = runs[-1][-1]
-        if half_period is not None and abs(pt[0] - prev[0]) > half_period:
-            runs.append([pt])
-        else:
-            runs[-1].append(pt)
-    lines: list[LineString] = []
-    for run in runs:
-        if len(run) < MIN_PAIR_COUNT:
-            continue
-        lines.append(LineString(_safe_smooth_run(run, passes, step_m, land_guard)))
+    runs = _wrap_runs(coords, chart)
+    lines = [LineString(run) for run in runs if len(run) >= MIN_PAIR_COUNT]
     if not lines:
         return LineString([coords[0], coords[-1]])
     return lines[0] if len(lines) == 1 else MultiLineString(lines)
 
 
-def _safe_smooth_run(
+def _wrap_runs(coords: tuple[XY, ...], chart: Scale) -> list[list[XY]]:
+    if not chart.cylindrical:
+        return [list(coords)]
+    pieces = cut_at_seam(np.array(coords), chart.bounds[0], chart.width)
+    return [[(x, y) for x, y in piece.tolist()] for piece in pieces]
+
+
+def smooth_cartographic_path(
+    coords: tuple[XY, ...],
+    rgrid: RoutingGrid,
+    medium: WayMedium,
+) -> BaseGeometry:
+    """Split at wrap jumps and apply medium-guarded DP + Chaikin cartographic smoothing."""
+    if len(coords) < MIN_PAIR_COUNT:
+        return LineString(coords)
+    runs = _wrap_runs(coords, rgrid.chart)
+    lines: list[LineString] = []
+    for run in runs:
+        if len(run) < MIN_PAIR_COUNT:
+            continue
+        lines.append(LineString(smooth_cartographic_run(run, rgrid, medium)))
+    if not lines:
+        return LineString([coords[0], coords[-1]])
+    return lines[0] if len(lines) == 1 else MultiLineString(lines)
+
+
+def smooth_cartographic_run(
     run: list[XY],
-    passes: int,
-    step_m: float,
-    land_guard: RoutingGrid | None,
+    rgrid: RoutingGrid,
+    medium: WayMedium,
 ) -> list[XY]:
-    """Smooth a run while rejecting any sea-lane simplification/Chaikin bend that clips dry land."""
-    if land_guard is None:
-        return _smooth_run(run, passes)
-    if len(run) >= MIN_SMOOTH_POINTS:
-        simp = LineString(run).simplify(0.85 * step_m, preserve_topology=False)
-        cand = _smooth_run([(float(px), float(py)) for px, py in simp.coords], passes)
-        if not _clips_dry_land(cand, land_guard):
-            return cand
-        gentle = _smooth_run(run, 1)
-        if not _clips_dry_land(gentle, land_guard):
-            return gentle
-    return run
+    """Simplify grid staircases and apply locally medium-guarded Chaikin corner-cutting."""
+    if len(run) < MIN_SMOOTH_POINTS or medium is WayMedium.VEIL:
+        return run
+    step_m = rgrid.step_km * METRES_PER_KM
+    want_land = medium is not WayMedium.SEA
+    if medium is WayMedium.SEA:
+        tol_m = SEA_SIMPLIFY_STEPS * step_m
+        passes = SEA_SMOOTH_PASSES
+    elif medium is WayMedium.RIVER:
+        tol_m = RIVER_SIMPLIFY_STEPS * step_m
+        passes = RIVER_SMOOTH_PASSES
+    else:
+        tol_m = LAND_SIMPLIFY_STEPS * step_m
+        passes = LAND_SMOOTH_PASSES
+    guard = _MediumGuard(rgrid, run[0], run[-1], step_m, want_land=want_land)
+    simplified = _guarded_dp_simplify(run, tol_m, guard)
+    return _guarded_chaikin(simplified, passes, guard)
 
 
-def _clips_dry_land(pts: list[XY], rgrid: RoutingGrid) -> bool:
-    """True if interior segments of a sea polyline cut across dry land cells."""
-    if len(pts) <= MIN_SMOOTH_POINTS:
-        return False
-    # Skip exact first/last endpoints (harbor cities sit on the shoreline cell).
-    for idx in range(1, len(pts) - 2):
-        x0, y0 = pts[idx]
-        x1, y1 = pts[idx + 1]
-        for frac in (0.25, 0.5, 0.75):
-            node = rgrid.node_of((x0 + frac * (x1 - x0), y0 + frac * (y1 - y0)))
-            r, c = divmod(node, rgrid.cols)
-            if bool(rgrid.land[r, c]):
+@dataclass(frozen=True)
+class _MediumGuard:
+    """Checks that smoothed points and chords stay in their required land/sea medium."""
+
+    rgrid: RoutingGrid
+    start: XY
+    end: XY
+    step_m: float
+    want_land: bool
+
+    def point_ok(self, pt: XY) -> bool:
+        if not self.want_land:
+            skip_m = self.step_m * SEA_ENDPOINT_GUARD_STEPS
+            if (
+                sqrt((pt[0] - self.start[0]) ** 2 + (pt[1] - self.start[1]) ** 2) <= skip_m
+                or sqrt((pt[0] - self.end[0]) ** 2 + (pt[1] - self.end[1]) ** 2) <= skip_m
+            ):
                 return True
-    return False
+        node = self.rgrid.node_of(pt)
+        r, c = divmod(node, self.rgrid.cols)
+        return bool(self.rgrid.land[r, c]) is self.want_land
+
+    def segment_ok(self, a: XY, b: XY) -> bool:
+        dist = sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)
+        samples = max(3, int(dist / max(1.0, 0.40 * self.step_m)) + 1)
+        for k in range(1, samples):
+            t = k / samples
+            pt = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+            if not self.point_ok(pt):
+                return False
+        return True
 
 
-def _smooth_run(run: list[XY], passes: int) -> list[XY]:
-    """Multi-pass Chaikin corner-cutting keeping exact start and end coordinates."""
-    cur = run
+def _perp_distance(pt: XY, a: XY, b: XY) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    denom = sqrt(dx * dx + dy * dy)
+    if denom <= MIN_SEG_LEN_M:
+        return sqrt((pt[0] - a[0]) ** 2 + (pt[1] - a[1]) ** 2)
+    return abs(dy * pt[0] - dx * pt[1] + b[0] * a[1] - b[1] * a[0]) / denom
+
+
+def _guarded_dp_simplify(pts: list[XY], tol_m: float, guard: _MediumGuard) -> list[XY]:
+    """Iterative Douglas-Peucker that refuses any simplified chord clipping the wrong medium."""
+    n = len(pts)
+    if n < MIN_SMOOTH_POINTS:
+        return pts
+    keep = [False] * n
+    keep[0] = True
+    keep[-1] = True
+    stack: list[tuple[int, int]] = [(0, n - 1)]
+    while stack:
+        lo, hi = stack.pop()
+        if hi - lo <= 1:
+            continue
+        best_d = -1.0
+        split = (lo + hi) // 2
+        a, b = pts[lo], pts[hi]
+        for idx in range(lo + 1, hi):
+            d = _perp_distance(pts[idx], a, b)
+            if d > best_d:
+                best_d = d
+                split = idx
+        if best_d <= tol_m and guard.segment_ok(a, b):
+            continue
+        keep[split] = True
+        stack.append((lo, split))
+        stack.append((split, hi))
+    return [pts[i] for i in range(n) if keep[i]]
+
+
+def _guarded_chaikin(pts: list[XY], passes: int, guard: _MediumGuard) -> list[XY]:
+    """Chaikin corner-cutting with pinned endpoints and per-corner medium-clipping fallback."""
+    cur = pts
     for _ in range(passes):
         if len(cur) < MIN_SMOOTH_POINTS:
             return cur
         nxt: list[XY] = [cur[0]]
-        for idx in range(len(cur) - 1):
-            x0, y0 = cur[idx]
-            x1, y1 = cur[idx + 1]
-            if idx > 0:
-                nxt.append((0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1))
-            if idx < len(cur) - 2:
-                nxt.append((0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1))
+        for idx in range(1, len(cur) - 1):
+            p_prev = cur[idx - 1]
+            p_cur = cur[idx]
+            p_next = cur[idx + 1]
+            c_before = (0.25 * p_prev[0] + 0.75 * p_cur[0], 0.25 * p_prev[1] + 0.75 * p_cur[1])
+            c_after = (0.75 * p_cur[0] + 0.25 * p_next[0], 0.75 * p_cur[1] + 0.25 * p_next[1])
+            if (
+                guard.point_ok(c_before)
+                and guard.point_ok(c_after)
+                and guard.segment_ok(c_before, c_after)
+            ):
+                nxt.append(c_before)
+                nxt.append(c_after)
+            else:
+                nxt.append(p_cur)
         nxt.append(cur[-1])
         cur = nxt
     return cur

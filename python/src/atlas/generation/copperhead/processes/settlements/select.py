@@ -10,10 +10,11 @@ Zero world count caps, zero rigid tier-first population boxes, and zero hard cli
 
 from dataclasses import dataclass
 from math import exp, log, sqrt
-from uuid import UUID, uuid5
+from uuid import UUID
 
 import numpy as np
 
+from atlas.generation.copperhead.arrays import identity, key
 from atlas.generation.copperhead.catalogues.settlements import (
     TIER_BY_KIND,
     URBAN_POPULATION_GATE,
@@ -24,7 +25,7 @@ from atlas.generation.copperhead.catalogues.settlements import (
     SiteSupports,
     tier_for_population,
 )
-from atlas.generation.copperhead.chance import draws
+from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.products.settlements import (
     CorridorLink,
     SiteCause,
@@ -33,24 +34,25 @@ from atlas.generation.copperhead.products.settlements import (
 from .ground import LocusKind, SettlementGround
 from .loci import Candidate
 
-SETTLEMENT_NS = UUID("3b9f5104-68c2-4a7e-9c1d-8e524a7b9103")
 MIN_DENSITY = 0.25
-HUB_MIN_POTENTIAL = 0.66
-TOWN_MIN_SCORE = 0.78
-OUTPOST_MIN_SCORE = 0.87
+HUB_MIN_POTENTIAL = 0.64
+TOWN_MIN_SCORE = 0.81
+OUTPOST_MIN_SCORE = 0.885
+ICE_POTENTIAL_FACTOR = 0.15
+ICE_POP_CAP = 4_800
 THERMAL_MID_C = 7.2
 THERMAL_SPAN_C = 3.2
-HUB_BASE_RADIUS_M = 370_000.0
+HUB_BASE_RADIUS_M = 405_000.0
 HUB_REF_POP = 25_000.0
 ORBIT_MIN_M = 75_000.0
 ORBIT_PEAK_M = 145_000.0
 ORBIT_SPAN_M = 75_000.0
 ORBIT_MAX_M = 275_000.0
 ORBIT_BONUS = 0.24
-SATELLITE_SIBLING_M = 185_000.0
-FRONTIER_TOWN_M = 460_000.0
-OUTPOST_MIN_CLEAR_M = 65_000.0
-OUTPOST_SAME_ROLE_M = 580_000.0
+SATELLITE_SIBLING_M = 220_000.0
+FRONTIER_TOWN_M = 540_000.0
+OUTPOST_MIN_CLEAR_M = 75_000.0
+OUTPOST_SAME_ROLE_M = 740_000.0
 CORRIDOR_MAX_KM = 1150.0
 SEA_CORRIDOR_KM = 1650.0
 CORRIDOR_NEIGHBORS = 3
@@ -80,6 +82,7 @@ class SelectedSite:
     parent_id: UUID | None = None
     pinned: bool = False
     pinned_name: str | None = None
+    built_character: str | None = None
 
     @property
     def point(self) -> tuple[float, float]:
@@ -107,8 +110,13 @@ class _SitingContext:
     seed: int
     controls: SettlementControls
     density_scale: float
+    cand_ids: tuple[UUID, ...]
     jitter: np.ndarray
     pop_rolls: np.ndarray
+
+
+def _candidate_id(seed: int, cand: Candidate) -> UUID:
+    return identity(seed, f"settlement/{round(cand.point[0])}/{round(cand.point[1])}")
 
 
 def select_sites(
@@ -121,26 +129,38 @@ def select_sites(
     if not candidates and not controls.pins:
         return (), ()
 
+    cand_ids = tuple(_candidate_id(seed, cand) for cand in candidates)
+    if cand_ids:
+        cand_draws = keyed(0, "settlements.site", [key(cid, "select") for cid in cand_ids], 2)
+        jitter = cand_draws[:, 0]
+        pop_rolls = cand_draws[:, 1]
+    else:
+        jitter = np.zeros(0, dtype=np.float64)
+        pop_rolls = np.zeros(0, dtype=np.float64)
+
+    pin_rolls = (
+        keyed(0, "settlements.pin", [key(pin.id, "pop") for pin in controls.pins], 1).ravel()
+        if controls.pins
+        else np.zeros(0, dtype=np.float64)
+    )
     ctx = _SitingContext(
         ground=ground,
         seed=seed,
         controls=controls,
         density_scale=1.0 / sqrt(max(MIN_DENSITY, controls.density)),
-        jitter=draws(seed, "settlements.score", max(1, len(candidates))).ravel(),
-        pop_rolls=draws(
-            seed, "settlements.pop", max(1, len(candidates) + len(controls.pins))
-        ).ravel(),
+        cand_ids=cand_ids,
+        jitter=jitter,
+        pop_rolls=pop_rolls,
     )
     selected: list[SelectedSite] = [
-        _place_pin(pin, candidates, ground, float(ctx.pop_rolls[idx]), controls)
+        place_pin(pin, candidates, ground, float(pin_rolls[idx]), controls)
         for idx, pin in enumerate(controls.pins)
     ]
     used: set[int] = set()
-    cursor = len(controls.pins)
 
-    cursor = _place_hubs(candidates, selected, used, cursor, ctx)
-    cursor = _place_towns(candidates, selected, used, cursor, ctx)
-    _place_outposts(candidates, selected, used, cursor, ctx)
+    _place_hubs(candidates, selected, used, ctx)
+    _place_towns(candidates, selected, used, ctx)
+    _place_outposts(candidates, selected, used, ctx)
 
     corridors = _build_corridors(selected, ground)
     return tuple(selected), corridors
@@ -171,9 +191,19 @@ def _urban_potential(cand: Candidate, controls: SettlementControls) -> float:
     synergy = 0.14 * engines[0] * engines[1]
     thermal = 0.14 + 0.86 * _sigmoid(cand.warmth_c, THERMAL_MID_C, THERMAL_SPAN_C)
     hinter = 0.38 + 0.62 * (cand.hinterland**0.60)
+    ice_scale = (
+        ICE_POTENTIAL_FACTOR if cand.glaciated else max(0.32, 1.0 - 0.90 * cand.glacier_cover)
+    )
     urban_scale = 0.86 + 0.14 * max(0.3, controls.urbanization)
+    density_lift = 1.0 + 0.10 * log(max(MIN_DENSITY, controls.density))
     return (
-        (raw + synergy + 0.04 * s.sanctuary) * thermal * hinter * cand.regional_bias * urban_scale
+        (raw + synergy + 0.04 * s.sanctuary)
+        * thermal
+        * hinter
+        * ice_scale
+        * cand.regional_bias
+        * urban_scale
+        * density_lift
     )
 
 
@@ -187,9 +217,8 @@ def _place_hubs(
     candidates: tuple[Candidate, ...],
     selected: list[SelectedSite],
     used: set[int],
-    cursor: int,
     ctx: _SitingContext,
-) -> int:
+) -> None:
     scored = sorted(
         (
             (
@@ -204,15 +233,15 @@ def _place_hubs(
         if idx in used or pot < HUB_MIN_POTENTIAL:
             continue
         cand = candidates[idx]
-        roll = float(ctx.pop_rolls[cursor % len(ctx.pop_rolls)])
-        pop, dens = _hub_population(pot, roll, ctx.controls.urbanization)
+        if cand.glaciated:
+            continue
+        roll = float(ctx.pop_rolls[idx])
+        pop, dens = _hub_population(pot, roll, ctx.controls.urbanization, glaciated=cand.glaciated)
         radius_m = _hub_radius_m(pop, ctx.density_scale)
         if _blocked_by_hubs(cand.point, pop, radius_m, selected):
             continue
         used.add(idx)
-        cursor += 1
-        selected.append(_make_site(cand, _SiteMetrics(pop, dens, radius_m), ctx.seed))
-    return cursor
+        selected.append(_make_site(ctx.cand_ids[idx], cand, _SiteMetrics(pop, dens, radius_m)))
 
 
 def _blocked_by_hubs(
@@ -239,9 +268,8 @@ def _place_towns(
     candidates: tuple[Candidate, ...],
     selected: list[SelectedSite],
     used: set[int],
-    cursor: int,
     ctx: _SitingContext,
-) -> int:
+) -> None:
     hubs = [
         site
         for site in selected
@@ -266,19 +294,19 @@ def _place_towns(
         if _blocked_town(cand.point, selected, dscale, in_orbit=parent is not None):
             continue
         used.add(idx)
-        roll = float(ctx.pop_rolls[cursor % len(ctx.pop_rolls)])
-        cursor += 1
-        pop, dens = _town_population(score, roll, ctx.controls.urbanization)
+        roll = float(ctx.pop_rolls[idx])
+        pop, dens = _town_population(
+            score, roll, ctx.controls.urbanization, glaciated=cand.glaciated
+        )
         radius_m = (SATELLITE_SIBLING_M if parent is not None else FRONTIER_TOWN_M) * dscale
         selected.append(
             _make_site(
+                ctx.cand_ids[idx],
                 cand,
                 _SiteMetrics(pop, dens, radius_m),
-                ctx.seed,
                 parent_id=parent.id if parent is not None else None,
             )
         )
-    return cursor
 
 
 def _blocked_town(
@@ -307,7 +335,6 @@ def _place_outposts(
     candidates: tuple[Candidate, ...],
     selected: list[SelectedSite],
     used: set[int],
-    cursor: int,
     ctx: _SitingContext,
 ) -> None:
     hubs = [
@@ -321,7 +348,7 @@ def _place_outposts(
             continue
         role, special = cand.supports.special_peak()
         score = special * ctx.controls.frontier_salience + 0.04 * (float(ctx.jitter[idx]) - 0.5)
-        if _nearest_hub(cand, hubs, ORBIT_MAX_M * ctx.density_scale, ctx.ground) is not None:
+        if _nearest_hub(cand, hubs, ORBIT_MAX_M, ctx.ground) is not None:
             score += 0.03
         scored.append((score, idx, role))
     scored.sort(key=lambda item: (-item[0], item[1]))
@@ -334,15 +361,17 @@ def _place_outposts(
         if _blocked_outpost(cand.point, role, selected, dscale):
             continue
         used.add(idx)
-        roll = float(ctx.pop_rolls[cursor % len(ctx.pop_rolls)])
-        cursor += 1
+        roll = float(ctx.pop_rolls[idx])
         parent = _nearest_hub(cand, hubs, ORBIT_MAX_M * dscale, ctx.ground)
-        pop, dens = _outpost_population(score, roll, ctx.controls.urbanization)
+        pot = _urban_potential(cand, ctx.controls)
+        pop, dens = _outpost_population(
+            score, pot, roll, ctx.controls.urbanization, glaciated=cand.glaciated
+        )
         selected.append(
             _make_site(
+                ctx.cand_ids[idx],
                 cand,
                 _SiteMetrics(pop, dens, OUTPOST_SAME_ROLE_M * dscale * 0.5),
-                ctx.seed,
                 parent_id=parent.id if parent is not None else None,
                 forced_role=role,
             )
@@ -370,49 +399,78 @@ def _blocked_outpost(
     return False
 
 
-def _hub_population(potential: float, roll: float, urbanization: float) -> tuple[int, float]:
-    """Uncapped continuous heavy-tailed Zipf/Pareto hub population."""
+def _glacier_capped_pop(pop: int, *, glaciated: bool) -> int:
+    if not glaciated:
+        return pop
+    capped = ICE_POP_CAP * (1.0 - exp(-pop / 3_200.0))
+    return max(200, min(ICE_POP_CAP, int(round(capped / 100.0) * 100)))
+
+
+def _hub_population(
+    potential: float,
+    roll: float,
+    urbanization: float,
+    *,
+    glaciated: bool = False,
+) -> tuple[int, float]:
+    """Uncapped continuous heavy-tailed Zipf/Pareto hub population overlapping upper towns."""
     excess = max(0.0, potential - HUB_MIN_POTENTIAL)
-    base = 28_000.0 * exp(7.4 * excess)
-    # Smooth heavy Pareto upper tail so standout continental deltas can break into mega-capitals.
-    tail = (1.0 - min(0.985, roll)) ** (-0.45)
-    spread = exp(0.42 * (roll - 0.5)) * (0.76 + 0.24 * tail)
-    raw = base * spread * max(0.35, urbanization)
-    pop = max(12_000, int(round(raw / 100.0) * 100))
+    base = 18_500.0 * exp(7.8 * excess)
+    # Smooth heavy Pareto upper tail so standout continental hubs break into metropolises.
+    tail = (1.0 - min(0.97, 0.95 * roll)) ** (-0.65)
+    raw = base * (0.48 + 0.52 * tail) * max(0.35, urbanization)
+    pop = _glacier_capped_pop(max(8_000, int(round(raw / 100.0) * 100)), glaciated=glaciated)
     dens = (1600.0 + 4200.0 * (0.35 + 0.65 * roll)) * ((pop / 50_000.0) ** 0.22)
     return pop, dens
 
 
-def _town_population(score: float, roll: float, urbanization: float) -> tuple[int, float]:
-    """Continuous town population naturally straddling the urban-capable gate without hard caps."""
+def _town_population(
+    score: float,
+    roll: float,
+    urbanization: float,
+    *,
+    glaciated: bool = False,
+) -> tuple[int, float]:
+    """Continuous town population smoothly bridging outposts and cities across the urban gate."""
     excess = max(0.0, score - TOWN_MIN_SCORE)
-    raw = 5_200.0 * exp(3.4 * excess) * exp(0.65 * (roll - 0.45)) * max(0.35, urbanization)
-    pop = max(1_500, int(round(raw / 100.0) * 100))
+    base = 4_200.0 * exp(4.2 * excess)
+    tail = (1.0 - min(0.95, 0.93 * roll)) ** (-0.60)
+    raw = base * (0.44 + 0.56 * tail) * max(0.35, urbanization)
+    pop = _glacier_capped_pop(max(1_500, int(round(raw / 100.0) * 100)), glaciated=glaciated)
     dens = 1100.0 + 2600.0 * (0.35 + 0.65 * roll)
     return pop, dens
 
 
-def _outpost_population(score: float, roll: float, urbanization: float) -> tuple[int, float]:
-    """Continuous specialized-hamlet population (exceptional shrines/mines can grow into towns)."""
+def _outpost_population(
+    score: float,
+    potential: float,
+    roll: float,
+    urbanization: float,
+    *,
+    glaciated: bool = False,
+) -> tuple[int, float]:
+    """Continuous specialized-frontier population overlapping smoothly with lower market towns."""
     excess = max(0.0, score - OUTPOST_MIN_SCORE)
-    raw = 900.0 * exp(5.0 * excess) * exp(0.85 * (roll - 0.45)) * max(0.35, urbanization)
-    pop = max(200, int(round(raw / 100.0) * 100))
+    site_lift = 0.52 + 1.45 * min(MAX_UNIT, max(0.0, potential))
+    base = 1_050.0 * site_lift * exp(4.0 * excess)
+    tail = (1.0 - min(0.93, 0.91 * roll)) ** (-0.56)
+    raw = base * (0.42 + 0.58 * tail) * max(0.35, urbanization)
+    pop = _glacier_capped_pop(max(200, int(round(raw / 100.0) * 100)), glaciated=glaciated)
     dens = 550.0 + 1400.0 * (0.35 + 0.65 * roll)
     return pop, dens
 
 
 def _make_site(
+    uid: UUID,
     cand: Candidate,
     metrics: _SiteMetrics,
-    seed: int,
     *,
     parent_id: UUID | None = None,
     forced_role: SettlementRole | None = None,
 ) -> SelectedSite:
     pop = metrics.population
     tier = tier_for_population(pop)
-    role = forced_role or cand.supports.primary_role()
-    uid = uuid5(SETTLEMENT_NS, f"{seed}:{round(cand.point[0])}:{round(cand.point[1])}")
+    role = forced_role or cand.supports.primary_role(world_only=True)
     causes = _site_causes(cand.supports)
     if parent_id is not None:
         causes = (*causes[:2], SiteCause("hub_satellite", "parent_city_orbit", 0.72))
@@ -421,7 +479,7 @@ def _make_site(
         candidate=cand,
         tier=tier,
         role=role,
-        secondary_roles=cand.supports.secondary_roles(role),
+        secondary_roles=cand.supports.secondary_roles(role, world_only=True),
         population=pop,
         density_km2=metrics.density_km2,
         urban_capable=pop >= URBAN_POPULATION_GATE,
@@ -431,7 +489,7 @@ def _make_site(
     )
 
 
-def _place_pin(
+def place_pin(
     pin: SettlementPin,
     candidates: tuple[Candidate, ...],
     ground: SettlementGround,
@@ -439,7 +497,7 @@ def _place_pin(
     controls: SettlementControls,
 ) -> SelectedSite:
     nearest = _nearest_candidate(pin.point, candidates)
-    land = ground.land_at(pin.point)
+    land, eco_kind = ground.site_at(pin.point)
     if nearest is not None:
         cand = Candidate(
             point=pin.point,
@@ -452,7 +510,7 @@ def _place_pin(
             primary_locus=nearest.primary_locus,
             resource_tag=nearest.resource_tag,
             top_craft=nearest.top_craft,
-            ecosystem=ground.ecosystem_at(pin.point) or nearest.ecosystem,
+            ecosystem=eco_kind or nearest.ecosystem,
         )
     else:
         sup = SiteSupports(0.3, 0.3, 0.5, 0.2, 0.3, 0.1, 0.1, 0.5)
@@ -465,11 +523,11 @@ def _place_pin(
             hinterland=0.6,
             regional_bias=1.0,
             primary_locus=candidates[0].primary_locus if candidates else LocusKind.BASIN,
-            ecosystem=ground.ecosystem_at(pin.point),
+            ecosystem=eco_kind,
         )
     tier = pin.tier or SettlementTier.CITY
     spec = TIER_BY_KIND[tier]
-    role = pin.role or cand.supports.primary_role()
+    role = pin.role or cand.supports.primary_role(world_only=True)
     floor_pop = max(1_200, spec.min_population)
     pop = int(
         round((floor_pop * (1.2 + 0.9 * pop_roll) * max(0.4, controls.urbanization)) / 100.0) * 100
@@ -481,7 +539,7 @@ def _place_pin(
         candidate=cand,
         tier=tier,
         role=role,
-        secondary_roles=cand.supports.secondary_roles(role),
+        secondary_roles=cand.supports.secondary_roles(role, world_only=True),
         population=pop,
         density_km2=dens,
         urban_capable=pop >= URBAN_POPULATION_GATE,

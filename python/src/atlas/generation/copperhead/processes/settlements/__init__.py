@@ -11,7 +11,11 @@ from atlas.generation.copperhead.products.settlements import Settlements
 from .ground import SettlementGround
 from .loci import discover_candidates
 from .populate import populate_settlements
+from .refine import RegionalSettlementContext
+from .refine import refine_settlements as refine
 from .select import select_sites
+
+__all__ = ["RegionalSettlementContext", "place", "refine"]
 
 
 def place(
@@ -22,9 +26,9 @@ def place(
     controls: SettlementControls,
 ) -> Settlements:
     """Discover physical loci, resolve density-driven catchments and populate from M1 cultures."""
-    candidates = discover_candidates(ground, seed, controls)
+    candidates = discover_candidates(ground, seed, controls, resolve_m=view.scale.resolve_m)
     selected, corridors = select_sites(candidates, ground, seed, controls)
-    populated = populate_settlements(selected, cultures, seed)
+    populated = populate_settlements(selected, cultures, seed, chart=ground.effective_chart())
     point_by_id = {site.id: site.candidate.point for site in selected}
     pinned_ids = {site.id for site in selected if site.pinned}
 

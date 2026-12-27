@@ -254,21 +254,40 @@ impl FeatureTypes<'_> {
     }
 }
 fn subtype(layer: &str, kind: &str, attributes: &Attributes) -> String {
-    // Settlements are typed by their standing: capitals, cities, towns, camps.
+    // Settlements are typed by their standing: capitals, metropolises, cities, towns, outposts, camps.
     if kind == "settlement" && layer == "settlements" {
-        let Some(role) = text(attributes, "settlementRole") else {
+        let Some(role) = text(attributes, "settlementRole").or_else(|| text(attributes, "tier"))
+        else {
             return String::new();
         };
         return match role.as_str() {
             "capital" => "Capitals",
             "regionalCapital" => "Regional capitals",
+            "metropolis" => "Metropolises",
             "city" => "Cities",
             "town" => "Towns",
             "marketTown" => "Market towns",
             "village" => "Villages",
+            "outpost" => "Outposts",
             "camp" => "Camps",
             "settlement" => "Other settlements",
             _ => &role,
+        }
+        .into();
+    }
+    if kind == "realm" && layer == "realms" {
+        let Some(form) = text(attributes, "form") else {
+            return String::new();
+        };
+        return match form.as_str() {
+            "imperial-bureaucracy" => "Imperial bureaucracies",
+            "feudal-kingdom" => "Feudal kingdoms",
+            "merchant-league" => "Merchant leagues",
+            "theocratic-domain" => "Theocratic domains",
+            "city-state" => "City-states",
+            "steppe-confederacy" => "Steppe confederacies",
+            "frontier-march" => "Frontier marches",
+            _ => &form,
         }
         .into();
     }
@@ -498,5 +517,39 @@ mod tests {
         let mut attributes = Attributes::new();
         attributes.insert("landmarkKind".into(), "falls".into());
         assert_eq!(subtype("magic", "landmark", &attributes), "Great falls");
+    }
+    /// Copperhead M1-M3 kinds sit in the active vocabulary and settlements/realms subtype cleanly.
+    #[test]
+    fn copperhead_social_kinds_and_subtypes_are_registered() {
+        for (layer, kind) in [
+            ("roads", "veil-crossing"),
+            ("cultures", "cultural-origin"),
+            ("cultures", "faith-seat"),
+            ("realms", "realm"),
+        ] {
+            assert!(
+                FeatureKindFacts::of(layer, kind).is_some_and(|k| !k.historical),
+                "{layer}/{kind} must be active"
+            );
+        }
+        for (role, label) in [
+            ("metropolis", "Metropolises"),
+            ("outpost", "Outposts"),
+            ("capital", "Capitals"),
+        ] {
+            let mut attrs = Attributes::new();
+            attrs.insert("settlementRole".into(), role.into());
+            assert_eq!(subtype("settlements", "settlement", &attrs), label);
+        }
+        let mut tier_only = Attributes::new();
+        tier_only.insert("tier".into(), "metropolis".into());
+        assert_eq!(
+            subtype("settlements", "settlement", &tier_only),
+            "Metropolises"
+        );
+        let mut realm_attrs = Attributes::new();
+        realm_attrs.insert("form".into(), "merchant-league".into());
+        assert_eq!(subtype("realms", "realm", &realm_attrs), "Merchant leagues");
+        assert_eq!(subtype("realms", "realm", &Attributes::new()), "");
     }
 }

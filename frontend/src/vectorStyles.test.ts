@@ -249,3 +249,85 @@ it("suppresses ordinal fallback labels on unnamed and subordinate water features
   expect(subStyles.every((s) => !s.getText())).toBe(true);
   expect(namedStyles.some((s) => s.getText()?.getText() === "Namso Falls")).toBe(true);
 });
+
+it("gives vector:realms per-polity atlas colours and polygon defaults for realms and cultures", () => {
+  const realms = { ...layer, layerId: "vector:realms", color: "#d49f79", labels: true };
+  const realm = (id: string, entityId: string, name: string): RenderFeature => ({
+    ...river([]),
+    id,
+    name,
+    kind: "realm",
+    layerId: "realms",
+    geometry: rectangle(0, 0, 1000, 1000),
+    attributes: { form: "merchant-league" },
+    relations: [],
+    ...({ entityId } as object),
+  });
+  const first = featureStyle(realm("r-1", "polity-alpha", "Alpha League"), realms, 500) as Style;
+  const second = featureStyle(realm("r-2", "polity-beta", "Beta Crown"), realms, 500) as Style;
+  expect(first.getStroke()?.getColor()).not.toBe(realms.color);
+  expect(first.getFill()?.getColor()).not.toBe(second.getFill()?.getColor());
+  expect(first.getText()?.getText()).toBe("ALPHA LEAGUE");
+
+  const realmSymbols = defaultSymbolStyle("Realms", realms, []);
+  expect(realmSymbols.rules[0].symbolizers.some((s) => s.kind === "Fill")).toBe(true);
+  const cultureSymbols = defaultSymbolStyle(
+    "Peoples",
+    { ...layer, layerId: "vector:cultures", color: "#87b7a0" },
+    []
+  );
+  expect(cultureSymbols.rules[0].symbolizers.some((s) => s.kind === "Fill")).toBe(true);
+});
+
+it("styles all Copperhead road kinds and roadClass values distinctly", () => {
+  const roads = { ...layer, layerId: "vector:roads", color: "#ac8553" };
+  const way = (kind: string, roadClass?: string): Style =>
+    featureStyle(
+      {
+        ...river([10, 10]),
+        kind,
+        layerId: "roads",
+        attributes: roadClass ? { roadClass } : {},
+      },
+      roads,
+      500
+    ) as Style;
+  const highway = way("highway", "highway");
+  const road = way("road", "road");
+  const trail = way("trail", "track");
+  const riverRoute = way("river-route", "river");
+  const coastal = way("sea-lane", "coastal");
+  const ocean = way("sea-lane", "ocean");
+  const veil = way("veil-crossing", "veil");
+
+  expect(highway.getStroke()!.getWidth()!).toBeGreaterThan(road.getStroke()!.getWidth()!);
+  expect(road.getStroke()!.getWidth()!).toBeGreaterThan(trail.getStroke()!.getWidth()!);
+  expect(highway.getStroke()!.getLineDash()).toBeNull();
+  expect(trail.getStroke()!.getLineDash()).toEqual([4, 4]);
+  expect(riverRoute.getStroke()!.getColor()).toBe("#3b7ea1");
+  expect(coastal.getStroke()!.getLineDash()).toEqual([6, 4, 2, 4]);
+  expect(ocean.getStroke()!.getLineDash()).toEqual([2, 5]);
+  expect(veil.getStroke()!.getColor()).toBe("#8d5ec2");
+  expect(veil.getStroke()!.getLineDash()).toEqual([8, 4, 2, 4]);
+});
+
+it("ranks metropolis above city and outpost below village, falling back to tier", () => {
+  const base: RenderFeature = {
+    ...river([]),
+    kind: "settlement",
+    layerId: "settlements",
+    geometry: { type: "Point", coordinates: [0, 0] },
+    attributes: { population: 5000 },
+  };
+  const metro = styles({ ...base, attributes: { population: 5000, tier: "metropolis" } }, 500)[0];
+  const city = styles({ ...base, attributes: { population: 5000, tier: "city" } }, 500)[0];
+  const village = styles(
+    { ...base, attributes: { population: 5000, settlementRole: "village" } },
+    500
+  )[0];
+  const outpost = styles({ ...base, attributes: { population: 5000, tier: "outpost" } }, 500)[0];
+  expect(metro.getZIndex()!).toBeGreaterThan(city.getZIndex()!);
+  expect(village.getZIndex()!).toBeGreaterThan(outpost.getZIndex()!);
+  expect((metro.getImage() as RegularShape).getPoints()).toBe(6);
+  expect((outpost.getImage() as RegularShape).getRadius()).toBeLessThan(4);
+});

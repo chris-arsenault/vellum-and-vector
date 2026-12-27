@@ -23,7 +23,9 @@ const GROUPS: { group: CatalogueGroup; title: string }[] = [
   { group: "continents", title: "Continents and coasts" },
   { group: "landforms", title: "Landforms" },
   { group: "magic", title: "Magic" },
+  { group: "peoples", title: "Peoples" },
   { group: "towns", title: "Towns" },
+  { group: "realms", title: "Realms" },
   { group: "maps", title: "Maps" },
   { group: "v2", title: "V2, for comparison" },
 ];

@@ -100,6 +100,37 @@ export function placeSiteQualities(feature: RenderFeature): string[] {
     ? list.filter((q): q is string => typeof q === "string").map(practiceLabel)
     : [];
 }
+export interface PlaceCharacter {
+  roles: string[];
+  builtCharacter: string | null;
+  ecosystem: string | null;
+  causes: string[];
+}
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+/** Copperhead functional roles, built character, ecosystem and siting causes, when present. */
+export function placeCharacter(feature: RenderFeature): PlaceCharacter {
+  const primary = text(feature, "role");
+  const secondary = stringList(feature.attributes.secondaryRoles);
+  const rawRoles = primary ? [primary, ...secondary] : secondary;
+  const roles = [...new Set(rawRoles)].map(practiceLabel);
+  const ecosystem = text(feature, "ecosystem");
+  const builtCharacter = text(feature, "builtCharacter");
+  const attrCauses = stringList(feature.attributes.causes);
+  const featureCauses =
+    "causes" in feature ? stringList((feature as SettlementFeature).causes) : [];
+  const hasCopperhead = Boolean(roles.length || builtCharacter || ecosystem || attrCauses.length);
+  const causes = hasCopperhead ? [...new Set([...attrCauses, ...featureCauses])] : [];
+  return {
+    roles,
+    builtCharacter: builtCharacter || null,
+    ecosystem: ecosystem ? practiceLabel(ecosystem) : null,
+    causes,
+  };
+}
 /** The place's people over its eras; x is the era's position in its history. */
 export function eraSeries(eras: PlaceEra[]): Series[] {
   const series = (id: string, label: string, pick: (step: PlaceEra) => number) => ({
@@ -120,10 +151,38 @@ export function countryUseSegments(feature: RenderFeature): Segment[] {
   return shareSegments({ farmed, grazed, wild }, practiceLabel);
 }
 export type PeoplesField = "tongue" | "faith" | "custom" | "allegiance";
+interface CopperheadPeopleEntry {
+  culture?: unknown;
+  faith?: unknown;
+  share?: unknown;
+}
+const copperheadPeopleKey: Partial<Record<PeoplesField, "culture" | "faith">> = {
+  custom: "culture",
+  faith: "faith",
+};
+function copperheadPeopleShares(
+  entries: CopperheadPeopleEntry[],
+  field: PeoplesField
+): Record<string, number> {
+  const key = copperheadPeopleKey[field];
+  if (!key) return {};
+  const totals: Record<string, number> = {};
+  for (const entry of entries) {
+    const id = entry?.[key];
+    const share = Number(entry?.share);
+    if (typeof id === "string" && id && share > 0) totals[id] = (totals[id] ?? 0) + share;
+  }
+  return totals;
+}
 /** The share of a generated place's people who hold each tradition of one kind. */
 export function peoplesSegments(names: EntityNames, feature: RenderFeature, field: PeoplesField) {
-  const peoples = feature.attributes.peoples as
-      Partial<Record<PeoplesField, Record<string, number>>> | undefined,
+  const raw = feature.attributes.peoples;
+  if (Array.isArray(raw)) {
+    return shareSegments(copperheadPeopleShares(raw as CopperheadPeopleEntry[], field), (id) =>
+      entityName(names, id)
+    );
+  }
+  const peoples = raw as Partial<Record<PeoplesField, Record<string, number>>> | undefined,
     shares = peoples?.[field];
   return shares && typeof shares === "object"
     ? shareSegments(shares, (id) => entityName(names, id))
@@ -165,13 +224,17 @@ function partnerIds(feature: RenderFeature) {
       : []
   );
 }
+function arrayPeopleEntityIds(entries: CopperheadPeopleEntry[]) {
+  return entries.flatMap((entry) =>
+    [entry?.culture, entry?.faith].filter((id): id is string => typeof id === "string" && id !== "")
+  );
+}
 function landEntityIds(peoples: unknown) {
-  const ids: string[] = [];
-  if (peoples && typeof peoples === "object") {
-    for (const shares of Object.values(peoples))
-      if (shares && typeof shares === "object") ids.push(...Object.keys(shares));
-  }
-  return ids;
+  if (Array.isArray(peoples)) return arrayPeopleEntityIds(peoples as CopperheadPeopleEntry[]);
+  if (!peoples || typeof peoples !== "object") return [];
+  return Object.values(peoples).flatMap((shares) =>
+    shares && typeof shares === "object" ? Object.keys(shares) : []
+  );
 }
 /** A practice or channel id as a word: "fire-forge" reads "Fire forge". */
 export function practiceLabel(id: string) {
@@ -181,12 +244,18 @@ export function practiceLabel(id: string) {
 export const roleLabels: Record<string, string> = {
   capital: "Capital",
   regionalCapital: "Regional centre",
+  metropolis: "Metropolis",
   city: "City",
   town: "Town",
   marketTown: "Market town",
   village: "Village",
+  outpost: "Outpost",
   camp: "Camp",
 };
+export function settlementStandingLabel(feature: RenderFeature): string | null {
+  const role = text(feature, "settlementRole") ?? text(feature, "tier");
+  return role ? (roleLabels[role] ?? null) : null;
+}
 export function namingUseSegments(names: EntityNames, groups: PopulationGroup[]): Segment[] {
   return shareSegments(languageUse(groups), (id) => entityName(names, id));
 }
@@ -197,19 +266,26 @@ export interface PlaceWay {
   other: SettlementFeature | undefined;
   travellers: number;
 }
+function wayEndpoints(way: RenderFeature): [unknown, unknown] {
+  return [
+    way.attributes.fromPlace ?? way.attributes.first,
+    way.attributes.toPlace ?? way.attributes.second,
+  ];
+}
 export function placeWays(feature: RenderFeature, related: SettlementFeature[]): PlaceWay[] {
   const places = new Map(related.map((item) => [item.id, item]));
   return related
-    .filter(
-      (item) => item.attributes.fromPlace === feature.id || item.attributes.toPlace === feature.id
-    )
+    .filter((item) => {
+      const [from, to] = wayEndpoints(item);
+      return from === feature.id || to === feature.id;
+    })
     .map((way) => {
-      const { fromPlace, toPlace } = way.attributes,
-        far = fromPlace === feature.id ? toPlace : fromPlace;
+      const [from, to] = wayEndpoints(way),
+        far = from === feature.id ? to : from;
       return {
         way,
         other: typeof far === "string" ? places.get(far) : undefined,
-        travellers: count(way, "travellers"),
+        travellers: count(way, "travellers") || count(way, "traffic"),
       };
     })
     .sort((a, b) => b.travellers - a.travellers);
@@ -235,8 +311,10 @@ export function realmTerritories(feature: RenderFeature, related: SettlementFeat
   return realm
     ? related.filter(
         (item) =>
-          ["sovereignty", "control", "claim"].includes(item.kind) &&
-          item.relations.some((relation) => relation.targetId === realm)
+          ["realm", "sovereignty", "control", "claim"].includes(item.kind) &&
+          (item.relations.some((relation) => relation.targetId === realm) ||
+            (item as { entityId?: unknown }).entityId === realm ||
+            item.id === realm)
       )
     : [];
 }

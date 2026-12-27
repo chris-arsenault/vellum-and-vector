@@ -52,7 +52,9 @@ class Grid:
         py = (y - self.y.item(0)) / self.step
         return ndi.map_coordinates(field, np.stack((py, px)), order=3, mode="nearest")
 
-    def nearest(self, field: Field, x: Field, y: Field, *, wraps: bool = False) -> Field:
+    def nearest[T: np.generic](
+        self, field: np.typing.NDArray[T], x: Field, y: Field, *, wraps: bool = False
+    ) -> np.typing.NDArray[T]:
         """Sample discrete classes without inventing intermediate values."""
         row = np.clip(np.rint((y - self.y.item(0)) / self.step).astype(int), 0, len(self.y) - 1)
         col = np.rint((x - self.x.item(0)) / self.step).astype(int)

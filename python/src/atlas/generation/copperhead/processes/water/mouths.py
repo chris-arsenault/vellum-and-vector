@@ -10,7 +10,7 @@ from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 from shapely.ops import nearest_points, substring
 
-from atlas.generation.copperhead.arrays import Field, Indices, Mask, identity, key
+from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask, identity, key
 from atlas.generation.copperhead.catalogues import mouths
 from atlas.generation.copperhead.chance import Spectrum, noise
 from atlas.generation.copperhead.families.mouths import Fan
@@ -256,21 +256,32 @@ class Contact:
 def passes(
     arms: tuple[Arm, ...], sea: Geometry, gain: Geometry, bed: Ground, locked: Mask
 ) -> tuple[Arm, ...]:
-    """Stop every terminal at its own open exit. Reject a fork across a headland."""
+    """Stop every pass at its own open exit. Reject a fork across a headland.
+
+    The trunk may leave its banks before a planned fork. It ends there, and nothing forks beyond.
+    """
     result: list[Arm] = []
+    unbuilt: set[XY] = set()
     for arm in arms:
         line = arm.line
+        fork = end_of(line, -1)
+        if end_of(line, 0) in unbuilt:
+            unbuilt.add(fork)
+            continue
         xy = geo.get_coordinates(line)
         wet = geo.contains_xy(sea, xy[:, 0], xy[:, 1])
         dry = geo.intersects_xy(gain, xy[:, 0], xy[:, 1])
-        if arm.terminal:
-            spacing = line.length / (len(xy) - 1)
-            reach = arm.width + spacing * 4
-            apron = gain.buffer(reach)
-            banks = geo.intersects_xy(apron, xy[:, 0], xy[:, 1])
-            # Stop at the first break in the banks. A detached bar farther
-            # out in the bay must not pull the mouth across open water.
-            breaks = np.flatnonzero(~banks[1:] & (np.arange(1, len(wet)) * spacing > reach))
+        spacing = line.length / (len(xy) - 1)
+        reach = arm.width + spacing * 4
+        apron = gain.buffer(reach)
+        banks = geo.intersects_xy(apron, xy[:, 0], xy[:, 1])
+        # Stop at the first break in the banks. A detached bar farther
+        # out in the bay must not pull the mouth across open water.
+        breaks = np.flatnonzero(~banks[1:] & (np.arange(1, len(wet)) * spacing > reach))
+        if breaks.size and not arm.terminal:
+            unbuilt.add(fork)
+        terminal = arm.terminal or breaks.size > 0
+        if terminal:
             last = breaks.item(0) if breaks.size else len(wet) - 1
             end = np.flatnonzero(wet & ~dry & (np.arange(len(wet)) > 0))
             if end.size:
@@ -280,8 +291,12 @@ def passes(
             line = geo.LineString(xy)
         if locked.ravel()[bed.cells(xy[:, 0], xy[:, 1])].any() or not wet[1 : len(xy)].all():
             return ()
-        result.append(replace(arm, line=line))
+        result.append(replace(arm, line=line, terminal=terminal))
     return tuple(result)
+
+
+def end_of(line: geo.LineString, i: int) -> XY:
+    return line.coords[i][0], line.coords[i][1]
 
 
 def shoreline(

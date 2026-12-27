@@ -218,6 +218,29 @@ class Water:
     shores: Shores | None = None
     history: Waterlines | None = None
 
+    def headwaters(self) -> dict[UUID, float]:
+        """The flow each river starts with, from the rivers, lakes or country above it."""
+        rivers, lakes = self.rivers.resolved, self.lakes.resolved
+        flows = {river.id: 0.0 for river in rivers}
+        for river in rivers:
+            below = river.domain.downstream
+            if below is not None and below in flows:
+                flows[below] += river.domain.discharge
+        spills = {lake.domain.outlet for lake in lakes}
+        lake_of = self.drainage.basins.ravel()
+        for river in rivers:
+            head = river.domain.head
+            if head in spills or lake_of.item(head) or self.enters(head):
+                # It leaves a lake, or gathered its water beyond the edge of the map.
+                flows[river.id] = river.domain.discharge
+        return flows
+
+    def enters(self, cell: int) -> bool:
+        """Whether a river that starts here comes in over the edge of the map."""
+        rows, cols = self.grid.y.size, self.grid.x.size
+        row, col = divmod(cell, cols)
+        return row in (0, rows - 1) or (not self.wraps and col in (0, cols - 1))
+
     def margin(self, x: float, y: float) -> Margin | None:
         shore, history = self.shores, self.history
         if shore is None:

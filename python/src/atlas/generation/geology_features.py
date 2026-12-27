@@ -16,20 +16,36 @@ from atlas.generation.copperhead.processes.climate import streamlines
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.biogeography import Biogeography
 from atlas.generation.copperhead.products.climate import Passage
-from atlas.generation.copperhead.products.cultures.people import Cultures, Placed
+from atlas.generation.copperhead.products.cultures.people import Cultures
 from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.magic import Occurrence
 from atlas.generation.copperhead.products.origins import Island
+from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.resources import Resources
+from atlas.generation.copperhead.products.settlements import Settlements
 from atlas.generation.copperhead.products.water import River, Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
 from atlas.generation.copperhead.spatial import Geometry, on_chart
 
+from .culture_layers import culture_marks
 from .ecosystem_layers import landscapes
 from .marks import GroupedMark, Mark, kind
+from .realm_layers import realm_marks, way_marks
 from .resource_layers import resource_marks
+from .settlement_layers import settlement_marks
 from .wildlife_layers import wildlife
+
+
+def civilization(w: World) -> Iterator[Mark]:
+    if w.find(Cultures):
+        yield from culture_marks(w)
+    if w.find(Settlements):
+        yield from settlement_marks(w)
+    if w.find(Ways):
+        yield from way_marks(w)
+    if w.find(Realms):
+        yield from realm_marks(w)
 
 
 def projections(w: World) -> Iterator[Mark]:
@@ -43,8 +59,7 @@ def projections(w: World) -> Iterator[Mark]:
         yield from wildlife(w)
     if stock := w.find(Resources):
         yield from resource_marks(stock, w.scale)
-    if peoples := w.find(Cultures):
-        yield from cultural_origins(peoples)
+    yield from civilization(w)
     if network := w.find(Water):
         yield from drainage(network, w.find(NaturalWonders))
     if sheet := w.find(Ice):
@@ -566,29 +581,4 @@ def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[
             },
             links=((("outlet", channel),) if channel else ())
             + tuple(("contains-island", uid) for uid in islands[lake.id]),
-        )
-
-
-def cultural_facts(placed: Placed) -> Record:
-    """Structured nine-domain cultural facts and placement notes for a published origin."""
-    return placed.facts()
-
-
-def cultural_origins(cultures: Cultures) -> Iterator[Mark]:
-    living = {s.id for s in cultures.origins.resolved}
-    for s in addressable(cultures.origins):
-        placed = s.domain
-        links: list[tuple[str, UUID]] = []
-        if placed.parent and placed.parent in living:
-            links.append(("Parted from", placed.parent))
-        links.extend((n.relation.value, n.other) for n in placed.partners if n.other in living)
-        yield GroupedMark(
-            s.id,
-            "cultures",
-            "major-culture" if placed.major else "minor-culture",
-            "Cultural origins",
-            s.geometry,
-            cultural_facts(placed),
-            links=tuple(links),
-            name=placed.name,
         )

@@ -2,7 +2,7 @@
 
 import json
 from collections import defaultdict
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import atlas_native
 import shapely as geo
@@ -10,11 +10,16 @@ import shapely as geo
 from atlas.contracts import MapId, MapRef, Record, RevisionId
 from atlas.generation import checkpoint
 from atlas.generation.candidates import CopperDraft, Saved
+from atlas.generation.copperhead.processes.world import World
+from atlas.generation.copperhead.products.cultures.people import Cultures
+from atlas.generation.copperhead.products.realms import Realms
+from atlas.generation.copperhead.products.settlements import Settlements
+from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.geology_features import clipped, projections
 from atlas.generation.packs import Bucket, Disk, manifest_key
 from atlas.generation.ports import PublishedMaps, Revision
 from atlas.generation.publication import SupersededError
-from atlas.maps.features import PackedBatch, PackedFeature, Relation
+from atlas.maps.features import Entity, PackedBatch, PackedFeature, Relation
 from atlas.maps.layout import (
     SUBDIVISION,
     AssetRef,
@@ -27,10 +32,113 @@ from atlas.maps.layout import (
     Vector,
 )
 from atlas.maps.revisions import JobGuard
-from atlas.maps.vectors import Vocabulary, catalog, columns, feature_collection, geojson, values
+from atlas.maps.vectors import (
+    VectorKind,
+    Vocabulary,
+    catalog,
+    columns,
+    feature_collection,
+    geojson,
+    values,
+)
 
+from .culture_layers import culture_entities
 from .geology_rasters import rasters
+from .marks import Mark
+from .realm_layers import realm_entities
 from .resource_layers import ResourceMark
+from .settlement_layers import settlement_entities
+
+CATALOG_ATTRS = frozenset(
+    {"settlementRole", "tier", "form", "system", "rule", "biome", "eventKind", "landmarkKind"}
+)
+
+
+def _catalog_attrs(m: Mark) -> Record:
+    return {k: v for k, v in m.attrs.items() if k in CATALOG_ATTRS}
+
+
+def _entity_id(attrs: Record) -> UUID | None:
+    raw = attrs.get("entityId")
+    return UUID(raw) if isinstance(raw, str) else None
+
+
+def _world_entities(w: World) -> list[Entity]:
+    collected: dict[UUID, Entity] = {}
+    if cultures := w.find(Cultures):
+        for item in culture_entities(cultures):
+            collected.setdefault(item.id, item)
+    if settlements := w.find(Settlements):
+        for item in settlement_entities(settlements):
+            collected.setdefault(item.id, item)
+    if realms := w.find(Realms):
+        for item in realm_entities(realms):
+            collected.setdefault(item.id, item)
+    return list(collected.values())
+
+
+def _configure_layers(vocab: Vocabulary) -> dict[str, VectorKind]:
+    layers = {layer.id: layer for layer in vocab.layers}
+    for key, label in (("faults", "Tectonic systems"), ("provinces", "Geological provinces")):
+        layers[key] = layers["geology"].model_copy(
+            update={
+                "id": key,
+                "name": label,
+                "style": layers["geology"].style.model_copy(update={"visible": False}),
+            }
+        )
+    layers["soils"] = layers["biomes"].model_copy(update={"id": "soils", "name": "Soils"})
+    hidden = layers["wildlife"].style.model_copy(update={"visible": False})
+    for key, label in (
+        ("wildlife", "Animals"),
+        ("animal-places", "Places animals use"),
+        ("silence", "Silent country"),
+    ):
+        layers[key] = layers["wildlife"].model_copy(
+            update={"id": key, "name": label, "style": hidden}
+        )
+    for key in ("settlements", "roads"):
+        if key in layers:
+            layers[key] = layers[key].model_copy(
+                update={"style": layers[key].style.model_copy(update={"visible": True})}
+            )
+    return layers
+
+
+def _pack_mark(
+    m: Mark,
+    shape: Geometry,
+    described: FeatureType,
+    space_id: UUID,
+    names: dict[UUID, str],
+) -> tuple[PackedFeature, Record]:
+    attrs = m.attrs.copy()
+    if m.layer == "magic":
+        attrs.update(system=m.group.lower(), rule=m.kind)
+    if shape.area > 0 and "areaKm2" not in attrs:
+        attrs["areaKm2"] = round(shape.area / 1e6, 1)
+    feature = PackedFeature(
+        id=m.id,
+        space_id=space_id,
+        entity_id=_entity_id(attrs),
+        layer_id="vector:" + m.layer,
+        name=m.title,
+        kind=m.kind,
+        type_id=described.id,
+        geometry=shape.wkb,
+        footprint=None,
+        attributes=attrs,
+        relations=[
+            Relation(kind=k, target_id=uid, target_name=names[uid])
+            for k, uid in m.links
+            if uid in names
+        ],
+        causes=[str(c) for c in m.causes],
+        catalog=values(m.title, described, attrs),
+    )
+    data = feature.model_dump(mode="json", exclude={"geometry"})
+    data["geometry"] = json.loads(geo.to_geojson(shape))
+    return feature, geojson(data)
 
 
 # Arconis: docs/architecture/subsystems.arconis#item=extraction
@@ -53,34 +161,19 @@ def vectors(
     marks = [(m, shape) for m, shape in marks if not shape.is_empty]
     vocab = Vocabulary.model_validate_json(
         atlas_native.vector_catalog(
-            profile, "[]", json.dumps([[m.layer, m.kind, {}] for m, _ in marks])
+            profile,
+            "[]",
+            json.dumps([[m.layer, m.kind, _catalog_attrs(m)] for m, _ in marks]),
         )
     )
-    layers = {layer.id: layer for layer in vocab.layers}
-    for key, label in (("faults", "Tectonic systems"), ("provinces", "Geological provinces")):
-        layers[key] = layers["geology"].model_copy(
-            update={
-                "id": key,
-                "name": label,
-                "style": layers["geology"].style.model_copy(update={"visible": False}),
-            }
-        )
-    layers["soils"] = layers["biomes"].model_copy(update={"id": "soils", "name": "Soils"})
-    hidden = layers["wildlife"].style.model_copy(update={"visible": False})
-    for key, label in (
-        ("wildlife", "Animals"),
-        ("animal-places", "Places animals use"),
-        ("silence", "Silent country"),
-    ):
-        layers[key] = layers["wildlife"].model_copy(
-            update={"id": key, "name": label, "style": hidden}
-        )
-    names = {m.id: m.title for m, _ in marks}
+    layers = _configure_layers(vocab)
+    entities = _world_entities(w)
+    names = {entity.id: entity.name for entity in entities}
+    names.update({m.id: m.title for m, _ in marks})
     types: dict[str, dict[str, FeatureType]] = defaultdict(dict)
     rows: dict[str, list[PackedFeature]] = defaultdict(list)
     shapes: dict[str, list[Record]] = defaultdict(list)
     for (m, shape), t in zip(marks, vocab.described, strict=True):
-        attrs = m.attrs.copy()
         updates: dict[str, object] = {}
         path = m.type_path(t.path, layers[m.layer].name)
         if path != t.path:
@@ -88,7 +181,6 @@ def vectors(
         if isinstance(m, ResourceMark):
             layers[m.layer].style.types[t.id] = m.style
         if m.layer == "magic":
-            attrs.update(system=m.group.lower(), rule=m.kind)
             updates["magic_depiction"] = (
                 "area" if shape.area else "course" if shape.length else "site"
             )
@@ -96,31 +188,16 @@ def vectors(
         prior = by_id.get(t.id, t)
         updates["geometries"] = sorted({*prior.geometries, shape.geom_type})
         by_id[t.id] = described = t.model_copy(update=updates)
-        feature = PackedFeature(
-            id=m.id,
-            space_id=s.space,
-            layer_id="vector:" + m.layer,
-            name=m.title,
-            kind=m.kind,
-            type_id=t.id,
-            geometry=shape.wkb,
-            footprint=None,
-            attributes=attrs,
-            relations=[
-                Relation(kind=k, target_id=uid, target_name=names[uid])
-                for k, uid in m.links
-                if uid in names
-            ],
-            causes=[str(c) for c in m.causes],
-            catalog=values(m.title, described, attrs),
-        )
+        feature, shape_record = _pack_mark(m, shape, described, s.space, names)
         rows[m.layer].append(feature)
-        data = feature.model_dump(mode="json", exclude={"geometry"})
-        data["geometry"] = json.loads(geo.to_geojson(shape))
-        shapes[m.layer].append(geojson(data))
-    batch = PackedBatch(features=[f for group in rows.values() for f in group], samples=[])
+        shapes[m.layer].append(shape_record)
+    batch = PackedBatch(
+        features=[f for group in rows.values() for f in group],
+        samples=[],
+        entities=entities,
+    )
     batch = batch.model_copy(update={"columns": columns(batch.features)})
-    vectors: list[Layer] = []
+    vector_layers: list[Layer] = []
     for key, group in rows.items():
         layer = layers[key]
         asset, body = feature_collection(f"{ref.map_id}:vector:{key}", shapes[key])
@@ -134,7 +211,7 @@ def vectors(
                 )
             }
         )
-        vectors.append(
+        vector_layers.append(
             Layer(
                 id="vector:" + key,
                 name=layer.name,
@@ -172,7 +249,7 @@ def vectors(
         ),
         parent=s.parent,
         state="incomplete",
-        layers=vectors,
+        layers=vector_layers,
     )
     return header, batch
 

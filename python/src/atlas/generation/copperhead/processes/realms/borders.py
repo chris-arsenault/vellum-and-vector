@@ -10,7 +10,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from shapely.geometry.base import BaseGeometry
 
-from atlas.generation.copperhead.arrays import Field, Mask
+from atlas.generation.copperhead.arrays import Field, Mask, key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.realms import RealmsControls
 from atlas.generation.copperhead.chance import fields
@@ -22,7 +22,8 @@ from atlas.generation.copperhead.subjects import Subject
 from .ground import METRES_PER_KM
 from .travel import NEIGHBORS, RoutingGrid, TravelNetwork
 
-TERRITORY_PRESSURE_FLOOR = 0.24
+TERRITORY_PRESSURE_FLOOR = 0.34
+REACH_SMOOTH_SCALE = 0.39
 TERRITORY_HAZARD_WALL = 0.58
 ROAD_SPINE_DISCOUNT = 0.30
 RIVER_SPINE_DISCOUNT = 0.42
@@ -102,6 +103,25 @@ def synthesize_territory_borders(
     potentials = np.zeros((n_realms, rows, cols), dtype=np.float64)
     all_cap_nodes = {travel.settlement_nodes[p.capital_idx] for p in profiles}
 
+    smooth_reaches = [
+        0.65
+        + REACH_SMOOTH_SCALE
+        * max(1.0, prof.reach_days)
+        * (0.46 + 0.30 * log1p(len(prof.member_indices)))
+        * (0.82 + 0.20 * min(2.6, prof.power_weight))
+        for prof in profiles
+    ]
+    spans = [max(step_m * 4.5, sr * 28_000.0) for sr in smooth_reaches]
+    broad_m = max(step_m * 10.0, float(np.median(spans)) * 1.45)
+    fine_m = max(step_m * 2.4, min(spans) * 0.36)
+    frontier_keys = [key(prof.realm_id, f"frontier/{seed}") for prof in profiles]
+    all_broad = rgrid.chart.sample(
+        pts, lambda q: fields("realms.frontier.broad", frontier_keys, q, broad_m, 3).T
+    ).T.reshape(n_realms, rows, cols)
+    all_fine = rgrid.chart.sample(
+        pts, lambda q: fields("realms.frontier.fine", frontier_keys, q, fine_m, 3).T
+    ).T.reshape(n_realms, rows, cols)
+
     for r_idx, prof in enumerate(profiles):
         graph = land_graph_cold if prof.cold_adapted else land_graph_warm
         rival_caps = all_cap_nodes - {travel.settlement_nodes[prof.capital_idx]}
@@ -109,19 +129,8 @@ def synthesize_territory_borders(
         dist = dijkstra(graph, directed=True, indices=seed_nodes, min_only=True)
         dist_2d = np.asarray(dist, dtype=np.float64).reshape(rows, cols)
 
-        member_scale = 0.46 + 0.30 * log1p(len(prof.member_indices))
-        power_scale = 0.82 + 0.20 * min(2.6, prof.power_weight)
-        smooth_reach = 0.65 + 0.45 * max(1.0, prof.reach_days) * member_scale * power_scale
-
-        # Scale frontier noise continuously from each realm's physical reach & key by lineage ID
-        # (never array order r_idx) so compact 1-town states carve irregular valleys, not circles.
-        realm_span_m = max(step_m * 4.5, smooth_reach * 28_000.0)
-        broad_m = max(step_m * 10.0, realm_span_m * 1.45)
-        fine_m = max(step_m * 2.4, realm_span_m * 0.36)
-        r_seed = (seed ^ (prof.realm_id.int & 0xFFFFFFFFFFFFFFFF)) % (2**64)
-        f_broad = fields("realms.frontier.broad", [r_seed], pts, broad_m, 3).reshape(rows, cols)
-        f_fine = fields("realms.frontier.fine", [r_seed], pts, fine_m, 3).reshape(rows, cols)
-        frontier_mod = np.clip(1.0 + 0.34 * f_broad + 0.24 * f_fine, 0.38, 1.72)
+        smooth_reach = smooth_reaches[r_idx]
+        frontier_mod = np.clip(1.0 + 0.34 * all_broad[r_idx] + 0.24 * all_fine[r_idx], 0.38, 1.72)
 
         magic_aff = _magic_affinity_field(rgrid, prof)
         local_reach = smooth_reach * frontier_mod * magic_aff

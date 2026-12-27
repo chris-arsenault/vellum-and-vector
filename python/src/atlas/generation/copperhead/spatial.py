@@ -54,6 +54,26 @@ def copies(g: Geometry, scale: Scale) -> list[Geometry]:
     return [translate(g, xoff=-scale.width), g, translate(g, xoff=scale.width)]
 
 
+def cut_at_seam(points: Field, west: float, period: float) -> list[Field]:
+    """A course round a cylindrical world, cut where it crosses the seam and kept on the map."""
+    x, y = np.unwrap(points[:, 0], period=period), points[:, 1]
+    sheet = np.floor((x - west) / period)
+    pieces: list[Field] = []
+    start = [np.empty((0, 2))]
+    for i in range(len(x)):
+        start.append(np.array([[x[i], y[i]]]))
+        if i + 1 < len(x) and sheet[i] != sheet[i + 1]:
+            seam = west + max(sheet.item(i), sheet.item(i + 1)) * period
+            share = (seam - x[i]) / (x[i + 1] - x[i])
+            meets = np.array([[seam, y[i] + share * (y[i + 1] - y[i])]])
+            pieces.append(np.vstack([*start, meets]) - (sheet.item(i) * period, 0.0))
+            start = [meets]
+        elif i + 1 == len(x):
+            pieces.append(np.vstack(start) - (sheet.item(i) * period, 0.0))
+    # A town standing on the seam itself needs no line of no length.
+    return [p for p in pieces if len(p) > 1 and np.ptp(p, axis=0).any()]
+
+
 def crop(g: Geometry, scale: Scale) -> Geometry:
     return area(
         union(c.intersection(scale.frame) for c in copies(g, scale) if scale.frame.intersects(c))

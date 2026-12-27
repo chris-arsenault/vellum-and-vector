@@ -4,6 +4,15 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Copperhead regions now inherit a **civilization field** built over the world's
+  towns, roads, realms, climate and ecology. Finer maps found lesser places for
+  a stated reason, such as a mine a distant city wants or a landing on a lake.
+- Copperhead **roads** share one network that follows the ground. Boats use
+  rivers as far as they are deep enough, cross wide lakes between harbours, and
+  meet ships at river mouths. Sea lanes sail between ports of call. No new road
+  crosses an ice sheet.
+- A river that outruns its delta now ends there instead of continuing out to sea.
+
 - Copperhead now generates **Ways, Trade & Realms** (`M3`) via a 4-pass
   co-evolutionary pipeline over physical terrain, rivers, glaciers, ocean
   currents, winds, resources, ecosystems, hazards, and magic — with UI-visible

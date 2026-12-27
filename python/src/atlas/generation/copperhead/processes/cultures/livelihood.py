@@ -5,6 +5,7 @@ from atlas.generation.copperhead.catalogues.cultures.domains import (
     LIVING_BY_KEY,
     LIVINGS,
     HabitatBias,
+    LivingWay,
 )
 from atlas.generation.copperhead.catalogues.cultures.land import Land
 from atlas.generation.copperhead.products.cultures.people import People
@@ -34,7 +35,27 @@ ARID_RISK = 0.45
 COLD_RISK = 0.25
 COLD_THRESHOLD_C = 4.0
 COLD_SPAN_C = 10.0
-CARRY_BONUS = 0.35
+CARRY_BONUS = 0.50
+CARRY_OPEN_BONUS = 0.38
+CARRY_CORRIDOR_WEIGHT = 0.56
+CARRY_WOOD_PENALTY = 0.55
+CARRY_BROKEN_PENALTY = 0.35
+CARRY_WATER_SCALE = 0.75
+CARRY_ARID_FLOOR = 0.38
+CARRY_FERT_PENALTY = 0.40
+CARRY_PASTURE_PENALTY = 0.30
+CARRY_LEAN_FLOOR = 0.15
+CARRY_TRADE_FLOOR = 0.40
+QUARRY_WEIGHT = 0.72
+QUARRY_STONE_EXP = 0.75
+QUARRY_BROKEN_FLOOR = 0.30
+QUARRY_FERT_PENALTY = 0.35
+QUARRY_ELEV_BONUS = 0.35
+QUARRY_STONE_BONUS = 0.15
+ORE_LODE_BONUS = 0.22
+FISH_COMPETITION_SCALE = 0.80
+WILD_FORAGE_BOOST = 1.18
+DEFAULT_OPENNESS = 0.35
 MIN_SHARE = 0.01
 RESOURCE_MIN = 0.42
 SALT_ARID = 0.35
@@ -82,7 +103,7 @@ def initial_affinity(
 def initial_livelihood(land: Land, affinity: Affinity, luck: Luck) -> Livelihood:
     """Establish a founder's initial livelihood from local suitability and slight chance."""
     bias = habitat_bias(affinity, land)
-    shares = _target_shares(land, bias, luck, trade_pull=0.0)
+    shares = _target_shares(land, bias, luck, trade_pull=0.0, trade_openness=DEFAULT_OPENNESS)
     return _build_livelihood(land, bias, shares, crowding=0.35)
 
 
@@ -97,7 +118,13 @@ def step_livelihood(
     land = person.land
     aff = person.affinity
     bias = habitat_bias(aff, land)
-    target = _target_shares(land, bias, luck, trade_pull=trade_pull)
+    target = _target_shares(
+        land,
+        bias,
+        luck,
+        trade_pull=trade_pull,
+        trade_openness=person.trade.openness,
+    )
     pace = ADAPT_BASE / max(0.5, aff.inertia)
     blended = _blend_shares(dict(prev.shares), target, pace)
 
@@ -169,18 +196,99 @@ def _merge_resources(
     return tuple(ordered[:3])
 
 
+def _effective_suitability(
+    way: LivingWay,
+    land: Land,
+    bias: HabitatBias,
+    *,
+    trade_pull: float,
+    trade_openness: float,
+) -> float:
+    suit = way.suitability(land, bias)
+    if way.key == "mining":
+        return _mining_suitability(suit, land, bias)
+    if way.key == "carrying":
+        return _carrying_suitability(
+            suit, land, trade_pull=trade_pull, trade_openness=trade_openness
+        )
+    if way.key == "fishing":
+        return min(MAX_UNIT, suit * FISH_COMPETITION_SCALE)
+    if way.key == "wild":
+        return min(MAX_UNIT, suit * WILD_FORAGE_BOOST)
+    return suit
+
+
+def _mining_suitability(base_suit: float, land: Land, bias: HabitatBias) -> float:
+    stone = max(0.0, land.stone)
+    broken = max(0.0, land.broken)
+    metal = max(0.0, land.metal)
+    fertility = max(0.0, land.ground.fertility)
+    stone_trad = QUARRY_STONE_BONUS if "stone" in bias.resources else 0.0
+    quarry = (
+        QUARRY_WEIGHT
+        * (stone**QUARRY_STONE_EXP)
+        * (QUARRY_BROKEN_FLOOR + (MAX_UNIT - QUARRY_BROKEN_FLOOR) * broken)
+        * (MAX_UNIT - QUARRY_FERT_PENALTY * fertility)
+        * (MAX_UNIT + QUARRY_ELEV_BONUS * bias.elevation_bias + stone_trad)
+    )
+    ore_boost = ORE_LODE_BONUS * metal * (0.5 + 0.5 * max(stone, broken))
+    return min(MAX_UNIT, max(base_suit + ore_boost, quarry))
+
+
+def _carrying_suitability(
+    base_suit: float,
+    land: Land,
+    *,
+    trade_pull: float,
+    trade_openness: float,
+) -> float:
+    aridity = max(0.0, land.aridity)
+    wooded = max(0.0, land.wooded)
+    broken = max(0.0, land.broken)
+    fertility = max(0.0, land.ground.fertility)
+    pasture = max(0.0, land.pasture)
+    open_caravan = (
+        aridity
+        * (MAX_UNIT - CARRY_WOOD_PENALTY * wooded)
+        * (MAX_UNIT - CARRY_BROKEN_PENALTY * broken)
+    )
+    water_route = max(land.shore, 0.85 * land.river)
+    corridor = max(
+        open_caravan,
+        CARRY_WATER_SCALE
+        * water_route
+        * (CARRY_ARID_FLOOR + (MAX_UNIT - CARRY_ARID_FLOOR) * aridity),
+    )
+    lean_land = max(
+        CARRY_LEAN_FLOOR,
+        MAX_UNIT - CARRY_FERT_PENALTY * fertility - CARRY_PASTURE_PENALTY * pasture,
+    )
+    trade_drive = CARRY_BONUS * trade_pull + CARRY_OPEN_BONUS * trade_openness
+    return min(
+        MAX_UNIT,
+        base_suit
+        + CARRY_CORRIDOR_WEIGHT * corridor * lean_land
+        + trade_drive * (CARRY_TRADE_FLOOR + (MAX_UNIT - CARRY_TRADE_FLOOR) * corridor),
+    )
+
+
 def _target_shares(
     land: Land,
     bias: HabitatBias,
     luck: Luck,
     *,
     trade_pull: float,
+    trade_openness: float = DEFAULT_OPENNESS,
 ) -> dict[str, float]:
     raw: dict[str, float] = {}
     for way in LIVINGS:
-        suit = way.suitability(land, bias)
-        if way.key == "carrying":
-            suit = min(MAX_UNIT, suit + CARRY_BONUS * trade_pull)
+        suit = _effective_suitability(
+            way,
+            land,
+            bias,
+            trade_pull=trade_pull,
+            trade_openness=trade_openness,
+        )
         wave = max(0.35, 1.0 + luck.wave(f"live.{way.key}", scale=0.30))
         raw[way.key] = (FLOOR_WEIGHT + suit * wave) ** SHARPNESS
     return _normalize(raw)

@@ -57,8 +57,8 @@ M3 runs a 4-pass co-evolutionary pipeline (`travel` → `trade` → `realms & di
 trade/reach feedback) over the full physical, ecological, wildlife, magic and resource world:
 
 - **UI-visible `wayKinds` & `polityForms` catalogues:** Declared with `Table` / `Weighing`
-  (`group="towns"` in `atlas.generation.catalogues`) with 7 strict medium-gated corridor kinds
-  (`imperial-highway`, `trade-road`, `caravan-track`, `riverway`, `coastal-lane`, `ocean-lane`,
+  (`group="towns"` in `atlas.generation.catalogues`) with 8 strict medium-gated corridor kinds
+  (`imperial-highway`, `trade-road`, `country-road`, `caravan-track`, `riverway`, `coastal-lane`, `ocean-lane`,
   `veil-crossing`) and 7 smooth logistic-scaled polity forms (`imperial-bureaucracy`,
   `feudal-kingdom`, `merchant-league`, `theocratic-domain`, `city-state`, `steppe-confederacy`,
   `frontier-march`).

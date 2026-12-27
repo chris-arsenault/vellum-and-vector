@@ -3,7 +3,7 @@ import type { CartographicPresentation, LayerStyle } from "./types";
 import type { Geometry } from "geojson";
 import type { FeatureAppearance, RenderFeature } from "./renderFeature";
 import { atlasColour } from "./drawnSymbols";
-import { polityIdentity } from "./drawnStyles";
+import { isPolityTerritory, polityIdentity } from "./drawnStyles";
 import { biomeTreatment } from "./drawnEcology";
 
 export interface DrawnLegendEntry {
@@ -23,19 +23,8 @@ export interface LegendInput<F extends RenderFeature> {
 export function cartographicLegend<F extends RenderFeature>(input: LegendInput<F>) {
   const entries = new Map<string, DrawnLegendEntry>();
   for (const feature of input.features) {
-    if (!legendVisible(input, feature)) continue;
-    if (!input.visibleFeatures.has(feature.id)) continue;
-    if (feature.layerId === "sovereignty")
-      entries.set(polityIdentity(feature), {
-        name: input.appearance.name(feature),
-        color: atlasColour(polityIdentity(feature)),
-        mark: "wash",
-      });
-    const line = lineLegend(feature.layerId);
-    if (line) entries.set(feature.layerId, line);
-    const biome = biomeTreatment(feature);
-    if (biome)
-      entries.set(`biome:${biome.kind}`, { name: biome.name, color: biome.color, mark: "wash" });
+    if (legendVisible(input, feature) && input.visibleFeatures.has(feature.id))
+      addFeatureLegend(entries, input, feature);
   }
   for (const field of input.fields)
     entries.set(field.id, {
@@ -44,6 +33,25 @@ export function cartographicLegend<F extends RenderFeature>(input: LegendInput<F
       mark: field.id.startsWith("population") ? "dot" : "hatch",
     });
   return [...entries.values()];
+}
+function addFeatureLegend<F extends RenderFeature>(
+  entries: Map<string, DrawnLegendEntry>,
+  input: LegendInput<F>,
+  feature: F
+) {
+  if (isPolityTerritory(feature) || feature.layerId === "sovereignty")
+    entries.set(polityIdentity(feature), {
+      name: input.appearance.name(feature),
+      color: atlasColour(polityIdentity(feature)),
+      mark: "wash",
+    });
+  const lineKey =
+    feature.layerId === "realms" && feature.kind === "claim" ? "claims" : feature.layerId;
+  const line = lineLegend(lineKey);
+  if (line) entries.set(lineKey, line);
+  const biome = biomeTreatment(feature);
+  if (biome)
+    entries.set(`biome:${biome.kind}`, { name: biome.name, color: biome.color, mark: "wash" });
 }
 function legendVisible<F extends RenderFeature>(input: LegendInput<F>, feature: F) {
   const layer = input.styles.find((style) => style.layerId === feature.layerId);

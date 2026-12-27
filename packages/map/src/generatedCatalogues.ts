@@ -11,7 +11,7 @@ export type CatalogueInputs = {
   typical: JsonValue;
 };
 export type CatalogueGroup =
-  "ground" | "continents" | "landforms" | "magic" | "towns" | "maps" | "v2";
+  "ground" | "continents" | "landforms" | "magic" | "peoples" | "towns" | "realms" | "maps" | "v2";
 export type CatalogueListing = {
   id: string;
   name: string;

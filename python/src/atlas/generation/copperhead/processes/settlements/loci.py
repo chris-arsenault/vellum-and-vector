@@ -7,7 +7,7 @@ import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 
-from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.arrays import Field, key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft, Land
 from atlas.generation.copperhead.catalogues.settlements import (
     SettlementControls,
@@ -20,11 +20,14 @@ from atlas.generation.copperhead.grid import Grid
 
 from .ground import LocusKind, PhysicalLocus, SettlementGround
 
-MERGE_RADIUS_M = 32_000.0
-PEAK_WINDOW_M = 110_000.0
-COAST_RING_M = 28_000.0
-SADDLE_RING_M = 65_000.0
-HINTERLAND_WINDOW_M = 320_000.0
+MERGE_RADIUS_REFS = 1.2
+PEAK_WINDOW_REFS = 4.0
+COAST_RING_REFS = 1.1
+SADDLE_RING_REFS = 2.3
+HINTERLAND_REFS = 11.3
+SEA_REACH_REFS = 32.0
+RIVER_REACH_REFS = 24.0
+LAND_REACH_REFS = 20.5
 COAST_ELEV_MAX_M = 160.0
 BAY_SHELTER_MIN = 0.72
 BASIN_SCORE_MIN = 0.44
@@ -35,9 +38,6 @@ SADDLE_SCORE_MIN = 0.50
 ACCESS_K = 8
 HARBOR_ACCESS_MIN = 0.65
 RIVER_ACCESS_MIN = 0.38
-SEA_REACH_KM = 900.0
-RIVER_REACH_KM = 680.0
-LAND_REACH_KM = 580.0
 REGIONAL_WAVE_M = 1_550_000.0
 WARM_OPT_C = 17.0
 WARM_SPAN_C = 16.0
@@ -55,6 +55,10 @@ MAX_UNIT = 1.0
 # than localized rift/vent crafts (Veil, Fire, Pressure, Greenwood, Salt).
 AMBIENT_CRAFTS: frozenset[Craft] = frozenset({Craft.AURORA})
 AMBIENT_CRAFT_WEIGHT = 0.62
+GLACIER_OUTPOST_KINDS: frozenset[LocusKind] = frozenset(
+    {LocusKind.SANCTUARY, LocusKind.VEIL_DOOR, LocusKind.RESOURCE, LocusKind.SADDLE}
+)
+GLACIER_COVER_REFS = 16.0
 
 
 @dataclass(frozen=True)
@@ -72,34 +76,117 @@ class Candidate:
     resource_tag: str | None = None
     top_craft: Craft | None = None
     ecosystem: str | None = None
+    glaciated: bool = False
+    glacier_cover: float = 0.0
 
     @property
     def warmth_c(self) -> float:
         return self.land.weather.warmth_c
 
 
+@dataclass(frozen=True)
+class TerrainMetrics:
+    """Precomputed raster metrics for fast point-level Candidate evaluation."""
+
+    hinterland: Field
+    glacier_cover: Field
+
+    @classmethod
+    def for_ground(cls, ground: SettlementGround, ref_m: float) -> "TerrainMetrics":
+        return cls(
+            hinterland=_hinterland_field(ground, ref_m),
+            glacier_cover=_glacier_cover_field(ground, ref_m),
+        )
+
+
+@dataclass(frozen=True)
+class PointAnchor:
+    """Optional feature anchor metadata for evaluating an arbitrary point on the grid."""
+
+    locus_kind: LocusKind = LocusKind.BASIN
+    locus_strength: float = 0.0
+    resource_tag: str | None = None
+    access: float = 0.0
+    regional_bias: float = 1.0
+
+
+def evaluate_site_point(
+    point: tuple[float, float],
+    ground: SettlementGround,
+    controls: SettlementControls,
+    metrics: TerrainMetrics,
+    anchor: PointAnchor = PointAnchor(),
+) -> Candidate:
+    """Evaluate physical Land and SiteSupports directly at an arbitrary world coordinate."""
+    row, col = ground.cell_of(point)
+    land, eco_kind = ground.site_at(point)
+    kinds: dict[LocusKind, float] = (
+        {anchor.locus_kind: anchor.locus_strength} if anchor.locus_strength > 0.0 else {}
+    )
+    merged = _MergedLocus(
+        point=point,
+        row=row,
+        col=col,
+        best_kind=anchor.locus_kind,
+        best_strength=anchor.locus_strength,
+        kinds=kinds,
+        resource_tag=anchor.resource_tag,
+    )
+    sup, top_craft = _score_supports(merged, land, ground, controls, eco_kind)
+    full_sup = SiteSupports(
+        harbor=sup.harbor,
+        river=sup.river,
+        farmland=sup.farmland,
+        resource=sup.resource,
+        defense=sup.defense,
+        magic=sup.magic,
+        sanctuary=sup.sanctuary,
+        access=min(MAX_UNIT, max(0.0, anchor.access)),
+        oasis=sup.oasis,
+        fungal=sup.fungal,
+    )
+    return Candidate(
+        point=point,
+        row=row,
+        col=col,
+        land=land,
+        supports=full_sup,
+        hinterland=float(metrics.hinterland[row, col]),
+        regional_bias=anchor.regional_bias,
+        primary_locus=anchor.locus_kind,
+        resource_tag=anchor.resource_tag,
+        top_craft=top_craft,
+        ecosystem=eco_kind,
+        glaciated=ground.is_glaciated(row, col),
+        glacier_cover=float(metrics.glacier_cover[row, col]),
+    )
+
+
 def discover_candidates(
     ground: SettlementGround,
     seed: int,
     controls: SettlementControls,
+    *,
+    resolve_m: float | None = None,
 ) -> tuple[Candidate, ...]:
     """Extract high-resolution physical loci, merge co-located features and score supports."""
-    raw = [*ground.loci, *_terrain_loci(ground)]
-    merged = _merge_loci(raw, ground)
+    ref_m = resolve_m if resolve_m is not None else ground.step_m
+    raw = [*ground.loci, *_terrain_loci(ground, ref_m)]
+    merged = _merge_loci(raw, ground, ref_m)
     if not merged:
         return ()
 
     points = np.array([item.point for item in merged], dtype=np.float64)
-    regional = _regional_character(points, seed)
-    hinterland_map = _hinterland_field(ground)
+    regional = _regional_character(points, ground, seed)
+    hinterland_map = _hinterland_field(ground, ref_m)
+    glacier_cover_map = _glacier_cover_field(ground, ref_m)
     prelim: list[tuple[_MergedLocus, Land, SiteSupports, Craft | None, str | None]] = []
     for item in merged:
-        land = ground.land_at(item.point)
-        eco_kind = ground.ecosystem_at(item.point)
+        land, eco_kind = ground.site_at(item.point)
         supports, top_craft = _score_supports(item, land, ground, controls, eco_kind)
         prelim.append((item, land, supports, top_craft, eco_kind))
 
-    access_scores = _potential_access(prelim)
+    access_scores = _potential_access(prelim, ref_m)
     candidates: list[Candidate] = []
     for idx, (item, land, sup, top_craft, eco_kind) in enumerate(prelim):
         full_sup = SiteSupports(
@@ -127,20 +214,41 @@ def discover_candidates(
                 resource_tag=item.resource_tag,
                 top_craft=top_craft,
                 ecosystem=eco_kind,
+                glaciated=ground.is_glaciated(item.row, item.col),
+                glacier_cover=float(glacier_cover_map[item.row, item.col]),
             )
         )
     return tuple(candidates)
 
 
-def _hinterland_field(ground: SettlementGround) -> Field:
-    """360-degree habitable catchment within HINTERLAND_WINDOW_M (inland basins ~1.0, coasts ~0.5)."""
+def _hinterland_field(ground: SettlementGround, ref_m: float) -> Field:
+    """360-degree ice-free habitable catchment scaled continuously from grid step and resolution."""
     atlas = ground.atlas
     warm = atlas.weather["warmth_c"]
     season = atlas.weather["season_c"]
     habitable = atlas.dry & ((warm + HALF * season) > 0.0)
-    win = max(5, round(HINTERLAND_WINDOW_M / atlas.grid.step))
-    frac = ndi.uniform_filter(habitable.astype(float), size=win, mode=edges(wraps=atlas.wraps))
+    if ground.ice_mask is not None:
+        habitable = habitable & ~ground.ice_mask
+    ny, nx = ground.shape
+    max_win = max(5, min(ny, nx) // 2)
+    win = max(5, min(max_win, round((HINTERLAND_REFS * ref_m) / max(1.0, atlas.grid.step))))
+    mode: tuple[str, str] | str = ("constant", "wrap") if atlas.wraps else "constant"
+    frac = ndi.uniform_filter(habitable.astype(float), size=win, mode=mode, cval=0.0)
     return np.clip(frac / 0.90, 0.0, MAX_UNIT)
+
+
+def _glacier_cover_field(ground: SettlementGround, ref_m: float) -> Field:
+    """Regional fraction of nearby land covered by thick glacier ice within catchment reach."""
+    if ground.ice_mask is None or not bool(np.any(ground.ice_mask)):
+        return np.zeros(ground.shape, dtype=np.float64)
+    atlas = ground.atlas
+    ny, nx = ground.shape
+    max_win = max(5, min(ny, nx) // 2)
+    win = max(5, min(max_win, round((GLACIER_COVER_REFS * ref_m) / max(1.0, atlas.grid.step))))
+    mode: tuple[str, str] | str = ("constant", "wrap") if atlas.wraps else "constant"
+    ice_frac = ndi.uniform_filter(ground.ice_mask.astype(float), size=win, mode=mode, cval=0.0)
+    land_frac = ndi.uniform_filter((~atlas.marine).astype(float), size=win, mode=mode, cval=0.0)
+    return np.clip(ice_frac / np.maximum(0.08, land_frac), 0.0, MAX_UNIT)
 
 
 @dataclass
@@ -154,19 +262,23 @@ class _MergedLocus:
     resource_tag: str | None
 
 
-def _terrain_loci(ground: SettlementGround) -> list[PhysicalLocus]:
+def _terrain_loci(ground: SettlementGround, ref_m: float) -> list[PhysicalLocus]:
     """Find sheltered bays, fertile agrarian basin hubs and true mountain saddles on the raster."""
     atlas = ground.atlas
     grid = atlas.grid
     dry = atlas.dry
     mode = edges(wraps=atlas.wraps)
-    win = max(5, round(PEAK_WINDOW_M / grid.step))
-    ring = max(3, round(COAST_RING_M / grid.step))
-    saddle_ring = max(5, round(SADDLE_RING_M / grid.step))
+    ny, nx = ground.shape
+    max_win = max(5, min(ny, nx) // 2)
+    step = max(1.0, grid.step)
+    win = max(5, min(max_win, round((PEAK_WINDOW_REFS * ref_m) / step)))
+    ring = max(3, min(max_win, round((COAST_RING_REFS * ref_m) / step)))
+    saddle_ring = max(5, min(max_win, round((SADDLE_RING_REFS * ref_m) / step)))
 
     warm = atlas.weather["warmth_c"]
     season = atlas.weather["season_c"]
     habitable = dry & ((warm + HALF * season) > 0.0)
+    ice_free = habitable & ~ground.ice_mask if ground.ice_mask is not None else habitable
     aridity = atlas.weather["aridity"]
     fert = atlas.ground["fertility"]
     river = atlas.access["river"]
@@ -175,7 +287,7 @@ def _terrain_loci(ground: SettlementGround) -> list[PhysicalLocus]:
 
     # 1. Sheltered coastal bays: true embayment concavity (peaked at dry_frac ~0.68, flat shore).
     marine_adj = ndi.maximum_filter(atlas.marine.astype(float), size=3, mode=mode) > HALF
-    coastal_dry = habitable & marine_adj & (heights < COAST_ELEV_MAX_M)
+    coastal_dry = ice_free & marine_adj & (heights < COAST_ELEV_MAX_M)
     dry_frac = ndi.uniform_filter(dry.astype(float), size=ring, mode=mode)
     embayment = np.exp(-(((dry_frac - 0.68) / 0.14) ** 2))
     gentle_shore = np.clip(1.0 - relief / 480.0, 0.0, 1.0)
@@ -185,7 +297,7 @@ def _terrain_loci(ground: SettlementGround) -> list[PhysicalLocus]:
     temp_fit = np.exp(-(((warm - WARM_OPT_C) / WARM_SPAN_C) ** 2))
     flat = np.clip(1.0 - relief / 650.0, 0.0, 1.0)
     water = np.clip(1.0 - aridity + 0.45 * river, 0.0, 1.0)
-    basin_score = np.where(habitable, fert * temp_fit * flat * water, 0.0)
+    basin_score = np.where(ice_free, fert * temp_fit * flat * water, 0.0)
 
     # 3. True mountain saddles (cols): lower-elevation passes cutting between flanking high peaks.
     local_max_h = ndi.maximum_filter(heights, size=saddle_ring, mode=mode)
@@ -241,11 +353,16 @@ def _extract_peaks(
     return out
 
 
-def _merge_loci(loci: list[PhysicalLocus], ground: SettlementGround) -> list[_MergedLocus]:
-    """Snap loci onto habitable dry cells and merge co-located features within MERGE_RADIUS_M."""
+def _merge_loci(
+    loci: list[PhysicalLocus],
+    ground: SettlementGround,
+    ref_m: float,
+) -> list[_MergedLocus]:
+    """Snap loci onto habitable dry cells and merge co-located features at current resolution."""
+    merge_r = max(ground.step_m * 2.0, MERGE_RADIUS_REFS * ref_m)
     valid: list[tuple[PhysicalLocus, int, int]] = []
     for loc in sorted(loci, key=lambda item: (-item.strength, item.kind.value, item.point)):
-        snapped = _snap_to_habitable(loc.point, ground)
+        snapped = _snap_to_habitable(loc.point, ground, allow_ice=loc.kind in GLACIER_OUTPOST_KINDS)
         if snapped is None:
             continue
         row, col, pt = snapped
@@ -253,7 +370,7 @@ def _merge_loci(loci: list[PhysicalLocus], ground: SettlementGround) -> list[_Me
 
     clusters: list[_MergedLocus] = []
     for loc, row, col in valid:
-        target = _find_cluster(loc.point, clusters)
+        target = _find_cluster(loc.point, clusters, merge_r)
         if target is None:
             clusters.append(
                 _MergedLocus(
@@ -276,6 +393,8 @@ def _merge_loci(loci: list[PhysicalLocus], ground: SettlementGround) -> list[_Me
 def _snap_to_habitable(
     point: tuple[float, float],
     ground: SettlementGround,
+    *,
+    allow_ice: bool = False,
 ) -> tuple[int, int, tuple[float, float]] | None:
     row, col = ground.cell_of(point)
     if ground.is_habitable(row, col):
@@ -289,14 +408,21 @@ def _snap_to_habitable(
             for c in range(c0, c1 + 1):
                 if ground.is_habitable(r, c):
                     return r, c, (float(grid.x[c]), float(grid.y[r]))
+    if allow_ice and ground.is_habitable(row, col, allow_ice=True):
+        return row, col, point
     return None
 
 
-def _find_cluster(point: tuple[float, float], clusters: list[_MergedLocus]) -> _MergedLocus | None:
+def _find_cluster(
+    point: tuple[float, float],
+    clusters: list[_MergedLocus],
+    merge_radius_m: float,
+) -> _MergedLocus | None:
     px, py = point
+    r2 = merge_radius_m * merge_radius_m
     for cluster in clusters:
         cx, cy = cluster.point
-        if (px - cx) ** 2 + (py - cy) ** 2 <= MERGE_RADIUS_M**2:
+        if (px - cx) ** 2 + (py - cy) ** 2 <= r2:
             return cluster
     return None
 
@@ -324,7 +450,7 @@ def _score_supports(
     conf_s = kinds.get(LocusKind.CONFLUENCE, 0.0)
     lake_s = kinds.get(LocusKind.LAKE_OUTLET, 0.0)
     spring_s = kinds.get(LocusKind.SPRING, 0.0)
-    river = min(MAX_UNIT, max(0.92 * conf_s, 0.88 * lake_s, 0.50 * mouth_s, 0.52 * land.river))
+    river = min(MAX_UNIT, max(0.90 * conf_s, 0.86 * lake_s, 0.48 * mouth_s, 0.52 * land.river))
 
     oasis = _oasis_support(land, eco_kind, lake_s, spring_s, conf_s)
     fungal = _fungal_support(land, eco_kind)
@@ -332,12 +458,13 @@ def _score_supports(
     temp_fit = float(np.exp(-(((land.weather.warmth_c - WARM_OPT_C) / WARM_SPAN_C) ** 2)))
     flat = max(0.0, MAX_UNIT - 0.45 * land.broken)
     watered = min(MAX_UNIT, land.watered + 0.35 * land.river + 0.30 * spring_s)
+    canopy_damp = 1.0 - 0.35 * fungal
     farmland = min(
         MAX_UNIT,
         max(
-            kinds.get(LocusKind.BASIN, 0.0),
+            kinds.get(LocusKind.BASIN, 0.0) * canopy_damp,
             0.70 * oasis,
-            (max(0.0, land.ground.fertility * temp_fit * flat * watered)) ** 0.55,
+            ((max(0.0, land.ground.fertility * temp_fit * flat * watered)) ** 0.55) * canopy_damp,
         ),
     )
 
@@ -428,8 +555,9 @@ def _strongest_craft(land: Land, door_s: float) -> tuple[Craft | None, float]:
 
 def _potential_access(
     prelim: list[tuple[_MergedLocus, Land, SiteSupports, Craft | None, str | None]],
+    ref_m: float,
 ) -> list[float]:
-    """Compute pre-road potential access centrality from coastal, river and overland reach."""
+    """Compute pre-road potential access centrality scaled continuously from resolution."""
     n = len(prelim)
     if n <= 1:
         return [HALF] * n
@@ -437,6 +565,10 @@ def _potential_access(
     k = min(n, ACCESS_K + 1)
     tree = cKDTree(pts)
     dists_m, nbrs = tree.query(pts, k=k)
+    ref_km = max(1.0, ref_m / 1000.0)
+    sea_reach_km = SEA_REACH_REFS * ref_km
+    river_reach_km = RIVER_REACH_REFS * ref_km
+    land_reach_km = LAND_REACH_REFS * ref_km
 
     raw_scores = np.zeros(n, dtype=np.float64)
     for i, (_, land_i, sup_i, _, _) in enumerate(prelim):
@@ -448,25 +580,29 @@ def _potential_access(
             if (
                 sup_i.harbor >= HARBOR_ACCESS_MIN
                 and sup_j.harbor >= HARBOR_ACCESS_MIN
-                and km <= SEA_REACH_KM
+                and km <= sea_reach_km
             ):
-                acc += 0.95 * max(0.0, MAX_UNIT - km / SEA_REACH_KM)
+                acc += 0.95 * max(0.0, MAX_UNIT - km / sea_reach_km)
             elif (
                 sup_i.river >= RIVER_ACCESS_MIN
                 and sup_j.river >= RIVER_ACCESS_MIN
-                and km <= RIVER_REACH_KM
+                and km <= river_reach_km
             ):
-                acc += 1.30 * max(0.0, MAX_UNIT - km / RIVER_REACH_KM)
-            elif km <= LAND_REACH_KM:
+                acc += 1.30 * max(0.0, MAX_UNIT - km / river_reach_km)
+            elif km <= land_reach_km:
                 terrain_drag = MAX_UNIT + 0.90 * max(land_i.broken, prelim[j][1].broken)
-                acc += 1.15 * max(0.0, MAX_UNIT - (km * terrain_drag) / LAND_REACH_KM)
+                acc += 1.15 * max(0.0, MAX_UNIT - (km * terrain_drag) / land_reach_km)
         raw_scores[i] = acc
 
     scale = max(1.5, float(np.percentile(raw_scores, 92)))
     return [float(min(MAX_UNIT, s / scale)) for s in raw_scores]
 
 
-def _regional_character(points: Field, seed: int) -> Field:
+def _regional_character(points: Field, ground: SettlementGround, seed: int) -> Field:
     """Smooth low-frequency spatial wave creating dense civilized heartlands vs sparse frontiers."""
-    raw = chance_fields("settlements.region", [seed], points, REGIONAL_WAVE_M, 3)[0]
-    return np.clip(0.88 + 0.48 * raw, 0.38, 1.36)
+    region_key = key(seed, "settlements.region")
+    raw = ground.sample_field(
+        points,
+        lambda q: chance_fields("settlements.region", [region_key], q, REGIONAL_WAVE_M, 3)[0],
+    )
+    return np.clip(0.96 + 0.40 * raw, 0.38, 1.36)

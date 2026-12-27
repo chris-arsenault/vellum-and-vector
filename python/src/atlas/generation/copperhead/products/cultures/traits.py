@@ -362,7 +362,7 @@ class MagicProfile:
 
     @property
     def pervasive_key(self) -> str | None:
-        return self.pervasive.value.lower() if self.pervasive is not None else None
+        return self.pervasive.value if self.pervasive is not None else None
 
 
 class HouseWalls(StrEnum):

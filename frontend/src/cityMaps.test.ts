@@ -89,3 +89,43 @@ describe("city and district maps", () => {
     ).toBeNull();
   });
 });
+
+it("recognizes Copperhead urbanCapable and tier attributes for city and street entry", () => {
+  const metro = feature(
+    "settlement",
+    { type: "Point", coordinates: [5, 7] },
+    { tier: "metropolis", population: 60_000 }
+  );
+  expect(citySelection(map, metro)?.city).toEqual({ settlement: "settlement-1" });
+
+  const urbanTown = feature(
+    "settlement",
+    { type: "Point", coordinates: [5, 7] },
+    { tier: "town", urbanCapable: true, population: 4_000 }
+  );
+  expect(citySelection(map, urbanTown)?.city).toEqual({ settlement: "settlement-1" });
+
+  const ruralTown = feature(
+    "settlement",
+    { type: "Point", coordinates: [5, 7] },
+    { tier: "town", urbanCapable: false, population: 2_000 }
+  );
+  expect(citySelection(map, ruralTown)).toBeNull();
+  expect(streetSelection(map, ruralTown)?.realScale).toEqual({
+    kind: "ground",
+    hexSize: "30m",
+    hexesAcross: 60,
+  });
+
+  const outpost = feature(
+    "settlement",
+    { type: "Point", coordinates: [5, 7] },
+    { tier: "outpost", population: 180 }
+  );
+  expect(citySelection(map, outpost)).toBeNull();
+  expect(streetSelection(map, outpost)?.realScale).toEqual({
+    kind: "ground",
+    hexSize: "10m",
+    hexesAcross: 80,
+  });
+});

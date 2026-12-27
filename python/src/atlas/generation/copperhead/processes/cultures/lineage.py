@@ -2,10 +2,11 @@
 
 from collections import Counter
 from dataclasses import dataclass, replace
-from uuid import UUID, uuid5
+from uuid import UUID
 
 import numpy as np
 
+from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.cultures.controls import CultureControls, OriginRequest
 from atlas.generation.copperhead.catalogues.cultures.land import Land
 from atlas.generation.copperhead.products.cultures.people import Ending, People, Tie
@@ -28,7 +29,6 @@ from .magic import empty_magic
 from .relations import empty_relations
 from .society import initial_society
 
-CULTURE_NS = UUID("8b7d4c12-90a4-4f21-8c3e-52f1a79d2c10")
 MIN_FOUNDERS = 6
 MAX_FOUNDERS = 10
 ROOM_CAPACITY_MULT = 1.15
@@ -71,6 +71,7 @@ class LineageStep:
     survey: Survey
     era: int
     seed: int
+    protected: frozenset[UUID] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -111,7 +112,7 @@ def found_world(
     for idx in range(needed):
         sample = _pick_contrasting_sample(survey, chosen_samples, luck, idx)
         chosen_samples.append(sample)
-        uid = uuid5(CULTURE_NS, f"{seed}:founder:{idx}")
+        uid = identity(seed, f"culture/founder/{idx}")
         profile = _pick_profile(profiles, used_profiles, luck, f"prof.{idx}")
         used_profiles[profile] += 1
         spec = _FounderSpec(uid, f"Founder-{idx}", sample, major=False)
@@ -130,7 +131,7 @@ def step_lineage(
 ) -> tuple[dict[UUID, People], tuple[Tie, ...]]:
     """Run one era of family-damped splitting, conquest/absorption merges and tie refresh."""
     updated = dict(peoples)
-    _apply_merges_and_endings(updated, gone, step.era, step.seed)
+    _apply_merges_and_endings(updated, gone, step.era, step.seed, step.protected)
     _apply_splits(updated, step)
     next_ties = rebuild_ties(updated, step.survey, era=step.era, prior=ties)
     return updated, next_ties
@@ -180,13 +181,14 @@ def _apply_merges_and_endings(
     gone: list[Ending],
     era: int,
     seed: int,
+    protected: frozenset[UUID] = frozenset(),
 ) -> None:
     if era < MERGE_MIN_ERA or len(peoples) <= MIN_FOUNDERS:
         return
     removed: set[UUID] = set()
     for uid in sorted(peoples.keys()):
-        if uid in removed or len(peoples) - len(removed) <= MIN_FOUNDERS:
-            break
+        if uid in protected or uid in removed or len(peoples) - len(removed) <= MIN_FOUNDERS:
+            continue
         person = peoples[uid]
         outcome = _check_ending(person, peoples, removed, Luck(seed, era, f"end.{uid}"))
         if outcome is None:
@@ -290,7 +292,7 @@ def _apply_splits(peoples: dict[UUID, People], step: LineageStep) -> None:
         occupied.add(dest)
         root_counts[person.root] += 1
         reason = _split_reason(person, pressure, discord)
-        child_id = uuid5(CULTURE_NS, f"{step.seed}:split:{step.era}:{uid}:{dest}")
+        child_id = identity(step.seed, f"culture/split/{step.era}/{uid}/{dest}")
         spec = _SplitSpec(child_id, step.survey.lands[dest], dest, step.era, reason)
         newcomers.append(_spawn_daughter(person, spec, luck))
 

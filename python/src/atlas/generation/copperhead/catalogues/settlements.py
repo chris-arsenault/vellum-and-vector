@@ -9,6 +9,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic.alias_generators import to_camel
+
+from atlas.generation.copperhead.arrays import XY
+
 SECONDARY_ROLE_MIN = 0.42
 MAX_SECONDARY_ROLES = 2
 
@@ -34,6 +39,12 @@ class SettlementRole(StrEnum):
     FORTRESS = "fortress"
     SANCTUARY = "sanctuary"
     ARCANE_PORT = "arcane-port"
+    FERRY_CROSSING = "ferry-crossing"
+    WAYSTATION = "waystation"
+    WOODLAND_CAMP = "woodland-camp"
+    FARMING_VILLAGE = "farming-village"
+    BANDIT_TOWN = "bandit-town"
+    MONASTERY = "monastery"
 
 
 @dataclass(frozen=True)
@@ -61,25 +72,30 @@ class SiteSupports:
     fungal: float = 0.0
     """Harvestable giant-mushroom forest or mycelium mire biomass."""
 
-    def role_scores(self) -> tuple[tuple[SettlementRole, float], ...]:
-        """Rank every catalogued settlement role by its authored support curve."""
-        pairs = tuple((spec.key, spec.weight(self)) for spec in ROLES)
+    def role_scores(self, *, world_only: bool = False) -> tuple[tuple[SettlementRole, float], ...]:
+        """Rank catalogued settlement roles by their authored support curve."""
+        specs = (spec for spec in ROLES if not world_only or spec.world_eligible)
+        pairs = tuple((spec.key, spec.weight(self)) for spec in specs)
         return tuple(sorted(pairs, key=lambda item: (-item[1], item[0].value)))
 
-    def primary_role(self) -> SettlementRole:
-        return self.role_scores()[0][0]
+    def primary_role(self, *, world_only: bool = False) -> SettlementRole:
+        return self.role_scores(world_only=world_only)[0][0]
 
-    def secondary_roles(self, primary: SettlementRole) -> tuple[SettlementRole, ...]:
+    def secondary_roles(
+        self, primary: SettlementRole, *, world_only: bool = False
+    ) -> tuple[SettlementRole, ...]:
         return tuple(
             role
-            for role, score in self.role_scores()
+            for role, score in self.role_scores(world_only=world_only)
             if role is not primary and score >= SECONDARY_ROLE_MIN
         )[:MAX_SECONDARY_ROLES]
 
-    def special_peak(self) -> tuple[SettlementRole, float]:
+    def special_peak(self, *, world_only: bool = True) -> tuple[SettlementRole, float]:
         """Strongest exceptional niche support among outpost-eligible roles."""
         niches = tuple(
-            (spec.key, spec.outpost_score(self)) for spec in ROLES if spec.outpost_weight > 0.0
+            (spec.key, spec.outpost_score(self))
+            for spec in ROLES
+            if spec.outpost_weight > 0.0 and (not world_only or spec.world_eligible)
         )
         return max(niches, key=lambda item: (item[1], item[0].value))
 
@@ -134,6 +150,8 @@ class RoleSpec:
     """Contribution of giant mushroom-forest or mycelium mire canopy."""
     outpost_weight: float = 0.0
     """Multiplier for rare world-notable outposts (0 disables outpost-only siting)."""
+    world_eligible: bool = True
+    """Whether this role competes at world scale (False restricts primary siting to regional/local zooms)."""
 
     def weight(self, site: SiteSupports) -> float:
         """Score how strongly a physical site expresses this role."""
@@ -164,7 +182,7 @@ ROLES: tuple[RoleSpec, ...] = (
         about="Sheltered estuary or deep coastal embayment anchoring sea trade, shipyards and customs wharves.",
         built_character="stone-quayed wharves, tiered warehouse lanes and beacon headlands",
         economy_tags=("shipping", "shipbuilding", "salt-fish", "customs"),
-        harbor_weight=1.06,
+        harbor_weight=1.10,
     ),
     RoleSpec(
         key=SettlementRole.RIVER_HUB,
@@ -172,7 +190,7 @@ ROLES: tuple[RoleSpec, ...] = (
         about="Navigable river confluence, ford or lake outlet funneling inland barge traffic and bridges.",
         built_character="bridged riverfronts, embankment granaries and barge basins",
         economy_tags=("river-freight", "milling", "timber-rafting", "tolls"),
-        river_weight=0.98,
+        river_weight=0.97,
     ),
     RoleSpec(
         key=SettlementRole.MARKET,
@@ -180,8 +198,8 @@ ROLES: tuple[RoleSpec, ...] = (
         about="Fertile basin and overland crossroads serving surrounding estates, fairs and craft guilds.",
         built_character="broad market squares, walled guild-rows and radial caravan roads",
         economy_tags=("grain", "cloth", "livestock", "guild-crafts"),
-        farmland_weight=0.62,
-        access_weight=0.20,
+        farmland_weight=0.72,
+        access_weight=0.22,
     ),
     RoleSpec(
         key=SettlementRole.OASIS,
@@ -208,7 +226,7 @@ ROLES: tuple[RoleSpec, ...] = (
         built_character="terraced pitheads, furnace chimneys and heavy ore-cartways",
         economy_tags=("ore", "smelting", "stonework", "tools"),
         resource_weight=1.04,
-        outpost_weight=1.02,
+        outpost_weight=1.00,
     ),
     RoleSpec(
         key=SettlementRole.FORTRESS,
@@ -225,8 +243,8 @@ ROLES: tuple[RoleSpec, ...] = (
         about="Pilgrimage town or monastic enclave raised around Hallowed ground and relic shrines.",
         built_character="precinct cloisters, bell-towers and pilgrim hospices",
         economy_tags=("pilgrimage", "scribes", "votive-crafts", "healing"),
-        sanctuary_weight=0.96,
-        outpost_weight=0.98,
+        sanctuary_weight=0.94,
+        outpost_weight=0.95,
     ),
     RoleSpec(
         key=SettlementRole.ARCANE_PORT,
@@ -237,9 +255,88 @@ ROLES: tuple[RoleSpec, ...] = (
         magic_weight=0.95,
         outpost_weight=0.96,
     ),
+    RoleSpec(
+        key=SettlementRole.FERRY_CROSSING,
+        name="Ferry Crossing",
+        about="River ford, cable ferry or stone bridge hamlet collecting crossings along a travelled track.",
+        built_character="timber ferry landings, stone bridge approaches and waterside toll-inns",
+        economy_tags=("ferry-tolls", "barge-loading", "wayfarer-inns", "cartwrights"),
+        river_weight=0.58,
+        access_weight=0.42,
+        world_eligible=False,
+    ),
+    RoleSpec(
+        key=SettlementRole.WAYSTATION,
+        name="Highway Waystation",
+        about="Coaching inn, posting stables and water-stop spaced along a trunk road or caravan trail.",
+        built_character="courtyard coaching-inns, blacksmith forges and walled wagon-yards",
+        economy_tags=("stables", "provisions", "wayfarer-inns", "escorts"),
+        access_weight=0.72,
+        farmland_weight=0.18,
+        world_eligible=False,
+    ),
+    RoleSpec(
+        key=SettlementRole.WOODLAND_CAMP,
+        name="Woodland Camp",
+        about="Timber-cutters', charcoal-burners' or hunters' hamlet tucked beneath forest canopy and game country.",
+        built_character="split-log cabins, drying racks, charcoal kilns and shaded stockades",
+        economy_tags=("timber", "furs", "venison", "charcoal"),
+        fungal_weight=0.25,
+        farmland_weight=0.20,
+        resource_weight=0.22,
+        world_eligible=False,
+    ),
+    RoleSpec(
+        key=SettlementRole.FARMING_VILLAGE,
+        name="Farming Village",
+        about="Agrarian hamlet clustered on fertile valley floors and gentle pastures feeding nearby market towns.",
+        built_character="thatched cottages, stone threshing barns, orchards and walled paddocks",
+        economy_tags=("grain", "dairy", "wool", "orchards"),
+        farmland_weight=0.88,
+        river_weight=0.12,
+        world_eligible=False,
+    ),
+    RoleSpec(
+        key=SettlementRole.BANDIT_TOWN,
+        name="Bandit Hold",
+        about="Lawless borderland refuge, smugglers' cove or outlaw camp preying on nearby trade corridors.",
+        built_character="palisaded ravines, hidden bolt-holes, watch-bluffs and contraband cellars",
+        economy_tags=("smuggling", "ransom", "fencing", "black-market"),
+        defense_weight=0.45,
+        access_weight=0.30,
+        world_eligible=False,
+    ),
+    RoleSpec(
+        key=SettlementRole.MONASTERY,
+        name="Monastery",
+        about="Secluded cloister, hermitage or mountain abbey drawing contemplation and quiet pilgrimage.",
+        built_character="stone cloisters, scriptorium towers, terraced herb-gardens and cliffside chapels",
+        economy_tags=("manuscripts", "herbalism", "brewing", "pilgrimage"),
+        sanctuary_weight=0.62,
+        defense_weight=0.25,
+        world_eligible=False,
+    ),
 )
 
 ROLE_BY_KEY: dict[SettlementRole, RoleSpec] = {spec.key: spec for spec in ROLES}
+
+
+def hybrid_built_character(
+    primary: SettlementRole,
+    secondary: tuple[SettlementRole, ...],
+    ecosystem: str | None,
+) -> str:
+    """Combine primary role silhouette, strong secondary-role cues and biome adaptation."""
+    primary_form = ROLE_BY_KEY[primary].built_character
+    extra_cues: list[str] = []
+    for role in secondary:
+        if role is primary:
+            continue
+        cue = ROLE_BY_KEY[role].built_character.split(",")[0].strip()
+        if cue and cue not in primary_form and cue not in extra_cues:
+            extra_cues.append(cue)
+    combined = f"{primary_form}; alongside {', '.join(extra_cues)}" if extra_cues else primary_form
+    return biome_adaptation(ecosystem).built_form(combined)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -357,23 +454,41 @@ def tier_for_population(population: int) -> SettlementTier:
     return SettlementTier.OUTPOST
 
 
-@dataclass(frozen=True)
-class SettlementPin:
+class SettlementPin(BaseModel):
     """Author-specified settlement anchor, optionally fixing name, tier or role."""
 
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        allow_inf_nan=False,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
     id: UUID
-    point: tuple[float, float]
-    name: str | None = None
+    point: XY
+    name: str | None = Field(default=None, min_length=1)
     tier: SettlementTier | None = None
     role: SettlementRole | None = None
 
 
-@dataclass(frozen=True)
-class SettlementControls:
+class SettlementControls(BaseModel):
     """Continuous density and character controls for settlement placement."""
 
-    density: float = 1.0
-    urbanization: float = 1.0
-    maritime_weight: float = 1.0
-    frontier_salience: float = 1.0
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        allow_inf_nan=False,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+    density: float = Field(default=1.0, gt=0.0, le=5.0)
+    urbanization: float = Field(default=1.0, ge=0.0, le=2.0)
+    maritime_weight: float = Field(default=1.0, ge=0.0, le=3.0)
+    frontier_salience: float = Field(default=1.0, ge=0.0, le=3.0)
     pins: tuple[SettlementPin, ...] = ()
+
+    @model_validator(mode="after")
+    def valid(self) -> "SettlementControls":
+        if len({pin.id for pin in self.pins}) != len(self.pins):
+            raise ValueError("Duplicate settlement pin")
+        return self

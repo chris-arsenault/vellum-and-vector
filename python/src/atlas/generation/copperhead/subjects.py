@@ -1,14 +1,16 @@
 """Geographic identities, extents and supports shared by catalogues and resolution."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from uuid import UUID
 
-from shapely import Point
+import shapely as geo
+from shapely import LineString, MultiLineString, Point
 from shapely.affinity import translate
 
 from atlas.generation.copperhead.arrays import Field, key
 from atlas.generation.copperhead.chance import keyed
-from atlas.generation.copperhead.spatial import Geometry
+from atlas.generation.copperhead.spatial import Geometry, union
 
 
 @dataclass(frozen=True)
@@ -146,6 +148,16 @@ class Subject[D]:
             )
         )
 
+    def unrolled(self, frame: Geometry, period: float | None) -> "Subject[D]":
+        """The copy nearest the frame. A body cut in two by the world's seam is joined again."""
+        if period is None or self.body is None:
+            return self
+        copies = [self.shifted(dx) for dx in (0.0, -period, period)]
+        touching = [c for c in copies if c.geometry.intersects(frame)]
+        if not touching:
+            return min(copies, key=lambda c: c.geometry.distance(frame))
+        return replace(touching[0], body=together([c.geometry for c in touching]))
+
     def shifted(self, dx: float) -> "Subject[D]":
         if dx == 0:
             return self
@@ -160,6 +172,15 @@ class Subject[D]:
                 for e in self.effects
             ),
         )
+
+
+def together(bodies: Sequence[Geometry]) -> Geometry:
+    """Several copies as one body. Lines stay whole, even where one runs back along itself."""
+    if len(bodies) == 1:
+        return bodies[0]
+    pieces = [piece for body in bodies for piece in geo.get_parts(body)]
+    lines = [piece for piece in pieces if isinstance(piece, LineString)]
+    return MultiLineString(lines) if len(lines) == len(pieces) else union(bodies)
 
 
 @dataclass(frozen=True)
@@ -184,7 +205,7 @@ class Family[D]:
             for dx in shifts:
                 shifted = s.shifted(dx)
                 if shifted.reaches(frame):
-                    held.append(shifted)
+                    held.append(shifted.unrolled(frame, period))
                     break
         supports: list[Distribution] = []
         for d in self.distributions:

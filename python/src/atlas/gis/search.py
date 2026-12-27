@@ -32,18 +32,25 @@ RELATED: Final = (
     SQL("""
 WITH ways AS (
  SELECT id,attributes FROM map.features WHERE map_id=%s AND revision=%s AND
- %s::text IN (attributes->>'fromPlace',attributes->>'toPlace',attributes->>'atPlace')
+ %s::text IN (
+  attributes->>'fromPlace',attributes->>'toPlace',attributes->>'atPlace',
+  attributes->>'first',attributes->>'second'
+ )
 ), targets AS (
- SELECT id::text AS target FROM ways UNION SELECT attributes->>'fromPlace' FROM ways
+ SELECT id::text AS target FROM ways
+ UNION SELECT attributes->>'fromPlace' FROM ways
  UNION SELECT attributes->>'toPlace' FROM ways
+ UNION SELECT attributes->>'first' FROM ways
+ UNION SELECT attributes->>'second' FROM ways
 )
 SELECT """)
     + FEATURE
     + SQL("""
 FROM map.features f WHERE map_id=%s AND revision=%s AND f.id<>%s AND
- (f.id::text IN (SELECT target FROM targets) OR (f.kind IN ('sovereignty','control','claim') AND
- EXISTS(SELECT 1 FROM map.relations rel WHERE (rel.map_id,rel.revision,rel.feature_id)=(f.map_id,f.revision,f.id)
- AND rel.target_id::text=%s))) ORDER BY f.id
+ (f.id::text IN (SELECT target FROM targets) OR (f.kind IN ('realm','sovereignty','control','claim') AND
+ (f.entity_id::text=%s OR EXISTS(SELECT 1 FROM map.relations rel
+  WHERE (rel.map_id,rel.revision,rel.feature_id)=(f.map_id,f.revision,f.id)
+  AND rel.target_id::text=%s)))) ORDER BY f.id
 """)
 )
 
@@ -60,6 +67,7 @@ def settlement(maps: Maps, ref: MapRef, identity: UUID) -> Record | None:
     if not found:
         return None
     polity = found[0].get("polityId")
+    polity_id = polity if isinstance(polity, str) else None
     items = maps.records(
         RELATED,
         ref.map_id,
@@ -68,7 +76,8 @@ def settlement(maps: Maps, ref: MapRef, identity: UUID) -> Record | None:
         ref.map_id,
         ref.revision,
         identity,
-        polity if isinstance(polity, str) else None,
+        polity_id,
+        polity_id,
     )
     return {"related": list[JsonValue](items)}
 

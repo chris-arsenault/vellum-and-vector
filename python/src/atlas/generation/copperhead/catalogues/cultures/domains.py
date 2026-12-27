@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import override
 
-from .land import Craft, Land
+from .land import Access, Craft, Ground, Land, Weather
 
 # Named physical thresholds for livelihood suitability.
 WARM_ROOT_C = 24.0
@@ -49,11 +49,21 @@ class LivingWay(ABC):
     """One way a people makes its living, owning its land curve and economic character."""
 
     key: str
+    """Serialized catalogue key for this livelihood."""
+    name: str
+    """Human-readable livelihood title shown in the UI."""
+    about: str
+    """Short explanation of how this livelihood sustains a people."""
     good: str
+    """Primary staple or export produced by this livelihood."""
     technique: str
+    """Signature technology unlocked when this livelihood becomes substantial."""
     storable: float
+    """Fraction of surplus that can be stored across seasons and taxed."""
     mobility: float
+    """Degree of seasonal or transhumant movement [0, 1]."""
     base_density: float
+    """People per square kilometre supported at full suitability."""
 
     @abstractmethod
     def suitability(self, land: Land, bias: HabitatBias) -> float:
@@ -144,16 +154,101 @@ class TradeCarrying(LivingWay):
 
 
 LIVINGS: tuple[LivingWay, ...] = (
-    GrainFarming("grain", "grain", "plow_grain", storable=0.90, mobility=0.08, base_density=16.0),
-    RootGardening("roots", "roots", "tuber_plots", storable=0.25, mobility=0.12, base_density=11.0),
-    PastoralHerding("herds", "stock", "husbandry", storable=0.45, mobility=0.88, base_density=2.6),
-    CoastalFishing("fishing", "fish", "seafaring", storable=0.55, mobility=0.35, base_density=9.5),
-    WildForaging("wild", "furs", "woodcraft", storable=0.20, mobility=0.65, base_density=1.4),
-    OreMining("mining", "metal", "smelting", storable=0.80, mobility=0.10, base_density=6.0),
-    TradeCarrying("carrying", "wares", "caravans", storable=0.60, mobility=0.72, base_density=4.0),
+    GrainFarming(
+        key="grain",
+        name="Grain farming",
+        about="Plough agriculture on flat, watered basins yielding high storable surpluses.",
+        good="grain",
+        technique="plow_grain",
+        storable=0.90,
+        mobility=0.08,
+        base_density=16.0,
+    ),
+    RootGardening(
+        key="roots",
+        name="Root gardening",
+        about="Warm, humid tuber and orchard plots supporting dense settled villages.",
+        good="roots",
+        technique="tuber_plots",
+        storable=0.25,
+        mobility=0.12,
+        base_density=11.0,
+    ),
+    PastoralHerding(
+        key="herds",
+        name="Pastoral herding",
+        about="Mobile livestock husbandry across dry steppes, savannas and upland pastures.",
+        good="stock",
+        technique="husbandry",
+        storable=0.45,
+        mobility=0.88,
+        base_density=2.6,
+    ),
+    CoastalFishing(
+        key="fishing",
+        name="Coastal fishing",
+        about="Maritime and riverine harvesting anchoring boatbuilding and sea trade.",
+        good="fish",
+        technique="seafaring",
+        storable=0.55,
+        mobility=0.35,
+        base_density=9.5,
+    ),
+    WildForaging(
+        key="wild",
+        name="Wild foraging",
+        about="Forest hunting, trapping and gathering across deep woods and wild frontiers.",
+        good="furs",
+        technique="woodcraft",
+        storable=0.20,
+        mobility=0.65,
+        base_density=1.4,
+    ),
+    OreMining(
+        key="mining",
+        name="Ore mining",
+        about="Highland and bedrock extraction feeding smelters, stonework and arms.",
+        good="metal",
+        technique="smelting",
+        storable=0.80,
+        mobility=0.10,
+        base_density=6.0,
+    ),
+    TradeCarrying(
+        key="carrying",
+        name="Trade carrying",
+        about="Overland caravans and coastal brokerage linking distant markets and producers.",
+        good="wares",
+        technique="caravans",
+        storable=0.60,
+        mobility=0.72,
+        base_density=4.0,
+    ),
 )
 
 LIVING_BY_KEY: dict[str, LivingWay] = {way.key: way for way in LIVINGS}
+
+TYPICAL_LAND = Land(
+    weather=Weather(warmth_c=15.0, season_c=14.0, rain_m=1.0, aridity=0.22),
+    ground=Ground(
+        fertility=0.65,
+        height_m=180.0,
+        relief_m=120.0,
+        wooded=0.35,
+        stone=0.30,
+        metal=0.20,
+        clay=0.35,
+    ),
+    access=Access(coast=0.30, river=0.50, beasts=0.15),
+    magic=((Craft.FIRE, 0.25), (Craft.GREENWOOD, 0.25), (Craft.HALLOWED, 0.25)),
+)
+
+TYPICAL_BIAS = HabitatBias(
+    climate_fit=0.85,
+    water_bias=0.40,
+    elevation_bias=0.25,
+    inertia=0.90,
+)
 
 
 @dataclass(frozen=True)
@@ -170,13 +265,37 @@ class MagicSignals:
     seafaring: bool
 
 
+TYPICAL_MAGIC_SIGNALS = MagicSignals(
+    density_km2=8.0,
+    mobility=0.30,
+    openness=0.55,
+    rule_levels=1,
+    war_freq=0.25,
+    clergy_share=0.05,
+    smelts=True,
+    seafaring=True,
+)
+
+
 @dataclass(frozen=True)
 class MagicTradition(ABC):
     """Polymorphic law for one of the seven magical crafts."""
 
-    craft: Craft
+    key: Craft
+    """Serialized catalogue key for this magical tradition."""
+    name: str
+    """Human-readable tradition title shown in the UI."""
+    about: str
+    """Short explanation of how peoples adopt and organize around this craft."""
     default_keeper: str
+    """Institution that sustains practitioners absent crown or clerical patronage."""
     urban_role: str
+    """Signature civic infrastructure shaped by pervasive practice."""
+
+    @property
+    def craft(self) -> Craft:
+        """The underlying magical system practised by this tradition."""
+        return self.key
 
     @abstractmethod
     def affinity(self, land: Land, bias: HabitatBias, signals: MagicSignals) -> float:
@@ -287,11 +406,53 @@ class HallowedTradition(MagicTradition):
 
 
 MAGIC_TRADITIONS: tuple[MagicTradition, ...] = (
-    FireTradition(Craft.FIRE, "forges", "heated_works"),
-    AuroraTradition(Craft.AURORA, "clans", "memory_vaults"),
-    PressureTradition(Craft.PRESSURE, "crews", "harbor_locks"),
-    GreenwoodTradition(Craft.GREENWOOD, "groves", "living_timber"),
-    SaltTradition(Craft.SALT, "courts", "oath_courts"),
-    VeilTradition(Craft.VEIL, "keepers", "door_gates"),
-    HallowedTradition(Craft.HALLOWED, "sanctuaries", "ward_rims"),
+    FireTradition(
+        key=Craft.FIRE,
+        name="Fire craft",
+        about="Thermal stoneworking, ore smelting and heated fortifications tied to geothermal vents.",
+        default_keeper="forges",
+        urban_role="heated_works",
+    ),
+    AuroraTradition(
+        key=Craft.AURORA,
+        name="Aurora craft",
+        about="Crystalline memory keeping and glacial navigation practised across cold latitudes.",
+        default_keeper="clans",
+        urban_role="memory_vaults",
+    ),
+    PressureTradition(
+        key=Craft.PRESSURE,
+        name="Pressure craft",
+        about="Deep-water lockworks, current reading and storm-wrangling along maritime coasts.",
+        default_keeper="crews",
+        urban_role="harbor_locks",
+    ),
+    GreenwoodTradition(
+        key=Craft.GREENWOOD,
+        name="Greenwood craft",
+        about="Living-timber architecture, root aqueducts and canopy stewardship in deep woods.",
+        default_keeper="groves",
+        urban_role="living_timber",
+    ),
+    SaltTradition(
+        key=Craft.SALT,
+        name="Salt craft",
+        about="Brine preservation, oath-witnessing courts and pan alchemy in arid basins and coasts.",
+        default_keeper="courts",
+        urban_role="oath_courts",
+    ),
+    VeilTradition(
+        key=Craft.VEIL,
+        name="Veil craft",
+        about="Portal warding, frontier wayfinding and fold transit across rifts and high divides.",
+        default_keeper="keepers",
+        urban_role="door_gates",
+    ),
+    HallowedTradition(
+        key=Craft.HALLOWED,
+        name="Hallowed craft",
+        about="Sanctuary warding, civic refuge and pilgrimage liturgy anchored on still ground.",
+        default_keeper="sanctuaries",
+        urban_role="ward_rims",
+    ),
 )

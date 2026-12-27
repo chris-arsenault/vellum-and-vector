@@ -69,6 +69,11 @@ class Atlas:
     access: dict[str, Field]
     magic: dict[Craft, Field]
 
+    @property
+    def step_m(self) -> float:
+        """Grid cell spacing in metres."""
+        return self.grid.step
+
     def round_home(self, values: Field, over: Mask) -> Field:
         """The mean over the ground of one kind within a day or two of each cell."""
         width = max(1, round(2 * HOME_M / self.grid.step) + 1)
@@ -174,9 +179,9 @@ class Network:
         rows, cols = self.cost.shape
         down = np.minimum(row // self.stride, rows - 1)
         at: Indices = down * cols + np.minimum(col // self.stride, cols - 1)
+        if at.size == 0:
+            return np.zeros((0, 0), dtype=np.float64)
         costs, starts, ends = self.roads
         graph = coo_matrix((costs, (starts, ends)), shape=(rows * cols, rows * cols))
-        roads, away = graph.tocsr(), np.zeros((at.size, at.size))
-        for i, start in enumerate(at.tolist()):
-            away[i] = dijkstra(roads, directed=False, indices=start)[at]
-        return away
+        roads = graph.tocsr()
+        return np.asarray(dijkstra(roads, directed=False, indices=at)[:, at], dtype=np.float64)

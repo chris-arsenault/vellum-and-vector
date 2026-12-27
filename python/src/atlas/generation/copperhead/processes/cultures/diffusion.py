@@ -17,6 +17,8 @@ from uuid import UUID
 import numpy as np
 
 from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.arrays import key as make_key
+from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.products.cultures.people import People, Tie
 from atlas.generation.copperhead.products.cultures.traits import (
     Affinity,
@@ -28,7 +30,7 @@ from atlas.generation.copperhead.products.cultures.traits import (
     Relation,
 )
 
-from .chance import Luck
+from .chance import Luck, LuckSpec, preload_lucks
 
 DIFFUSION_SUBSTEPS = 3
 SUBSTEP_DT = 0.30
@@ -192,26 +194,44 @@ class _DiffGraph:
     era: int
     seed: int
 
-    def noise(self, substep: int, cols: int) -> Field:
-        return np.array(
-            [
-                [
-                    Luck(
-                        self.seed, self.era, f"diff.{uid}.{substep}", str(self.peoples[uid].root)
-                    ).wave(f"m{k}", scale=0.02)
-                    for k in range(cols)
-                ]
-                for uid in self.ids
-            ],
-            dtype=np.float64,
-        )
+    def era_noise(self, substeps: int, cols: int) -> Field:
+        """Batch all 3-octave diffusion noise draws for an era in ONE keyed(...) FFI call."""
+        era_bucket = self.era // 3
+        keys: list[int] = []
+        for substep in range(substeps):
+            for uid in self.ids:
+                scope = f"diff.{uid}.{substep}"
+                root = str(self.peoples[uid].root)
+                for k in range(cols):
+                    label = f"m{k}"
+                    keys.append(make_key(self.seed, f"cultures.anc/{root}/{label}"))
+                    keys.append(make_key(self.seed, f"cultures.br/{scope}/{label}"))
+                    keys.append(make_key(self.seed, f"cultures.era/{era_bucket}/{scope}/{label}"))
+        drawn = keyed(0, "cultures.wave", keys, 1).reshape(substeps, len(self.ids), cols, 3)
+        signed = 2.0 * drawn - 1.0
+        return 0.02 * (0.45 * signed[..., 0] + 0.35 * signed[..., 1] + 0.20 * signed[..., 2])
 
     def apply(self, memes: Field) -> dict[UUID, People]:
+        all_techs = sorted({t for p in self.peoples.values() for t in p.livelihood.techniques})
+        all_res = sorted({r for p in self.peoples.values() for r in p.affinity.resources})
+        borrow_waves = (*(f"bt.{t}" for t in all_techs), *(f"br.{r}" for r in all_res))
+        lucks = preload_lucks(
+            self.seed,
+            self.era,
+            [
+                LuckSpec(
+                    scope=f"borrow.{uid}",
+                    root=str(self.peoples[uid].root),
+                    wave_keys=borrow_waves,
+                )
+                for uid in self.ids
+            ],
+        )
         updated: dict[UUID, People] = {}
         for i, uid in enumerate(self.ids):
             person = self.peoples[uid]
             row = memes[i]
-            luck = Luck(self.seed, self.era, f"borrow.{uid}", str(person.root))
+            luck = lucks[f"borrow.{uid}"]
             borrowed_tech, borrowed_res, b_causes = self._borrow(person, self.cond[i], luck)
             next_live = replace(
                 person.livelihood, techniques=person.livelihood.techniques | borrowed_tech
@@ -320,12 +340,13 @@ def diffuse_memes(
     memes = np.array([_pack_memes(peoples[uid]) for uid in ids], dtype=np.float64)
     inertia = np.array([peoples[uid].affinity.inertia for uid in ids], dtype=np.float64)[:, None]
 
+    noise_cube = graph.era_noise(DIFFUSION_SUBSTEPS, memes.shape[1])
     for substep in range(DIFFUSION_SUBSTEPS):
         row_sum = cond.sum(axis=1, keepdims=True)
         laplacian_flux = (cond @ memes - row_sum * memes) / (MAX_UNIT + row_sum)
         repel_sum = repel.sum(axis=1, keepdims=True)
         polarize_flux = (repel_sum * memes - repel @ memes) / (MAX_UNIT + repel_sum)
-        noise = graph.noise(substep, memes.shape[1])
+        noise = noise_cube[substep]
         delta = (SUBSTEP_DT / inertia) * (
             laplacian_flux * MEME_DIFFUSIVITY + POLARIZE_RATE * polarize_flux * POLAR_MASK
         )

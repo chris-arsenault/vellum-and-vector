@@ -11,7 +11,7 @@ import numpy as np
 from scipy import ndimage as ndi
 from shapely.geometry.base import BaseGeometry
 
-from atlas.generation.copperhead.arrays import Field, identity
+from atlas.generation.copperhead.arrays import Field, identity, key
 from atlas.generation.copperhead.catalogues.realms import (
     POLITY_BY_KEY,
     PolityConditions,
@@ -20,7 +20,7 @@ from atlas.generation.copperhead.catalogues.realms import (
     RealmsControls,
     classify_polity,
 )
-from atlas.generation.copperhead.chance import draws, fields
+from atlas.generation.copperhead.chance import fields, keyed
 from atlas.generation.copperhead.products.cultures.people import Cultures, Placed
 from atlas.generation.copperhead.products.cultures.traits import Government, Relation
 from atlas.generation.copperhead.products.realms import Realm, TradeLedger
@@ -34,7 +34,7 @@ from .trade import TradeResult
 from .travel import TravelNetwork
 
 HISTORY_ERAS = 5
-BASE_REACH_DAYS = 5.2
+BASE_REACH_DAYS = 4.6
 CONTESTED_MARGIN = 0.20
 MIN_CONTEST_PAIR = 2
 CULTURE_QUARTER_MIN = 0.15
@@ -42,7 +42,7 @@ MARITIME_CORRIDOR_MIN = 0.42
 MULTI_PROVINCE_MIN = 5
 DIPLOMACY_THRESHOLD = 0.55
 MAX_NAME_RETRIES = 10
-AUTONOMY_GATE = 1.56
+AUTONOMY_GATE = 1.92
 MAGIC_SEAT_MIN = 0.56
 SANCTUARY_SEAT_MIN = 0.74
 MIN_ROAD_COEVOLVE_TOWNS = 2
@@ -140,7 +140,11 @@ class _DynastySimulator:
         self._road_boosts = road_boosts
         self._land_ids = _landmass_ids(inputs, self._resolved)
         self._era_waves = _sample_era_waves(self._ground, self._resolved, seed)
-        self._rolls = draws(seed, "realms.seats", max(1, len(self._resolved))).ravel()
+        self._rolls = (
+            keyed(0, "realms.seats", [key(s.id, "seat") for s in self._resolved], 1).ravel()
+            if self._resolved
+            else np.zeros(0, dtype=np.float64)
+        )
         self._seed = seed
 
     def run(self) -> RealmAssignment:
@@ -233,7 +237,8 @@ class _DynastySimulator:
         niche_drive = 0.42 * magic_peak + 0.46 * st.supports.sanctuary
         # Small non-urban remote outposts stay unclaimed wild settlements unless truly prominent.
         autonomy = (pop_drive + econ_drive + niche_drive) * min(1.55, 0.52 + 0.48 * min_ratio)
-        if autonomy < AUTONOMY_GATE:
+        eff_gate = AUTONOMY_GATE / (max(0.45, self._controls.fragmentation) ** 0.35)
+        if autonomy < eff_gate:
             return None
         if magic_peak >= MAGIC_SEAT_MIN and not st.urban_capable:
             return "magic-seat"
@@ -266,7 +271,7 @@ class _DynastySimulator:
         for p_i, pin in enumerate(self._controls.pins):
             nearest = min(
                 range(len(pts)),
-                key=lambda i: self._ground.wrapped_distance_km(pts[i], (pin.x, pin.y)),
+                key=lambda i: self._ground.wrapped_distance_km(pts[i], pin.point),
             )
             if nearest not in used:
                 seats.append(_ActiveSeat(nearest, p_i, pin.form, pin.name, 0, "pinned"))
@@ -818,11 +823,18 @@ def _sample_era_waves(
     world_span_m = float(ground.shape[1]) * ground.step_m
     wavelength_m = max(ground.step_m * 35.0, 0.36 * world_span_m)
     era_shift_m = 0.07 * world_span_m
-    waves = np.zeros((HISTORY_ERAS, len(resolved)), dtype=np.float64)
-    for era in range(HISTORY_ERAS):
-        shifted = pts + np.array([era * era_shift_m, -0.55 * era * era_shift_m])
-        waves[era] = fields("realms.history.wave", [seed % 2**64], shifted, wavelength_m, 3).ravel()
-    return waves
+    wave_key = key(seed, "realms.history.wave")
+    shifted = np.vstack(
+        [
+            pts + np.array([era * era_shift_m, -0.55 * era * era_shift_m])
+            for era in range(HISTORY_ERAS)
+        ]
+    )
+    sampled = ground.sample_field(
+        shifted,
+        lambda q: fields("realms.history.wave", [wave_key], q, wavelength_m, 3)[0],
+    )
+    return sampled.reshape(HISTORY_ERAS, len(resolved))
 
 
 def _landmass_ids(
@@ -1017,20 +1029,43 @@ def _name_realms(
 
     generated = atlas_native.culture_names(rows) if rows else []
     by_idx: dict[int, str] = {}
+    collisions: list[tuple[int, int, RealmDraft, PolitySpec, str]] = []
     for pos, d_idx in enumerate(need_idx):
         draft = drafts[d_idx]
         spec = POLITY_BY_KEY[draft.form]
         candidate = f"{spec.title_prefix} {generated[pos]}"
-        retry = 1
-        while candidate in used and retry <= MAX_NAME_RETRIES:
-            _, v, dr, sb, bl = rows[pos]
-            alt = atlas_native.culture_names([(f"{seed}:realm:{draft.id}:{retry}", v, dr, sb, bl)])[
-                0
-            ]
-            candidate = f"{spec.title_prefix} {alt}"
-            retry += 1
-        used.add(candidate)
-        by_idx[d_idx] = candidate
+        if candidate not in used:
+            used.add(candidate)
+            by_idx[d_idx] = candidate
+        else:
+            collisions.append((pos, d_idx, draft, spec, candidate))
+
+    if collisions:
+        retry_rows: list[tuple[str, str, str | None, str | None, list[tuple[str, float]]]] = [
+            (
+                f"{seed}:realm:{draft.id}:{retry}",
+                rows[pos][1],
+                rows[pos][2],
+                rows[pos][3],
+                rows[pos][4],
+            )
+            for pos, _, draft, _, _ in collisions
+            for retry in range(1, MAX_NAME_RETRIES + 1)
+        ]
+        retry_names = atlas_native.culture_names(retry_rows)
+        for c_idx, (_, d_idx, draft, spec, initial_cand) in enumerate(collisions):
+            start = c_idx * MAX_NAME_RETRIES
+            attempts = retry_names[start : start + MAX_NAME_RETRIES]
+            chosen = next(
+                (
+                    f"{spec.title_prefix} {alt}"
+                    for alt in attempts
+                    if f"{spec.title_prefix} {alt}" not in used
+                ),
+                f"{initial_cand}-{str(draft.id)[:4]}",
+            )
+            used.add(chosen)
+            by_idx[d_idx] = chosen
 
     return tuple(
         RealmDraft(

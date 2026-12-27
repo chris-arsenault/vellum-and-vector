@@ -11,6 +11,11 @@ from enum import StrEnum
 from math import exp
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic.alias_generators import to_camel
+
+from atlas.generation.copperhead.arrays import XY
+
 SEA_CROSSING_MIN_SHARE = 0.08
 RIVER_WAY_MIN_SHARE = 0.38
 SCALE_LOGISTIC_SLOPE = 12.0
@@ -21,6 +26,7 @@ class WayKind(StrEnum):
 
     IMPERIAL_HIGHWAY = "imperial-highway"
     TRADE_ROAD = "trade-road"
+    COUNTRY_ROAD = "country-road"
     CARAVAN_TRACK = "caravan-track"
     RIVERWAY = "riverway"
     COASTAL_LANE = "coastal-lane"
@@ -155,6 +161,7 @@ WAYS: tuple[WaySpec, ...] = (
         speed_multiplier=0.56,
         reach_bonus=1.45,
         land_weight=0.52,
+        river_weight=0.52,
         coastal_weight=-2.50,
         ocean_weight=-3.50,
         traffic_weight=0.68,
@@ -170,10 +177,27 @@ WAYS: tuple[WaySpec, ...] = (
         speed_multiplier=0.76,
         reach_bonus=1.18,
         land_weight=0.95,
+        river_weight=0.95,
         coastal_weight=-2.50,
         ocean_weight=-3.50,
         traffic_weight=0.35,
         imperial_weight=0.12,
+        hazard_weight=-0.24,
+        aridity_weight=-0.22,
+    ),
+    WaySpec(
+        key=WayKind.COUNTRY_ROAD,
+        name="Country road",
+        about="Unpaved cart road kept up by the villages along it, and seldom used by strangers.",
+        medium=WayMedium.LAND,
+        speed_multiplier=0.88,
+        reach_bonus=1.0,
+        land_weight=1.10,
+        river_weight=1.10,
+        coastal_weight=-2.50,
+        ocean_weight=-3.50,
+        traffic_weight=-0.35,
+        imperial_weight=-0.12,
         hazard_weight=-0.24,
         aridity_weight=-0.22,
     ),
@@ -186,6 +210,7 @@ WAYS: tuple[WaySpec, ...] = (
         reach_bonus=0.92,
         escort_required=True,
         land_weight=0.52,
+        river_weight=0.52,
         coastal_weight=-2.50,
         ocean_weight=-3.50,
         traffic_weight=0.15,
@@ -492,30 +517,55 @@ def classify_polity(cond: PolityConditions) -> PolitySpec:
     return max(POLITIES, key=lambda spec: (spec.weight(cond), spec.key.value))
 
 
-@dataclass(frozen=True)
-class RealmPin:
+class RealmPin(BaseModel):
     """Author-specified sovereign realm anchored on a settlement or world coordinate."""
 
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        allow_inf_nan=False,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
     id: UUID
-    name: str
-    x: float
-    y: float
+    name: str = Field(min_length=1)
+    point: XY
     form: PolityForm | None = None
 
+    @property
+    def x(self) -> float:
+        return self.point[0]
 
-@dataclass(frozen=True)
-class RealmsControls:
+    @property
+    def y(self) -> float:
+        return self.point[1]
+
+
+class RealmsControls(BaseModel):
     """Authoring controls for M3 Ways, Trade & Realms."""
 
-    trade_scale: float = 1.0
+    model_config = ConfigDict(
+        frozen=True,
+        extra="forbid",
+        allow_inf_nan=False,
+        alias_generator=to_camel,
+        populate_by_name=True,
+    )
+    trade_scale: float = Field(default=1.0, ge=0.0, le=5.0)
     """Global multiplier on commodity trade gravity and corridor traffic."""
-    imperial_reach: float = 1.0
+    imperial_reach: float = Field(default=1.0, gt=0.0, le=5.0)
     """Global multiplier on administrative projection distance in travel days."""
-    hazard_aversion: float = 1.0
+    hazard_aversion: float = Field(default=1.0, ge=0.0, le=5.0)
     """Strength of wildlife, storm, desert and magic hazard avoidance in routing and borders."""
-    sea_weight: float = 1.0
+    sea_weight: float = Field(default=1.0, gt=0.0, le=5.0)
     """Relative preference for maritime corridors over overland routes."""
-    fragmentation: float = 1.0
+    fragmentation: float = Field(default=1.0, gt=0.0, le=5.0)
     """Higher values favor more independent polities and city-states; lower values favor empires."""
     pins: tuple[RealmPin, ...] = ()
     """Explicit author-pinned sovereign seats preserved across generation."""
+
+    @model_validator(mode="after")
+    def valid(self) -> "RealmsControls":
+        if len({pin.id for pin in self.pins}) != len(self.pins):
+            raise ValueError("Duplicate realm pin")
+        return self

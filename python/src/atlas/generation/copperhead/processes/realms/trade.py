@@ -9,7 +9,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from atlas.generation.copperhead.arrays import Field
+from atlas.generation.copperhead.arrays import Field, key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.realms import RealmsControls
 from atlas.generation.copperhead.chance import fields
@@ -28,6 +28,8 @@ STRATEGIC_STRENGTH_MIN = 0.25
 BASE_HORIZON_DAYS = 16.0
 RARE_HORIZON_DAYS = 46.0
 EQUILIBRIUM_ROUNDS = 4
+# The warmest dealings between two peoples multiply their trade by at most this much.
+BEST_RELATION = 1.48
 MIN_ARBITRAGE_MARGIN = 0.05
 MIN_EXPORTER_CAP = 0.08
 MIN_FLOW_RECORDED = 0.015
@@ -123,6 +125,7 @@ class _TradeMarket:
         self._goods = goods
         self._rarity = rarity
         self._profiles = profiles
+        self._openness = np.array([p.openness for p in profiles], dtype=np.float64)
         self._pops = np.array(
             [max(100.0, float(s.domain.population)) for s in resolved], dtype=np.float64
         )
@@ -189,65 +192,61 @@ class _TradeMarket:
         state: tuple[Field, Field, Field, Field, float],
         acc: tuple[Field, Field, Field, Field, Field, list[dict[str, float]]],
     ) -> None:
-        prices, stocks, entrepot, fortune, round_scale = state
-        n = len(self._resolved)
-        horizons = BASE_HORIZON_DAYS + (RARE_HORIZON_DAYS - BASE_HORIZON_DAYS) * self._rarity
-
-        for i in range(n):
+        _, stocks, _, _, _ = state
+        for i in range(len(self._resolved)):
             exporter_cap = np.sqrt(np.maximum(0.0, stocks[i]))
             if float(exporter_cap.max()) <= 0.0:
                 continue
-            for j in range(n):
-                if i == j:
-                    continue
-                days = float(routing.pair_days[i, j])
-                if not np.isfinite(days) or days <= 0.0:
-                    continue
-                transport = (days / horizons) * 0.38
-                margin = prices[j] - prices[i] - transport
-                active = np.flatnonzero(
-                    (margin > MIN_ARBITRAGE_MARGIN) & (exporter_cap > MIN_EXPORTER_CAP)
-                )
-                if len(active) == 0:
-                    continue
-                self._apply_pair_flux(
-                    routing,
-                    (i, j, days, active, margin, exporter_cap),
-                    (horizons, entrepot, fortune, round_scale),
-                    acc,
-                )
+            offered = self._offers(i, routing.pair_days[i], exporter_cap, state)
+            worthwhile = (offered * BEST_RELATION > MIN_FLOW_RECORDED).any(axis=1)
+            for j in np.flatnonzero(worthwhile).tolist():
+                relation = _relation_multiplier(self._resolved[i], self._resolved[j], self._roster)
+                self._carry(routing, (i, j), offered[j] * relation, acc)
 
-    def _apply_pair_flux(
+    def _offers(
+        self,
+        i: int,
+        days: Field,
+        exporter_cap: Field,
+        state: tuple[Field, Field, Field, Field, float],
+    ) -> Field:
+        """What one exporter could sell of each good to every market, before old friendships."""
+        prices, _, entrepot, fortune, round_scale = state
+        horizons = BASE_HORIZON_DAYS + (RARE_HORIZON_DAYS - BASE_HORIZON_DAYS) * self._rarity
+        reachable = np.isfinite(days) & (days > 0.0)
+        reachable[i] = False
+        away = np.where(reachable, days, 0.0)[:, None] / horizons
+        margin = prices - prices[i] - away * 0.38
+        active = (
+            reachable[:, None] & (margin > MIN_ARBITRAGE_MARGIN) & (exporter_cap > MIN_EXPORTER_CAP)
+        )
+        mass = ((self._pops[i] ** 0.42) * (self._pops**0.42)) / 1450.0
+        openness = 0.28 + 0.72 * self._openness
+        hub = 0.5 * (entrepot[i] + entrepot) * fortune[i]
+        base = round_scale * mass * openness[i] * openness * hub
+        fluxes = (
+            base[:, None]
+            * margin
+            * exporter_cap
+            * (0.85 + 0.25 * self._rarity)
+            / (1.0 + away**1.65)
+        )
+        return np.where(active, fluxes, 0.0)
+
+    def _carry(
         self,
         routing: _CorridorRouting,
-        pair_data: tuple[int, int, float, np.ndarray, Field, Field],
-        market_data: tuple[Field, Field, Field, float],
+        pair: tuple[int, int],
+        fluxes: Field,
         acc: tuple[Field, Field, Field, Field, Field, list[dict[str, float]]],
     ) -> None:
-        i, j, days, active, margin, exporter_cap = pair_data
-        horizons, entrepot, fortune, round_scale = market_data
+        """Move goods worth recording along the road between two places."""
         inflow, received, node_origin, node_transit, edge_traffic, edge_goods = acc
-        pi, pj = self._profiles[i], self._profiles[j]
-        rel_mult = _relation_multiplier(self._resolved[i], self._resolved[j], self._roster)
-        mass = ((self._pops[i] ** 0.42) * (self._pops[j] ** 0.42)) / 1450.0
-        open_m = (0.28 + 0.72 * pi.openness) * (0.28 + 0.72 * pj.openness)
-        hub_m = 0.5 * (float(entrepot[i]) + float(entrepot[j])) * float(fortune[i])
-        base = round_scale * mass * open_m * rel_mult * hub_m
-
-        decay = 1.0 / (1.0 + (days / horizons[active]) ** 1.65)
-        fluxes = (
-            base
-            * margin[active]
-            * exporter_cap[active]
-            * (0.85 + 0.25 * self._rarity[active])
-            * decay
-        )
-        keep = fluxes > MIN_FLOW_RECORDED
-        if not np.any(keep):
+        i, j = pair
+        kept_idx = np.flatnonzero(fluxes > MIN_FLOW_RECORDED)
+        if not kept_idx.size:
             return
-
-        kept_idx = active[keep]
-        kept_flux = fluxes[keep]
+        kept_flux = fluxes[kept_idx]
         pair_total = float(kept_flux.sum())
         inflow[j, kept_idx] += kept_flux
         received[j, kept_idx] += kept_flux
@@ -354,7 +353,10 @@ def compute_trade_flows(
 
     pts = np.array([(float(s.centre.x), float(s.centre.y)) for s in resolved], dtype=np.float64)
     wavelength = max(ground.step_m * 60.0, 1_400_000.0)
-    raw_fort = fields("realms.trade.fortune", [seed % 2**64], pts, wavelength, 3).ravel()
+    fort_key = key(seed, "realms.trade.fortune")
+    raw_fort = ground.sample_field(
+        pts, lambda q: fields("realms.trade.fortune", [fort_key], q, wavelength, 3)[0]
+    )
     fortune = np.clip(1.0 + 0.30 * raw_fort, 0.68, 1.42)
 
     pair_days = travel.travel_days
@@ -531,7 +533,7 @@ def _relation_multiplier(
         return 0.95
     if link.relation is Relation.WAR:
         return 0.42
-    return float(np.clip(1.0 + 0.35 * link.trade - 0.35 * link.hostility, 0.45, 1.48))
+    return float(np.clip(1.0 + 0.35 * link.trade - 0.35 * link.hostility, 0.45, BEST_RELATION))
 
 
 def _corridor_graph(

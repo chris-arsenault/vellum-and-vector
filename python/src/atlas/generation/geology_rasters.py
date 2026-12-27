@@ -21,6 +21,7 @@ from atlas.generation.ports import Revision
 from atlas.maps.layout import PackedDescriptor
 from atlas.maps.rasters import TERRAIN, Sheet
 
+from .culture_layers import dominant_culture_raster, dominant_faith_raster
 from .ecosystem_layers import (
     COVER_COLOURS,
     MAGIC_COLOURS,
@@ -52,10 +53,14 @@ class Band:
     @property
     def ground(self) -> bool:
         """Whether it describes only ground that something could grow on."""
-        return self.id.startswith(("raster:ecology:", "raster:resources:"))
+        return self.id.startswith(
+            ("raster:ecology:", "raster:resources:", "raster:culture:", "raster:religion:")
+        )
 
     @property
     def group(self) -> list[str]:
+        if self.id.startswith(("raster:culture:", "raster:religion:")):
+            return ["Peoples"]
         if self.id.startswith("raster:resources:"):
             return ["Resources"]
         if self.ground:
@@ -63,6 +68,12 @@ class Band:
         if self.id.startswith("raster:magic:"):
             return ["Magic", self.id.split(":")[2].title()]
         return ["Ice"] if self.id == "raster:sea-ice" else ["Geology"]
+
+    def category_label(self, name: str) -> str:
+        """Proper names on social rasters stay untouched; lowercase ecology keys capitalize."""
+        if self.id.startswith(("raster:culture:", "raster:religion:")):
+            return name
+        return name.capitalize() if self.ground else name
 
 
 def material(w: World, cells: Indices) -> Field:
@@ -233,6 +244,29 @@ def publish(
     writer.add_raster(header.reference, layer, asset, body)
 
 
+def social_bands(w: World) -> tuple[Band, ...]:
+    """Dynamic categorical bands for dominant cultural and religious spheres."""
+    bands: list[Band] = []
+    for band_id, label, built in (
+        ("raster:culture:dominant", "Dominant culture", dominant_culture_raster(w)),
+        ("raster:religion:dominant", "Dominant faith", dominant_faith_raster(w)),
+    ):
+        if built is None:
+            continue
+        values, categories, colours = built
+        bands.append(
+            Band(
+                band_id,
+                label,
+                lambda _, data=values: data,
+                "category",
+                categories,
+                colours,
+            )
+        )
+    return tuple(bands)
+
+
 def rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
     terrain = w.terrain
     grid = terrain.grid
@@ -266,7 +300,7 @@ def rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
     elevation = atlas_native.terrain_raster(spec, heights, w.wraps, mask, (thickness, water))
     publish(writer, header, TERRAIN, elevation)
     climate_rasters(writer, header, w)
-    for band in BANDS:
+    for band in (*BANDS, *social_bands(w)):
         native = band.read(w)
         if native is None:
             continue
@@ -276,7 +310,7 @@ def rasters(writer: Revision, header: PackedDescriptor, w: World) -> None:
         categories: list[dict[str, object]] = [
             {
                 "value": i,
-                "label": name.capitalize() if band.ground else name,
+                "label": band.category_label(name),
                 "color": band.colours.get(name),
                 "surface": None,
                 "present": bool(np.any(np.equal(values, i))),

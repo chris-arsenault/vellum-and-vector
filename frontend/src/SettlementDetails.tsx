@@ -5,12 +5,13 @@ import {
   countryUseSegments,
   entityName,
   eraSeries,
+  placeCharacter,
   placeChronicle,
   placeEras,
   placeFacts,
   placeSiteQualities,
   realmTerritories,
-  roleLabels,
+  settlementStandingLabel,
   type EntityNames,
   type SettlementFeature,
 } from "./settlementSurfaceData";
@@ -43,6 +44,7 @@ export function SettlementDetails({
   return (
     <>
       <TitleBadges feature={feature} protectedFeature={protectedFeature} />
+      <SiteCharacterSection feature={feature} />
       <PeopleSection feature={feature} />
       <SettlementPeoples names={names} feature={feature} />
       <StorySection feature={feature} />
@@ -74,22 +76,42 @@ function TitleBadges({
   feature: RenderFeature;
   protectedFeature: boolean;
 }) {
-  const role = roleLabels[String(feature.attributes.settlementRole)],
+  const role = settlementStandingLabel(feature),
     { status } = placeFacts(feature),
-    qualities = placeSiteQualities(feature);
+    character = placeCharacter(feature),
+    qualities = [...new Set([...character.roles, ...placeSiteQualities(feature)])];
   const site =
     typeof feature.attributes.siteReason === "string" ? feature.attributes.siteReason : null;
+  const fortress = feature.attributes.fortress === true && !qualities.includes("Fortress");
   return (
     <div className="surface-title">
       {role && <Badge tone="accent">{role}</Badge>}
       <Badge tone={statusTone[status]}>{status}</Badge>
-      {feature.attributes.fortress === true && <Badge>Fortress</Badge>}
+      {fortress && <Badge>Fortress</Badge>}
       {protectedFeature && <Badge>Protected</Badge>}
       {qualities.map((q) => (
         <Badge key={q}>{q}</Badge>
       ))}
       {site && <span className="surface-meta">{site}</span>}
     </div>
+  );
+}
+
+/** Built character, surrounding ecosystem and siting causes when recorded on the settlement. */
+function SiteCharacterSection({ feature }: { feature: RenderFeature }) {
+  const { builtCharacter, ecosystem, causes } = placeCharacter(feature);
+  if (!builtCharacter && !ecosystem && !causes.length) return null;
+  return (
+    <Section title="Character" meta={ecosystem ?? undefined}>
+      {builtCharacter && <p>{builtCharacter}</p>}
+      {causes.length > 0 && (
+        <ul className="surface-list">
+          {causes.map((cause, i) => (
+            <li key={`${cause}-${i}`}>{cause}</li>
+          ))}
+        </ul>
+      )}
+    </Section>
   );
 }
 
@@ -190,11 +212,13 @@ function RealmSection({
             id: realm,
             label: `${seat ? "Seat of" : "Holds with"} ${entityName(names, realm)}`,
             select: select(
-              (f) => f.kind === "sovereignty" && territories.some((t) => t.id === f.id)
+              (f) =>
+                (f.kind === "realm" || f.kind === "sovereignty") &&
+                territories.some((t) => t.id === f.id)
             ),
           },
           ...territories
-            .filter((territory) => territory.kind !== "sovereignty")
+            .filter((territory) => territory.kind !== "realm" && territory.kind !== "sovereignty")
             .map((territory) => ({
               id: territory.id,
               label: territory.name,

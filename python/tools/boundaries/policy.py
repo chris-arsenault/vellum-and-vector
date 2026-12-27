@@ -1,14 +1,29 @@
 """The boundaries this repository keeps. Add a rule here to enforce it."""
 
 import re
-from typing import Final
+from dataclasses import dataclass
+from typing import Final, override
 
 from tools.boundaries.rules import Independent, Rule, Unsaid, Unused
+from tools.boundaries.source import Source
 
 GENERATION: Final = "atlas.generation"
+COPPERHEAD: Final = "atlas.generation.copperhead"
 GIS: Final = "atlas.gis"
 HOSTS: Final = "atlas.hosts"
 MAPS: Final = "atlas.maps"
+
+
+@dataclass(frozen=True, kw_only=True)
+class UnusedExcept(Unused):
+    """Unused rule with explicit module exemptions."""
+
+    exempt: frozenset[str] = frozenset()
+
+    @override
+    def governs(self, source: Source) -> bool:
+        return source.module not in self.exempt and super().governs(source)
+
 
 RULES: Final[tuple[Rule, ...]] = (
     Independent(
@@ -38,6 +53,22 @@ RULES: Final[tuple[Rule, ...]] = (
         instead="Draw through the atlas-chance bindings of atlas_native.",
         packages=(GENERATION,),
         names=frozenset({"random", "secrets", "urandom"}),
+    ),
+    UnusedExcept(
+        id="identity-from-arrays",
+        because="Copperhead identities derive deterministically from seed and lineage.",
+        instead="Call atlas.generation.copperhead.arrays.identity instead of raw uuid5 namespaces.",
+        packages=(COPPERHEAD,),
+        exempt=frozenset({"atlas.generation.copperhead.arrays"}),
+        names=frozenset(
+            {
+                "uuid5",
+                "NAMESPACE_DNS",
+                "NAMESPACE_URL",
+                "NAMESPACE_OID",
+                "NAMESPACE_X500",
+            }
+        ),
     ),
     Unused(
         id="products-not-pictures",

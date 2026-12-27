@@ -118,6 +118,7 @@
     {"key": ["roads", "ford"], "name": "Fords", "group": "Crossings"},
     {"key": ["roads", "bridge"], "name": "Bridges", "group": "Crossings"},
     {"key": ["roads", "pass"], "name": "Mountain passes", "group": "Crossings"},
+    {"key": ["roads", "veil-crossing"], "name": "Veil crossings", "group": "Crossings"},
     {"key": ["roads", "thoroughfare"], "name": "Thoroughfares", "group": "Streets"},
     {"key": ["roads", "street"], "name": "Streets", "group": "Streets", "size": {"least": 2, "typical": 6, "largest": 15, "elongation": 1, "round": false}},
     {"key": ["roads", "lane"], "name": "Lanes", "group": "Streets"},
@@ -186,8 +187,10 @@
     {"key": ["realms", "claim"], "name": "Claims", "group": "Realms"},
 
     {"key": ["cultures", "cultural-region"], "name": "Peoples", "group": "Peoples and traditions"},
+    {"key": ["cultures", "cultural-origin"], "name": "Cultural origins", "group": "Peoples and traditions"},
     {"key": ["cultures", "language-region"], "name": "Language families", "group": "Languages"},
     {"key": ["cultures", "faith-region"], "name": "Faiths", "group": "Faiths"},
+    {"key": ["cultures", "faith-seat"], "name": "Faith seats", "group": "Faiths"},
 
     {"key": ["objects", "tree"], "name": "Single trees", "group": "Plants", "size": {"least": 1.5, "typical": 6, "largest": 25, "elongation": 1, "round": true}},
     {"key": ["objects", "shrub"], "name": "Shrubs", "group": "Plants", "size": {"least": 0.4, "typical": 1.5, "largest": 5, "elongation": 1, "round": true}},

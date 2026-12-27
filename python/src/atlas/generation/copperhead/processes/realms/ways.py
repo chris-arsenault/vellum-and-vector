@@ -102,7 +102,8 @@ def upgrade_ways(
             escort_required=spec.escort_required,
         )
 
-        way_id = identity(seed, f"way/{corr.first}/{corr.second}")
+        a, b = (corr.first, corr.second) if corr.first < corr.second else (corr.second, corr.first)
+        way_id = identity(seed, f"way/{a}/{b}")
         way = Way(
             id=way_id,
             first=corr.first,
@@ -177,8 +178,10 @@ def _imperial_backing(
             np.clip(spec.road_investment * (0.48 + 0.52 * wealth_factor), 0.0, 1.0)
         ), draft.id
 
-    candidates = [assignment.drafts[o] for o in (owner_u, owner_v) if o is not None]
-    strongest = max(candidates, key=lambda d: d.wealth)
+    if owner_u is not None and owner_v is not None:
+        # No ruler builds an army's road to a rival's gate.
+        return 0.0, None
+    strongest = assignment.drafts[owner_u if owner_u is not None else owner_v or 0]
     spec = POLITY_BY_KEY[strongest.form]
     backing = 0.50 * spec.road_investment * min(1.0, (strongest.wealth / max_wealth) ** 0.42)
     return float(np.clip(backing, 0.0, 0.72)), strongest.id

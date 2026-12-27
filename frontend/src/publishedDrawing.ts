@@ -16,7 +16,7 @@ import type { FieldMark } from "./fieldDepiction";
 import { illustratedTerrain } from "./illustratedTerrain";
 import { illustratedFields } from "./illustratedFields";
 import { atlasColour } from "./drawnSymbols";
-import { polityIdentity } from "./drawnStyles";
+import { isPolityTerritory, polityIdentity } from "./drawnStyles";
 import { sheetPadding } from "./drawnSheet";
 import { bounds } from "./presentation";
 
@@ -100,13 +100,18 @@ function configureDrawing(engine: PublishedMapEngine, input: PublishedDrawing, d
   engine.furniture.setVisible(drawn);
   engine.mask.setVisible(drawn && input.view.clip);
 }
-function territoryWashes(content: ReturnType<typeof publishedDrawingContent>) {
-  const layer = content.styles.find((style) => style.layerId === "sovereignty");
-  if (!layer?.visible) return [];
+export function territoryWashes(content: ReturnType<typeof publishedDrawingContent>) {
+  const layers = new Map(
+    content.styles
+      .filter((style) => style.visible && ["realms", "sovereignty"].includes(style.layerId))
+      .map((style) => [style.layerId, style])
+  );
+  if (!layers.size) return [];
   return content.features
-    .filter((feature) => feature.layerId === "sovereignty" && feature.kind !== "politicalRegion")
+    .filter((feature) => isPolityTerritory(feature) && layers.has(feature.layerId))
     .flatMap((feature) => {
-      const type = content.appearance.type(feature),
+      const layer = layers.get(feature.layerId)!,
+        type = content.appearance.type(feature),
         shape = content.geography.get(feature.id);
       if (!shape || !territoryVisible(content, feature, layer)) return [];
       const style = layer.types?.[type.id] ?? {};
@@ -152,6 +157,9 @@ function painted(geometry: Geometry, color: string, outline: string, zIndex: num
 function drawingPriority(id: string) {
   const priorities: Record<string, number> = {
     ecology: -40,
+    biomes: -40,
+    cultures: -35,
+    realms: -30,
     sovereignty: -30,
     control: -30,
     claims: -30,

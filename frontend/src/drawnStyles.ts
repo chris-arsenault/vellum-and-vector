@@ -85,12 +85,22 @@ export function drawnLayerStyles(styles: LayerStyle[], faultTypeId?: string) {
     ].includes(layer.layerId),
   }));
 }
-export function polityIdentity(feature: RenderFeature) {
+export function isPolityTerritory(f: RenderFeature) {
   return (
-    feature.relations.find((r) =>
-      ["sovereign", "controlledBy", "claimedBy", "administeredBy"].includes(r.kind)
-    )?.targetId ?? feature.id
+    (f.layerId === "sovereignty" && f.kind !== "politicalRegion") ||
+    (f.layerId === "realms" && f.kind === "realm")
   );
+}
+export function polityIdentity(feature: RenderFeature) {
+  const relation = feature.relations.find((r) =>
+    ["sovereign", "controlledBy", "claimedBy", "administeredBy"].includes(r.kind)
+  )?.targetId;
+  if (relation) return relation;
+  const entityId =
+    feature.layerId === "realms" || feature.kind === "realm"
+      ? (feature as { entityId?: unknown }).entityId
+      : null;
+  return typeof entityId === "string" && entityId ? entityId : feature.id;
 }
 export function cartographicFeatureStyle(
   feature: RenderFeature,
@@ -168,6 +178,44 @@ function magicStyle(
     c.drawing.placeAnchor
   );
 }
+const drawnRoadKinds = new Set([
+  "highway",
+  "road",
+  "trail",
+  "river-route",
+  "sea-lane",
+  "veil-crossing",
+]);
+interface DrawnRouteSpec {
+  color: string;
+  width: number;
+  infraWidth: number;
+  lineDash?: number[];
+}
+const drawnRouteSpecs: Record<string, DrawnRouteSpec> = {
+  highway: { color: "#7c3f2c", width: 1.8, infraWidth: 2.6 },
+  road: { color: ink, width: 1.1, infraWidth: 2.0, lineDash: [4, 3] },
+  trail: { color: "#7a6a50", width: 0.9, infraWidth: 1.5, lineDash: [2, 4] },
+  track: { color: "#7a6a50", width: 0.9, infraWidth: 1.5, lineDash: [2, 4] },
+  "river-route": { color: "#4e7680", width: 1.2, infraWidth: 2.0, lineDash: [7, 4] },
+  river: { color: "#4e7680", width: 1.2, infraWidth: 2.0, lineDash: [7, 4] },
+  "sea-lane": { color: "#3d6878", width: 1.1, infraWidth: 1.8, lineDash: [6, 4, 2, 4] },
+  coastal: { color: "#3d6878", width: 1.2, infraWidth: 1.9, lineDash: [6, 4, 2, 4] },
+  ocean: { color: "#365c6b", width: 1.0, infraWidth: 1.7, lineDash: [2, 5] },
+  "veil-crossing": { color: "#6f4b8c", width: 1.4, infraWidth: 2.2, lineDash: [6, 3, 2, 3] },
+  veil: { color: "#6f4b8c", width: 1.4, infraWidth: 2.2, lineDash: [6, 3, 2, 3] },
+};
+function drawnRoute(f: RenderFeature, c: DrawnStyleContext) {
+  const roadClass = typeof f.attributes.roadClass === "string" ? f.attributes.roadClass : "";
+  const spec = drawnRouteSpecs[roadClass] ?? drawnRouteSpecs[f.kind] ?? drawnRouteSpecs.road;
+  return new Style({
+    stroke: new Stroke({
+      color: c.view.style === "ink" ? ink : spec.color,
+      width: c.view.subject === "infrastructure" ? spec.infraWidth : spec.width,
+      lineDash: spec.lineDash,
+    }),
+  });
+}
 function shapeStyle(
   f: RenderFeature,
   layer: LayerStyle,
@@ -177,19 +225,10 @@ function shapeStyle(
   const special = specialStyle(f, c, resolution);
   if (special) return [special];
   if (f.layerId === "magic") return magicStyle(f, layer, resolution, c);
-  if (["sovereignty", "control", "claims", "administration"].includes(f.layerId))
+  if (["realms", "sovereignty", "control", "claims", "administration"].includes(f.layerId))
     return [territory(f, c)];
   if (f.kind === "river") return river(f, layer, resolution, c);
-  if (f.kind === "road")
-    return [
-      new Style({
-        stroke: new Stroke({
-          color: ink,
-          width: c.view.subject === "infrastructure" ? 2 : 1,
-          lineDash: [3, 3],
-        }),
-      }),
-    ];
+  if (drawnRoadKinds.has(f.kind)) return [drawnRoute(f, c)];
   if (["ocean", "lake"].includes(f.kind))
     return [
       new Style({
@@ -231,20 +270,21 @@ function river(
 }
 function territory(f: RenderFeature, c: DrawnStyleContext) {
   const colour = c.view.style === "ink" ? ink : atlasColour(polityIdentity(f));
-  const sovereignty = f.layerId === "sovereignty" && f.kind !== "politicalRegion";
+  const sovereign = isPolityTerritory(f);
   return new Style({
     fill: new Fill({ color: "#00000000" }),
     stroke: new Stroke({
-      color: sovereignty ? "#69563f" : colour,
+      color: sovereign ? "#69563f" : colour,
       width: f.kind === "politicalRegion" ? 0.7 : f.layerId === "control" ? 3 : 1.2,
-      lineDash: sovereignty ? undefined : [6, 4],
+      lineDash: sovereign ? undefined : [6, 4],
     }),
-    zIndex: sovereignty ? -10 : -5,
+    zIndex: sovereign ? -10 : -5,
   });
 }
 function settlement(f: RenderFeature, c: DrawnStyleContext) {
   const own = c.view.overrides[f.id];
-  const capital = f.attributes.settlementRole === "capital";
+  const role = String(f.attributes.settlementRole ?? f.attributes.tier ?? "");
+  const capital = role === "capital" || role === "metropolis";
   const ruined = ["ruined", "abandoned"].includes(String(f.attributes.status));
   const automatic = ruined ? "ruin" : capital ? "castle" : "town";
   const symbol = own?.symbol && own.symbol !== "auto" ? own.symbol : automatic;
@@ -278,7 +318,7 @@ function landmark(f: RenderFeature, c: DrawnStyleContext) {
 }
 function labelStyle(f: RenderFeature, name: string, c: DrawnStyleContext, resolution: number) {
   const own = c.view.overrides[f.id] ?? {};
-  const polity = f.layerId === "sovereignty" && f.kind !== "politicalRegion";
+  const polity = isPolityTerritory(f);
   const width = labelPixelWidth(f, c, resolution);
   return new Style({
     geometry: labelGeometry(f, c, own),
@@ -309,8 +349,9 @@ function labelPlacement(f: RenderFeature, own: CartographicOverride) {
   return own.path || (f.geometry.type.includes("Line") && !placeMark(f)) ? "line" : "point";
 }
 function labelFont(f: RenderFeature, own: CartographicOverride, width: number, length: number) {
-  const polity = f.layerId === "sovereignty" && f.kind !== "politicalRegion",
-    capital = f.attributes.settlementRole === "capital";
+  const polity = isPolityTerritory(f),
+    role = String(f.attributes.settlementRole ?? f.attributes.tier ?? ""),
+    capital = role === "capital" || role === "metropolis";
   const size =
     own.size ??
     (polity ? Math.min(23, Math.max(14, width / Math.max(1, length * 0.7))) : capital ? 15 : 12);
@@ -328,10 +369,10 @@ function automaticLabelOffset(f: RenderFeature, own: CartographicOverride) {
   return f.kind === "settlement" ? 12 : 0;
 }
 function labelVisible(f: RenderFeature, name: string, own: CartographicOverride, width: number) {
-  if (own.anchor || own.path || f.layerId !== "sovereignty") return true;
+  if (own.anchor || own.path || !["sovereignty", "realms"].includes(f.layerId)) return true;
   return width > Math.max(1, name.length * 9);
 }
 function labelPixelWidth(f: RenderFeature, c: DrawnStyleContext, resolution: number) {
-  if (f.layerId !== "sovereignty") return Infinity;
+  if (!["sovereignty", "realms"].includes(f.layerId)) return Infinity;
   return c.drawing.labelWidth / resolution;
 }

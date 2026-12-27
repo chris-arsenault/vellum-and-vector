@@ -3,7 +3,10 @@
 from dataclasses import dataclass
 from uuid import UUID
 
+from shapely.geometry.base import BaseGeometry
+
 from atlas.contracts import Record
+from atlas.generation.copperhead.arrays import XY
 from atlas.generation.copperhead.catalogues.realms import PolityForm, WayKind
 from atlas.generation.copperhead.subjects import Family
 
@@ -48,6 +51,8 @@ class Way:
     engineered_by: UUID | None = None
     quality: float = 0.0
     crossings: tuple[str, ...] = ()
+    calls: tuple[XY, ...] = ()
+    """Where ships on a sea lane put in, other than at the towns it joins."""
 
     @property
     def asymmetric_ratio(self) -> float:
@@ -74,6 +79,16 @@ class Way:
         }
 
 
+OVERLAND_WAY_KINDS: frozenset[WayKind] = frozenset(
+    {
+        WayKind.IMPERIAL_HIGHWAY,
+        WayKind.TRADE_ROAD,
+        WayKind.COUNTRY_ROAD,
+        WayKind.CARAVAN_TRACK,
+    }
+)
+
+
 @dataclass(frozen=True)
 class Ways:
     """Scale-persistent corridor network and per-settlement economic trade ledgers."""
@@ -84,6 +99,22 @@ class Ways:
     def ledger_of(self, settlement_id: UUID) -> TradeLedger | None:
         """Return the economic ledger for a settlement, if present."""
         return next((item for item in self.ledgers if item.settlement_id == settlement_id), None)
+
+    def way_geometries(self) -> tuple[BaseGeometry, ...]:
+        """Resolved corridor geometries for spatial proximity queries."""
+        return tuple(subject.geometry for subject in self.routes.resolved)
+
+    def traffic_values(self) -> tuple[float, ...]:
+        """Traffic magnitudes across all resolved ways for cross-scale normalization."""
+        return tuple(subject.domain.traffic for subject in self.routes.resolved)
+
+    def overland_way_traffics(self) -> tuple[tuple[BaseGeometry, float], ...]:
+        """Overland road geometries paired with traffic (excluding sea/coastal/river lanes)."""
+        return tuple(
+            (subject.geometry, subject.domain.traffic)
+            for subject in self.routes.resolved
+            if subject.domain.kind in OVERLAND_WAY_KINDS
+        )
 
 
 @dataclass(frozen=True)
@@ -169,3 +200,7 @@ class Realms:
     def local_faiths_of(self, settlement_id: UUID) -> tuple[tuple[UUID, float], ...]:
         """Return post-history diffused faith shares for a settlement, if recorded."""
         return next((sh for sid, sh in self.local_faiths if sid == settlement_id), ())
+
+    def polity_geometries(self) -> tuple[BaseGeometry, ...]:
+        """Resolved realm territory polygons for regional containment queries."""
+        return tuple(subject.geometry for subject in self.polities.resolved)

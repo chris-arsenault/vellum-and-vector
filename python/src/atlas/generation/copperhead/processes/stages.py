@@ -1,6 +1,6 @@
 """Every process in the order it runs, with the parts of the world each one reads."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from math import ceil
@@ -10,7 +10,6 @@ from uuid import UUID
 import atlas_native
 import numpy as np
 import shapely as geo
-from shapely.geometry.base import BaseGeometry
 
 from atlas.generation.copperhead.arrays import Mask
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
@@ -26,20 +25,13 @@ from atlas.generation.copperhead.catalogues.water import (
     PERMEABILITY,
     conductivity,
 )
-from atlas.generation.copperhead.families import (
-    peoples,
-    resources,
-)
-from atlas.generation.copperhead.families import (
-    realms as realm_family,
-)
-from atlas.generation.copperhead.families import (
-    settlements as settlement_family,
-)
+from atlas.generation.copperhead.families import realms as realm_family
+from atlas.generation.copperhead.families import resources
 from atlas.generation.copperhead.families.resolution import View
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.patches import Deformation
 from atlas.generation.copperhead.products.biogeography import Biogeography
+from atlas.generation.copperhead.products.civilization import Civilization
 from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.cultures.people import Cultures
@@ -68,6 +60,7 @@ from atlas.generation.copperhead.spatial import union
 
 from . import (
     biogeography,
+    civilization,
     climate,
     coherence,
     continents,
@@ -87,8 +80,13 @@ from .coherence import Summits
 from .continents import Coast
 from .cultures.sampling import Atlas, touched
 from .magic.tears import Contacts, dislocate, tears
-from .realms.ground import HazardZone, RealmGround, ResourceDeposit, VeilLink
-from .settlements.ground import EcosystemRegion, LocusKind, PhysicalLocus, SettlementGround
+from .realms.ground import RealmGround, RealmGroundInputs, build_realm_ground
+from .roads import Roads, carriage, reaches
+from .settlements.ground import (
+    SettlementGround,
+    SettlementGroundInputs,
+)
+from .settlements.land import Land
 from .world import Run, World, total
 
 MIN_GRID_CELLS = 2
@@ -608,7 +606,7 @@ def cultural_atlas(w: World) -> Atlas:
     ]
     bold = [s.geometry for s in w.read(Biogeography).populations.resolved if s.domain.bold > BOLD]
     doors = [geo.Point(o.point) for o in w.veil.openings]
-    felt = {Craft[k.upper()]: v for k, v in life.felt._asdict().items()}
+    felt = {Craft(k): v for k, v in life.felt._asdict().items()}
     dry = life.exposed & ~w.marine & ~water.submerged()
     return Atlas(
         grid,
@@ -639,335 +637,115 @@ def cultural_atlas(w: World) -> Atlas:
 
 
 def make_cultures(w: World, parent: World | None) -> World:
-    view = View(w.scale, w.domain, parent.period if parent else w.period)
+    view = View(w.scale, w.domain, parent.period if parent else None)
     if parent and (prior := parent.find(Cultures)):
-        return w.adding(peoples.refine(view, prior))
+        return w.adding(cultures.refine(view, prior, cultural_atlas(w), w.seed, w.run.cultures))
     survey = cultural_atlas(w).survey(w.seed)
     return w.adding(cultures.settle(view, survey, w.seed, w.run.cultures))
 
 
-MIN_LAKE_KM2 = 80.0
-MIN_ARID_LAKE_KM2 = 18.0
-ARID_OASIS_MIN = 0.48
-EXOTIC_RIVER_M3S = 18.0
-MIN_RESOURCE_RICHNESS = 0.20
-
-
-def _centroid_xy(geom: BaseGeometry) -> tuple[float, float]:
-    pt = geom.centroid
-    return (float(pt.x), float(pt.y))
-
-
-def _endpoint_xy(geom: BaseGeometry) -> tuple[float, float] | None:
-    coords = geo.get_coordinates(geom)
-    if len(coords) == 0:
-        return None
-    end = coords[-1]
-    return (float(end[0]), float(end[1]))
-
-
-def _aridity_at(atlas: Atlas, point: tuple[float, float]) -> float:
-    grid = atlas.grid
-    col = int(np.clip(round((point[0] - float(grid.x[0])) / grid.step), 0, len(grid.x) - 1))
-    row = int(np.clip(round((point[1] - float(grid.y[0])) / grid.step), 0, len(grid.y) - 1))
-    return float(atlas.weather["aridity"][row, col])
-
-
-def _water_loci(water: Water, atlas: Atlas) -> list[PhysicalLocus]:
-    loci: list[PhysicalLocus] = []
-    for mouth_subj in water.mouths.resolved:
-        m = mouth_subj.domain
-        shelter = max(0.0, 1.0 - float(m.exposure))
-        flow = min(1.0, float(m.discharge) / (float(m.discharge) + GREAT_M3S))
-        strength = min(1.0, 0.28 + 0.42 * shelter + 0.30 * flow)
-        loci.append(
-            PhysicalLocus(_centroid_xy(mouth_subj.geometry), LocusKind.MOUTH, strength, m.form)
-        )
-
-    for riv_subj in water.rivers.resolved:
-        r = riv_subj.domain
-        discharge = float(r.discharge)
-        end = _endpoint_xy(riv_subj.geometry)
-        if end is None:
-            continue
-        is_arid = _aridity_at(atlas, end) >= ARID_OASIS_MIN
-        min_flow = EXOTIC_RIVER_M3S if is_arid else GREAT_M3S * 0.12
-        if (r.downstream is None and not is_arid) or discharge < min_flow:
-            continue
-        flow = min(1.0, discharge / (discharge + GREAT_M3S * 0.6))
-        strength = min(1.0, (0.58 if is_arid else 0.35) + 0.50 * flow)
-        loci.append(PhysicalLocus(end, LocusKind.CONFLUENCE, strength))
-
-    for lake_subj in water.lakes.resolved:
-        pt = lake_subj.geometry.representative_point()
-        xy = (float(pt.x), float(pt.y))
-        area_km2 = float(lake_subj.geometry.area) / 1e6
-        is_arid = _aridity_at(atlas, xy) >= ARID_OASIS_MIN
-        min_area = MIN_ARID_LAKE_KM2 if is_arid else MIN_LAKE_KM2
-        if area_km2 >= min_area:
-            base = 0.56 if is_arid else 0.40
-            strength = min(1.0, base + 0.44 * min(1.0, area_km2 / 2500.0))
-            loci.append(PhysicalLocus(xy, LocusKind.LAKE_OUTLET, strength))
-
-    loci.extend(
-        PhysicalLocus(_centroid_xy(sp.geometry), LocusKind.SPRING, 0.78)
-        for sp in water.springs.resolved
-    )
-    return loci
-
-
-def _feature_loci(w: World) -> list[PhysicalLocus]:
-    loci: list[PhysicalLocus] = []
-    res = w.read(Resources)
-    for src in res.sources:
-        occ = res.details[src.id]
-        rich = float(occ.yield_.richness)
-        if rich >= MIN_RESOURCE_RICHNESS:
-            loci.append(
-                PhysicalLocus(
-                    _centroid_xy(src.geometry),
-                    LocusKind.RESOURCE,
-                    min(1.0, 0.40 + 0.60 * rich),
-                    src.domain.material,
-                )
-            )
-
-    hallowed_layer = w.hallowed
-    sancs = hallowed_layer.family.resolved
-    max_sanc_area = max((float(s.geometry.area) for s in sancs), default=1.0) or 1.0
-    loci.extend(
-        PhysicalLocus(
-            _centroid_xy(sanc.geometry),
-            LocusKind.SANCTUARY,
-            0.66 + 0.30 * min(1.0, (float(sanc.geometry.area) / max_sanc_area) ** 0.65),
-        )
-        for sanc in sancs
+def settlement_inputs(w: World) -> SettlementGroundInputs:
+    return SettlementGroundInputs(
+        atlas=cultural_atlas(w),
+        chart=w.chart,
+        water=w.water,
+        resources=w.read(Resources),
+        hallowed=w.hallowed,
+        doors=w.doors(),
+        ecosystems=w.read(Ecosystems),
+        ice=w.ice,
+        coast=w.land.coast,
+        biogeography=w.read(Biogeography),
     )
 
-    loci.extend(
-        PhysicalLocus((float(pt[0]), float(pt[1])), LocusKind.VEIL_DOOR, 0.96)
-        for door in w.doors()
-        for pt in (door.entry, door.exit)
+
+def civilization_survey(
+    w: World, society: civilization.Society, parent: World | None
+) -> civilization.Survey:
+    old = parent.read(Civilization) if parent else None
+    return civilization.Survey(
+        w.seed,
+        Land(settlement_inputs(w).country()),
+        realm_ground(w),
+        society,
+        old,
+        carriage(w.water, w.terrain.grid),
     )
-    return loci
 
 
-VEIL_PEAK_MIN = 0.45
-
-
-def _veil_field_loci(atlas: Atlas) -> list[PhysicalLocus]:
-    veil = atlas.magic.get(Craft.VEIL)
-    if veil is None:
-        return []
-    hits = np.argwhere(atlas.dry & (veil >= VEIL_PEAK_MIN))
-    if len(hits) == 0:
-        return []
-    grid = atlas.grid
-    xs, ys = grid.x, grid.y
-    return [
-        PhysicalLocus(
-            (float(xs[int(c)]), float(ys[int(r)])),
-            LocusKind.VEIL_DOOR,
-            min(1.0, 0.72 + 0.28 * float(veil[int(r), int(c)])),
-        )
-        for r, c in hits
-    ]
+def make_civilization(w: World, parent: World | None) -> World:
+    """The field over the towns, roads and realms this map finally has."""
+    society = civilization.Society(
+        w.read(Settlements), w.read(Ways), w.read(Realms), w.read(Cultures)
+    )
+    return w.adding(civilization_survey(w, society, parent).field())
 
 
 def settlement_ground(w: World) -> SettlementGround:
-    """Assemble high-resolution physical rasters, ecosystems and discrete loci for M2 Settlements."""
-    atlas = cultural_atlas(w)
-    loci = [*_water_loci(w.water, atlas), *_feature_loci(w), *_veil_field_loci(atlas)]
-    eco = w.read(Ecosystems)
-    eco_places = eco.places
-    regions = tuple(EcosystemRegion(p.geometry, p.domain.kind) for p in eco_places.resolved)
-    area_km2 = float(atlas.dry.sum()) * (atlas.grid.step / 1000.0) ** 2
-    return SettlementGround(atlas=atlas, loci=tuple(loci), area_km2=area_km2, ecosystems=regions)
+    return settlement_inputs(w).ground()
 
 
 def make_settlements(w: World, parent: World | None) -> World:
-    view = View(w.scale, w.domain, parent.period if parent else w.period)
-    if parent and (prior := parent.find(Settlements)):
-        return w.adding(settlement_family.refine(view, prior))
+    view = View(w.scale, w.domain, parent.period if parent else None)
     ground = settlement_ground(w)
-    return w.adding(settlements.place(view, ground, w.read(Cultures), w.seed, w.run.settlements))
-
-
-_BIOME_DRAG_KEYWORDS: tuple[tuple[str, float], ...] = (
-    ("mire", 2.15),
-    ("swamp", 2.10),
-    ("ember rainforest", 1.55),
-    ("rainforest", 1.75),
-    ("mushroom", 1.70),
-    ("giant forest", 1.65),
-    ("desert", 1.55),
-    ("cactus", 1.45),
-    ("tundra", 1.38),
-    ("greenwood", 1.25),
-    ("forest", 1.28),
-    ("steppe", 0.84),
-    ("savanna", 0.86),
-    ("grassland", 0.88),
-)
-
-
-def _biome_drag(kind: str) -> float:
-    low = kind.lower()
-    for token, drag in _BIOME_DRAG_KEYWORDS:
-        if token in low:
-            return drag
-    return 1.05
-
-
-RAW_MAGIC_HAZARD_FLOOR = 0.72
-RAW_MAGIC_HAZARD_PEAK = 0.76
-
-
-def _hazard_layers(
-    w: World,
-    atlas: Atlas,
-    x: np.ndarray,
-    y: np.ndarray,
-) -> tuple[np.ndarray, tuple[HazardZone, ...]]:
-    """Build lethal wildlife, silent-country and extreme raw-magic hazard raster + named zones."""
-    bio = w.read(Biogeography)
-    hazard_field = np.zeros(atlas.dry.shape, dtype=np.float64)
-    hazards: list[HazardZone] = []
-    min_core_r = max(3.5 * atlas.grid.step, 100_000.0)
-    for pop in bio.populations.resolved:
-        dom = pop.domain
-        if not dom.is_dangerous:
-            continue
-        sev = min(1.0, dom.bold * (0.68 + 0.32 * dom.form.gathered))
-        hx, hy = float(dom.heart[0]), float(dom.heart[1])
-        core_r = max(min_core_r, 0.42 * float(dom.home_m))
-        dx = x - hx
-        if w.wraps and w.period:
-            dx = np.minimum(np.abs(dx), np.abs(w.period - np.abs(dx)))
-        core_field = sev * np.exp(-((np.hypot(dx, y - hy) / core_r) ** 2.2))
-        habitat_mask = touched(atlas.grid, [pop.geometry]) > 0.0
-        core_field = np.where(habitat_mask, core_field, 0.0)
-        hazard_field = np.maximum(hazard_field, core_field)
-        hazards.append(HazardZone((hx, hy), core_r, sev, dom.title, dom.realm_key))
-
-    silence_geoms = [s.geometry for s in bio.silences.resolved]
-    if silence_geoms:
-        hazard_field = np.maximum(hazard_field, 0.72 * touched(atlas.grid, silence_geoms))
-        hazards.extend(
-            HazardZone(
-                point=_centroid_xy(sil.geometry),
-                radius_m=max(min_core_r, float(np.sqrt(max(1.0, sil.geometry.area) / np.pi))),
-                severity=0.72,
-                label=f"Silent country ({sil.domain.why})",
-                realm_key="silence",
-            )
-            for sil in bio.silences.resolved
+    if parent and (prior := parent.find(Settlements)):
+        # The parent's towns and roads, felt over this map's finer ground before anyone settles it.
+        ways, polities = realm_family.around(view, parent.read(Ways), parent.read(Realms))
+        society = civilization.Society(prior, ways, polities, w.read(Cultures))
+        ctx = settlements.RegionalSettlementContext(
+            seed=w.seed,
+            controls=w.run.settlements,
+            civil=civilization_survey(w, society, parent).field(),
+            parent_ways=ways,
+            parent_realms=polities,
         )
-
-    # Extreme raw-magic vents/tears (Fire, Veil, Pressure >= 0.72) create localized escort hazards
-    # without banning civilized settlement of moderate magical biomes.
-    for craft, label in (
-        (Craft.FIRE, "Raw fire rift"),
-        (Craft.VEIL, "Unstable Veil tear"),
-        (Craft.PRESSURE, "Crushing pressure anomaly"),
-    ):
-        raw = atlas.magic.get(craft)
-        if raw is None:
-            continue
-        intense = np.clip((raw - RAW_MAGIC_HAZARD_FLOOR) / (1.0 - RAW_MAGIC_HAZARD_FLOOR), 0.0, 1.0)
-        if float(intense.max()) > 0.0:
-            hazard_field = np.maximum(hazard_field, RAW_MAGIC_HAZARD_PEAK * intense)
-            peak_r, peak_c = np.unravel_index(int(np.argmax(intense)), intense.shape)
-            hazards.append(
-                HazardZone(
-                    point=(float(x[peak_r, peak_c]), float(y[peak_r, peak_c])),
-                    radius_m=min_core_r * 1.2,
-                    severity=RAW_MAGIC_HAZARD_PEAK * float(intense[peak_r, peak_c]),
-                    label=label,
-                    realm_key="magic",
-                )
-            )
-
-    return np.clip(hazard_field, 0.0, 1.0), tuple(hazards)
+        return w.adding(settlements.refine(view, prior, ground, w.read(Cultures), ctx))
+    return w.adding(settlements.place(view, ground, w.read(Cultures), w.seed, w.run.settlements))
 
 
 def realm_ground(w: World) -> RealmGround:
     """Assemble weather, ocean, ecosystem, wildlife/magic hazard and resource fields for M3."""
-    atlas = cultural_atlas(w)
-    grid = atlas.grid
-    x, y = grid.points()
-
-    ocean_drift = w.ocean.sample(x, y)
-    ocean_storm = np.clip(w.ocean.read(w.ocean.storminess, x, y), 0.0, 2.0)
-    wind = w.atmosphere.wind
-    wind_flow = wind.sample(x, y)
-    ice_mask = w.ice.thickness > 0
-
-    eco = w.read(Ecosystems)
-    eco_places = eco.places.resolved
-    regions = tuple(EcosystemRegion(p.geometry, p.domain.kind) for p in eco_places)
-    earth_wet = np.clip(w.earth.wet, 0.0, 1.0)
-    base_drag = (
-        0.92 + 0.35 * atlas.ground["wooded"] + 0.45 * earth_wet + 0.30 * atlas.weather["aridity"]
-    )
-    eco_drag = base_drag.copy()
-    if eco_places:
-        place_geoms = [p.geometry for p in eco_places]
-        place_drags = [_biome_drag(p.domain.kind) for p in eco_places]
-        biome_field = touched(grid, place_geoms, place_drags)
-        eco_drag = np.where(biome_field > 0.0, 0.35 * base_drag + 0.65 * biome_field, base_drag)
-
-    hazard_field, hazards = _hazard_layers(w, atlas, x, y)
-
-    res = w.read(Resources)
-    mat_counts = Counter(src.domain.material for src in res.sources)
-    deposits = tuple(
-        ResourceDeposit(
-            point=_centroid_xy(src.geometry),
-            material=src.domain.material,
-            group=SOURCES[src.domain.material].group,
-            use=SOURCES[src.domain.material].use,
-            richness=float(res.details[src.id].yield_.richness),
-            world_count=mat_counts[src.domain.material],
+    return build_realm_ground(
+        RealmGroundInputs(
+            atlas=cultural_atlas(w),
+            chart=w.chart,
+            period=w.period,
+            wraps=w.wraps,
+            ocean=w.ocean,
+            atmosphere=w.atmosphere,
+            ice=w.ice,
+            ecosystems=w.read(Ecosystems),
+            earth=w.earth,
+            biogeography=w.read(Biogeography),
+            resources=w.read(Resources),
+            doors=w.doors(),
         )
-        for src in res.sources
-        if float(res.details[src.id].yield_.richness) >= MIN_RESOURCE_RICHNESS
-    )
-    veil_links = tuple(
-        VeilLink(
-            entry=(float(door.entry[0]), float(door.entry[1])),
-            exit=(float(door.exit[0]), float(door.exit[1])),
-            strength=1.0,
-        )
-        for door in w.doors()
-    )
-    return RealmGround(
-        atlas=atlas,
-        period=w.period,
-        ocean_east=ocean_drift.east,
-        ocean_north=ocean_drift.north,
-        ocean_storminess=ocean_storm,
-        wind_east=wind_flow.east,
-        wind_north=wind_flow.north,
-        ice_mask=ice_mask,
-        river_nav=atlas.access["river"],
-        eco_drag=eco_drag,
-        hazard_field=np.clip(hazard_field, 0.0, 1.0),
-        hazards=tuple(hazards),
-        resources=deposits,
-        veil_links=veil_links,
-        ecosystems=regions,
     )
 
 
 def make_realms(w: World, parent: World | None) -> World:
-    view = View(w.scale, w.domain, parent.period if parent else w.period)
-    if parent and (prior_ways := parent.find(Ways)) and (prior_realms := parent.find(Realms)):
-        return w.adding(
-            realm_family.refine_ways(view, prior_ways),
-            realm_family.refine_realms(view, prior_realms),
-        )
+    view = View(w.scale, w.domain, parent.period if parent else None)
     ground = realm_ground(w)
+    if parent and (prior_ways := parent.find(Ways)) and (prior_realms := parent.find(Realms)):
+        # Roads are laid over the inherited field, before any of this map's own roads exist.
+        around = realm_family.around(view, prior_ways, prior_realms)
+        society = civilization.Society(w.read(Settlements), None, around[1], w.read(Cultures))
+        step = lattice(parent.scale).step
+        survey = civilization_survey(w, society, parent)
+        ctx = realms.RegionalRealmsContext(
+            seed=w.seed,
+            roads=Roads(survey, w.read(Settlements).places.resolved, step, reaches(w.water)),
+            controls=w.run.realms,
+            parent_step_m=step,
+        )
+        ways_out, realms_out = realms.refine(
+            view,
+            (prior_ways, prior_realms),
+            ground,
+            (w.read(Settlements), w.read(Cultures)),
+            ctx,
+        )
+        return w.adding(ways_out, realms_out)
     ways_out, realms_out = realms.build(
         view,
         ground,
@@ -975,7 +753,14 @@ def make_realms(w: World, parent: World | None) -> World:
         w.read(Cultures),
         realms.RealmsRun(w.seed, w.run.realms),
     )
-    return w.adding(ways_out, realms_out)
+    society = civilization.Society(w.read(Settlements), None, realms_out, w.read(Cultures))
+    survey = civilization_survey(w, society, None)
+    roads = Roads(survey, w.read(Settlements).places.resolved, rivers=reaches(w.water))
+    laid = roads.relay(ways_out.routes.resolved)
+    return w.adding(
+        realm_family.relaid(ways_out, laid.courses, laid.ashore, laid.calls, laid.kinds),
+        realms_out,
+    )
 
 
 def make_wonders(w: World, parent: World | None) -> World:
@@ -1025,6 +810,7 @@ STAGES = (
     Stage("cultures", (Cultures,), make_cultures),
     Stage("settlements", (Settlements,), make_settlements),
     Stage("realms", (Ways, Realms), make_realms),
+    Stage("civilization", (Civilization,), make_civilization),
     # Keep the finder last so it sees the geography that will be published.
     Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )

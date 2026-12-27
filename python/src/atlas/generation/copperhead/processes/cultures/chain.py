@@ -16,13 +16,14 @@ from dataclasses import dataclass, replace
 from uuid import UUID
 
 from atlas.generation.copperhead.catalogues.cultures.controls import CultureControls
+from atlas.generation.copperhead.catalogues.cultures.domains import LIVINGS, MAGIC_TRADITIONS
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.products.cultures.people import Ending, People, Tie
 from atlas.generation.copperhead.products.cultures.survey import Survey
 from atlas.generation.copperhead.products.cultures.traits import Faith
 
 from .authority import step_authority
-from .chance import Luck
+from .chance import LuckSpec, preload_lucks
 from .diffusion import diffuse_memes, shape_affinity
 from .faith import step_faiths
 from .lineage import LineageStep, found_world, step_lineage
@@ -48,11 +49,12 @@ class Society:
 def develop(survey: Survey, seed: int, options: CultureControls) -> Society:
     """Develop a world's peoples and independent faiths across bounded eras."""
     peoples, faiths, ties = found_world(survey, seed, options)
+    protected = frozenset(origin.id for origin in options.origins)
     gone: list[Ending] = []
 
     for era in range(1, ERAS + 1):
         peoples, faiths = _advance_era(peoples, faiths, ties, era, seed)
-        peoples, ties = step_lineage(peoples, ties, gone, LineageStep(survey, era, seed))
+        peoples, ties = step_lineage(peoples, ties, gone, LineageStep(survey, era, seed, protected))
 
     # Drop any faith orphaned by a final-era lineage ending/merge so downstream stages see only living faiths.
     living_faiths = {fid for person in peoples.values() for fid, _ in person.faith.shares}
@@ -70,10 +72,42 @@ def _advance_era(
     adj = _neighbors_of(peoples, ties)
 
     # Stages 1-4: Livelihood -> Magic -> Trade/War -> Authority (simultaneous across peoples).
+    stage4_units = (
+        *(f"magic.{t.craft.value}" for t in MAGIC_TRADITIONS),
+        "war.riding",
+        "war.riding.copy",
+    )
+    base_stage4_waves = (
+        *(f"live.{w.key}" for w in LIVINGS),
+        *(f"mag.{t.craft.value}" for t in MAGIC_TRADITIONS),
+        *(f"taboo.{t.craft.value}" for t in MAGIC_TRADITIONS),
+        "war.posture",
+        "war.fort.doc",
+        "auth.power",
+        "auth.civic",
+        "auth.ineq",
+    )
+    stage4_lucks = preload_lucks(
+        seed,
+        era,
+        [
+            LuckSpec(
+                scope=str(uid),
+                root=str(person.root),
+                unit_keys=stage4_units,
+                wave_keys=(
+                    *base_stage4_waves,
+                    *(f"tr.{nb.id}" for nb in adj.get(uid, ())),
+                    *(f"host.{nb.id}" for nb in adj.get(uid, ())),
+                ),
+            )
+            for uid, person in peoples.items()
+        ],
+    )
     stage4: dict[UUID, People] = {}
     for uid, person in peoples.items():
         nbs = adj.get(uid, ())
-        luck = Luck(seed, era, str(uid), str(person.root))
+        luck = stage4_lucks[str(uid)]
         trade_pull = sum(link.trade for link in person.trade.links) / max(1, len(nbs))
 
         livelihood, _, c1 = step_livelihood(person, era, luck, trade_pull)
@@ -105,10 +139,38 @@ def _advance_era(
 
     # Stages 6-7: Society (kinship, built form, homeland, language) -> Affinity shaping.
     adj5 = _neighbors_of(stage5, ties)
+    stage7_units = ("lang.drift",)
+    stage7_waves = (
+        "soc.corp",
+        "soc.close",
+        "aff.defend",
+        "aff.el",
+        "aff.wa",
+        "aff.t",
+        "aff.ar",
+        "tr.metal",
+        "tr.salt",
+        "tr.timber",
+        "tr.stone",
+        "tr.sea",
+    )
+    stage7_lucks = preload_lucks(
+        seed,
+        era,
+        [
+            LuckSpec(
+                scope=str(uid),
+                root=str(person.root),
+                unit_keys=stage7_units,
+                wave_keys=stage7_waves,
+            )
+            for uid, person in stage5.items()
+        ],
+    )
     stage7: dict[UUID, People] = {}
     for uid, person in stage5.items():
         nbs = adj5.get(uid, ())
-        luck = Luck(seed, era, str(uid), str(person.root))
+        luck = stage7_lucks[str(uid)]
         primary_faith = next_faiths[person.faith.primary]
         faith_host = stage5.get(primary_faith.origin) or stage5.get(primary_faith.seat)
         liturgical = faith_host.language.profile if faith_host else None

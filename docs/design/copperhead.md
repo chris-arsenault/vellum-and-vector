@@ -1080,6 +1080,81 @@ then wipes pre-history territories into a non-geolocated roster of Major Pillars
 and substrates for later settlement and polity stages.
 [Peoples and culture in Copperhead](copperhead-cultures.md) describes them.
 
+### The civilization field
+
+World settlements, roads and realms come first. The
+[field](../../python/src/atlas/generation/copperhead/processes/civilization/__init__.py)
+is then built over them from the ground, climate, water, ecosystems, animals, magic, roads,
+borders and peoples. It holds strengths, never head counts, and no map has to match its
+parent's totals.
+
+Country people travel to town by the easiest ground. Their paths join like streams, and the
+country divides sharply where two towns' journeys meet. The field records which town each
+place looks to, the traffic passing by, how surely anyone would come there, how strongly
+people live there, how far a realm's word is kept, and which distant town wants each good.
+
+A region inherits its parent's field at its edges: every town and want beyond the map, the
+length of the journey there, and the people coming in along each path. It works these out
+again over its own finer ground and then places settlements from the result. Market towns
+stand where paths meet and take custom from the road beyond them. Once the region has its
+own towns, roads and realms, the field is rebuilt with them for the next finer map.
+
+### Roads
+
+All land roads on a map are laid by one [network](../../python/src/atlas/generation/copperhead/processes/roads/__init__.py)
+over the ground the civilization field uses, with its slopes, thirst, ice, dangers, rivers,
+borders and worn country paths. Trade decides which towns are linked. The greatest road is
+laid first. A road halves the work of any later journey along it, so lesser roads turn onto
+the ones they find and share them.
+
+A region lays its parent's roads again first, close to where the parent drew them, including
+roads that cross the edge toward a town beyond it. Every place that does not hide then joins
+its neighbours by the easiest gap between them, the busiest links first. A second way round is
+added where the travellers it would save outweigh its upkeep, which costs more in poor country.
+Places still cut off are joined by the shortest crossing between harbours. How busy a new road
+is comes from the people who would use it to visit one another, and helps decide whether it
+is a trade road, a country road or a caravan track.
+
+A carter's ground is dear to climb and has streams to get across, so roads keep to valleys and
+passes and cross water where it is worth it. A new road that runs straight on through a village
+is one kind of road throughout. It may change at a market town. Making a road costs as much
+again as using it, so roads are laid the greatest first and later ones turn onto them early. A
+busy road leads to a market or on to a road as busy. Where the easiest way lies beyond the edge
+of a map, the road leaves the map there and comes back. Rulers pay for highways inside
+their own borders and toward unclaimed country, and never to a rival's town.
+
+[Sea lanes](../../python/src/atlas/generation/copperhead/processes/roads/voyages.py) go from one
+port of call to the next. Every stretch of coast and every island offers its best anchorage,
+judged by fresh water, shelter and safety, and harbour towns come first. Water and stores make a
+long leg cost more than two short ones, so ships go out of their way to an island and pass by a
+dry or dangerous one. Ships keep company for whole legs and part only in port. Each leg is drawn
+taut, turning at headlands. Goods for an inland town go on from its landing by a trade road.
+A finer map keeps the same calls, and someone founds a harbour where ships put in. It may add
+local boats between its own harbours. These too are sailed from quay to quay, and put in at a
+harbour that lies on their way.
+
+[River boats](../../python/src/atlas/generation/copperhead/processes/roads/rivers.py) use a river
+only where the river is deep enough to float them and slow enough to haul one back up. Boatmen
+build for their river: a shallow one takes small boats, which cost more for each load. A river that
+runs for one season earns only that season's trade. A river deepens as streams join it, so its
+upper part may be too shallow. The civilization field spreads people along the same water. Goods
+are carried round a waterfall, and the months a river is frozen make it dearer. Roads and rivers
+form one network that meets only at landings, where loading costs time. A trade route takes to the
+water where that is easier, and a road carries on from its last landing. Barges cross a lagoon and
+stop at the open sea, so a river's mouth is the best anchorage on its coast and ships take on what
+the barges bring. Towns grow at busy landings. A finer map follows the same river, moves each
+landing to the bank it finds there, and adds boats between markets that the river serves better
+than the road.
+
+A wide lake founds landings about a day's cart apart, as large as the country round them can
+use. Boats join its towns wherever they beat the road round the shore.
+
+No new road crosses an ice sheet. An older one that a finer map finds under ice goes round
+wherever it can.
+
+Roads that share a stretch share one drawn line, and a line crossing the world's seam meets
+itself there.
+
 ### Natural Wonders
 
 The [finder](../../python/src/atlas/generation/copperhead/processes/wonders.py)

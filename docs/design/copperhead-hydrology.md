@@ -396,6 +396,7 @@ principal pass. Smaller outlets draw on the residual flow. Each segment
 keeps its identity, share, width and depth. Noise bends the channels and
 breaks up the banks. A broad base narrows along each levee. Waves round
 the front and signed drift favours a ridge on one side.
+A pass that runs out of built land ends there, and no fork planned beyond it forms.
 
 A local patch samples the actual bed and connected receiving polygon.
 The solver ranks sites by transport distance, wave action, proximity to

@@ -14,7 +14,7 @@ from atlas.generation.copperhead.planet import Planet
 from atlas.generation.copperhead.processes import water
 from atlas.generation.copperhead.processes.climate.planetary import history
 from atlas.generation.copperhead.processes.water.history import confined, inundation
-from atlas.generation.copperhead.processes.water.mouths import Receiver
+from atlas.generation.copperhead.processes.water.mouths import Receiver, passes
 from atlas.generation.copperhead.processes.water.routing import Boundary
 from atlas.generation.copperhead.processes.water.shores import connected, terminal_hosts
 from atlas.generation.copperhead.products.continents import Continents
@@ -256,3 +256,31 @@ def test_a_drowned_valley_needs_banks_on_both_sides_of_a_continuous_trough() -> 
     valley = slope + np.abs(y)
     target = downhill(valley, ~trace, wraps=False)
     assert confined(trace.ravel(), valley, target, wraps=False)[4, 1:-1].all()
+
+
+def test_a_trunk_that_outruns_its_delta_ends_there_and_never_forks() -> None:
+    def arm(name: str, x: tuple[float, float], y: float, *, terminal: bool) -> Arm:
+        line = geo.LineString(np.column_stack((np.linspace(*x, 40), np.linspace(0, y, 40))))
+        return Arm(identity(1, name), line, 0.5, 200.0, 5.0, terminal)
+
+    grid = Grid.cover((-5_000, -30_000, 90_000, 30_000), 1_000)
+    ground = bed(grid, np.full_like(grid.points()[0], -50))
+    trunk = arm("trunk", (0, 50_000), 0, terminal=False)
+    forks = [arm(n, (50_000, 80_000), y, terminal=True) for n, y in (("a", 9_000), ("b", -9_000))]
+    sea, dry = geo.box(1, -30_000, 90_000, 30_000), np.zeros_like(ground.marine)
+    short = passes((trunk, *forks), sea, geo.box(0, -5_000, 15_000, 5_000), ground, dry)
+    assert [a.terminal for a in short] == [True]
+    assert 15_000 < short[0].line.length < 25_000
+    whole = passes((trunk, *forks), sea, geo.box(0, -12_000, 85_000, 12_000), ground, dry)
+    assert [a.terminal for a in whole] == [False, True, True]
+
+
+def test_a_river_starts_with_the_water_of_the_rivers_above_it() -> None:
+    network = coast(1300)
+    rising = network.headwaters()
+    for river in network.rivers.resolved:
+        above = [r for r in network.rivers.resolved if r.domain.downstream == river.id]
+        if network.enters(river.domain.head):
+            assert rising[river.id] == river.domain.discharge
+        elif above:
+            assert rising[river.id] >= max(r.domain.discharge for r in above)

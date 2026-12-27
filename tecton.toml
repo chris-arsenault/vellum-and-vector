@@ -222,6 +222,7 @@ paths = [
     "python/src/atlas/generation/candidates.py",
     "python/src/atlas/generation/catalogues.py",
     "python/src/atlas/generation/controls.py",
+    "python/src/atlas/generation/culture_layers.py",
     "python/src/atlas/generation/drafts.py",
     "python/src/atlas/generation/ecosystem_layers.py",
     "python/src/atlas/generation/engines.py",
@@ -235,9 +236,11 @@ paths = [
     "python/src/atlas/generation/marks.py",
     "python/src/atlas/generation/planning.py",
     "python/src/atlas/generation/publication.py",
+    "python/src/atlas/generation/realm_layers.py",
     "python/src/atlas/generation/requests.py",
     "python/src/atlas/generation/resource_layers.py",
     "python/src/atlas/generation/schedule.py",
+    "python/src/atlas/generation/settlement_layers.py",
     "python/src/atlas/generation/wildlife_layers.py",
     "python/src/atlas/generation/workspace.py",
 ]
@@ -569,6 +572,36 @@ forbid_depend_on = [
 ]
 authorities = ["docs/CIVILIZATION-PLAN.md"]
 
+[components."copperhead.processes.civilization"]
+role = "process"
+responsibility = "Build one civilization field over a map's towns, roads, realms, climate and ecology, and inherit it from the parent map."
+paths = ["python/src/atlas/generation/copperhead/processes/civilization/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.civilization"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/CIVILIZATION-PLAN.md"]
+
+[components."copperhead.processes.roads"]
+role = "process"
+responsibility = "Lay every road on one shared network over the civilization field's ground, busiest first, and join each place to it."
+paths = ["python/src/atlas/generation/copperhead/processes/roads/**/*.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.roads"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation.adapters",
+    "atlas.generation",
+]
+authorities = ["docs/CIVILIZATION-PLAN.md"]
+
 [components."copperhead.processes.settlements"]
 role = "process"
 responsibility = "Site physical settlements by multi-support loci and density-driven competing catchments, populated from M1 cultures and faiths."
@@ -577,6 +610,7 @@ exclude_paths = []
 public_contracts = [
     "atlas.generation.copperhead.processes.settlements",
     "atlas.generation.copperhead.processes.settlements.ground",
+    "atlas.generation.copperhead.processes.settlements.land",
 ]
 may_depend_on = []
 forbid_depend_on = [

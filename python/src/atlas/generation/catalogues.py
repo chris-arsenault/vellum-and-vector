@@ -1,6 +1,7 @@
 """Read the same authored data and weight functions as generation and naming."""
 
 import json
+from dataclasses import dataclass
 from functools import cache
 from typing import Annotated, Literal, Protocol
 
@@ -20,11 +21,308 @@ from .copperhead.catalogues import (
     tectonics,
     water,
 )
+from .copperhead.catalogues.cultures import domains
+from .copperhead.catalogues.cultures.land import Access, Craft, Ground, Land, Weather
 from .copperhead.catalogues.kinds import ChainKind, CoastKind, IslandKind
 from .copperhead.catalogues.landforms import profiles, settings
 from .copperhead.catalogues.magic import systems
 from .materials import crust, rock
 from .tables import Catalogue, ItemOdds, Table, Weighing
+
+
+@dataclass(frozen=True)
+class LivelihoodSite:
+    """Local land conditions and cultural habitat bias weighed across livelihoods."""
+
+    warmth_c: float = domains.TYPICAL_LAND.weather.warmth_c
+    """Mean annual temperature in degrees Celsius."""
+    season_c: float = domains.TYPICAL_LAND.weather.season_c
+    """Seasonal temperature swing between warmest and coldest months."""
+    rain_m: float = domains.TYPICAL_LAND.weather.rain_m
+    """Annual precipitation in metres."""
+    aridity: float = domains.TYPICAL_LAND.weather.aridity
+    """Dryness index from humid (0) to arid desert (1)."""
+    fertility: float = domains.TYPICAL_LAND.ground.fertility
+    """Soil fertility supporting crops and pasture, from 0 to 1."""
+    relief_m: float = domains.TYPICAL_LAND.ground.relief_m
+    """Local terrain relief in metres within a day's walk."""
+    wooded: float = domains.TYPICAL_LAND.ground.wooded
+    """Forest and canopy cover fraction, from 0 to 1."""
+    stone: float = domains.TYPICAL_LAND.ground.stone
+    """Accessible building stone and bedrock outcrop, from 0 to 1."""
+    metal: float = domains.TYPICAL_LAND.ground.metal
+    """Accessible metal ore abundance, from 0 to 1."""
+    coast: float = domains.TYPICAL_LAND.access.coast
+    """Coastal shoreline access, from 0 to 1."""
+    river: float = domains.TYPICAL_LAND.access.river
+    """Navigable river access, from 0 to 1."""
+    beasts: float = domains.TYPICAL_LAND.access.beasts
+    """Wild beast abundance in surrounding country, from 0 to 1."""
+    climate_fit: float = domains.TYPICAL_BIAS.climate_fit
+    """Cultural climate familiarity and adaptation, from 0 to 1."""
+    water_bias: float = domains.TYPICAL_BIAS.water_bias
+    """Cultural orientation toward maritime and riverine life, from 0 to 1."""
+    elevation_bias: float = domains.TYPICAL_BIAS.elevation_bias
+    """Cultural orientation toward highland country, from 0 to 1."""
+
+    def weigh(self, way: domains.LivingWay) -> float:
+        land = Land(
+            weather=Weather(self.warmth_c, self.season_c, self.rain_m, self.aridity),
+            ground=Ground(
+                fertility=self.fertility,
+                height_m=domains.TYPICAL_LAND.ground.height_m,
+                relief_m=self.relief_m,
+                wooded=self.wooded,
+                stone=self.stone,
+                metal=self.metal,
+                clay=domains.TYPICAL_LAND.ground.clay,
+            ),
+            access=Access(coast=self.coast, river=self.river, beasts=self.beasts),
+        )
+        bias = domains.HabitatBias(
+            climate_fit=self.climate_fit,
+            water_bias=self.water_bias,
+            elevation_bias=self.elevation_bias,
+            inertia=domains.TYPICAL_BIAS.inertia,
+        )
+        return way.suitability(land, bias)
+
+
+@dataclass(frozen=True)
+class MagicMedia:
+    """Local abundance of each magical medium on the land, from 0 to 1."""
+
+    fire: float = 0.25
+    """Geothermal Fire vents and veins."""
+    aurora: float = 0.0
+    """Incident Aurora light and crystal retention."""
+    pressure: float = 0.0
+    """Ambient Pressure rays and coastal fronts."""
+    greenwood: float = 0.25
+    """Living Greenwood canopy and root networks."""
+    salt: float = 0.0
+    """Surface Salt crusts and brine pans."""
+    veil: float = 0.0
+    """Nearby Veil openings and tears."""
+    hallowed: float = 0.25
+    """Still Hallowed ground and sanctuaries."""
+
+    def as_pairs(self) -> tuple[tuple[Craft, float], ...]:
+        return (
+            (Craft.FIRE, self.fire),
+            (Craft.AURORA, self.aurora),
+            (Craft.PRESSURE, self.pressure),
+            (Craft.GREENWOOD, self.greenwood),
+            (Craft.SALT, self.salt),
+            (Craft.VEIL, self.veil),
+            (Craft.HALLOWED, self.hallowed),
+        )
+
+
+@dataclass(frozen=True)
+class MagicPracticeSite:
+    """Land, magical media, habitat bias and social signals weighed across magical traditions."""
+
+    warmth_c: float = domains.TYPICAL_LAND.weather.warmth_c
+    """Mean annual temperature in degrees Celsius."""
+    aridity: float = domains.TYPICAL_LAND.weather.aridity
+    """Dryness index from humid (0) to arid desert (1)."""
+    relief_m: float = domains.TYPICAL_LAND.ground.relief_m
+    """Local terrain relief in metres within a day's walk."""
+    wooded: float = domains.TYPICAL_LAND.ground.wooded
+    """Forest and canopy cover fraction, from 0 to 1."""
+    metal: float = domains.TYPICAL_LAND.ground.metal
+    """Accessible metal ore abundance, from 0 to 1."""
+    coast: float = domains.TYPICAL_LAND.access.coast
+    """Coastal shoreline access, from 0 to 1."""
+    climate_fit: float = domains.TYPICAL_BIAS.climate_fit
+    """Cultural climate familiarity and adaptation, from 0 to 1."""
+    water_bias: float = domains.TYPICAL_BIAS.water_bias
+    """Cultural orientation toward maritime and riverine life, from 0 to 1."""
+    elevation_bias: float = domains.TYPICAL_BIAS.elevation_bias
+    """Cultural orientation toward highland country, from 0 to 1."""
+    inertia: float = domains.TYPICAL_BIAS.inertia
+    """Cultural continuity and attachment to ancestral ways."""
+    density_km2: float = domains.TYPICAL_MAGIC_SIGNALS.density_km2
+    """Population density in people per square kilometre."""
+    mobility: float = domains.TYPICAL_MAGIC_SIGNALS.mobility
+    """Degree of seasonal or pastoral movement, from 0 to 1."""
+    openness: float = domains.TYPICAL_MAGIC_SIGNALS.openness
+    """Openness to outside contact, trade and frontier exchange, from 0 to 1."""
+    rule_levels: int = domains.TYPICAL_MAGIC_SIGNALS.rule_levels
+    """Administrative tiers of governance above local communities."""
+    war_freq: float = domains.TYPICAL_MAGIC_SIGNALS.war_freq
+    """Frequency of armed conflict, from 0 to 1."""
+    clergy_share: float = domains.TYPICAL_MAGIC_SIGNALS.clergy_share
+    """Share of population in clerical orders, from 0 to 1."""
+    smelts: bool = domains.TYPICAL_MAGIC_SIGNALS.smelts
+    """Whether the people practises ore smelting."""
+    seafaring: bool = domains.TYPICAL_MAGIC_SIGNALS.seafaring
+    """Whether the people practises seafaring."""
+    media: MagicMedia = MagicMedia()
+    """Local abundance of each magical medium."""
+
+    def weigh(self, tradition: domains.MagicTradition) -> float:
+        land = Land(
+            weather=Weather(
+                warmth_c=self.warmth_c,
+                season_c=domains.TYPICAL_LAND.weather.season_c,
+                rain_m=domains.TYPICAL_LAND.weather.rain_m,
+                aridity=self.aridity,
+            ),
+            ground=Ground(
+                fertility=domains.TYPICAL_LAND.ground.fertility,
+                height_m=domains.TYPICAL_LAND.ground.height_m,
+                relief_m=self.relief_m,
+                wooded=self.wooded,
+                stone=domains.TYPICAL_LAND.ground.stone,
+                metal=self.metal,
+                clay=domains.TYPICAL_LAND.ground.clay,
+            ),
+            access=Access(
+                coast=self.coast,
+                river=domains.TYPICAL_LAND.access.river,
+                beasts=domains.TYPICAL_LAND.access.beasts,
+            ),
+            magic=self.media.as_pairs(),
+        )
+        bias = domains.HabitatBias(
+            climate_fit=self.climate_fit,
+            water_bias=self.water_bias,
+            elevation_bias=self.elevation_bias,
+            inertia=self.inertia,
+        )
+        signals = domains.MagicSignals(
+            density_km2=self.density_km2,
+            mobility=self.mobility,
+            openness=self.openness,
+            rule_levels=self.rule_levels,
+            war_freq=self.war_freq,
+            clergy_share=self.clergy_share,
+            smelts=self.smelts,
+            seafaring=self.seafaring,
+        )
+        return tradition.affinity(land, bias, signals)
+
+
+@dataclass(frozen=True, kw_only=True)
+class SettlementTierRow:
+    """One settlement hierarchy tier derived continuously from urban population."""
+
+    key: settlements.SettlementTier
+    """Serialized catalogue key for this settlement tier."""
+    name: str
+    """Human-readable tier title displayed in the UI."""
+    about: str
+    """Role of this tier in the settlement hierarchy and urban map eligibility."""
+    min_population: int
+    """Minimum realized population required to reach this tier."""
+    reference_catchment_m: float
+    """Reference physical service catchment radius in metres."""
+    urban_capable: bool
+    """Whether settlements at this tier qualify for urban city-map composition."""
+
+
+TIER_DESCRIPTIONS: dict[settlements.SettlementTier, tuple[str, str]] = {
+    settlements.SettlementTier.METROPOLIS: (
+        "Metropolis",
+        "Great continental seat commanding long-distance shipping, imperial governance and multi-district urban fabric.",
+    ),
+    settlements.SettlementTier.CITY: (
+        "City",
+        "Regional urban centre with specialized guilds, civic districts and city-scale map eligibility.",
+    ),
+    settlements.SettlementTier.TOWN: (
+        "Town",
+        "Market and craft town anchoring a local basin or road junction below full urban composition scale.",
+    ),
+    settlements.SettlementTier.OUTPOST: (
+        "Outpost",
+        "Specialized frontier hamlet, oasis station, mine camp or pass watch anchoring exceptional sites.",
+    ),
+}
+
+SETTLEMENT_TIER_ROWS: tuple[SettlementTierRow, ...] = tuple(
+    SettlementTierRow(
+        key=spec.tier,
+        name=TIER_DESCRIPTIONS[spec.tier][0],
+        about=TIER_DESCRIPTIONS[spec.tier][1],
+        min_population=spec.min_population,
+        reference_catchment_m=spec.reference_catchment_m,
+        urban_capable=spec.min_population >= settlements.URBAN_POPULATION_GATE,
+    )
+    for spec in settlements.TIERS
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class BiomeAdaptationRow:
+    """Ecosystem-driven adaptation shaping fungal biomass, desert status and built form."""
+
+    key: str
+    """Serialized catalogue key for this biome adaptation."""
+    name: str
+    """Human-readable title displayed in the UI."""
+    about: str
+    """How settlements adapt siting supports and architecture in matching ecosystems."""
+    tokens: tuple[str, ...]
+    """Ecosystem name substrings that activate this adaptation (empty for the default rule)."""
+    fungal_base: float
+    """Base fungal biomass availability before local moisture scaling."""
+    desert: bool
+    """Whether matching ecosystems count as arid desert for oasis siting."""
+    override_built: str | None = None
+    """Replacement architectural silhouette used in place of the role default."""
+    built_suffix: str = ""
+    """Architectural detail appended to the settlement role's built character."""
+
+
+BIOME_ADAPTATION_METADATA: dict[tuple[str, ...], tuple[str, str, str]] = {
+    ("ember mushroom",): (
+        "ember-mushroom",
+        "Ember mushroom",
+        "Geothermal fungal canopy yielding fireproof chitin and vented stipe architecture.",
+    ),
+    ("mushroom mire",): (
+        "mushroom-mire",
+        "Mushroom mire",
+        "Waterlogged mycelium bog built on stilted root-bridges and spore-filtered galleries.",
+    ),
+    ("fog-fed mushroom",): (
+        "fog-fed-mushroom",
+        "Fog-fed mushroom",
+        "Mist-drenched giant mushroom forest supporting carved stipe towers and cisterns.",
+    ),
+    ("mushroom", "frostcap"): (
+        "frostcap-mushroom",
+        "Frostcap mushroom",
+        "Cold fungal woodland sheltering insulated frostcap vaults and mycelium-plaster roofs.",
+    ),
+    ("desert", "cactus", "salt-kept"): (
+        "arid-desert",
+        "Arid desert",
+        "Arid country enabling oasis siting and adding windcatchers and limewashed cisterns.",
+    ),
+    (): (
+        "standard",
+        "Standard",
+        "Default rule for temperate and ordinary ecosystems that keeps each role's built form.",
+    ),
+}
+
+BIOME_ADAPTATION_ROWS: tuple[BiomeAdaptationRow, ...] = tuple(
+    BiomeAdaptationRow(
+        key=BIOME_ADAPTATION_METADATA[rule.tokens][0],
+        name=BIOME_ADAPTATION_METADATA[rule.tokens][1],
+        about=BIOME_ADAPTATION_METADATA[rule.tokens][2],
+        tokens=rule.tokens,
+        fungal_base=rule.fungal_base,
+        desert=rule.desert,
+        override_built=rule.override_built,
+        built_suffix=rule.built_suffix,
+    )
+    for rule in settlements.BIOME_ADAPTATIONS
+)
 
 
 class ListCatalogues(Contract):
@@ -183,6 +481,22 @@ TABLES: tuple[Listed, ...] = (
         key=rock.MagicSystem,
     ),
     Table(
+        id="livelihoods",
+        name="Livelihoods",
+        about="How peoples sustain themselves across climate, relief, waters and mineral country, and how local land weighs each way of living.",
+        group="peoples",
+        rows=domains.LIVINGS,
+        odds=Weighing(LivelihoodSite(), lambda item, site: site.weigh(item)),
+    ),
+    Table(
+        id="magicTraditions",
+        name="Magical traditions",
+        about="How peoples adopt and institutionalize the seven magical crafts from local media, habitat bias and social organization.",
+        group="peoples",
+        rows=domains.MAGIC_TRADITIONS,
+        odds=Weighing(MagicPracticeSite(), lambda item, site: site.weigh(item)),
+    ),
+    Table(
         id="settlementRoles",
         name="Settlement roles",
         about="Why a settlement takes root at a physical site, its economic character and how local supports weigh each role.",
@@ -192,10 +506,25 @@ TABLES: tuple[Listed, ...] = (
         odds=Weighing(settlements.TYPICAL_SITE, settlements.RoleSpec.weight),
     ),
     Table(
+        id="settlementTiers",
+        name="Settlement tiers",
+        about="Population-derived settlement hierarchy levels, reference service catchments and urban map eligibility.",
+        group="towns",
+        rows=SETTLEMENT_TIER_ROWS,
+        key=settlements.SettlementTier,
+    ),
+    Table(
+        id="biomeAdaptations",
+        name="Biome adaptations",
+        about="Ecosystem-driven settlement adaptations governing giant-mushroom biomass, desert oasis status and local architecture.",
+        group="towns",
+        rows=BIOME_ADAPTATION_ROWS,
+    ),
+    Table(
         id="wayKinds",
         name="Way kinds",
         about="Overland roads, riverways, sea lanes and Veil crossings shaped by terrain, weather, hazards, trade volume and imperial investment.",
-        group="towns",
+        group="realms",
         rows=realms.WAYS,
         key=realms.WayKind,
         odds=Weighing(realms.TYPICAL_WAY, realms.WaySpec.weight),
@@ -204,7 +533,7 @@ TABLES: tuple[Listed, ...] = (
         id="polityForms",
         name="Polity forms",
         about="Multi-cultural sovereign forms emerging from governance traditions, trade networks, faith seats, mobility and frontier threats.",
-        group="towns",
+        group="realms",
         rows=realms.POLITIES,
         key=realms.PolityForm,
         odds=Weighing(realms.TYPICAL_POLITY, realms.PolitySpec.weight),

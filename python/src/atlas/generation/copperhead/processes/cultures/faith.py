@@ -3,8 +3,9 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from math import log1p
-from uuid import UUID, uuid5
+from uuid import UUID
 
+from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.cultures.land import Craft, Land
 from atlas.generation.copperhead.products.cultures.people import People, Tie
 from atlas.generation.copperhead.products.cultures.traits import (
@@ -21,9 +22,8 @@ from atlas.generation.copperhead.products.cultures.traits import (
     WorshipKind,
 )
 
-from .chance import Luck
+from .chance import Luck, LuckSpec, preload_lucks
 
-FAITH_NS = UUID("6e2b9a41-71d4-4c09-a2f8-341c82be5a07")
 MINORITY_MIN = 0.12
 MAX_FAITHS_PER_PEOPLE = 3
 SPREAD_PACE = 0.60
@@ -78,7 +78,7 @@ def found_faith(
     luck: Luck,
 ) -> tuple[Faith, FaithProfile]:
     """Establish a founding people's initial independent faith and adherence profile."""
-    faith_id = uuid5(FAITH_NS, f"found:{uid}")
+    faith_id = identity(uid, "faith/found")
     worship = _initial_worship(land, livelihood, luck)
     admission = Admission.BIRTH if worship is WorshipKind.ANCESTORS else Admission.LOCAL
     order = ClergyOrder.ELDERS if worship is WorshipKind.ANCESTORS else ClergyOrder.LAY
@@ -131,11 +131,25 @@ def step_faiths(
     ctx = _FaithContext(next_faiths, adherents, era)
     adj, tie_lookup = _tie_neighborhoods(peoples, ties)
 
+    faith_units = ("reform", "schism", "ref.w", "ref.ord", "ref.mon", "sch.adm")
+    lucks = preload_lucks(
+        seed,
+        era,
+        [
+            LuckSpec(
+                scope=f"faith.{uid}",
+                root=str(person.root),
+                unit_keys=faith_units,
+                wave_keys=tuple(f"fsp.{nb.faith.primary}" for nb in adj.get(uid, ())),
+            )
+            for uid, person in peoples.items()
+        ],
+    )
     raw_shares: dict[UUID, dict[UUID, float]] = {}
     causes: dict[UUID, list[Cause]] = {uid: [] for uid in peoples}
 
     for uid, person in peoples.items():
-        luck = Luck(seed, era, f"faith.{uid}", str(person.root))
+        luck = lucks[f"faith.{uid}"]
         shares = _spread_shares(person, adj.get(uid, ()), ctx, tie_lookup, luck)
         shares = _maybe_reform_or_schism(person, shares, ctx, luck, causes[uid])
         raw_shares[uid] = shares
@@ -369,7 +383,7 @@ def _reformed_faith(person: People, faith: Faith, luck: Luck) -> Faith:
 
 
 def _schism_faith(person: People, parent: Faith, era: int, luck: Luck) -> Faith:
-    new_id = uuid5(FAITH_NS, f"schism:{parent.id}:{person.id}:{era}")
+    new_id = identity(parent.id, f"faith/schism/{person.id}/{era}")
     order = (
         ClergyOrder.MONASTIC
         if parent.order is ClergyOrder.HIERARCHY

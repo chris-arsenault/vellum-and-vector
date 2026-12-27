@@ -5,6 +5,8 @@ from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import RECORD
 from atlas.generation.catalogues import catalogues, query
+from atlas.generation.copperhead.catalogues import realms, settlements
+from atlas.generation.copperhead.catalogues.cultures import domains
 from atlas.generation.copperhead.catalogues.kinds import CoastKind
 from atlas.generation.materials.crust import Crust
 from atlas.generation.materials.rock import MagicSystem, Rock
@@ -145,3 +147,93 @@ def test_unknown_weighing_is_rejected(catalogue: str) -> None:
                 "request": {"catalogue": catalogue, "inputs": "unknown", "values": {}},
             }
         )
+
+
+def test_civilization_catalogues_and_groups() -> None:
+    listings = {c.id: c for c in catalogues()}
+    expected_groups = {
+        "livelihoods": "peoples",
+        "magicTraditions": "peoples",
+        "settlementRoles": "towns",
+        "settlementTiers": "towns",
+        "biomeAdaptations": "towns",
+        "wayKinds": "realms",
+        "polityForms": "realms",
+    }
+    for catalogue_id, group in expected_groups.items():
+        assert catalogue_id in listings
+        assert listings[catalogue_id].group == group
+
+    assert [item.id for item in listings["livelihoods"].items] == [w.key for w in domains.LIVINGS]
+    assert [item.id for item in listings["magicTraditions"].items] == [
+        str(t.key) for t in domains.MAGIC_TRADITIONS
+    ]
+    assert [item.id for item in listings["settlementRoles"].items] == list(
+        settlements.SettlementRole
+    )
+    assert [item.id for item in listings["settlementTiers"].items] == list(
+        settlements.SettlementTier
+    )
+    assert len(listings["biomeAdaptations"].items) == len(settlements.BIOME_ADAPTATIONS)
+    assert [item.id for item in listings["wayKinds"].items] == list(realms.WayKind)
+    assert [item.id for item in listings["polityForms"].items] == list(realms.PolityForm)
+
+
+def test_civilization_catalogue_odds_respond_to_inputs() -> None:
+    listings = {c.id: c for c in catalogues()}
+
+    def typical(catalogue_id: str) -> tuple[str, dict[str, JsonValue]]:
+        (entry,) = listings[catalogue_id].weighed_by
+        return entry.id, RECORD.validate_python(entry.typical)
+
+    live_inputs, live_base = typical("livelihoods")
+    cool = weighed("livelihoods", live_inputs, {**live_base, "warmthC": 10.0})
+    tropical = weighed("livelihoods", live_inputs, {**live_base, "warmthC": 27.0, "rainM": 2.0})
+    assert tropical["roots"] > cool["roots"]
+    ore_rich = weighed(
+        "livelihoods",
+        live_inputs,
+        {**live_base, "metal": 0.95, "stone": 0.9, "elevationBias": 0.9},
+    )
+    assert ore_rich["mining"] > cool["mining"]
+
+    magic_inputs, magic_base = typical("magicTraditions")
+    cold_aurora = weighed(
+        "magicTraditions",
+        magic_inputs,
+        {
+            **magic_base,
+            "warmthC": -8.0,
+            "media": {
+                "fire": 0.0,
+                "aurora": 0.95,
+                "pressure": 0.0,
+                "greenwood": 0.0,
+                "salt": 0.0,
+                "veil": 0.0,
+                "hallowed": 0.0,
+            },
+        },
+    )
+    assert cold_aurora["aurora"] > cold_aurora["fire"]
+
+    role_inputs, role_base = typical("settlementRoles")
+    harbor = weighed("settlementRoles", role_inputs, {**role_base, "harbor": 1.0, "farmland": 0.0})
+    assert harbor["harbor"] > harbor["market"]
+
+    way_inputs, way_base = typical("wayKinds")
+    ocean = weighed(
+        "wayKinds",
+        way_inputs,
+        {**way_base, "landShare": 0.0, "riverShare": 0.0, "oceanShare": 0.95},
+    )
+    assert ocean["ocean-lane"] > ocean["coastal-lane"]
+    assert ocean["trade-road"] == 0.0
+
+    polity_inputs, polity_base = typical("polityForms")
+    league = weighed(
+        "polityForms",
+        polity_inputs,
+        {**polity_base, "commerce": 0.95, "maritimeShare": 0.9, "sanctity": 0.0},
+    )
+    assert league["merchant-league"] > league["theocratic-domain"]

@@ -28,19 +28,25 @@ from atlas.generation.copperhead.subjects import Subject
 
 from .chain import Society, develop
 from .chance import unique_ending_names, unique_faith_names, unique_names
+from .refine import refine_cultures as refine
+
+__all__ = ["Prominence", "refine", "settle"]
 
 TARGET_PILLARS = 8
 MIN_PILLARS = 5
 ROOT_PENALTY = 2.8
 LIVELIHOOD_PENALTY = 0.85
-ISO_CLOSURE_HARD = 0.45
-ISO_CLOSURE_SOFT = 0.37
-ISO_BROKEN_MIN = 0.50
-COSMO_OPEN_MIN = 0.42
-COSMO_CLOSE_MAX = 0.25
-COSMO_BROKER_MIN = 0.14
-DIASPORA_EMIG_MIN = 0.26
-DIASPORA_BROKER_MIN = 0.24
+ISO_CLOSURE_HARD = 0.43
+ISO_CLOSURE_SOFT = 0.34
+ISO_BROKEN_MIN = 0.45
+COSMO_OPEN_MIN = 0.43
+COSMO_CLOSE_MAX = 0.22
+COSMO_BROKER_MIN = 0.25
+DIASPORA_EMIG_MIN = 0.33
+DIASPORA_MOBILITY_MIN = 0.42
+DIASPORA_EMIG_BROKER_MIN = 0.34
+DIASPORA_BROKER_MIN = 0.40
+DIASPORA_CARRY_CLOSE_MAX = 0.30
 WARM_C = 22.0
 COLD_C = 7.0
 DRY_ARID = 0.45
@@ -166,10 +172,12 @@ def _presence_role(person: People) -> PresenceRole:
     )
     if person.trade.openness >= COSMO_OPEN_MIN and close < COSMO_CLOSE_MAX and mobile_trade:
         return PresenceRole.COSMOPOLITAN
-    if (
-        person.homeland.emigration >= DIASPORA_EMIG_MIN
-        or person.trade.broker_share >= DIASPORA_BROKER_MIN
-    ):
+    outward_emigration = person.homeland.emigration >= DIASPORA_EMIG_MIN and (
+        person.livelihood.mobility >= DIASPORA_MOBILITY_MIN
+        or person.trade.broker_share >= DIASPORA_EMIG_BROKER_MIN
+    )
+    caravan_diaspora = person.livelihood.dominant == "carrying" and close < DIASPORA_CARRY_CLOSE_MAX
+    if outward_emigration or person.trade.broker_share >= DIASPORA_BROKER_MIN or caravan_diaspora:
         return PresenceRole.DIASPORA
     return PresenceRole.REGIONAL
 

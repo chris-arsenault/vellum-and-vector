@@ -6,7 +6,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import replace
 from math import atan2, copysign
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID, uuid4
 
 import shapely as geo
@@ -25,6 +25,9 @@ from atlas.generation.controls import (
     WorldPast,
 )
 from atlas.generation.copperhead.catalogues import ecosystems, glaciers, water
+from atlas.generation.copperhead.catalogues.cultures.controls import CultureControls
+from atlas.generation.copperhead.catalogues.realms import RealmsControls
+from atlas.generation.copperhead.catalogues.settlements import SettlementControls
 from atlas.generation.copperhead.families.landforms import feature, outline
 from atlas.generation.copperhead.families.resolution import Subject, addressable
 from atlas.generation.copperhead.planet import Planet
@@ -37,12 +40,14 @@ from atlas.generation.copperhead.products.climate import (
     ThermalControls,
     WindControls,
 )
-from atlas.generation.copperhead.products.continents import Landmass
+from atlas.generation.copperhead.products.cultures.people import Cultures
+from atlas.generation.copperhead.products.ice import Ice as IceProduct
 from atlas.generation.copperhead.products.ice import Instructions, Pin
 from atlas.generation.copperhead.products.landforms import Feature
 from atlas.generation.copperhead.products.origins import Island
-from atlas.generation.copperhead.products.provinces import Province
-from atlas.generation.copperhead.products.water import Cascade, Lake, River, Shaping, Spring
+from atlas.generation.copperhead.products.realms import Realms, Ways
+from atlas.generation.copperhead.products.settlements import Settlements
+from atlas.generation.copperhead.products.water import Cascade, Lake, Shaping, Spring, Water
 from atlas.generation.copperhead.products.wonders import LakeIsland, NaturalWonders
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.geology_features import clipped
@@ -61,19 +66,20 @@ if TYPE_CHECKING:
     from atlas.generation.candidates import CopperDraft
 
 
+class _Previewable(Protocol):
+    @property
+    def id(self) -> UUID: ...
+    @property
+    def geometry(self) -> Geometry: ...
+    @property
+    def pinned(self) -> bool: ...
+
+
 def preview_features(w: World) -> list[JsonValue]:
     features: list[JsonValue] = []
 
     def add(
-        feature: Landmass
-        | Subject[Province]
-        | Feature
-        | Subject[glaciers.Form]
-        | Subject[Cascade]
-        | Subject[Spring]
-        | Subject[River]
-        | Subject[LakeIsland]
-        | Subject[Lake],
+        feature: _Previewable,
         owner: int | str,
         label: str,
         dims: list[JsonValue] | None = None,
@@ -106,28 +112,57 @@ def preview_features(w: World) -> list[JsonValue]:
             kind(f.domain.kind),
             dims=[abs(f.domain.relief), f.domain.width],
         )
-    for body in addressable(w.ice.glaciers):
-        add(body, "ice", body.domain.key)
-
-    for river in addressable(w.water.rivers):
-        add(river, "rivers-lakes", "river", list(river.domain.dimensions))
-    for item, label in water_features(w):
-        add(item, "rivers-lakes", label)
+    for item, owner, label, dims in stage_preview_features(w):
+        add(item, owner, label, dims)
     return features
+
+
+def stage_preview_features(
+    w: World,
+) -> Iterator[tuple[_Previewable, str, str, list[JsonValue] | None]]:
+    """Expose hydrology, ice and M1-M3 civilization features when present on the world."""
+    if sheet := w.find(IceProduct):
+        for body in addressable(sheet.glaciers):
+            yield body, "ice", body.domain.key, None
+    if network := w.find(Water):
+        for river in addressable(network.rivers):
+            yield river, "rivers-lakes", "river", list(river.domain.dimensions)
+    for item, label in water_features(w):
+        yield item, "rivers-lakes", label, None
+    for item, owner, label in civilization_features(w):
+        yield item, owner, label, None
 
 
 def water_features(
     w: World,
 ) -> Iterator[tuple[Subject[Cascade] | Subject[Spring] | Subject[Lake] | Subject[LakeIsland], str]]:
-    for fall in addressable(w.water.cascades):
-        if fall.effects:
-            yield fall, fall.domain.kind
-    for spring in addressable(w.water.springs):
-        yield spring, "spring"
-    for lake in addressable(w.water.lakes):
-        yield lake, "lake"
-    for island in addressable(w.read(NaturalWonders).islands):
-        yield island, "lake-island"
+    if network := w.find(Water):
+        for fall in addressable(network.cascades):
+            if fall.effects:
+                yield fall, fall.domain.kind
+        for spring in addressable(network.springs):
+            yield spring, "spring"
+        for lake in addressable(network.lakes):
+            yield lake, "lake"
+    if wonders := w.find(NaturalWonders):
+        for island in addressable(wonders.islands):
+            yield island, "lake-island"
+
+
+def civilization_features(w: World) -> Iterator[tuple[_Previewable, str, str]]:
+    """Expose M1 cultural origins, M2 settlements and M3 ways and realms when present."""
+    if cultures := w.find(Cultures):
+        for origin in addressable(cultures.origins):
+            yield origin, str(Owner.CULTURES), "cultural-origin"
+    if settlements := w.find(Settlements):
+        for place in addressable(settlements.places):
+            yield place, str(Owner.SETTLEMENTS), str(place.domain.tier)
+    if ways := w.find(Ways):
+        for route in addressable(ways.routes):
+            yield route, str(Owner.REALMS), str(route.domain.kind)
+    if realms := w.find(Realms):
+        for polity in addressable(realms.polities):
+            yield polity, str(Owner.REALMS), str(polity.domain.form)
 
 
 def preview(draft: CopperDraft, published: MapRef | None) -> Record:
@@ -267,12 +302,45 @@ def process_controls(run: Run, change: Record, *, regional: bool) -> Run:
             raise ValueError("Choose landscapes on the world. A region keeps the ones it was given")
         return replace(run, ecosystems=ecosystems.Controls.model_validate(change.get("controls")))
     owner = Owner(change.get("owner"))
+    if civ := _CIVILIZATION_CONTROLS.get(owner):
+        return civ(run, change.get("controls"))
     request = MODELS[owner].model_validate(change.get("controls"))
     if isinstance(request, Ice):
         return ice_controls(run, request)
     if isinstance(request, RiversLakes):
         return water_controls(run, request)
     return climate_controls(run, change, regional=regional)
+
+
+def culture_controls(run: Run, raw: JsonValue) -> Run:
+    chosen = CultureControls.model_validate(raw)
+    for origin in chosen.origins:
+        if not geo.covers(run.scale.frame, geo.Point(origin.point)):
+            raise ValueError("A cultural origin must lie on the map")
+    return replace(run, cultures=chosen)
+
+
+def settlement_controls(run: Run, raw: JsonValue) -> Run:
+    chosen = SettlementControls.model_validate(raw)
+    for pin in chosen.pins:
+        if not geo.covers(run.scale.frame, geo.Point(pin.point)):
+            raise ValueError("A settlement pin must lie on the map")
+    return replace(run, settlements=chosen)
+
+
+def realm_controls(run: Run, raw: JsonValue) -> Run:
+    chosen = RealmsControls.model_validate(raw)
+    for pin in chosen.pins:
+        if not geo.covers(run.scale.frame, geo.Point(pin.point)):
+            raise ValueError("A realm pin must lie on the map")
+    return replace(run, realms=chosen)
+
+
+_CIVILIZATION_CONTROLS = {
+    Owner.CULTURES: culture_controls,
+    Owner.SETTLEMENTS: settlement_controls,
+    Owner.REALMS: realm_controls,
+}
 
 
 def ice_controls(run: Run, request: Ice) -> Run:
