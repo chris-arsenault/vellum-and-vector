@@ -655,6 +655,31 @@ authorities = [
     "docs/design/copperhead.md",
 ]
 
+[components."copperhead.processes.urban"]
+role = "process"
+responsibility = "Compose city bodies, civic charters, district programs, reserves, ways, walls and tract partitions for urban settlements."
+paths = ["python/src/atlas/generation/copperhead/processes/urban/**/*.py"]
+exclude_paths = []
+public_contracts = [
+    "atlas.generation.copperhead.processes.urban",
+    "atlas.generation.copperhead.processes.urban.ground",
+    "atlas.generation.copperhead.processes.urban.body",
+    "atlas.generation.copperhead.processes.urban.charter",
+    "atlas.generation.copperhead.processes.urban.program",
+    "atlas.generation.copperhead.processes.urban.reserves",
+    "atlas.generation.copperhead.processes.urban.ways",
+    "atlas.generation.copperhead.processes.urban.walls",
+    "atlas.generation.copperhead.processes.urban.partition",
+]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = ["docs/design/generation-v2/city-and-street-directions.md"]
+
 [components."copperhead.processes.water"]
 role = "process"
 responsibility = "Drain worked ground, balance standing water and route river discharge through lake outlets."
