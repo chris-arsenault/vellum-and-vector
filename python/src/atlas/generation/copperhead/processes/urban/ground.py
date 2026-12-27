@@ -35,7 +35,7 @@ from atlas.generation.copperhead.products.magic import (
     Sanctuaries,
     VeilLayer,
 )
-from atlas.generation.copperhead.products.realms import OVERLAND_WAY_KINDS, Way, Ways
+from atlas.generation.copperhead.products.realms import OVERLAND_WAY_KINDS, TradeLedger, Way, Ways
 from atlas.generation.copperhead.products.settlements import Settlement, Settlements
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
 from atlas.generation.copperhead.products.urban import (
@@ -179,10 +179,23 @@ class CitySocialInputs:
     civilization: Civilization
     neighbor_bodies: tuple[tuple[UUID, Geometry], ...] = ()
 
+    def resolved_settlements(self) -> tuple[Subject[Settlement], ...]:
+        """All resolved settlements in the map."""
+        return tuple(self.settlements.places.resolved)
+
+    def settlement_by_id(self, settlement_id: UUID) -> Subject[Settlement] | None:
+        """Look up one resolved settlement by identity."""
+        return next(
+            (item for item in self.settlements.places.resolved if item.id == settlement_id), None
+        )
+
+    def ledger_of(self, settlement_id: UUID) -> TradeLedger | None:
+        """Economic trade ledger for one settlement, if recorded."""
+        return self.ways.ledger_of(settlement_id)
+
     def other_settlements(self, settlement_id: UUID) -> tuple[Subject[Settlement], ...]:
         """Resolved settlements in the map other than `settlement_id`."""
-        places = self.settlements.places
-        return tuple(item for item in places.resolved if item.id != settlement_id)
+        return tuple(item for item in self.resolved_settlements() if item.id != settlement_id)
 
 
 @dataclass(frozen=True)
