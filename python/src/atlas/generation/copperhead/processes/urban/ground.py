@@ -68,6 +68,7 @@ NEIGHBOR_CLEARANCE_SHARE = 0.08
 VEIL_OPENING_RADIUS_SHARE = 0.35
 VEIL_OPENING_MIN_CELLS = 3.0
 MIN_RIVER_HALF_WIDTH_M = 0.5
+BARRIER_RIVER_WIDTH_M = 8.0
 SILENCE_HAZARD_WEIGHT = 0.35
 RAW_MAGIC_HAZARD_THRESHOLD = 0.65
 RAW_MAGIC_HAZARD_SCALE = 0.55
@@ -311,12 +312,14 @@ def _collect_river_water(
         clipped_line = geom.intersection(grid_box)
         if not clipped_line.is_empty:
             river_lines.append(clipped_line)
+        width_m, _ = domain.dimensions
+        if width_m < BARRIER_RIVER_WIDTH_M:
+            continue
         work = domain.work
         channel = work.channel if work is not None else None
         if channel is not None and not channel.is_empty and channel.intersects(grid_box):
             inland_polys.extend(polygons(area(channel.intersection(grid_box))))
         else:
-            width_m, _ = domain.dimensions
             half_w = max(0.5 * width_m, MIN_RIVER_HALF_WIDTH_M)
             buffered = clipped_line.buffer(half_w)
             inland_polys.extend(polygons(area(buffered.intersection(grid_box))))

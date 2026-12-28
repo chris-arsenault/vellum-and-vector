@@ -313,6 +313,44 @@ def _allocate_bank_budgets(
     return {comp: (seeds[comp][0], count) for comp, count in allocated.items() if count > 0}
 
 
+def _spillover_banks(
+    grid: Grid,
+    labels: Indices,
+    bank_seeds: dict[int, tuple[int, float]],
+    center: XY,
+    total_cells: int,
+) -> dict[int, tuple[int, float]]:
+    """When seeded banks saturate below `total_cells`, spill onto nearest unseeded dry banks."""
+    seeded_cap = sum(int(np.count_nonzero(np.equal(labels, comp))) for comp in bank_seeds)
+    if seeded_cap >= total_cells or labels.size == 0:
+        return bank_seeds
+    flat_labels = labels.ravel()
+    component_count = int(labels.max())
+    xs, ys = grid.points()
+    fx, fy = xs.ravel(), ys.ravel()
+    candidates: list[tuple[float, int, int, int]] = []
+    for comp_id in range(1, component_count + 1):
+        if comp_id in bank_seeds:
+            continue
+        cells = np.flatnonzero(np.equal(flat_labels, comp_id))
+        if len(cells) == 0:
+            continue
+        dists: Field = np.asarray(
+            np.hypot(fx[cells] - center[0], fy[cells] - center[1]), dtype=np.float64
+        )
+        best_i = int(np.argmin(dists))
+        candidates.append((float(dists.item(best_i)), comp_id, int(cells.item(best_i)), len(cells)))
+    candidates.sort(key=lambda row: row[0])
+    expanded = dict(bank_seeds)
+    cap = seeded_cap
+    for _, comp_id, seat_cell, comp_size in candidates:
+        if cap >= total_cells:
+            break
+        expanded[comp_id] = (seat_cell, ANCHOR_BANK_WEIGHT)
+        cap += comp_size
+    return expanded
+
+
 def _grow_banks(
     ground: CityGround,
     buildable: Mask,
@@ -344,6 +382,7 @@ def _grow_banks(
     if not bank_seeds:
         return claimed
 
+    bank_seeds = _spillover_banks(ground.grid, labels, bank_seeds, seed_points[0], total_cells)
     budgets = _allocate_bank_budgets(labels, bank_seeds, total_cells)
     links_buf = buffer(_build_links(ground.grid, buildable))
     flat_pace = pace.ravel()

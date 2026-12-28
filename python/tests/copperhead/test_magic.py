@@ -2,11 +2,13 @@
 
 import numpy as np
 from scipy.ndimage import distance_transform_edt
+from shapely import Point
 from worlds import sanctuaries
 
 from atlas.generation.copperhead.arrays import Field, identity
 from atlas.generation.copperhead.catalogues import magic
 from atlas.generation.copperhead.catalogues.fields import Drift
+from atlas.generation.copperhead.catalogues.magic.fire import DEPOSITS
 from atlas.generation.copperhead.catalogues.magic.greenwood import colonize
 from atlas.generation.copperhead.catalogues.magic.hallowed import Parting, enclosure
 from atlas.generation.copperhead.catalogues.magic.medium import Influence, Style
@@ -14,15 +16,17 @@ from atlas.generation.copperhead.families.magic import (
     Host,
     Occurrence,
     Origin,
+    Source,
     compose,
     establish,
     refine,
 )
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.patches import Deformation
-from atlas.generation.copperhead.processes.magic import square
+from atlas.generation.copperhead.processes.magic import square, window
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
+from atlas.generation.copperhead.subjects import Radii, Subject
 
 REGION = Scale(bounds=(-16000, -16000, 16000, 16000), cylindrical=False, latitudes=None)
 GRID = Grid.cover(REGION.bounds, REGION.width / 96)
@@ -233,3 +237,18 @@ def test_extra_padding_does_not_move_the_brine_front() -> None:
     radius = reach(pool)
     assert radius > 4000
     assert 0.85 * radius < reach(padded) < 1.15 * radius
+
+
+def test_clipped_child_window_stays_bounded_for_wide_source_on_city_crop() -> None:
+    wide = Subject(
+        identity(9, "wide-fire"),
+        Point(5_000.0, 5_000.0),
+        Radii(95_000.0, 95_000.0),
+        Source(DEPOSITS.model, 11, (0, 1, 1), ()),
+    )
+    city_scale = Scale(bounds=(0.0, 0.0, 9_400.0, 9_400.0), cylindrical=False, latitudes=None)
+    grid = window(wide, city_scale, None, DEPOSITS, clipped=True)
+    # Without child clipping, 95 km at ~7.8 m step would allocate >12,000 x 12,000 cells (>10 GiB).
+    assert len(grid.x) < 1_600
+    assert len(grid.y) < 1_600
+    assert grid.step > 0.0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from math import isfinite
 from uuid import UUID, uuid4
 
 import shapely as geo
@@ -15,6 +16,7 @@ from atlas.generation.copperhead.scale import Scale
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.packs import Store
 from atlas.generation.ports import PublishedMaps
+from atlas.generation.processes import Local
 from atlas.generation.publication import Inputs
 from atlas.generation.requests import Defaults, Ground, Progress, Source
 from atlas.generation.schedule import Schedule
@@ -30,6 +32,7 @@ class Place:
     space: UUID
     level: int
     parent: MapRef | None
+    local: Local | None = None
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,13 @@ def frame(maps: PublishedMaps, source: Ground) -> tuple[Scale, int, MapRef | Non
         shape = geo.from_geojson(selection.geometry.model_dump_json())
         if not shape.is_valid or shape.area <= 0:
             raise ValueError("Select a valid region")
-        if source.framing == "sheet":
+        if source.centered_width is not None:
+            if not isfinite(source.centered_width) or source.centered_width <= 0:
+                raise ValueError("Choose a positive centered width")
+            half = 0.5 * source.centered_width
+            cx, cy = shape.centroid.x, shape.centroid.y
+            shape = geo.box(cx - half, cy - half, cx + half, cy + half)
+        elif source.framing == "sheet":
             shape = shape.envelope
         if not parent.periodic_width or parent.level:
             shape = shape.intersection(geo.from_wkb(parent.shape))
@@ -113,7 +122,7 @@ class CopperDraft:
 
     @property
     def schedule(self) -> Schedule:
-        return Schedule(None, self.place.parent is not None, (), 0)
+        return Schedule(self.place.local, self.place.parent is not None, (), 0)
 
     def target(self, *, all_stages: bool) -> int:
         del all_stages  # Copperhead has one stage for both preview and completion.
@@ -164,14 +173,17 @@ def start(maps: PublishedMaps, store: Store, source: Source, *, independent: boo
             parent = restore(store, above).world
         return CopperDraft(saved.place, saved.world, parent, None if independent else source.map)
     scale, level, ref, shape = frame(maps, source)
+    local = source.local.kind if source.local else None
     edits = Instructions(footprint=shape)
     if ref:
         saved = restore(store, ref)
         above = saved.world
-        run = above.run.within(scale.bounds, sampling=scale)
+        run = above.run.within(scale.bounds, sampling=scale, local=local)
         run = replace(run, edits=edits, controls=source.controls or run.controls)
-        place = replace(saved.place, level=level, parent=ref)
+        place = replace(saved.place, level=level, parent=ref, local=local)
         return CopperDraft(place, World(run), above)
+    if local is not None:
+        raise ValueError("Choose a parent selection for local geology")
     if geography := source.geography:
         scale = Scale.model_validate(
             {

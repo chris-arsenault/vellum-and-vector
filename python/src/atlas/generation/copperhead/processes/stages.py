@@ -53,6 +53,7 @@ from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.resources import Resources
 from atlas.generation.copperhead.products.settlements import Settlements
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
+from atlas.generation.copperhead.products.urban import CityLayout, CityProgram
 from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
 from atlas.generation.copperhead.scale import Bounds, Scale
@@ -73,6 +74,7 @@ from . import (
     provinces,
     realms,
     settlements,
+    urban,
     water,
     wonders,
 )
@@ -607,7 +609,15 @@ def cultural_atlas(w: World) -> Atlas:
     ]
     bold = [s.geometry for s in w.read(Biogeography).populations.resolved if s.domain.bold > BOLD]
     doors = [geo.Point(o.point) for o in w.veil.openings]
-    felt = {Craft(k): v for k, v in life.felt._asdict().items()}
+    f = life.felt
+    felt = {
+        Craft.FIRE: f.fire,
+        Craft.AURORA: f.aurora,
+        Craft.PRESSURE: f.pressure,
+        Craft.SALT: f.salt,
+        Craft.GREENWOOD: f.greenwood,
+        Craft.HALLOWED: f.hallowed,
+    }
     dry = life.exposed & ~w.marine & ~water.submerged()
     return Atlas(
         grid,
@@ -772,6 +782,72 @@ def make_realms(w: World, parent: World | None) -> World:
     )
 
 
+def city_inputs(w: World) -> urban.CityInputs:
+    """Assemble M1-M4 products and magic layers for city-scale urban composition."""
+    climate_inputs = urban.CityClimateInputs(
+        thermal=w.thermal,
+        moisture=w.moisture,
+        atmosphere=w.atmosphere,
+        air_change_c=w.air_change_c,
+    )
+    physical = urban.CityPhysicalInputs(
+        elevation=w.elevation,
+        continents=w.land,
+        water=w.water,
+        ecosystems=w.living,
+        climate=climate_inputs,
+        biogeography=w.find(Biogeography),
+    )
+    social = urban.CitySocialInputs(
+        settlements=w.read(Settlements),
+        ways=w.read(Ways),
+        civilization=w.read(Civilization),
+    )
+    magic_inputs = urban.CityMagicInputs(
+        fire=w.find(FireLayer),
+        veil=w.find(VeilLayer),
+        greenwood=w.find(GreenwoodLayer),
+        salt=w.find(SaltLayer),
+        hallowed=w.find(Sanctuaries),
+        aurora=w.find(Aurora),
+        pressure=w.find(Pressure),
+    )
+    return urban.CityInputs(
+        physical=physical,
+        social=social,
+        magic=magic_inputs,
+        cultures=w.find(Cultures),
+        realms=w.find(Realms),
+    )
+
+
+def _city_controls(w: World) -> urban.CityRunControls:
+    return urban.CityRunControls(
+        seed=w.seed,
+        program=w.run.city_program,
+        layout=w.run.city_layout,
+    )
+
+
+def make_city_program(w: World, parent: World | None) -> World:
+    del parent
+    if w.run.local != "city":
+        return w.adding(CityProgram())
+    return w.adding(urban.run_city_program(w.scale.bounds, city_inputs(w), _city_controls(w)))
+
+
+def make_city_layout(w: World, parent: World | None) -> World:
+    del parent
+    if w.run.local != "city":
+        return w.adding(CityLayout())
+    program = w.read(CityProgram)
+    if not program.bodies:
+        return w.adding(CityLayout())
+    return w.adding(
+        urban.run_city_layout(w.scale.bounds, program, city_inputs(w), _city_controls(w))
+    )
+
+
 def make_wonders(w: World, parent: World | None) -> World:
     grid = w.terrain.grid
     exposed = ~(w.marine | (w.ice.thickness > 0) | w.water.submerged())
@@ -820,6 +896,8 @@ STAGES = (
     Stage("settlements", (Settlements,), make_settlements),
     Stage("realms", (Ways, Realms), make_realms),
     Stage("civilization", (Civilization,), make_civilization),
+    Stage("city-program", (CityProgram,), make_city_program),
+    Stage("city-layout", (CityLayout,), make_city_layout),
     # Keep the finder last so it sees the geography that will be published.
     Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )
@@ -881,3 +959,16 @@ def region(
 ) -> World:
     """Refine part of a map with the author's choices unchanged."""
     return generate(parent.run.within(bounds), parent, through=through, timings=timings)
+
+
+def city(
+    parent: World,
+    bounds: Bounds,
+    *,
+    through: str = NAMES[-1],
+    timings: dict[str, float] | None = None,
+) -> World:
+    """Refine a city sheet inside a parent map with urban composition enabled."""
+    return generate(
+        parent.run.within(bounds, local="city"), parent, through=through, timings=timings
+    )

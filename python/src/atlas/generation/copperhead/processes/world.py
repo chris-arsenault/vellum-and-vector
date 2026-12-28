@@ -7,7 +7,7 @@ temperature and pressure are questions, answered from the products present now.
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import Self
+from typing import Literal, Self
 from uuid import UUID
 
 import numpy as np
@@ -29,6 +29,10 @@ from atlas.generation.copperhead.catalogues.magic import (
 from atlas.generation.copperhead.catalogues.magic.hallowed import Diversion, Parting
 from atlas.generation.copperhead.catalogues.realms import RealmsControls
 from atlas.generation.copperhead.catalogues.settlements import SettlementControls
+from atlas.generation.copperhead.catalogues.urban.controls import (
+    CityLayoutControls,
+    CityProgramControls,
+)
 from atlas.generation.copperhead.catalogues.water import Controls as WaterControls
 from atlas.generation.copperhead.controls import Controls
 from atlas.generation.copperhead.patches import Deformation
@@ -105,11 +109,19 @@ class Run:
     cultures: CultureControls = field(default_factory=CultureControls)
     settlements: SettlementControls = field(default_factory=SettlementControls)
     realms: RealmsControls = field(default_factory=RealmsControls)
+    local: Literal["city", "street", "ground"] | None = None
+    city_program: CityProgramControls = field(default_factory=CityProgramControls)
+    city_layout: CityLayoutControls = field(default_factory=CityLayoutControls)
 
-    def within(self, bounds: Bounds, sampling: Scale | None = None) -> Self:
+    def within(
+        self,
+        bounds: Bounds,
+        sampling: Scale | None = None,
+        local: Literal["city", "street", "ground"] | None = None,
+    ) -> Self:
         """The same choices for a map inside this one, drawn to its own limits."""
         scale = self.scale.window(bounds, sampling)
-        return replace(self, scale=scale, edits=replace(self.edits, footprint=None))
+        return replace(self, scale=scale, local=local, edits=replace(self.edits, footprint=None))
 
     def throw(self, process: str, i: int) -> UUID:
         """Which throw of a geological process the author settled on."""

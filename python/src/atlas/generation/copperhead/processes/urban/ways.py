@@ -115,6 +115,7 @@ PLANNED_STRAIGHTEN_THRESHOLD = 0.55
 CHAIKIN_PASSES = 2
 MIN_CHAIKIN_TRIM_LEN = 4
 MIN_BRIDGE_LEN_M = 1.0
+MIN_PUBLISHED_BRIDGE_SPAN_M = 6.0
 MIN_POLY_POINTS = 2
 MIN_SMOOTH_POINTS = 3
 DEGREE_PASS_THROUGH = 2
@@ -774,7 +775,7 @@ def _approach_bridges(
         if not isinstance(part, LineString):
             continue
         length = float(part.length)
-        if length < MIN_BRIDGE_LEN_M or length > survey.bridge_span_m:
+        if length < MIN_PUBLISHED_BRIDGE_SPAN_M or length > survey.bridge_span_m:
             continue
         coords = list(part.coords)
         bridges.append(
@@ -1262,7 +1263,7 @@ def _emit_interior_works(
                 causes=(f"Cost-grid {road_class.lower()}",),
             )
         )
-        if bridge_span is not None:
+        if bridge_span is not None and float(bridge_span.length) >= MIN_PUBLISHED_BRIDGE_SPAN_M:
             works.append(
                 CityWork(
                     id=identity(way_id, "urban.bridge.0"),

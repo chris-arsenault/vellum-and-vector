@@ -49,20 +49,47 @@ from atlas.generation.copperhead.products.provinces import Samples, Structure
 from atlas.generation.copperhead.products.terrain import Surface
 from atlas.generation.copperhead.scale import Scale
 
+MAX_ROOM_EXPANSIONS = 8
+
 
 def square(x: float, y: float, cells: int, step: float) -> Grid:
     offsets = (np.arange(cells, dtype=np.float64) - (cells - 1) / 2) * step
     return Grid(x + offsets, y + offsets, step)
 
 
-def window(site: Subject[Source], scale: Scale, prior: Occurrence | None, habitat: Habitat) -> Grid:
+def window(
+    site: Subject[Source],
+    scale: Scale,
+    prior: Occurrence | None,
+    habitat: Habitat,
+    *,
+    clipped: bool = False,
+) -> Grid:
     """Keep the occurrence's physical scale independent of numerical padding."""
     if prior is None:
         span = site.radii.extent_m
         cells = max(
             habitat.samples_per_source, ceil(habitat.samples_per_cell * span / scale.detail)
         )
-        return square(site.centre.x, site.centre.y, cells + 2 * habitat.apron, span / cells)
+        step = span / cells
+        if clipped and span > max(scale.width, scale.height):
+            a, b, c, d = scale.bounds
+            half = 0.5 * span
+            cx, cy = float(site.centre.x), float(site.centre.y)
+            left, low, right, high = cx - half, cy - half, cx + half, cy + half
+            oa, ob, oc, od = max(a, left), max(b, low), min(c, right), min(d, high)
+            if oc > oa and od > ob:
+                a, b, c, d = oa, ob, oc, od
+            margin = (habitat.apron + 2 * habitat.growth) * step
+            full_width = span + 2 * habitat.apron * step
+            width = min(full_width, max(c - a, d - b) + 2 * margin)
+            radius = 0.5 * (width - step)
+            lo_x, hi_x = left - habitat.apron * step + radius, right + habitat.apron * step - radius
+            lo_y, hi_y = low - habitat.apron * step + radius, high + habitat.apron * step - radius
+            x = min(max(lo_x, 0.5 * (a + c)), hi_x) if lo_x <= hi_x else 0.5 * (a + c)
+            y = min(max(lo_y, 0.5 * (b + d)), hi_y) if lo_y <= hi_y else 0.5 * (b + d)
+            return square(x, y, max(habitat.samples_per_source, ceil(width / step - 1e-9)), step)
+        return square(site.centre.x, site.centre.y, cells + 2 * habitat.apron, step)
 
     # Only growth and influence within reach of the child need refinement.
     grid = prior.grid
@@ -74,7 +101,9 @@ def window(site: Subject[Source], scale: Scale, prior: Occurrence | None, habita
     envelope = geo.GeometryCollection(shapes)
     if not envelope.is_empty:
         left, low, right, high = envelope.bounds
-        a, b, c, d = max(a, left), max(b, low), min(c, right), min(d, high)
+        oa, ob, oc, od = max(a, left), max(b, low), min(c, right), min(d, high)
+        if oc > oa and od > ob:
+            a, b, c, d = oa, ob, oc, od
     margin = (habitat.apron + 2 * habitat.growth) * step
     x0, y0, x1, y1 = grid.centres
     width = min(x1 - x0 + grid.step, max(c - a, d - b) + 2 * margin)
@@ -120,17 +149,21 @@ def layer(
     habitat = population.habitat
     held: Family[Source] = parent.family if parent is not None else Family()
 
+    selection = scale if parent is not None else None
+
     def realize(site: Subject[Source], prior: Occurrence | None = None) -> Occurrence:
-        grid = window(site, scale, prior, habitat)
-        while True:
+        grid = window(site, scale, prior, habitat, clipped=parent is not None)
+        for _ in range(MAX_ROOM_EXPANSIONS):
             rock = bedrock(st, grid, site.domain.bearing, population.ground)
             result = compose(site, Host(grid, rock), parent=prior)
             # Outlying cores and long forks can exceed the ordinary margin.
             # Grow an artificial boundary, never the user's map selection.
-            if not needs_room(result, scale if prior else None, habitat):
+            if not needs_room(result, selection, habitat):
                 return result
             a, b, c, d = grid.centres
             grid = square((a + c) / 2, (b + d) / 2, len(grid.x) + 2 * habitat.apron, grid.step)
+        rock = bedrock(st, grid, site.domain.bearing, population.ground)
+        return compose(site, Host(grid, rock), parent=prior)
 
     def articulate(sites: list[Subject[Source]]) -> list[Articulation[Source, Occurrence]]:
         return [Articulation(item.subject, item) for item in map(realize, sites)]

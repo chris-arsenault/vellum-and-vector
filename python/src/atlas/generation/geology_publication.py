@@ -48,6 +48,7 @@ from .marks import Mark
 from .realm_layers import realm_entities
 from .resource_layers import ResourceMark
 from .settlement_layers import settlement_entities
+from .urban_layers import urban_entities
 
 CATALOG_ATTRS = frozenset(
     {"settlementRole", "tier", "form", "system", "rule", "biome", "eventKind", "landmarkKind"}
@@ -74,6 +75,8 @@ def _world_entities(w: World) -> list[Entity]:
     if realms := w.find(Realms):
         for item in realm_entities(realms):
             collected.setdefault(item.id, item)
+    for item in urban_entities(w):
+        collected.setdefault(item.id, item)
     return list(collected.values())
 
 
@@ -102,6 +105,12 @@ def _configure_layers(vocab: Vocabulary) -> dict[str, VectorKind]:
             layers[key] = layers[key].model_copy(
                 update={"style": layers[key].style.model_copy(update={"visible": True})}
             )
+    if "structures" in layers:
+        for key in ("plots", "structures"):
+            if key in layers:
+                layers[key] = layers[key].model_copy(
+                    update={"style": layers[key].style.model_copy(update={"visible": True})}
+                )
     return layers
 
 
@@ -147,7 +156,7 @@ def vectors(
 ) -> tuple[PackedDescriptor, PackedBatch]:
     s, w = saved.place, saved.world
     bounds = list(w.scale.bounds)
-    profile = "region" if s.level else "world"
+    profile = "local" if (s.local or w.run.local) else ("region" if s.level else "world")
     space = MapSpace(
         id=s.space,
         parent_space_id=None,

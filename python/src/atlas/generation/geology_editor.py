@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from math import atan2, copysign
 from typing import TYPE_CHECKING, Protocol
 from uuid import UUID, uuid4
@@ -28,6 +28,10 @@ from atlas.generation.copperhead.catalogues import ecosystems, glaciers, water
 from atlas.generation.copperhead.catalogues.cultures.controls import CultureControls
 from atlas.generation.copperhead.catalogues.realms import RealmsControls
 from atlas.generation.copperhead.catalogues.settlements import SettlementControls
+from atlas.generation.copperhead.catalogues.urban.controls import (
+    CityLayoutControls,
+    CityProgramControls,
+)
 from atlas.generation.copperhead.families.landforms import feature, outline
 from atlas.generation.copperhead.families.resolution import Subject, addressable
 from atlas.generation.copperhead.planet import Planet
@@ -47,6 +51,7 @@ from atlas.generation.copperhead.products.landforms import Feature
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.settlements import Settlements
+from atlas.generation.copperhead.products.urban import CityLayout, WorkKind
 from atlas.generation.copperhead.products.water import Cascade, Lake, Shaping, Spring, Water
 from atlas.generation.copperhead.products.wonders import LakeIsland, NaturalWonders
 from atlas.generation.copperhead.spatial import Geometry
@@ -73,6 +78,21 @@ class _Previewable(Protocol):
     def geometry(self) -> Geometry: ...
     @property
     def pinned(self) -> bool: ...
+
+
+@dataclass(frozen=True)
+class _PreviewItem:
+    id: UUID
+    geometry: Geometry
+    pinned: bool = False
+
+
+_URBAN_WORK_PREVIEW: dict[WorkKind, str] = {
+    WorkKind.PRINCIPAL_WAY: "thoroughfare",
+    WorkKind.WALL: "cityWall",
+    WorkKind.PARK: "park",
+    WorkKind.RESERVATION: "cityPlace",
+}
 
 
 def preview_features(w: World) -> list[JsonValue]:
@@ -131,6 +151,8 @@ def stage_preview_features(
         yield item, "rivers-lakes", label, None
     for item, owner, label in civilization_features(w):
         yield item, owner, label, None
+    for item, owner, label in urban_features(w):
+        yield item, owner, label, None
 
 
 def water_features(
@@ -163,6 +185,17 @@ def civilization_features(w: World) -> Iterator[tuple[_Previewable, str, str]]:
     if realms := w.find(Realms):
         for polity in addressable(realms.polities):
             yield polity, str(Owner.REALMS), str(polity.domain.form)
+
+
+def urban_features(w: World) -> Iterator[tuple[_Previewable, str, str]]:
+    """Expose M5 city districts and principal civic works when present."""
+    if layout := w.find(CityLayout):
+        city_owner = str(Owner.CITY_LAYOUT)
+        for district in layout.districts:
+            yield _PreviewItem(district.id, district.geometry), city_owner, "district"
+        for work in layout.works:
+            if label := _URBAN_WORK_PREVIEW.get(work.kind):
+                yield _PreviewItem(work.id, work.geometry), city_owner, label
 
 
 def preview(draft: CopperDraft, published: MapRef | None) -> Record:
@@ -336,10 +369,20 @@ def realm_controls(run: Run, raw: JsonValue) -> Run:
     return replace(run, realms=chosen)
 
 
+def city_program_controls(run: Run, raw: JsonValue) -> Run:
+    return replace(run, city_program=CityProgramControls.model_validate(raw))
+
+
+def city_layout_controls(run: Run, raw: JsonValue) -> Run:
+    return replace(run, city_layout=CityLayoutControls.model_validate(raw))
+
+
 _CIVILIZATION_CONTROLS = {
     Owner.CULTURES: culture_controls,
     Owner.SETTLEMENTS: settlement_controls,
     Owner.REALMS: realm_controls,
+    Owner.CITY_PROGRAM: city_program_controls,
+    Owner.CITY_LAYOUT: city_layout_controls,
 }
 
 

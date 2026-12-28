@@ -45,8 +45,9 @@ def test_world_estimate_and_stage_limit(session: Session) -> None:
     assert draft.schedule.limit == 0
     assert len(draft.schedule.geology.owners) == 4
     assert draft.progress.empty
+    assert choose(session.maps, Source.model_validate({"local": {"kind": "city"}})) == COPPERHEAD
     with pytest.raises(ValueError, match="regional"):
-        session.estimate(Source.model_validate({"local": {"kind": "city"}}))
+        session.estimate(Source.model_validate({"local": {"kind": "street", "hexSize": "3m"}}))
 
 
 def test_checkpoint_keeps_the_cause_of_each_landmass() -> None:

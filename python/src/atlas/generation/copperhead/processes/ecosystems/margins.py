@@ -64,8 +64,14 @@ class Presence:
         wander = WANDER * country.pattern("place margins", WANDER_M)
         ground = np.zeros((len(family.resolved), x.size))
         for row, s in zip(ground, family.resolved, strict=True):
+            if s.geometry.is_empty:
+                continue
             width = s.domain.margin_m
-            west, south, east, north = s.geometry.buffer(REACH * width).bounds
+            if width <= 0.0:
+                continue
+            minx, miny, maxx, maxy = s.geometry.bounds
+            pad = REACH * width
+            west, south, east, north = minx - pad, miny - pad, maxx + pad, maxy + pad
             near = np.flatnonzero((x >= west) & (x <= east) & (y >= south) & (y <= north))
             if not near.size:
                 continue

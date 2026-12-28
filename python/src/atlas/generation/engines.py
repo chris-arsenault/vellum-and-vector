@@ -54,6 +54,8 @@ def choose(maps: PublishedMaps, source: Ground) -> Generator:
     engine = GENERATORS[version]
     if engine.unavailable_reason:
         raise NotImplementedError(engine.unavailable_reason)
-    if version == copperhead.VERSION and (source.adopt or source.local):
-        raise ValueError("Copperhead supports world and regional geology only")
+    if version == copperhead.VERSION and (
+        source.adopt or (source.local is not None and source.local.kind != "city")
+    ):
+        raise ValueError("Copperhead supports world, regional and city geology only")
     return engine

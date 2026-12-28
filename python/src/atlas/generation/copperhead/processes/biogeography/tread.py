@@ -51,8 +51,14 @@ class Tread:
         """How strongly each cell belongs to a site, from nought to one."""
         x, y = self.level.points
         result, width = np.zeros(x.size), site.domain.width_m
+        if width <= 0.0:
+            return result
         for image in copies(site.geometry, self.chart) if self.level.wraps else [site.geometry]:
-            west, south, east, north = image.buffer(BEYOND * width).bounds
+            if image.is_empty:
+                continue
+            minx, miny, maxx, maxy = image.bounds
+            pad = BEYOND * width
+            west, south, east, north = minx - pad, miny - pad, maxx + pad, maxy + pad
             near = np.flatnonzero((x >= west) & (x <= east) & (y >= south) & (y <= north))
             if near.size:
                 points = np.column_stack((x[near], y[near]))

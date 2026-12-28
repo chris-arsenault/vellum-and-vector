@@ -891,3 +891,59 @@ def test_delta_mouth_arms_dry_arroyo_air_change_and_non_incident_sea_lane() -> N
     approach_ids = {approach.way_id for approach in ground.approaches}
     assert passing_sea_lane.id not in approach_ids
     assert incident_sea_lane.id in approach_ids
+
+
+def test_offshore_islet_anchor_spills_onto_nearby_mainland_shore() -> None:
+    """When coastline refinement leaves an anchor nearest a tiny islet, body spills onto mainland."""
+    city = _make_settlement("bay-metro", CITY_CENTER, population=120_000, density_km2=6_000.0)
+    grid = Grid.cover(CITY_BOUNDS, 120.0)
+    xx, yy = grid.points()
+    # Center (5000, 5000) lies in open bay; tiny 1-cell islet sits at (5000, 5360),
+    # while broad mainland shore starts south at y <= 4400.
+    islet = (np.abs(xx - 5_000.0) <= 65.0) & (np.abs(yy - 5_360.0) <= 65.0)
+    mainland = yy <= 4_400.0
+    dry = np.asarray(islet | mainland, dtype=bool)
+    shape = dry.shape
+    zeros = np.zeros(shape, dtype=np.float64)
+    ocean_poly = box(2_000.0, 4_400.0, 8_000.0, 8_000.0).difference(
+        box(4_935.0, 5_295.0, 5_065.0, 5_425.0)
+    )
+    terrain = CityTerrain(
+        grid=grid,
+        height=np.where(dry, 20.0, -10.0),
+        slope=zeros,
+        dry_mask=dry,
+        water_distance_m=np.where(dry, 120.0, 0.0),
+        ocean_distance_m=np.where(dry, 120.0, 0.0),
+    )
+    env = CityEnvironment(
+        grid=grid,
+        fertility=np.full(shape, 0.6, dtype=np.float64),
+        wetness=zeros,
+        woodland=zeros,
+        hazard=zeros,
+        aridity=np.full(shape, 0.2, dtype=np.float64),
+        mean_temp_c=np.full(shape, 16.0, dtype=np.float64),
+        wind_xy=(2.0, 1.0),
+    )
+    civic = CityCivicFields(
+        grid=grid,
+        road_distance_m=np.full(shape, 500.0, dtype=np.float64),
+        flow=np.full(shape, 15.0, dtype=np.float64),
+        law=np.full(shape, 0.7, dtype=np.float64),
+        danger=zeros,
+        sanctity=zeros,
+    )
+    ground = CityGround(
+        settlement_id=city.id,
+        terrain=terrain,
+        environment=env,
+        civic=civic,
+        water_polygons=(ocean_poly,),
+        selection_bounds=CITY_BOUNDS,
+    )
+
+    body = form_body(ground, city, CityLayoutControls(), TEST_SEED)
+    # Without spillover, body collapses to the ~0.015 km2 islet; with spillover it fills mainland.
+    assert body.area_m2 > 5_000_000.0
+    assert len(body.dry_banks) >= 2
