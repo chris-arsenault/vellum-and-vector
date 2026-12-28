@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from math import atan2, ceil, hypot, pi, sin, sqrt
 from math import pow as fpow
@@ -14,8 +14,8 @@ import shapely as geo
 from scipy import ndimage as ndi
 from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.csgraph import dijkstra
-from shapely import LineString, Point, Polygon, contains_xy
-from shapely.ops import nearest_points
+from shapely import LineString, MultiLineString, Point, Polygon, contains_xy
+from shapely.ops import nearest_points, substring
 
 from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask, identity, key
 from atlas.generation.copperhead.catalogues.selection import unit
@@ -24,6 +24,7 @@ from atlas.generation.copperhead.catalogues.urban.controls import (
     CityLayoutControls,
 )
 from atlas.generation.copperhead.catalogues.urban.destinations import DestinationKind
+from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
 from atlas.generation.copperhead.chance import fields
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.realms import OVERLAND_WAY_KINDS
@@ -35,6 +36,7 @@ from atlas.generation.copperhead.products.urban import (
     CityProgram,
     CityWork,
     ReservePlan,
+    SiteEncounter,
     WaysResult,
     WorkKind,
 )
@@ -53,30 +55,69 @@ WATERFRONT_BUFFER_STEPS = 1.5
 SLOPE_LINEAR = 8.0
 SLOPE_QUAD = 95.0
 SWITCHBACK_CROSS_QUAD = 2.5
+SHEER_CLIFF_GRADE = 0.45
+CLIFF_SWITCHBACK_MAX_GRADE = 0.28
+SHEER_CLIFF_TRAVERSE_PENALTY = 50.0
+CASCADE_PORTAGE_MIN_REACH_M = 160.0
+CASCADE_PORTAGE_STEP_MULT = 4.0
+CASCADE_GRADE_BOOST = 2.5
+CASCADE_SLOPE_BOOST = 1.5
+PRESERVED_GROVE_ROAD_MULT = 1.85
+FUNGAL_DENSE_THRESHOLD = 0.70
+FUNGAL_DENSE_ROAD_SURCHARGE = 0.90
+AVOID_CORE_ROAD_MULT = 1.35
+ENCOUNTER_MULT_MIN = 0.65
+ENCOUNTER_MULT_MAX = 6.0
+ENCOUNTER_MULT_EPS = 1e-3
+LEY_ALIGN_MIN_ORDER = 0.55
+LEY_ALIGN_DISCOUNT = 0.18
+PRESSURE_FLUX_DISCOUNT = 0.16
+PRESSURE_FLUX_EPS = 1e-6
+ON_ICE_CREVASSE_SLOPE = 0.14
+ON_ICE_CREVASSE_LINEAR = 12.0
+ON_ICE_CREVASSE_QUAD = 180.0
+SUBGLACIAL_SLOPE_DAMP = 0.35
+PORTAL_ATTRACT = 1.6
+PORTAL_MAX_DIST_STEPS = 4.0
 WETNESS_DRAG = 1.8
 HAZARD_DRAG = 2.0
 NOISE_COST_STRENGTH = 3.2
 NOISE_OCTAVES = 3
 NOISE_WAVE_SHARE = 0.18
 NOISE_MIN_WAVE_STEPS = 4.0
+NOISE_ZERO_ORDER = 0.95
+NOISE_GRID_BREAK = 0.12
 BRIDGE_EDGE_MULT = 4.5
 BRIDGE_ABUTMENT_M = 55.0
+BRIDGE_REUSE_DISCOUNT_T1 = 0.25
+BRIDGE_REUSE_DISCOUNT_LOOP = 0.65
+BRIDGE_PARALLEL_SURCHARGE_NEAR = 4.5
+BRIDGE_PARALLEL_SURCHARGE_FAR = 3.0
+BRIDGE_CLEARANCE_SPAN_MIN = 1.8
+BRIDGE_CLEARANCE_SPAN_MAX = 3.5
+BRIDGE_CLEARANCE_RADIUS_SHARE = 0.55
+BRIDGE_BODY_MARGIN_STEPS = 2.0
+BRIDGE_BODY_RADIUS_SHARE = 0.12
+BRIDGEABLE_DILATION_STEP_PAD = 0.75
 
 APPROACH_ATTRACT_BASE = 2.4
 DISTRICT_ATTRACT_BASE = 1.4
 CIVIC_ATTRACT_BASE = 1.8
+WONDER_ATTRACT_BASE = 4.2
 CIVIC_INFLUENCE_NORM_M = 400.0
 PARK_ATTRACT = 0.70
 HOTSPOT_ATTRACT = 1.0
 
-CORRIDOR_SHARE_GAIN = 0.65
+CORRIDOR_SHARE_GAIN = 0.85
 MAX_SHARE_TRAFFIC = 3.0
+SHADOW_PARALLEL_PENALTY = 1.65
+SHADOW_TERMINAL_CLEAR_STEPS = 2.2
 COLLECTOR_DETOUR_BASE = 1.50
-COLLECTOR_REUSE_PENALTY = 1.45
+COLLECTOR_REUSE_PENALTY = 1.30
 COLLECTOR_TRAFFIC_SHARE = 0.25
 MIN_COLLECTOR_SPAN_M = 120.0
 BELT_DETOUR_BASE = 1.55
-BELT_REUSE_PENALTY = 1.40
+BELT_REUSE_PENALTY = 1.30
 BELT_TRAFFIC = 0.40
 BELT_MIN_DENSITY = 0.25
 BELT_RADIUS_SHARE = 0.85
@@ -108,11 +149,34 @@ APPROACH_MIN_SUB_STEPS = 2
 APPROACH_MAX_SUB_STEPS = 24
 APPROACH_NOISE_SCALE = 1.6
 APPROACH_ENV_EPS = 1e-4
+APPROACH_CLUSTER_ANGLE_RAD = pi * 38.0 / 180.0
+APPROACH_NEAR_GATE_ANGLE_RAD = pi * 55.0 / 180.0
+APPROACH_NEAR_GATE_RADIUS_SHARE = 0.20
+APPROACH_NEAR_GATE_MIN_STEPS = 3.0
+APPROACH_BUDGET_BASE = 2.0
+APPROACH_BUDGET_SCALE = 2.2
+APPROACH_BUDGET_REF_RADIUS_M = 400.0
+APPROACH_BUDGET_MIN = 2
+APPROACH_TRAFFIC_COMBINE_WEIGHT = 0.35
+APPROACH_BYPASS_DETOUR_MAX = 1.65
+APPROACH_BYPASS_OUTWARD_SHARE = 0.25
+APPROACH_DRY_DETOUR_MAX = 2.50
+APPROACH_ENTRY_SNAP_STEPS = 2.0
+APPROACH_ANCHOR_SNAP_STEPS = 2.0
 
-SIMPLIFY_ORGANIC_STEPS = 0.38
-SIMPLIFY_PLANNED_EXTRA = 0.95
-PLANNED_STRAIGHTEN_THRESHOLD = 0.55
-CHAIKIN_PASSES = 2
+SIMPLIFY_ORGANIC_STEPS = 0.28
+SIMPLIFY_PLANNED_EXTRA = 0.52
+STRAIGHTEN_START_ORDER = 0.35
+STRAIGHTEN_MAX_HOPS = 4
+STRAIGHTEN_BASE_SPAN_STEPS = 2.5
+STRAIGHTEN_ORDER_SPAN_STEPS = 3.5
+STRAIGHTEN_BASE_DEV_STEPS = 0.35
+STRAIGHTEN_ORDER_DEV_STEPS = 0.95
+CHAIKIN_ORGANIC_PASSES = 2
+CHAIKIN_PLANNED_PASSES = 1
+CHAIKIN_ORDER_SPLIT = 0.55
+CHAIKIN_ORGANIC_CUT = 0.25
+CHAIKIN_PLANNED_MIN_CUT = 0.17
 MIN_CHAIKIN_TRIM_LEN = 4
 MIN_BRIDGE_LEN_M = 1.0
 MIN_PUBLISHED_BRIDGE_SPAN_M = 6.0
@@ -144,20 +208,46 @@ class _Terminal:
 
 
 @dataclass(frozen=True)
+class _ApproachCandidate:
+    """One overland regional approach anchored to a reachable city bank."""
+
+    approach: CityApproach
+    entry_dry_comp: int
+    anchor_dry_comp: int
+    anchor_cell: int
+    anchor_xy: XY
+    bearing: float
+    traffic: float
+    quality: float
+
+    @property
+    def arrival_cause(self) -> str:
+        kind = self.approach.way_kind
+        return f"Regional {kind.value} arrival"
+
+
+@dataclass(frozen=True)
 class _GridSurvey:
     """Precomputed dry masks and prepared clearance geometries over the city grid."""
 
     settlement_id: UUID
     grid: Grid
     dry_mask: Mask
+    dry_labels: Indices
+    bridgeable_labels: Indices
     in_body: Mask
     in_reserve: Mask
     passable_dry: Mask
     water_union: Geometry
     avoid_geom: Geometry
+    hard_exclusion_geom: Geometry
     body_geom: Geometry
+    char_radius_m: float
     bridge_span_m: float
     core_xy: XY
+    glacier_regime: GlacierRegime
+    sheer_cliff_mask: Mask
+    has_sheer_cliff: bool
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -187,6 +277,58 @@ class _CellFields:
 
 
 @dataclass(frozen=True)
+class _EncounterStepModel:
+    """Flattened encounter, cascade, ley-axis and flux fields modulating dry step costs."""
+
+    encounter_mult: Field
+    cascade_prox: Field
+    ley_axis: Field | None
+    flux_x: Field | None
+    flux_y: Field | None
+    planned_order: float
+
+    def step_factors(self, a: Indices, b: Indices, dr: int, dc: int) -> tuple[Field, Field, Field]:
+        """Return `(grade_boost, slope_boost, cost_mult)` for dry edges `(a, b)`."""
+        casc = 0.5 * (self.cascade_prox[a] + self.cascade_prox[b])
+        grade_boost = np.asarray(1.0 + CASCADE_GRADE_BOOST * casc, dtype=np.float64)
+        slope_boost = np.asarray(1.0 + CASCADE_SLOPE_BOOST * casc, dtype=np.float64)
+        mult = np.asarray(0.5 * (self.encounter_mult[a] + self.encounter_mult[b]), dtype=np.float64)
+        if self.ley_axis is not None and self.planned_order >= LEY_ALIGN_MIN_ORDER:
+            edge_angle = atan2(float(dr), float(dc))
+            ley_a = self.ley_axis[a]
+            ley_b = self.ley_axis[b]
+            valid = np.isfinite(ley_a) & np.isfinite(ley_b)
+            fit_a = np.cos(2.0 * (edge_angle - np.where(valid, ley_a, 0.0))) ** 2
+            fit_b = np.cos(2.0 * (edge_angle - np.where(valid, ley_b, 0.0))) ** 2
+            ley_fit = 0.5 * (fit_a + fit_b)
+            order_w = 0.5 + 0.5 * unit(
+                (self.planned_order - LEY_ALIGN_MIN_ORDER) / (1.0 - LEY_ALIGN_MIN_ORDER)
+            )
+            mult = np.asarray(
+                np.where(valid, mult * (1.0 - LEY_ALIGN_DISCOUNT * order_w * ley_fit), mult),
+                dtype=np.float64,
+            )
+        if self.flux_x is not None and self.flux_y is not None:
+            step_len = hypot(dr, dc)
+            ux = float(dc) / step_len
+            uy = float(dr) / step_len
+            fx = 0.5 * (self.flux_x[a] + self.flux_x[b])
+            fy = 0.5 * (self.flux_y[a] + self.flux_y[b])
+            fmag = np.hypot(fx, fy)
+            cos_f = np.abs(ux * fx + uy * fy) / np.maximum(fmag, PRESSURE_FLUX_EPS)
+            f_w = np.clip(fmag, 0.0, 1.0)
+            mult = np.asarray(
+                np.where(
+                    fmag > PRESSURE_FLUX_EPS,
+                    mult * (1.0 - PRESSURE_FLUX_DISCOUNT * f_w * cos_f),
+                    mult,
+                ),
+                dtype=np.float64,
+            )
+        return grade_boost, slope_boost, mult
+
+
+@dataclass(frozen=True)
 class _MovementGraph:
     """Sparse dry movement graph + direct bank-to-bank bridge chords with O(E) reweighting."""
 
@@ -194,6 +336,7 @@ class _MovementGraph:
     edge_count: int
     edge_index: dict[_Edge, int]
     bridge_spans: dict[_Edge, LineString]
+    edge_endpoints: tuple[Indices, Indices]
     csr_indices: Indices
     csr_indptr: Indices
     csr_edge_ids: Indices
@@ -207,6 +350,67 @@ class _MovementGraph:
         )
         return csr_matrix((data, self.csr_indices, self.csr_indptr), shape=(self.size, self.size))
 
+    def sharing_matrix(self, survey: _GridSurvey, state: _NetworkState) -> csr_matrix:
+        mult = np.ones(self.edge_count, dtype=np.float64)
+        for edge, traffic in state.edge_traffic.items():
+            idx = self.edge_index.get(edge)
+            if idx is not None:
+                mult[idx] = 1.0 / (1.0 + CORRIDOR_SHARE_GAIN * min(traffic, MAX_SHARE_TRAFFIC))
+        self._apply_bridge_head_multipliers(mult, survey, state, BRIDGE_REUSE_DISCOUNT_T1)
+        return self.matrix(mult)
+
+    def reuse_matrix(
+        self,
+        survey: _GridSurvey,
+        state: _NetworkState,
+        endpoints: tuple[int, int],
+        penalty: float,
+    ) -> csr_matrix:
+        mult = np.ones(self.edge_count, dtype=np.float64)
+        if state.edge_traffic:
+            shadow_flat = _shadow_halo_mask(survey, state, endpoints).ravel()
+            u_arr, v_arr = self.edge_endpoints
+            both_shadow = shadow_flat[u_arr] & shadow_flat[v_arr]
+            mult[both_shadow] = SHADOW_PARALLEL_PENALTY
+            for edge in state.edge_traffic:
+                idx = self.edge_index.get(edge)
+                if idx is not None:
+                    mult[idx] = penalty
+        self._apply_bridge_head_multipliers(mult, survey, state, BRIDGE_REUSE_DISCOUNT_LOOP)
+        return self.matrix(mult)
+
+    def _apply_bridge_head_multipliers(
+        self,
+        mult: Field,
+        survey: _GridSurvey,
+        state: _NetworkState,
+        reuse_discount: float,
+    ) -> None:
+        if not self.bridge_spans:
+            return
+        entries = [
+            (edge, self.edge_index[edge], _line_midpoint(span))
+            for edge, span in self.bridge_spans.items()
+            if edge in self.edge_index
+        ]
+        used_mids: list[XY] = [mid for edge, _, mid in entries if edge in state.edge_traffic]
+        used_mids.extend(state.approach_bridge_mids)
+        if not used_mids:
+            return
+        clearance_m = _bridge_head_clearance_m(survey)
+        for edge, eid, mid in entries:
+            if edge in state.edge_traffic:
+                mult[eid] = min(float(mult.item(eid)), reuse_discount)
+                continue
+            min_dist = min(_dist_xy(mid, other) for other in used_mids)
+            if min_dist < clearance_m:
+                ratio = min_dist / max(clearance_m, 1.0)
+                surcharge = (
+                    BRIDGE_PARALLEL_SURCHARGE_NEAR
+                    - (BRIDGE_PARALLEL_SURCHARGE_NEAR - BRIDGE_PARALLEL_SURCHARGE_FAR) * ratio
+                )
+                mult[eid] = float(mult.item(eid)) * surcharge
+
 
 @dataclass
 class _NetworkState:
@@ -215,6 +419,7 @@ class _NetworkState:
     edge_traffic: dict[_Edge, float] = field(default_factory=dict[_Edge, float])
     edge_tier: dict[_Edge, int] = field(default_factory=dict[_Edge, int])
     edge_civic: set[_Edge] = field(default_factory=set[_Edge])
+    approach_bridge_mids: tuple[XY, ...] = ()
     _active_cache: tuple[dict[int, int], csr_matrix] | None = field(default=None, repr=False)
 
     def commit_path(self, path: _Chain, traffic: float, tier: int, *, civic: bool) -> None:
@@ -256,15 +461,15 @@ def route_ways(
     survey = _build_survey(ground, body, program, reserves, options.bridge_span_m)
     graph = _build_movement_graph(ground, survey, planned_order, options.seed)
 
-    approach_works, approach_terms = _resolve_approaches(
+    approach_works, approach_terms, approach_bridge_mids = _resolve_approaches(
         ground, survey, planned_order, options.seed
     )
-    terminals = _collect_terminals(survey, program, reserves, approach_terms)
+    terminals = _collect_terminals(ground, survey, program, reserves, approach_terms)
     if len(terminals) < MIN_POLY_POINTS:
         junctions = tuple(term.point for term in terminals)
         return WaysResult(works=tuple(approach_works), junctions=junctions)
 
-    state = _route_all_tiers(survey, graph, terminals, options.controls)
+    state = _route_all_tiers(survey, graph, terminals, options.controls, approach_bridge_mids)
     interior_works, junctions = _emit_interior_works(
         survey, graph, state, terminals, (planned_order, settlement_id)
     )
@@ -311,8 +516,11 @@ def _build_survey(
     x_mesh, y_mesh = grid.points()
     terrain = ground.terrain
     water_union = area(union(ground.water_polygons)) if ground.water_polygons else Polygon()
-    avoid_geom = reserves.avoid_geometry
+    hard_excl_geom = union(ground.hard_exclusions) if ground.hard_exclusions else Polygon()
+    avoid_parts = [g for g in (reserves.avoid_geometry, hard_excl_geom) if not g.is_empty]
+    avoid_geom = union(avoid_parts) if avoid_parts else Polygon()
     geo.prepare(water_union)
+    geo.prepare(hard_excl_geom)
     geo.prepare(avoid_geom)
     geo.prepare(body.geometry)
 
@@ -322,6 +530,8 @@ def _build_survey(
         else np.zeros(x_mesh.shape, dtype=np.bool_)
     )
     dry_mask = np.asarray(terrain.dry_mask & (~in_water_poly), dtype=np.bool_)
+    dry_labels = _label_mask(dry_mask)
+    bridgeable_labels = _bridgeable_component_labels(dry_mask, dry_labels, grid.step, bridge_span_m)
     body_buf = body.geometry.buffer(grid.step * BODY_BUFFER_STEPS)
     in_body = np.asarray(contains_xy(body_buf, x_mesh, y_mesh), dtype=np.bool_)
     in_reserve = (
@@ -330,20 +540,52 @@ def _build_survey(
         else np.zeros(x_mesh.shape, dtype=np.bool_)
     )
     passable_dry = np.asarray(in_body & dry_mask & (~in_reserve), dtype=np.bool_)
+    glacier_regime = ground.glacier_regime()
+    sheer_cliff_mask = (
+        np.zeros(x_mesh.shape, dtype=np.bool_)
+        if glacier_regime is GlacierRegime.SUBGLACIAL
+        else np.asarray(dry_mask & (terrain.slope >= SHEER_CLIFF_GRADE), dtype=np.bool_)
+    )
     core_xy = _city_core(body, program, body.settlement_id)
     return _GridSurvey(
         settlement_id=body.settlement_id,
         grid=grid,
         dry_mask=dry_mask,
+        dry_labels=dry_labels,
+        bridgeable_labels=bridgeable_labels,
         in_body=in_body,
         in_reserve=in_reserve,
         passable_dry=passable_dry,
         water_union=water_union,
         avoid_geom=avoid_geom,
+        hard_exclusion_geom=hard_excl_geom,
         body_geom=body.geometry,
+        char_radius_m=max(body.characteristic_radius_m, grid.step),
         bridge_span_m=bridge_span_m,
         core_xy=core_xy,
+        glacier_regime=glacier_regime,
+        sheer_cliff_mask=sheer_cliff_mask,
+        has_sheer_cliff=bool(sheer_cliff_mask.any()),
     )
+
+
+def _label_mask(mask: Mask) -> Indices:
+    labeled, _ = ndi.label(mask, structure=np.ones((3, 3), dtype=np.int64))
+    return np.asarray(labeled, dtype=np.int64)
+
+
+def _bridgeable_component_labels(
+    dry_mask: Mask,
+    dry_labels: Indices,
+    step_m: float,
+    bridge_span_m: float,
+) -> Indices:
+    if not bool((~dry_mask).any()) or bridge_span_m <= MIN_BRIDGE_LEN_M:
+        return dry_labels
+    wet_dist = np.asarray(ndi.distance_transform_edt(~dry_mask), dtype=np.float64) * step_m
+    half_reach = 0.5 * bridge_span_m + BRIDGEABLE_DILATION_STEP_PAD * step_m
+    bridgeable = np.asarray(wet_dist <= half_reach, dtype=np.bool_)
+    return _label_mask(bridgeable)
 
 
 def _city_core(body: CityBody, program: CityProgram, settlement_id: UUID) -> XY:
@@ -364,13 +606,13 @@ def _build_movement_graph(
 ) -> _MovementGraph:
     rows, cols = survey.shape
     index = np.arange(survey.size, dtype=np.int64).reshape(rows, cols)
-    cell_fields = _flatten_cell_fields(ground, survey, planned_order, seed)
+    cell_fields, step_model = _flatten_cell_fields(ground, survey, planned_order, seed)
 
     starts: list[Indices] = []
     ends: list[Indices] = []
     costs: list[Field] = []
     for dr, dc in CARDINAL_AND_DIAGONAL_STEPS:
-        a, b, edge_cost = _dry_step_batch(index, survey, cell_fields, dr, dc)
+        a, b, edge_cost = _dry_step_batch(index, survey, (cell_fields, step_model), dr, dc)
         if a.size:
             starts.append(a)
             ends.append(b)
@@ -386,7 +628,9 @@ def _build_movement_graph(
         empty_i = np.zeros(0, dtype=np.int64)
         empty_f = np.zeros(0, dtype=np.float64)
         indptr = np.zeros(survey.size + 1, dtype=np.int64)
-        return _MovementGraph(survey.size, 0, {}, {}, empty_i, indptr, empty_i, empty_f)
+        return _MovementGraph(
+            survey.size, 0, {}, {}, (empty_i, empty_i), empty_i, indptr, empty_i, empty_f
+        )
 
     return _compile_movement_graph(survey.size, (starts, ends, costs), bridge_spans)
 
@@ -443,6 +687,7 @@ def _compile_movement_graph(
         edge_count=edge_count,
         edge_index=edge_index,
         bridge_spans=bridge_spans,
+        edge_endpoints=(u_dedup, v_dedup),
         csr_indices=np.asarray(cols[order], dtype=np.int64),
         csr_indptr=indptr,
         csr_edge_ids=np.asarray(eids[order], dtype=np.int64),
@@ -450,14 +695,28 @@ def _compile_movement_graph(
     )
 
 
+def _line_midpoint(line: LineString) -> XY:
+    coords = line.coords
+    if len(coords) == MIN_POLY_POINTS:
+        c0, c1 = coords[0], coords[-1]
+        return (0.5 * (float(c0[0]) + float(c1[0])), 0.5 * (float(c0[1]) + float(c1[1])))
+    mid = line.interpolate(0.5, normalized=True)
+    return (float(mid.x), float(mid.y))
+
+
 def _flatten_cell_fields(
     ground: CityGround, survey: _GridSurvey, planned_order: float, seed: int
-) -> _CellFields:
+) -> tuple[_CellFields, _EncounterStepModel]:
     terrain = ground.terrain
     env = ground.environment
+    civic = ground.civic
     x_mesh, y_mesh = survey.grid.points()
     noise_mult = _cell_noise_multiplier(ground, survey, planned_order, seed)
-    return _CellFields(
+    encounter_mult = _encounter_road_multiplier(ground, survey)
+    cascade_prox = _cascade_proximity_field(ground, survey)
+    ley_field = civic.ley_axis_rad
+    flux = civic.pressure_flux_xy
+    cf = _CellFields(
         x=x_mesh.ravel(),
         y=y_mesh.ravel(),
         height=terrain.height.ravel(),
@@ -466,39 +725,109 @@ def _flatten_cell_fields(
         hazard=env.hazard.ravel(),
         noise_mult=noise_mult.ravel(),
     )
+    step_model = _EncounterStepModel(
+        encounter_mult=encounter_mult.ravel(),
+        cascade_prox=cascade_prox.ravel(),
+        ley_axis=ley_field.ravel() if ley_field is not None else None,
+        flux_x=flux[0].ravel() if flux is not None else None,
+        flux_y=flux[1].ravel() if flux is not None else None,
+        planned_order=unit(planned_order),
+    )
+    return cf, step_model
+
+
+def _encounter_road_multiplier(ground: CityGround, survey: _GridSurvey) -> Field:
+    x_mesh, y_mesh = survey.grid.points()
+    mult = np.ones(survey.shape, dtype=np.float64)
+    step = survey.grid.step
+    for encounter in ground.encounters:
+        mult = _apply_encounter_road_cost(mult, encounter, (x_mesh, y_mesh), step)
+    if ground.preserved_groves:
+        grove_geom = union(ground.preserved_groves)
+        if not grove_geom.is_empty:
+            in_grove = np.asarray(contains_xy(grove_geom, x_mesh, y_mesh), dtype=np.bool_)
+            mult = np.where(in_grove, mult * PRESERVED_GROVE_ROAD_MULT, mult)
+    fungal = ground.environment.fungal
+    if fungal is not None:
+        excess = np.clip(
+            (fungal - FUNGAL_DENSE_THRESHOLD) / (1.0 - FUNGAL_DENSE_THRESHOLD), 0.0, 1.0
+        )
+        mult = mult * (1.0 + FUNGAL_DENSE_ROAD_SURCHARGE * excess)
+    return np.asarray(np.clip(mult, ENCOUNTER_MULT_MIN, ENCOUNTER_MULT_MAX), dtype=np.float64)
+
+
+def _apply_encounter_road_cost(
+    mult: Field,
+    encounter: SiteEncounter,
+    mesh: tuple[Field, Field],
+    step_m: float,
+) -> Field:
+    if encounter.is_hard_exclusion or encounter.geometry.is_empty:
+        return mult
+    profile = encounter.profile
+    way_mod = profile.way
+    eff = way_mod.effective_cost(encounter.intensity)
+    if way_mod.avoid_core:
+        eff *= AVOID_CORE_ROAD_MULT
+    if abs(eff - 1.0) <= ENCOUNTER_MULT_EPS:
+        return mult
+    geom = encounter.geometry
+    if float(geom.area) <= 0.0:
+        reach = max(profile.body.reach_m, step_m)
+        geom = geom.buffer(reach)
+    x_mesh, y_mesh = mesh
+    in_enc = np.asarray(contains_xy(geom, x_mesh, y_mesh), dtype=np.bool_)
+    return np.asarray(np.where(in_enc, mult * eff, mult), dtype=np.float64)
+
+
+def _cascade_proximity_field(ground: CityGround, survey: _GridSurvey) -> Field:
+    if not ground.cascade_points:
+        return np.zeros(survey.shape, dtype=np.float64)
+    x_mesh, y_mesh = survey.grid.points()
+    reach = max(CASCADE_PORTAGE_MIN_REACH_M, survey.grid.step * CASCADE_PORTAGE_STEP_MULT)
+    inv_two_r2 = 1.0 / (2.0 * reach * reach)
+    prox = np.zeros(survey.shape, dtype=np.float64)
+    for cx, cy in ground.cascade_points:
+        d2 = (x_mesh - cx) ** 2 + (y_mesh - cy) ** 2
+        prox = np.maximum(prox, np.exp(-d2 * inv_two_r2))
+    return np.asarray(prox, dtype=np.float64)
 
 
 def _dry_step_batch(
     index: Indices,
     survey: _GridSurvey,
-    cf: _CellFields,
+    fields_bundle: tuple[_CellFields, _EncounterStepModel],
     dr: int,
     dc: int,
 ) -> tuple[Indices, Indices, Field]:
+    cf, step_model = fields_bundle
     dist_m = survey.grid.step * hypot(dr, dc)
     a, b = _valid_dry_pairs(index, survey, dr, dc)
     if not a.size:
         empty_i = np.zeros(0, dtype=np.int64)
         return empty_i, empty_i, np.zeros(0, dtype=np.float64)
-    mid_x = 0.5 * (cf.x[a] + cf.x[b])
-    mid_y = 0.5 * (cf.y[a] + cf.y[b])
-    keep = np.ones(a.shape, dtype=np.bool_)
-    if not survey.avoid_geom.is_empty:
-        keep &= ~np.asarray(contains_xy(survey.avoid_geom, mid_x, mid_y), dtype=np.bool_)
-    if not survey.water_union.is_empty:
-        keep &= ~np.asarray(contains_xy(survey.water_union, mid_x, mid_y), dtype=np.bool_)
-    a, b = a[keep], b[keep]
+    a, b = _filter_dry_step_obstacles(a, b, cf, survey, dist_m)
     if not a.size:
         empty_i = np.zeros(0, dtype=np.int64)
         return empty_i, empty_i, np.zeros(0, dtype=np.float64)
 
     grade = np.abs(cf.height[a] - cf.height[b]) / dist_m
     local_slope = 0.5 * (cf.slope[a] + cf.slope[b])
-    slope_pen = (
-        1.0
-        + SLOPE_LINEAR * grade
-        + SLOPE_QUAD * grade * grade
-        + SWITCHBACK_CROSS_QUAD * local_slope * local_slope
+    is_subglacial = survey.glacier_regime is GlacierRegime.SUBGLACIAL
+    if not is_subglacial:
+        passable_slope = (grade < SHEER_CLIFF_GRADE) & (
+            (local_slope < SHEER_CLIFF_GRADE) | (grade < CLIFF_SWITCHBACK_MAX_GRADE)
+        )
+        a, b = a[passable_slope], b[passable_slope]
+        if not a.size:
+            empty_i = np.zeros(0, dtype=np.int64)
+            return empty_i, empty_i, np.zeros(0, dtype=np.float64)
+        grade = grade[passable_slope]
+        local_slope = local_slope[passable_slope]
+
+    grade_boost, slope_boost, step_mult = step_model.step_factors(a, b, dr, dc)
+    slope_pen = _step_slope_penalty(
+        survey, cf, (a, b), (grade, local_slope), (grade_boost, slope_boost)
     )
     drag = (
         1.0
@@ -506,8 +835,92 @@ def _dry_step_batch(
         + HAZARD_DRAG * 0.5 * (cf.hazard[a] + cf.hazard[b])
     )
     n_mult = 0.5 * (cf.noise_mult[a] + cf.noise_mult[b])
-    edge_cost: Field = np.asarray(dist_m * slope_pen * drag * n_mult, dtype=np.float64)
+    edge_cost: Field = np.asarray(dist_m * slope_pen * drag * n_mult * step_mult, dtype=np.float64)
     return a, b, edge_cost
+
+
+def _filter_dry_step_obstacles(
+    a: Indices,
+    b: Indices,
+    cf: _CellFields,
+    survey: _GridSurvey,
+    dist_m: float,
+) -> tuple[Indices, Indices]:
+    mid_x = 0.5 * (cf.x[a] + cf.x[b])
+    mid_y = 0.5 * (cf.y[a] + cf.y[b])
+    keep = np.ones(a.shape, dtype=np.bool_)
+    if not survey.avoid_geom.is_empty:
+        q1_x = 0.75 * cf.x[a] + 0.25 * cf.x[b]
+        q1_y = 0.75 * cf.y[a] + 0.25 * cf.y[b]
+        q3_x = 0.25 * cf.x[a] + 0.75 * cf.x[b]
+        q3_y = 0.25 * cf.y[a] + 0.75 * cf.y[b]
+        keep &= ~np.asarray(contains_xy(survey.avoid_geom, mid_x, mid_y), dtype=np.bool_)
+        keep &= ~np.asarray(contains_xy(survey.avoid_geom, q1_x, q1_y), dtype=np.bool_)
+        keep &= ~np.asarray(contains_xy(survey.avoid_geom, q3_x, q3_y), dtype=np.bool_)
+    if not survey.water_union.is_empty:
+        keep &= ~np.asarray(contains_xy(survey.water_union, mid_x, mid_y), dtype=np.bool_)
+    a, b = a[keep], b[keep]
+    if not a.size or survey.hard_exclusion_geom.is_empty:
+        return a, b
+    near_band = survey.hard_exclusion_geom.buffer(dist_m)
+    geo.prepare(near_band)
+    near = np.asarray(
+        contains_xy(near_band, 0.5 * (cf.x[a] + cf.x[b]), 0.5 * (cf.y[a] + cf.y[b])),
+        dtype=np.bool_,
+    )
+    near_idx = np.flatnonzero(near)
+    if not near_idx.size:
+        return a, b
+    seg_coords = np.empty((near_idx.size, 2, 2), dtype=np.float64)
+    na = a[near_idx]
+    nb = b[near_idx]
+    seg_coords[:, 0, 0] = cf.x[na]
+    seg_coords[:, 0, 1] = cf.y[na]
+    seg_coords[:, 1, 0] = cf.x[nb]
+    seg_coords[:, 1, 1] = cf.y[nb]
+    crossed = np.asarray(
+        geo.intersects(survey.hard_exclusion_geom, geo.linestrings(seg_coords)), dtype=np.bool_
+    )
+    if not crossed.any():
+        return a, b
+    clear = np.ones(a.shape, dtype=np.bool_)
+    clear[near_idx[crossed]] = False
+    return a[clear], b[clear]
+
+
+def _step_slope_penalty(
+    survey: _GridSurvey,
+    cf: _CellFields,
+    endpoints: tuple[Indices, Indices],
+    grades: tuple[Field, Field],
+    boosts: tuple[Field, Field],
+) -> Field:
+    a, b = endpoints
+    grade, local_slope = grades
+    grade_boost, slope_boost = boosts
+    is_subglacial = survey.glacier_regime is GlacierRegime.SUBGLACIAL
+    if is_subglacial:
+        eff_grade = grade * SUBGLACIAL_SLOPE_DAMP
+        eff_slope = local_slope * SUBGLACIAL_SLOPE_DAMP
+    else:
+        eff_grade = grade
+        eff_slope = local_slope
+    slope_pen = (
+        1.0
+        + (SLOPE_LINEAR * eff_grade + SLOPE_QUAD * eff_grade * eff_grade) * grade_boost
+        + SWITCHBACK_CROSS_QUAD * eff_slope * eff_slope * slope_boost
+    )
+    if not is_subglacial:
+        max_slope = np.maximum(cf.slope[a], cf.slope[b])
+        slope_pen = np.where(
+            max_slope >= SHEER_CLIFF_GRADE, slope_pen * SHEER_CLIFF_TRAVERSE_PENALTY, slope_pen
+        )
+    if survey.glacier_regime is GlacierRegime.ON_ICE:
+        crev = np.maximum(0.0, local_slope - ON_ICE_CREVASSE_SLOPE)
+        slope_pen = slope_pen * (
+            1.0 + ON_ICE_CREVASSE_LINEAR * crev + ON_ICE_CREVASSE_QUAD * crev * crev
+        )
+    return np.asarray(slope_pen, dtype=np.float64)
 
 
 def _valid_dry_pairs(
@@ -682,9 +1095,11 @@ def _bridge_span_line(
 def _cell_noise_multiplier(
     ground: CityGround, survey: _GridSurvey, planned_order: float, seed: int
 ) -> Field:
-    organic = max(0.0, 1.0 - unit(planned_order))
-    if organic <= 0.0:
+    order = unit(planned_order)
+    if order >= NOISE_ZERO_ORDER:
         return np.ones(survey.shape, dtype=np.float64)
+    grid_break = NOISE_GRID_BREAK * (1.0 - order / NOISE_ZERO_ORDER)
+    organic = (1.0 - order) + grid_break
     x_mesh, y_mesh = survey.grid.points()
     pts = np.column_stack((x_mesh.ravel(), y_mesh.ravel()))
     bounds = survey.body_geom.bounds
@@ -697,20 +1112,38 @@ def _cell_noise_multiplier(
     )
 
 
-def _nearest_dry_cell(survey: _GridSurvey, point: XY) -> int | None:
-    cols = len(survey.grid.x)
-    x_mesh, y_mesh = survey.grid.points()
-    candidates = survey.passable_dry
-    if not candidates.any():
-        candidates = survey.dry_mask & (~survey.in_reserve)
-    if not candidates.any():
+def _nearest_cell_in_mask(survey: _GridSurvey, point: XY, mask: Mask) -> int | None:
+    if not bool(mask.any()):
         return None
-    cand_idx = np.flatnonzero(candidates.ravel())
+    x_mesh, y_mesh = survey.grid.points()
+    cand_idx = np.flatnonzero(mask.ravel())
     dx = x_mesh.ravel()[cand_idx] - point[0]
     dy = y_mesh.ravel()[cand_idx] - point[1]
     best_pos = int(np.argmin(dx * dx + dy * dy))
-    row, col = divmod(int(cand_idx.item(best_pos)), cols)
-    return row * cols + col
+    return int(cand_idx.item(best_pos))
+
+
+def _nearest_dry_cell(survey: _GridSurvey, point: XY) -> int | None:
+    if survey.has_sheer_cliff:
+        gentle = survey.passable_dry & (~survey.sheer_cliff_mask)
+        if bool(gentle.any()):
+            return _nearest_cell_in_mask(survey, point, gentle)
+    candidates = survey.passable_dry
+    if not bool(candidates.any()):
+        candidates = survey.dry_mask & (~survey.in_reserve)
+    return _nearest_cell_in_mask(survey, point, candidates)
+
+
+def _entry_components(point: XY, survey: _GridSurvey) -> tuple[int, int]:
+    cell = _nearest_cell_in_mask(survey, point, survey.dry_mask)
+    if cell is None:
+        return (0, 0)
+    max_snap = max(survey.grid.step * APPROACH_ENTRY_SNAP_STEPS, 0.5 * survey.bridge_span_m)
+    if _dist_xy(point, survey.cell_xy(cell)) > max_snap:
+        return (0, 0)
+    dry_comp = int(survey.dry_labels.ravel().item(cell))
+    bridge_comp = int(survey.bridgeable_labels.ravel().item(cell))
+    return (dry_comp, bridge_comp)
 
 
 def _resolve_approaches(
@@ -718,25 +1151,28 @@ def _resolve_approaches(
     survey: _GridSurvey,
     planned_order: float,
     seed: int,
-) -> tuple[list[CityWork], list[_Terminal]]:
+) -> tuple[list[CityWork], list[_Terminal], tuple[XY, ...]]:
+    candidates = _gather_approach_candidates(ground, survey)
+    consolidated = _consolidate_approaches(candidates, survey)
+
     works: list[CityWork] = []
     terms: list[_Terminal] = []
+    bridge_mids: list[XY] = []
+    outer_graph: list[csr_matrix | None] = [None]
     settlement_id = ground.settlement_id
-    for approach in ground.approaches:
-        if approach.way_kind not in OVERLAND_WAY_KINDS:
+    for cand in consolidated:
+        refined = _build_safe_approach_line(
+            cand, ground, survey, (planned_order, seed), outer_graph
+        )
+        if refined is None:
             continue
-        anchor_cell = _approach_anchor_cell(approach, survey)
-        if anchor_cell is None:
-            continue
-        anchor_xy = _approach_anchor_xy(approach, survey, anchor_cell)
-        refined = _refine_approach_line(approach, anchor_xy, survey, planned_order, seed)
-        way_id = identity(approach.way_id, f"urban.approach.{settlement_id}")
+        way_id = identity(cand.approach.way_id, f"urban.approach.{settlement_id}")
         width_m = (
             APPROACH_WIDTH_BASE_M
-            + APPROACH_WIDTH_TRAFFIC_M * unit(approach.traffic)
-            + APPROACH_WIDTH_QUALITY_M * unit(approach.quality)
+            + APPROACH_WIDTH_TRAFFIC_M * unit(cand.traffic)
+            + APPROACH_WIDTH_QUALITY_M * unit(cand.quality)
         )
-        strength = min(1.0, 0.55 + 0.45 * unit(approach.traffic))
+        strength = min(1.0, 0.55 + 0.45 * unit(cand.traffic))
         works.append(
             CityWork(
                 id=way_id,
@@ -746,20 +1182,136 @@ def _resolve_approaches(
                 geometry=refined,
                 width_m=width_m,
                 strength=strength,
-                causes=(f"Regional {approach.way_kind.value} arrival",),
+                causes=(cand.arrival_cause,),
             )
         )
         if not survey.water_union.is_empty and survey.water_union.intersects(refined):
-            works.extend(_approach_bridges(refined, survey, settlement_id, way_id, width_m))
+            app_bridges = _approach_bridges(refined, survey, settlement_id, way_id, width_m)
+            works.extend(app_bridges)
+            bridge_mids.extend(
+                _line_midpoint(bridge.geometry)
+                for bridge in app_bridges
+                if isinstance(bridge.geometry, LineString)
+            )
         terms.append(
             _Terminal(
-                cell=anchor_cell,
-                point=anchor_xy,
-                attract=APPROACH_ATTRACT_BASE + unit(approach.traffic),
+                cell=cand.anchor_cell,
+                point=cand.anchor_xy,
+                attract=APPROACH_ATTRACT_BASE + unit(cand.traffic),
                 is_approach=True,
             )
         )
-    return works, terms
+    return works, terms, tuple(bridge_mids)
+
+
+def _gather_approach_candidates(
+    ground: CityGround,
+    survey: _GridSurvey,
+) -> list[_ApproachCandidate]:
+    candidates: list[_ApproachCandidate] = []
+    cx, cy = survey.core_xy
+    for approach in ground.approaches:
+        if approach.way_kind not in OVERLAND_WAY_KINDS:
+            continue
+        entry_dry_comp, entry_bridge_comp = _entry_components(approach.entry_point, survey)
+        if entry_dry_comp == 0:
+            continue
+        anchor_cell = _approach_anchor_cell(approach, survey, entry_dry_comp, entry_bridge_comp)
+        if anchor_cell is None:
+            continue
+        anchor_xy = _approach_anchor_xy(approach, survey, anchor_cell)
+        anchor_dry_comp = int(survey.dry_labels.ravel().item(anchor_cell))
+        bearing = atan2(approach.entry_point[1] - cy, approach.entry_point[0] - cx)
+        candidates.append(
+            _ApproachCandidate(
+                approach=approach,
+                entry_dry_comp=entry_dry_comp,
+                anchor_dry_comp=anchor_dry_comp,
+                anchor_cell=anchor_cell,
+                anchor_xy=anchor_xy,
+                bearing=bearing,
+                traffic=unit(approach.traffic),
+                quality=unit(approach.quality),
+            )
+        )
+    return candidates
+
+
+def _consolidate_approaches(
+    candidates: list[_ApproachCandidate],
+    survey: _GridSurvey,
+) -> list[_ApproachCandidate]:
+    if not candidates:
+        return []
+    ranked = sorted(
+        candidates,
+        key=lambda c: (
+            -c.traffic,
+            -c.quality,
+            _dist_xy(c.anchor_xy, survey.core_xy),
+            str(c.approach.way_id),
+        ),
+    )
+    gate_radius = max(
+        survey.grid.step * APPROACH_NEAR_GATE_MIN_STEPS,
+        survey.char_radius_m * APPROACH_NEAR_GATE_RADIUS_SHARE,
+    )
+    clusters: list[_ApproachCandidate] = []
+    for cand in ranked:
+        match_idx = _matching_cluster_index(cand, clusters, gate_radius)
+        if match_idx is None:
+            clusters.append(cand)
+        else:
+            existing = clusters[match_idx]
+            clusters[match_idx] = _ApproachCandidate(
+                approach=existing.approach,
+                entry_dry_comp=existing.entry_dry_comp,
+                anchor_dry_comp=existing.anchor_dry_comp,
+                anchor_cell=existing.anchor_cell,
+                anchor_xy=existing.anchor_xy,
+                bearing=existing.bearing,
+                traffic=min(1.0, existing.traffic + APPROACH_TRAFFIC_COMBINE_WEIGHT * cand.traffic),
+                quality=max(existing.quality, cand.quality),
+            )
+
+    budget = _approach_budget(survey.char_radius_m)
+    clusters.sort(
+        key=lambda c: (-c.traffic, -c.quality, str(c.approach.way_id)),
+    )
+    return clusters[:budget]
+
+
+def _matching_cluster_index(
+    cand: _ApproachCandidate,
+    clusters: list[_ApproachCandidate],
+    gate_radius: float,
+) -> int | None:
+    best_idx: int | None = None
+    best_ang = float("inf")
+    for idx, cluster in enumerate(clusters):
+        if (
+            cand.entry_dry_comp != cluster.entry_dry_comp
+            or cand.anchor_dry_comp != cluster.anchor_dry_comp
+        ):
+            continue
+        ang_diff = _angle_diff(cand.bearing, cluster.bearing)
+        near_gate = _dist_xy(cand.anchor_xy, cluster.anchor_xy) <= gate_radius
+        limit = APPROACH_NEAR_GATE_ANGLE_RAD if near_gate else APPROACH_CLUSTER_ANGLE_RAD
+        if ang_diff <= limit and ang_diff < best_ang:
+            best_ang = ang_diff
+            best_idx = idx
+    return best_idx
+
+
+def _angle_diff(a: float, b: float) -> float:
+    return abs((a - b + pi) % (2.0 * pi) - pi)
+
+
+def _approach_budget(char_radius_m: float) -> int:
+    scaled = APPROACH_BUDGET_BASE + APPROACH_BUDGET_SCALE * sqrt(
+        max(char_radius_m, 1.0) / APPROACH_BUDGET_REF_RADIUS_M
+    )
+    return max(APPROACH_BUDGET_MIN, round(scaled))
 
 
 def _approach_bridges(
@@ -769,22 +1321,22 @@ def _approach_bridges(
     way_id: UUID,
     width_m: float,
 ) -> list[CityWork]:
-    crossed = line.intersection(survey.water_union)
     bridges: list[CityWork] = []
-    for idx, part in enumerate(parts(geo.get_parts(crossed))):
-        if not isinstance(part, LineString):
-            continue
+    for idx, part in enumerate(_water_crossing_segments(line, survey)):
         length = float(part.length)
         if length < MIN_PUBLISHED_BRIDGE_SPAN_M or length > survey.bridge_span_m:
             continue
         coords = list(part.coords)
+        span_line = LineString([coords[0], coords[-1]])
+        if not _bridge_in_urban_scope(span_line, survey):
+            continue
         bridges.append(
             CityWork(
                 id=identity(way_id, f"urban.bridge.{idx}"),
                 settlement_id=settlement_id,
                 kind=WorkKind.BRIDGE,
                 name="Bridge",
-                geometry=LineString([coords[0], coords[-1]]),
+                geometry=span_line,
                 width_m=width_m,
                 strength=0.85,
                 causes=("Approach water-channel bridge crossing",),
@@ -793,25 +1345,200 @@ def _approach_bridges(
     return bridges
 
 
-def _approach_anchor_cell(approach: CityApproach, survey: _GridSurvey) -> int | None:
+def _bridge_in_urban_scope(span: LineString, survey: _GridSurvey) -> bool:
+    margin = max(
+        survey.grid.step * BRIDGE_BODY_MARGIN_STEPS,
+        survey.char_radius_m * BRIDGE_BODY_RADIUS_SHARE,
+    )
+    if float(survey.body_geom.distance(span)) > margin:
+        return False
+    mid = span.interpolate(0.5, normalized=True)
+    return float(survey.body_geom.distance(mid)) <= margin + 0.5 * float(span.length)
+
+
+def _water_crossing_segments(line: LineString, survey: _GridSurvey) -> list[LineString]:
+    if survey.water_union.is_empty or not survey.water_union.intersects(line):
+        return []
+    crossed = line.intersection(survey.water_union)
+    return [
+        part
+        for part in parts(geo.get_parts(crossed))
+        if isinstance(part, LineString) and float(part.length) >= MIN_BRIDGE_LEN_M
+    ]
+
+
+def _has_unbridgeable_water(line: LineString, survey: _GridSurvey) -> bool:
+    return any(
+        float(seg.length) > survey.bridge_span_m for seg in _water_crossing_segments(line, survey)
+    )
+
+
+def _approach_anchor_cell(
+    approach: CityApproach,
+    survey: _GridSurvey,
+    entry_dry_comp: int,
+    entry_bridge_comp: int,
+) -> int | None:
+    same_dry: Mask = np.logical_and(
+        survey.passable_dry, np.equal(survey.dry_labels, entry_dry_comp)
+    )
+    if bool(same_dry.any()):
+        target_mask = same_dry
+    else:
+        reachable: Mask = np.logical_and(
+            survey.passable_dry, np.equal(survey.bridgeable_labels, entry_bridge_comp)
+        )
+        if not bool(reachable.any()):
+            return None
+        target_mask = reachable
+
+    target_xy = _preferred_approach_target_xy(approach, survey)
+    return _nearest_cell_in_mask(survey, target_xy, target_mask)
+
+
+def _preferred_approach_target_xy(approach: CityApproach, survey: _GridSurvey) -> XY:
     anchor_pt = Point(approach.anchor_point[0], approach.anchor_point[1])
     if survey.body_geom.covers(anchor_pt):
-        return _nearest_dry_cell(survey, approach.anchor_point)
+        return approach.anchor_point
     if not approach.geometry.is_empty:
         clipped = approach.geometry.intersection(survey.body_geom)
         if not clipped.is_empty:
-            rep = clipped.representative_point()
-            return _nearest_dry_cell(survey, (float(rep.x), float(rep.y)))
-    return _nearest_dry_cell(survey, approach.anchor_point)
+            entry_pt = Point(approach.entry_point[0], approach.entry_point[1])
+            near_in_body, _ = nearest_points(clipped, entry_pt)
+            return (float(near_in_body.x), float(near_in_body.y))
+    return approach.anchor_point
 
 
 def _approach_anchor_xy(approach: CityApproach, survey: _GridSurvey, anchor_cell: int) -> XY:
     pt = Point(approach.anchor_point[0], approach.anchor_point[1])
+    cell_pt = survey.cell_xy(anchor_cell)
     clear_reserve = survey.avoid_geom.is_empty or not survey.avoid_geom.covers(pt)
     clear_water = survey.water_union.is_empty or not survey.water_union.covers(pt)
-    if survey.body_geom.covers(pt) and clear_reserve and clear_water:
+    close_to_cell = (
+        _dist_xy(approach.anchor_point, cell_pt) <= survey.grid.step * APPROACH_ANCHOR_SNAP_STEPS
+    )
+    if survey.body_geom.covers(pt) and clear_reserve and clear_water and close_to_cell:
         return approach.anchor_point
-    return survey.cell_xy(anchor_cell)
+    return cell_pt
+
+
+def _hits_hard_exclusion(line: LineString, survey: _GridSurvey) -> bool:
+    if survey.hard_exclusion_geom.is_empty:
+        return False
+    return bool(survey.hard_exclusion_geom.intersects(line))
+
+
+def _build_safe_approach_line(
+    cand: _ApproachCandidate,
+    ground: CityGround,
+    survey: _GridSurvey,
+    order_seed: tuple[float, int],
+    outer_graph: list[csr_matrix | None],
+) -> LineString | None:
+    planned_order, seed = order_seed
+    refined = _refine_approach_line(cand.approach, cand.anchor_xy, survey, planned_order, seed)
+    crossings = _water_crossing_segments(refined, survey)
+    hits_excl = _hits_hard_exclusion(refined, survey)
+    if not crossings and not hits_excl:
+        return refined
+
+    unbridgeable = any(float(seg.length) > survey.bridge_span_m for seg in crossings)
+    avoidable_lake = cand.entry_dry_comp == cand.anchor_dry_comp
+    if unbridgeable or avoidable_lake or hits_excl:
+        routed = _route_approach_on_dry_grid(cand, ground, survey, order_seed, outer_graph)
+        if (
+            routed is not None
+            and not _has_unbridgeable_water(routed, survey)
+            and not _hits_hard_exclusion(routed, survey)
+        ):
+            direct = max(_dist_xy(cand.approach.entry_point, cand.anchor_xy), survey.grid.step)
+            if (
+                unbridgeable
+                or hits_excl
+                or float(routed.length) <= APPROACH_DRY_DETOUR_MAX * direct
+            ):
+                return routed
+
+    if hits_excl or _has_unbridgeable_water(refined, survey):
+        return None
+    return refined
+
+
+def _route_approach_on_dry_grid(
+    cand: _ApproachCandidate,
+    ground: CityGround,
+    survey: _GridSurvey,
+    order_seed: tuple[float, int],
+    outer_graph: list[csr_matrix | None],
+) -> LineString | None:
+    planned_order, seed = order_seed
+    dry_clear = np.asarray(survey.dry_mask & (~survey.in_reserve), dtype=np.bool_)
+    entry_cell = _nearest_cell_in_mask(
+        survey, cand.approach.entry_point, dry_clear if bool(dry_clear.any()) else survey.dry_mask
+    )
+    if entry_cell is None:
+        return None
+    if outer_graph[0] is None:
+        outer_graph[0] = _build_outer_dry_csr(ground, survey, planned_order, seed)
+    mat = outer_graph[0]
+    if mat is None:
+        return None
+    dist, pred = _single_source_dijkstra(mat, entry_cell)
+    if not np.isfinite(float(dist.item(cand.anchor_cell))):
+        return None
+    path = _reconstruct_path(pred, entry_cell, cand.anchor_cell)
+    if len(path) < MIN_POLY_POINTS:
+        return None
+    pts = [survey.cell_xy(cell) for cell in path]
+    if _dist_xy(cand.approach.entry_point, pts[0]) > MIN_BRIDGE_LEN_M and _line_clear(
+        LineString([cand.approach.entry_point, pts[0]]), survey
+    ):
+        pts.insert(0, cand.approach.entry_point)
+    if _dist_xy(pts[-1], cand.anchor_xy) > MIN_BRIDGE_LEN_M and _line_clear(
+        LineString([pts[-1], cand.anchor_xy]), survey
+    ):
+        pts.append(cand.anchor_xy)
+    return _smooth_dry_chain(pts, planned_order, survey)
+
+
+def _build_outer_dry_csr(
+    ground: CityGround,
+    survey: _GridSurvey,
+    planned_order: float,
+    seed: int,
+) -> csr_matrix | None:
+    rows, cols = survey.shape
+    index = np.arange(survey.size, dtype=np.int64).reshape(rows, cols)
+    passable = np.asarray(survey.dry_mask & (~survey.in_reserve), dtype=np.bool_)
+    outer_survey = replace(
+        survey,
+        in_body=np.ones(survey.shape, dtype=np.bool_),
+        passable_dry=passable,
+    )
+    fields_bundle = _flatten_cell_fields(ground, outer_survey, planned_order, seed)
+    starts: list[Indices] = []
+    ends: list[Indices] = []
+    costs: list[Field] = []
+    for dr, dc in CARDINAL_AND_DIAGONAL_STEPS:
+        a, b, edge_cost = _dry_step_batch(index, outer_survey, fields_bundle, dr, dc)
+        if a.size:
+            starts.append(a)
+            ends.append(b)
+            costs.append(edge_cost)
+    bridge_u, bridge_v, bridge_cost, _ = _bridge_chord_edges(outer_survey)
+    if bridge_u.size:
+        starts.append(bridge_u)
+        ends.append(bridge_v)
+        costs.append(bridge_cost)
+    if not starts:
+        return None
+    u = np.concatenate(starts)
+    v = np.concatenate(ends)
+    c = np.concatenate(costs)
+    row_idx = np.concatenate((u, v))
+    col_idx = np.concatenate((v, u))
+    data = np.concatenate((c, c))
+    return coo_matrix((data, (row_idx, col_idx)), shape=(survey.size, survey.size)).tocsr()
 
 
 def _refine_approach_line(
@@ -821,7 +1548,7 @@ def _refine_approach_line(
     planned_order: float,
     seed: int,
 ) -> LineString:
-    raw_pts = _approach_raw_points(approach, anchor_xy)
+    raw_pts = _approach_raw_points(approach, anchor_xy, survey)
     total_len = sum(hypot(b[0] - a[0], b[1] - a[1]) for a, b in pairwise(raw_pts))
     if total_len < APPROACH_MIN_CURVE_LEN_M:
         return LineString(raw_pts)
@@ -841,24 +1568,54 @@ def _refine_approach_line(
     return LineString(displaced)
 
 
-def _approach_raw_points(approach: CityApproach, anchor_xy: XY) -> list[XY]:
+def _approach_line_part(geom: Geometry, anchor_xy: XY) -> LineString | None:
+    if isinstance(geom, LineString) and len(geom.coords) >= MIN_POLY_POINTS:
+        return geom
+    if isinstance(geom, MultiLineString):
+        anchor_pt = Point(anchor_xy[0], anchor_xy[1])
+        lines = [line for line in geom.geoms if len(line.coords) >= MIN_POLY_POINTS]
+        if lines:
+            return min(lines, key=lambda line: float(line.distance(anchor_pt)))
+    return None
+
+
+def _approach_raw_points(approach: CityApproach, anchor_xy: XY, survey: _GridSurvey) -> list[XY]:
     pts: list[XY] = [approach.entry_point]
-    if (
-        isinstance(approach.geometry, LineString)
-        and len(approach.geometry.coords) >= MIN_POLY_POINTS
-    ):
-        raw = [(float(c[0]), float(c[1])) for c in approach.geometry.coords]
-        d_first = hypot(raw[0][0] - approach.entry_point[0], raw[0][1] - approach.entry_point[1])
-        d_last = hypot(raw[-1][0] - approach.entry_point[0], raw[-1][1] - approach.entry_point[1])
-        if d_last < d_first:
-            raw.reverse()
-        for pt in raw[1:-1]:
-            if hypot(pt[0] - pts[-1][0], pt[1] - pts[-1][1]) > MIN_BRIDGE_LEN_M:
-                pts.append(pt)
-    if hypot(anchor_xy[0] - pts[-1][0], anchor_xy[1] - pts[-1][1]) > MIN_BRIDGE_LEN_M:
+    line = _approach_line_part(approach.geometry, anchor_xy)
+    if line is not None:
+        d_entry = float(line.project(Point(approach.entry_point[0], approach.entry_point[1])))
+        d_anchor = float(line.project(Point(anchor_xy[0], anchor_xy[1])))
+        lo, hi = (d_anchor, d_entry) if d_entry > d_anchor else (d_entry, d_anchor)
+        trimmed = substring(line, lo, hi)
+        if isinstance(trimmed, LineString) and len(trimmed.coords) >= MIN_POLY_POINTS:
+            raw = [(float(c[0]), float(c[1])) for c in trimmed.coords]
+            if d_entry > d_anchor:
+                raw.reverse()
+            for pt in raw[1:-1]:
+                if _dist_xy(pt, pts[-1]) > MIN_BRIDGE_LEN_M:
+                    pts.append(pt)
+    if _dist_xy(anchor_xy, pts[-1]) > MIN_BRIDGE_LEN_M:
         pts.append(anchor_xy)
     if len(pts) < MIN_POLY_POINTS:
         pts.append((anchor_xy[0] + 1.0, anchor_xy[1]))
+    return _strip_bypass_detour(pts, approach.entry_point, anchor_xy, survey)
+
+
+def _strip_bypass_detour(
+    pts: list[XY], entry_xy: XY, anchor_xy: XY, survey: _GridSurvey
+) -> list[XY]:
+    if len(pts) <= MIN_POLY_POINTS:
+        return pts
+    direct = max(_dist_xy(entry_xy, anchor_xy), 1.0)
+    poly_len = sum(_dist_xy(a, b) for a, b in pairwise(pts))
+    if poly_len > APPROACH_BYPASS_DETOUR_MAX * direct:
+        return [entry_xy, anchor_xy]
+    max_r = (
+        max(_dist_xy(entry_xy, survey.core_xy), _dist_xy(anchor_xy, survey.core_xy))
+        + APPROACH_BYPASS_OUTWARD_SHARE * survey.char_radius_m
+    )
+    if any(_dist_xy(pt, survey.core_xy) > max_r for pt in pts[1:-1]):
+        return [entry_xy, anchor_xy]
     return pts
 
 
@@ -918,6 +1675,7 @@ def _pick_clear_approach_point(base: XY, perp: XY, offset: float, survey: _GridS
 
 
 def _collect_terminals(
+    ground: CityGround,
     survey: _GridSurvey,
     program: CityProgram,
     reserves: ReservePlan,
@@ -939,6 +1697,19 @@ def _collect_terminals(
         term = _terminal_for_destination(dest, reserve_by_dest, survey)
         if term is not None:
             raw.append(term)
+
+    if survey.glacier_regime is GlacierRegime.SUBGLACIAL and ground.meltwater_points:
+        max_portal_dist = survey.grid.step * PORTAL_MAX_DIST_STEPS
+        for portal_xy in ground.meltwater_points:
+            if (
+                float(survey.body_geom.distance(Point(portal_xy[0], portal_xy[1])))
+                > max_portal_dist
+            ):
+                continue
+            cell = _nearest_dry_cell(survey, portal_xy)
+            if cell is not None:
+                point = _clear_terminal_point(portal_xy, cell, survey)
+                raw.append(_Terminal(cell=cell, point=point, attract=PORTAL_ATTRACT))
 
     return _deduplicate_terminals(raw)
 
@@ -964,10 +1735,14 @@ def _terminal_for_destination(
     cell = _nearest_dry_cell(survey, gate_xy)
     if cell is None:
         return None
-    is_major = dest.kind is DestinationKind.MAJOR_WORK
-    attract = (
-        CIVIC_ATTRACT_BASE + dest.influence_m / CIVIC_INFLUENCE_NORM_M if is_major else PARK_ATTRACT
-    )
+    is_wonder = dest.kind is DestinationKind.WONDER
+    is_major = dest.kind is DestinationKind.MAJOR_WORK or is_wonder
+    if is_wonder:
+        attract = WONDER_ATTRACT_BASE + dest.influence_m / CIVIC_INFLUENCE_NORM_M
+    elif is_major:
+        attract = CIVIC_ATTRACT_BASE + dest.influence_m / CIVIC_INFLUENCE_NORM_M
+    else:
+        attract = PARK_ATTRACT
     return _Terminal(
         cell=cell,
         point=survey.cell_xy(cell),
@@ -1022,11 +1797,12 @@ def _route_all_tiers(
     graph: _MovementGraph,
     terminals: list[_Terminal],
     controls: CityLayoutControls,
+    approach_bridge_mids: tuple[XY, ...] = (),
 ) -> _NetworkState:
-    state = _NetworkState()
+    state = _NetworkState(approach_bridge_mids=approach_bridge_mids)
     if not graph.edge_count:
         return state
-    _route_tier1_backbone(graph, terminals, state)
+    _route_tier1_backbone(survey, graph, terminals, state)
     if controls.way_density > 0.0 and len(terminals) >= MIN_LOOP_TERMINALS:
         _route_tier2_collectors(survey, graph, terminals, controls.way_density, state)
     if controls.way_density >= BELT_MIN_DENSITY and len(terminals) >= MIN_BELT_TERMINALS:
@@ -1035,14 +1811,14 @@ def _route_all_tiers(
 
 
 def _route_tier1_backbone(
+    survey: _GridSurvey,
     graph: _MovementGraph,
     terminals: list[_Terminal],
     state: _NetworkState,
 ) -> None:
     built_cells: set[int] = {terminals[0].cell}
     for term in terminals[1:]:
-        mult = _sharing_multipliers(graph, state)
-        dist, pred = _single_source_dijkstra(graph.matrix(mult), term.cell)
+        dist, pred = _single_source_dijkstra(graph.sharing_matrix(survey, state), term.cell)
         best_target = _cheapest_target(dist, built_cells)
         if best_target is None:
             built_cells.add(term.cell)
@@ -1149,8 +1925,9 @@ def _try_loop_link(
     active_dist = state.active_distance(survey, cell_a, cell_b)
     if not np.isfinite(active_dist) or active_dist <= detour_limit:
         return
-    mult = _reuse_penalty_multipliers(graph, state, reuse_penalty)
-    dist, pred = _single_source_dijkstra(graph.matrix(mult), cell_a)
+    dist, pred = _single_source_dijkstra(
+        graph.reuse_matrix(survey, state, endpoints, reuse_penalty), cell_a
+    )
     if not np.isfinite(float(dist.item(cell_b))):
         return
     path = _reconstruct_path(pred, cell_a, cell_b)
@@ -1161,24 +1938,33 @@ def _try_loop_link(
         state.commit_path(path, traffic, tier=tier, civic=False)
 
 
-def _sharing_multipliers(graph: _MovementGraph, state: _NetworkState) -> Field:
-    mult = np.ones(graph.edge_count, dtype=np.float64)
-    for edge, traffic in state.edge_traffic.items():
-        idx = graph.edge_index.get(edge)
-        if idx is not None:
-            mult[idx] = 1.0 / (1.0 + CORRIDOR_SHARE_GAIN * min(traffic, MAX_SHARE_TRAFFIC))
-    return mult
+def _shadow_halo_mask(
+    survey: _GridSurvey, state: _NetworkState, endpoints: tuple[int, int]
+) -> Mask:
+    active_flat = np.zeros(survey.size, dtype=np.bool_)
+    for a, b in state.edge_traffic:
+        active_flat[a] = True
+        active_flat[b] = True
+    active_2d = active_flat.reshape(survey.shape)
+    dilated = np.asarray(
+        ndi.binary_dilation(active_2d, structure=np.ones((3, 3), dtype=np.int64)),
+        dtype=np.bool_,
+    )
+    shadow = np.asarray(dilated & (~active_2d), dtype=np.bool_)
+    x_mesh, y_mesh = survey.grid.points()
+    clear_r2 = (survey.grid.step * SHADOW_TERMINAL_CLEAR_STEPS) ** 2
+    for cell in endpoints:
+        px, py = survey.cell_xy(cell)
+        near = (x_mesh - px) ** 2 + (y_mesh - py) ** 2 <= clear_r2
+        shadow &= ~near
+    return shadow
 
 
-def _reuse_penalty_multipliers(
-    graph: _MovementGraph, state: _NetworkState, penalty: float
-) -> Field:
-    mult = np.ones(graph.edge_count, dtype=np.float64)
-    for edge in state.edge_traffic:
-        idx = graph.edge_index.get(edge)
-        if idx is not None:
-            mult[idx] = penalty
-    return mult
+def _bridge_head_clearance_m(survey: _GridSurvey) -> float:
+    low = BRIDGE_CLEARANCE_SPAN_MIN * survey.bridge_span_m
+    high = BRIDGE_CLEARANCE_SPAN_MAX * survey.bridge_span_m
+    target = BRIDGE_CLEARANCE_RADIUS_SHARE * survey.char_radius_m
+    return min(high, max(low, target))
 
 
 def _single_source_dijkstra(mat: csr_matrix, source: int) -> tuple[Field, Indices]:
@@ -1251,6 +2037,18 @@ def _emit_interior_works(
             if bridge_span is not None
             else _smooth_dry_chain(pts, planned_order, survey)
         )
+        if bridge_span is None and (
+            _has_unbridgeable_water(line, survey) or _hits_hard_exclusion(line, survey)
+        ):
+            raw_line = LineString([survey.cell_xy(cell) for cell in chain])
+            if _has_unbridgeable_water(raw_line, survey) or _hits_hard_exclusion(raw_line, survey):
+                continue
+            line = raw_line
+        way_causes = (
+            (f"Cost-grid {road_class.lower()}", "Subglacial ice-tunnel gallery")
+            if survey.glacier_regime is GlacierRegime.SUBGLACIAL
+            else (f"Cost-grid {road_class.lower()}",)
+        )
         works.append(
             CityWork(
                 id=way_id,
@@ -1260,10 +2058,14 @@ def _emit_interior_works(
                 geometry=line,
                 width_m=width_m,
                 strength=strength,
-                causes=(f"Cost-grid {road_class.lower()}",),
+                causes=way_causes,
             )
         )
-        if bridge_span is not None and float(bridge_span.length) >= MIN_PUBLISHED_BRIDGE_SPAN_M:
+        if (
+            bridge_span is not None
+            and float(bridge_span.length) >= MIN_PUBLISHED_BRIDGE_SPAN_M
+            and _bridge_in_urban_scope(bridge_span, survey)
+        ):
             works.append(
                 CityWork(
                     id=identity(way_id, "urban.bridge.0"),
@@ -1394,23 +2196,39 @@ def _smooth_dry_chain(pts: list[XY], planned_order: float, survey: _GridSurvey) 
     if not _line_clear(LineString(simp_pts), survey):
         simp_pts = list(pts)
 
-    if order >= PLANNED_STRAIGHTEN_THRESHOLD:
-        simp_pts = _greedy_straighten(simp_pts, survey)
-        return LineString(simp_pts)
+    if order > STRAIGHTEN_START_ORDER and len(simp_pts) > MIN_SMOOTH_POINTS:
+        simp_pts = _local_straighten(simp_pts, order, survey)
 
-    smoothed = _chaikin_clear(simp_pts, survey)
+    passes = CHAIKIN_PLANNED_PASSES if order >= CHAIKIN_ORDER_SPLIT else CHAIKIN_ORGANIC_PASSES
+    cut = _chaikin_cut_weight(order)
+    smoothed = _chaikin_clear(simp_pts, survey, passes, cut)
     return LineString(smoothed)
 
 
-def _greedy_straighten(pts: list[XY], survey: _GridSurvey) -> list[XY]:
-    if len(pts) <= MIN_POLY_POINTS:
+def _chaikin_cut_weight(order: float) -> float:
+    if order <= CHAIKIN_ORDER_SPLIT:
+        return CHAIKIN_ORGANIC_CUT
+    frac = (order - CHAIKIN_ORDER_SPLIT) / max(1.0 - CHAIKIN_ORDER_SPLIT, 1e-6)
+    return CHAIKIN_ORGANIC_CUT - (CHAIKIN_ORGANIC_CUT - CHAIKIN_PLANNED_MIN_CUT) * frac
+
+
+def _local_straighten(pts: list[XY], order: float, survey: _GridSurvey) -> list[XY]:
+    if len(pts) <= MIN_SMOOTH_POINTS:
         return pts
+    strength = (order - STRAIGHTEN_START_ORDER) / max(1.0 - STRAIGHTEN_START_ORDER, 1e-6)
+    max_hops = max(2, round(2.0 + (STRAIGHTEN_MAX_HOPS - 2) * strength))
+    max_span = survey.grid.step * (
+        STRAIGHTEN_BASE_SPAN_STEPS + STRAIGHTEN_ORDER_SPAN_STEPS * strength
+    )
+    max_dev = survey.grid.step * (STRAIGHTEN_BASE_DEV_STEPS + STRAIGHTEN_ORDER_DEV_STEPS * strength)
     out: list[XY] = [pts[0]]
     idx = 0
-    while idx < len(pts) - 1:
+    last = len(pts) - 1
+    while idx < last:
         best = idx + 1
-        for probe in range(len(pts) - 1, idx, -1):
-            if _line_clear(LineString([pts[idx], pts[probe]]), survey):
+        hi = min(last, idx + max_hops)
+        for probe in range(hi, idx + 1, -1):
+            if _local_shortcut_ok(pts, idx, probe, (max_span, max_dev), survey):
                 best = probe
                 break
         out.append(pts[best])
@@ -1418,28 +2236,58 @@ def _greedy_straighten(pts: list[XY], survey: _GridSurvey) -> list[XY]:
     return out
 
 
-def _chaikin_clear(pts: list[XY], survey: _GridSurvey) -> list[XY]:
+def _local_shortcut_ok(
+    pts: list[XY],
+    start: int,
+    end: int,
+    limits: tuple[float, float],
+    survey: _GridSurvey,
+) -> bool:
+    max_span, max_dev = limits
+    if start == 0 and end == len(pts) - 1:
+        return False
+    a, b = pts[start], pts[end]
+    chord_len = _dist_xy(a, b)
+    if chord_len > max_span or chord_len < MIN_BRIDGE_LEN_M:
+        return False
+    chord = LineString([a, b])
+    for mid in pts[start + 1 : end]:
+        if float(chord.distance(Point(mid[0], mid[1]))) > max_dev:
+            return False
+    return _line_clear(chord, survey)
+
+
+def _chaikin_step(pts: list[XY], cut: float) -> list[XY]:
+    keep = 1.0 - cut
+    nxt: list[XY] = [pts[0]]
+    for a, b in pairwise(pts):
+        q = (keep * a[0] + cut * b[0], keep * a[1] + cut * b[1])
+        r = (cut * a[0] + keep * b[0], cut * a[1] + keep * b[1])
+        nxt.extend((q, r))
+    nxt.append(pts[-1])
+    return [pts[0], *nxt[2:-2], pts[-1]] if len(nxt) > MIN_CHAIKIN_TRIM_LEN else pts
+
+
+def _chaikin_clear(pts: list[XY], survey: _GridSurvey, passes: int, cut: float) -> list[XY]:
     current = list(pts)
-    for _ in range(CHAIKIN_PASSES):
+    for _ in range(passes):
         if len(current) < MIN_SMOOTH_POINTS:
             break
-        nxt: list[XY] = [current[0]]
-        for a, b in pairwise(current):
-            q = (0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1])
-            r = (0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1])
-            nxt.extend((q, r))
-        nxt.append(current[-1])
-        candidate = (
-            [current[0], *nxt[2:-2], current[-1]] if len(nxt) > MIN_CHAIKIN_TRIM_LEN else current
-        )
-        if _line_clear(LineString(candidate), survey):
-            current = candidate
-        else:
+        advanced = False
+        for scale in APPROACH_CLEAR_SCALES:
+            candidate = _chaikin_step(current, cut * scale)
+            if _line_clear(LineString(candidate), survey):
+                current = candidate
+                advanced = True
+                break
+        if not advanced:
             break
     return current
 
 
 def _line_clear(line: LineString, survey: _GridSurvey) -> bool:
+    if not survey.hard_exclusion_geom.is_empty and survey.hard_exclusion_geom.intersects(line):
+        return False
     hits_reserve = (
         not survey.avoid_geom.is_empty
         and survey.avoid_geom.intersects(line)
@@ -1450,7 +2298,30 @@ def _line_clear(line: LineString, survey: _GridSurvey) -> bool:
         and survey.water_union.intersects(line)
         and float(line.intersection(survey.water_union).length) > MIN_BRIDGE_LEN_M
     )
-    return not (hits_reserve or hits_water)
+    if hits_reserve or hits_water:
+        return False
+    return not _line_crosses_sheer_cliff(line, survey)
+
+
+def _line_crosses_sheer_cliff(line: LineString, survey: _GridSurvey) -> bool:
+    if not survey.has_sheer_cliff or survey.glacier_regime is GlacierRegime.SUBGLACIAL:
+        return False
+    length = float(line.length)
+    if length <= MIN_BRIDGE_LEN_M:
+        return False
+    grid = survey.grid
+    step = grid.step
+    samples = max(2, ceil(length / max(0.5 * step, 1.0)))
+    x0 = float(grid.x.item(0))
+    y0 = float(grid.y.item(0))
+    rows, cols = survey.shape
+    for idx in range(1, samples):
+        pt = line.interpolate(idx / samples, normalized=True)
+        col = min(max(round((float(pt.x) - x0) / step), 0), cols - 1)
+        row = min(max(round((float(pt.y) - y0) / step), 0), rows - 1)
+        if bool(survey.sheer_cliff_mask.item(row, col)):
+            return True
+    return False
 
 
 __all__ = ["DEFAULT_BRIDGE_SPAN_M", "WaysOptions", "route_ways"]

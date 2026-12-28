@@ -48,6 +48,7 @@ from atlas.generation.copperhead.products.cultures.people import Cultures
 from atlas.generation.copperhead.products.ice import Ice as IceProduct
 from atlas.generation.copperhead.products.ice import Instructions, Pin
 from atlas.generation.copperhead.products.landforms import Feature
+from atlas.generation.copperhead.products.monuments import Monuments
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.settlements import Settlements
@@ -92,6 +93,7 @@ _URBAN_WORK_PREVIEW: dict[WorkKind, str] = {
     WorkKind.WALL: "cityWall",
     WorkKind.PARK: "park",
     WorkKind.RESERVATION: "cityPlace",
+    WorkKind.MONUMENT: "great-work",
 }
 
 
@@ -153,6 +155,9 @@ def stage_preview_features(
         yield item, owner, label, None
     for item, owner, label in urban_features(w):
         yield item, owner, label, None
+    if monuments := w.find(Monuments):
+        for item in addressable(monuments.places):
+            yield item, str(Owner.REGIONAL_PLACES), "great-work", None
 
 
 def water_features(

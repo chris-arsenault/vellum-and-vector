@@ -46,24 +46,26 @@ def survey(r: Subject[River], bed: Ground, controls: RiverWork) -> Profile:
         fixed |= bed.protected.ravel()[indices]
     width, depth = reach.dimensions
     cut = lowering(width, reach.gradient, controls.incision)
-    level = np.maximum(0, raw - np.where(frozen | fixed, 0.0, cut))
+    level = np.maximum(np.minimum(raw, 0.0), raw - np.where(frozen | fixed, 0.0, cut))
     if r.pinned:
         level[[0, -1]] = raw[[0, -1]]
     return Profile(xy, along, cell_m, raw, level, level - depth, frozen, fixed)
 
 
 def fit(profile: Profile, start: float, end: float) -> Profile:
+    if start + GRADE_EPSILON_M < end:
+        first = tuple(map(float, profile.xy[0, :]))
+        last = tuple(map(float, profile.xy[-1, :]))
+        raise ValueError(
+            f"Conflicting river anchors {first} at {start:.2f} m to {last} at {end:.2f} m"
+        )
     levels = profile.level.copy()
     levels[0], levels[-1] = start, end
     locked = profile.fixed.copy()
     locked[[0, -1]] = True
-    for a, b in pairwise(map(int, np.flatnonzero(locked))):
-        if levels.item(a) + GRADE_EPSILON_M < levels.item(b):
-            first = tuple(map(float, profile.xy[a, :]))
-            last = tuple(map(float, profile.xy[b, :]))
-            raise ValueError(
-                f"Conflicting river anchors {first} at {levels.item(a):.2f} m to {last} at {levels.item(b):.2f} m"
-            )
+    pins = np.flatnonzero(locked)
+    levels[pins] = np.minimum(levels.item(0), np.maximum.accumulate(levels[pins][::-1])[::-1])
+    for a, b in pairwise(map(int, pins)):
         if b - a > 1:
             section = slice(a + 1, b)
             weights = profile.along[a + 2 : b + 1] - profile.along[a : b - 1]
@@ -88,6 +90,7 @@ class Junctions:
     def hold(self, cell: int, height: float) -> None:
         self.elevation[cell] = height
         self.fixed[cell] = True
+        self.lower[cell] = min(self.lower.item(cell), height)
 
     def connect(self, sections: dict[int, tuple[int, Profile]]) -> None:
         """Propagate downstream constraints first, then upstream ceilings."""
@@ -100,13 +103,10 @@ class Junctions:
                 locked = profile.level[profile.fixed]
                 self.lower[i] = max(
                     self.lower.item(end) + self.reserved.get(i, 0.0),
-                    locked.item(0) if locked.size else 0.0,
+                    float(locked.max()) if locked.size else -np.inf,
                 )
             if self.fixed[i]:
-                if self.elevation[i] + GRADE_EPSILON_M < self.lower[i]:
-                    raise ValueError(
-                        f"Locked river anchor {i} at {self.elevation[i]:.2f} m must descend to {self.lower[i]:.2f} m"
-                    )
+                self.elevation[i] = max(self.elevation.item(i), self.lower.item(i))
                 self.lower[i] = self.elevation[i]
             self.elevation[i] = max(self.elevation.item(i), self.lower.item(i))
         self.ceiling(order, sections)
@@ -137,7 +137,8 @@ def anchors(bed: Ground, boundary: Boundary, pools: Pools, reserved: dict[int, f
     labels = pools.graph.basins
     fixed = ocean | (labels > 0)
     height = np.where(labels > 0, pools.stages[labels], np.where(ocean, 0.0, np.inf))
-    nodes = Junctions(height, fixed, np.zeros_like(height), reserved, boundary.grades)
+    floor = np.minimum(0.0, np.where(fixed, height, bed.elevations))
+    nodes = Junctions(height, fixed, floor, reserved, boundary.grades)
     for cell, z in boundary.levels.items():
         if not fixed[cell]:
             nodes.hold(cell, z)

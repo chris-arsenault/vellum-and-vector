@@ -566,6 +566,21 @@ forbid_depend_on = [
 ]
 authorities = ["docs/design/copperhead.md"]
 
+[components."copperhead.processes.monuments"]
+role = "process"
+responsibility = "Site rare world-heritage wonder-scale monuments and preserve them across regional and city refinement."
+paths = ["python/src/atlas/generation/copperhead/processes/monuments.py"]
+exclude_paths = []
+public_contracts = ["atlas.generation.copperhead.processes.monuments"]
+may_depend_on = []
+forbid_depend_on = [
+    "copperhead.processes.world",
+    "copperhead.processes.stages",
+    "atlas.generation",
+    "atlas.generation.adapters",
+]
+authorities = ["docs/design/copperhead.md"]
+
 [components."copperhead.processes.provinces"]
 role = "process"
 responsibility = "Geological structure outcome: continental/marine crust partitions, deformation bands, and linked tectonic path systems."

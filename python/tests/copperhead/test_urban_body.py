@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import pi
+from math import cos, pi, sin
 from uuid import UUID
 
 import numpy as np
@@ -20,7 +20,18 @@ from atlas.generation.copperhead.catalogues.settlements import (
     SettlementTier,
     SiteSupports,
 )
-from atlas.generation.copperhead.catalogues.urban.controls import CityLayoutControls
+from atlas.generation.copperhead.catalogues.urban.controls import (
+    BODY_STEEP_BAR_GRADE,
+    CityLayoutControls,
+)
+from atlas.generation.copperhead.catalogues.urban.encounters import (
+    GlacierRegime,
+    cascade_profile,
+    ecosystem_profile,
+    glacier_profile,
+    magic_profile,
+    spring_profile,
+)
 from atlas.generation.copperhead.catalogues.water import BASIN, MEANDERING
 from atlas.generation.copperhead.families.settlements import known as known_settlement
 from atlas.generation.copperhead.grid import Grid
@@ -59,7 +70,7 @@ from atlas.generation.copperhead.products.magic import (
     Source,
     VeilLayer,
 )
-from atlas.generation.copperhead.products.realms import Way, Ways
+from atlas.generation.copperhead.products.realms import OVERLAND_WAY_KINDS, Way, Ways
 from atlas.generation.copperhead.products.settlements import Settlement, Settlements
 from atlas.generation.copperhead.products.shores import Arm, Mouth
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
@@ -68,6 +79,7 @@ from atlas.generation.copperhead.products.urban import (
     CityEnvironment,
     CityGround,
     CityTerrain,
+    SiteEncounter,
 )
 from atlas.generation.copperhead.products.water import Drainage, Exchange, Lake, River, Water
 from atlas.generation.copperhead.scale import Bounds, Quality, Scale
@@ -130,25 +142,34 @@ def _make_layer_occurrence(
     return {uid: Occurrence(subj, grid, pattern)}
 
 
+@dataclass(frozen=True)
+class _WayAttrs:
+    """Traffic, quality and goods payload for synthetic test ways."""
+
+    traffic: float = 60.0
+    quality: float = 0.8
+    goods: tuple[str, ...] = ("grain", "cloth")
+
+
 def _make_way(
     tag: str,
     kind: WayKind,
     geom: Geometry,
-    first: UUID,
-    second: UUID,
+    endpoints: tuple[UUID, UUID],
+    attrs: _WayAttrs = _WayAttrs(),
 ) -> Subject[Way]:
     uid = identity(TEST_SEED, f"way/{tag}")
     way = Way(
         id=uid,
-        first=first,
-        second=second,
+        first=endpoints[0],
+        second=endpoints[1],
         kind=kind,
         length_km=geom.length / 1000.0,
         travel_days=1.0,
         return_days=1.0,
-        traffic=60.0,
-        quality=0.8,
-        goods=("grain", "cloth"),
+        traffic=attrs.traffic,
+        quality=attrs.quality,
+        goods=attrs.goods,
     )
     centre = geom.centroid
     return Subject(uid, centre, Radii(geom.length, geom.length), way, body=geom)
@@ -328,6 +349,13 @@ class _SyntheticGroundSpec:
     mean_temp_c: float = 15.0
     water_polygons: tuple[Geometry, ...] = ()
     neighbor_exclusions: tuple[Geometry, ...] = ()
+    glacier_regime: GlacierRegime = GlacierRegime.NONE
+    encounters: tuple[SiteEncounter, ...] = ()
+    hard_exclusions: tuple[Geometry, ...] = ()
+    preserved_groves: tuple[Geometry, ...] = ()
+    spring_points: tuple[XY, ...] = ()
+    cascade_points: tuple[XY, ...] = ()
+    meltwater_points: tuple[XY, ...] = ()
 
 
 def _direct_ground(
@@ -345,6 +373,9 @@ def _direct_ground(
             return np.asarray(ov[name], dtype=np.float64)
         return np.full(shape, default, dtype=np.float64)
 
+    def opt_field(name: str) -> Field | None:
+        return np.asarray(ov[name], dtype=np.float64) if name in ov else None
+
     dry = np.asarray(ov["dry_mask"], dtype=bool) if "dry_mask" in ov else np.ones(shape, dtype=bool)
     terrain = CityTerrain(
         grid=grid,
@@ -353,6 +384,9 @@ def _direct_ground(
         dry_mask=dry,
         water_distance_m=field("water_distance_m", 10_000.0),
         ocean_distance_m=field("ocean_distance_m", 10_000.0),
+        ice_thickness_m=opt_field("ice_thickness_m"),
+        glacier_regime=spec.glacier_regime,
+        storm_exposure=opt_field("storm_exposure"),
     )
     environment = CityEnvironment(
         grid=grid,
@@ -363,6 +397,7 @@ def _direct_ground(
         aridity=field("aridity", spec.aridity),
         mean_temp_c=field("mean_temp_c", spec.mean_temp_c),
         wind_xy=(3.0, 1.0),
+        fungal=opt_field("fungal"),
     )
     civic = CityCivicFields(
         grid=grid,
@@ -380,6 +415,12 @@ def _direct_ground(
         water_polygons=spec.water_polygons,
         neighbor_exclusions=spec.neighbor_exclusions,
         selection_bounds=spec.bounds,
+        encounters=spec.encounters,
+        hard_exclusions=spec.hard_exclusions,
+        preserved_groves=spec.preserved_groves,
+        spring_points=spec.spring_points,
+        cascade_points=spec.cascade_points,
+        meltwater_points=spec.meltwater_points,
     )
 
 
@@ -472,13 +513,23 @@ def test_build_city_ground_edts_magic_and_multimodal_approaches() -> None:
     settlements = Settlements(places=Family(subjects=(city, neighbor)))
 
     all_kinds = tuple(WayKind)
+    # Place the 4 overland ways on cardinal bearings (90 deg apart) and 4 non-overland on diagonals.
     way_subjects = tuple(
         _make_way(
             kind.value,
             kind,
-            LineString([(CITY_CENTER[0] - 2_500.0 + i * 250.0, 2_200.0), CITY_CENTER]),
-            city.id,
-            neighbor.id,
+            LineString(
+                [
+                    (
+                        CITY_CENTER[0]
+                        + 2_800.0 * cos(0.5 * pi * (i % 4) + (0.25 * pi if i >= 4 else 0.0)),
+                        CITY_CENTER[1]
+                        + 2_800.0 * sin(0.5 * pi * (i % 4) + (0.25 * pi if i >= 4 else 0.0)),
+                    ),
+                    CITY_CENTER,
+                ]
+            ),
+            (city.id, neighbor.id),
         )
         for i, kind in enumerate(all_kinds)
     )
@@ -861,15 +912,13 @@ def test_delta_mouth_arms_dry_arroyo_air_change_and_non_incident_sea_lane() -> N
         "passing-ocean",
         WayKind.OCEAN_LANE,
         LineString([(1_000.0, 5_000.0), (11_000.0, 5_000.0)]),
-        other_a.id,
-        other_b.id,
+        (other_a.id, other_b.id),
     )
     incident_sea_lane = _make_way(
         "local-coastal",
         WayKind.COASTAL_LANE,
         LineString([(2_000.0, 5_000.0), CITY_CENTER]),
-        city.id,
-        other_a.id,
+        (city.id, other_a.id),
     )
     social = CitySocialInputs(
         Settlements(Family(subjects=(city, other_a, other_b))),
@@ -947,3 +996,483 @@ def test_offshore_islet_anchor_spills_onto_nearby_mainland_shore() -> None:
     # Without spillover, body collapses to the ~0.015 km2 islet; with spillover it fills mainland.
     assert body.area_m2 > 5_000_000.0
     assert len(body.dry_banks) >= 2
+
+
+def test_approach_consolidation_bundles_parallel_rays_and_drops_distant_bypasses() -> None:
+    """Narrow-bearing parallel overland rays consolidate into trunk corridors and drop far bypasses."""
+    scale = Scale(bounds=WORLD_BOUNDS, quality=Quality.STANDARD, cylindrical=False, latitudes=None)
+    base_grid = Grid.cover(WORLD_BOUNDS, 250.0)
+    heights = np.full((len(base_grid.y), len(base_grid.x)), 30.0, dtype=np.float64)
+    continents = Continents(
+        seed=TEST_SEED,
+        scale=scale,
+        land=(Landmass(identity(TEST_SEED, "plain"), box(*WORLD_BOUNDS)),),
+    )
+    thermal, moisture, atmosphere = _make_climate(base_grid, scale)
+    physical = CityPhysicalInputs(
+        Surface(base_grid, heights),
+        continents,
+        _make_water(base_grid),
+        _make_ecosystems(base_grid, _cover_index("grass")),
+        CityClimateInputs(thermal, moisture, atmosphere),
+    )
+
+    city = _make_settlement("hub", CITY_CENTER, population=25_000, density_km2=10_000.0)
+    other_a = _make_settlement("town-a", (1_000.0, 5_000.0))
+    other_b = _make_settlement("town-b", (9_000.0, 5_000.0))
+
+    # Three tight bundles of 4 parallel overland rays each (12 total, 5-15 deg apart per bundle).
+    bundle_angles_deg = (
+        (0.0, 6.0, 12.0, -7.0),
+        (125.0, 132.0, 139.0, 118.0),
+        (240.0, 248.0, 255.0, 233.0),
+    )
+    way_list: list[Subject[Way]] = []
+    primary_ids: list[UUID] = []
+    for b_idx, angles in enumerate(bundle_angles_deg):
+        for r_idx, deg in enumerate(angles):
+            rad = deg * pi / 180.0
+            outer = (CITY_CENTER[0] + 4_500.0 * cos(rad), CITY_CENTER[1] + 4_500.0 * sin(rad))
+            way = _make_way(
+                f"bundle-{b_idx}-{r_idx}",
+                WayKind.IMPERIAL_HIGHWAY if r_idx == 0 else WayKind.TRADE_ROAD,
+                LineString([outer, CITY_CENTER]),
+                (city.id, other_a.id),
+                _WayAttrs(
+                    traffic=120.0 - 20.0 * r_idx,
+                    quality=0.9 - 0.1 * r_idx,
+                    goods=(f"good-{b_idx}-{r_idx}",),
+                ),
+            )
+            way_list.append(way)
+            if r_idx == 0:
+                primary_ids.append(way.id)
+
+    # Two distant non-incident bypass roads passing ~1.8 km outside city center (> 1.25 * radius).
+    far_bypass_north = _make_way(
+        "far-bypass-north",
+        WayKind.COUNTRY_ROAD,
+        LineString([(1_000.0, 6_800.0), (9_000.0, 6_800.0)]),
+        (other_a.id, other_b.id),
+        _WayAttrs(traffic=200.0, goods=("bypass-contraband",)),
+    )
+    far_bypass_south = _make_way(
+        "far-bypass-south",
+        WayKind.TRADE_ROAD,
+        LineString([(1_000.0, 3_200.0), (9_000.0, 3_200.0)]),
+        (other_a.id, other_b.id),
+        _WayAttrs(traffic=180.0, goods=("bypass-ore",)),
+    )
+    # Non-overland incident coastal lane stays untouched.
+    coastal = _make_way(
+        "coastal-in",
+        WayKind.COASTAL_LANE,
+        LineString([(1_000.0, 5_000.0), CITY_CENTER]),
+        (city.id, other_a.id),
+        _WayAttrs(traffic=80.0, goods=("salted-fish",)),
+    )
+    way_list.extend((far_bypass_north, far_bypass_south, coastal))
+
+    social = CitySocialInputs(
+        Settlements(Family(subjects=(city, other_a, other_b))),
+        Ways(Family(subjects=tuple(way_list))),
+        _make_civilization(base_grid),
+    )
+    ground = build_city_ground(city, WORLD_BOUNDS, physical, social, CityMagicInputs())
+
+    overland = [app for app in ground.approaches if app.way_kind in OVERLAND_WAY_KINDS]
+    non_overland = [app for app in ground.approaches if app.way_kind not in OVERLAND_WAY_KINDS]
+
+    # 12 parallel rays + 2 distant bypasses collapse cleanly into 3 trunk corridors.
+    assert len(overland) == 3
+    assert {app.way_id for app in overland} == set(primary_ids)
+    assert len(non_overland) == 1
+    assert non_overland[0].way_id == coastal.id
+
+    # Distant bypass roads and their goods are completely excluded.
+    all_goods = {g for app in ground.approaches for g in app.goods}
+    assert "bypass-contraband" not in all_goods
+    assert "bypass-ore" not in all_goods
+
+    # Combined traffic and union of goods are preserved on each consolidated trunk.
+    grid_box = box(
+        float(ground.grid.x.item(0)) - 0.5 * ground.step_m,
+        float(ground.grid.y.item(0)) - 0.5 * ground.step_m,
+        float(ground.grid.x.item(-1)) + 0.5 * ground.step_m,
+        float(ground.grid.y.item(-1)) + 0.5 * ground.step_m,
+    )
+    for app in overland:
+        assert app.traffic > 120.0
+        assert len(app.goods) == 4
+        # Entry point cleanly reaches the outer window edge rather than terminating mid-grid.
+        assert Point(app.entry_point).distance(grid_box.boundary) <= ground.step_m
+
+
+def test_form_body_fills_small_dry_interior_holes_while_keeping_lakes_and_cliffs_open() -> None:
+    """Small accidental dry pockets inside body are filled; real lakes and sheer cliffs stay open."""
+    bounds: Bounds = (0.0, 0.0, 4_000.0, 4_000.0)
+    grid = Grid.cover(bounds, 40.0)
+    x, y = grid.points()
+
+    # City center at (2000, 2000), large enough to enclose three interior features:
+    # 1) Small dry unfavored pocket at (2320, 2000) (mild slope + extreme wetness/hazard -> wrapped around)
+    # 2) Real pond/lake at (1680, 2000) in water_polygons & dry_mask=False
+    # 3) Genuine steep cliff crag at (2000, 2320) with slope >= BODY_STEEP_BAR_GRADE (0.85)
+    dry_pocket = ((x - 2_320.0) ** 2 + (y - 2_000.0) ** 2) <= 95.0**2
+    lake_poly = Point(1_680.0, 2_000.0).buffer(95.0)
+    lake_mask = ((x - 1_680.0) ** 2 + (y - 2_000.0) ** 2) <= 95.0**2
+    cliff_mask = ((x - 2_000.0) ** 2 + (y - 2_320.0) ** 2) <= 115.0**2
+
+    slope = np.where(cliff_mask, 1.10, np.where(dry_pocket, 0.72, 0.02))
+    wetness = np.where(dry_pocket, 1.0, 0.03)
+    hazard = np.where(dry_pocket, 1.0, 0.02)
+    dry_mask = ~lake_mask
+
+    settlement = _make_settlement(
+        "crater-test", (2_000.0, 2_000.0), population=55_000, density_km2=10_000.0
+    )
+    ground = _direct_ground(
+        settlement.id,
+        _SyntheticGroundSpec(bounds=bounds, step_m=40.0, water_polygons=(lake_poly,)),
+        overrides={
+            "dry_mask": dry_mask,
+            "slope": slope,
+            "wetness": wetness,
+            "hazard": hazard,
+        },
+    )
+    body = form_body(ground, settlement, CityLayoutControls(), TEST_SEED)
+
+    assert not body.geometry.is_empty
+    # Small dry pocket inside the city body is cleanly closed.
+    assert body.covers((2_320.0, 2_000.0))
+    # Real lake stays open (zero water encroachment).
+    assert not body.covers((1_680.0, 2_000.0))
+    assert body.geometry.intersection(lake_poly).area < 1.0
+    # Genuine sheer cliff crag (slope >= BODY_STEEP_BAR_GRADE) stays open.
+    assert not body.covers((2_000.0, 2_320.0))
+
+
+def test_deep_canyon_sheer_walls_keep_body_on_canyon_floor() -> None:
+    """Sheer 260 m canyon cliffs block vertical teleporting and stretch body along the floor."""
+    bounds: Bounds = (0.0, 0.0, 6_000.0, 4_000.0)
+    grid = Grid.cover(bounds, 50.0)
+    _, y = grid.points()
+
+    # Flat canyon floor y in (1750, 2250); sheer 260 m cliff walls at [1550, 1750] and [2250, 2450];
+    # broad flat upper plateaus beyond y <= 1550 and y >= 2450.
+    in_cliff = ((y >= 1_550.0) & (y <= 1_750.0)) | ((y >= 2_250.0) & (y <= 2_450.0))
+    on_plateau = (y < 1_550.0) | (y > 2_450.0)
+    height = np.where(on_plateau, 270.0, np.where(in_cliff, 140.0, 10.0))
+    slope = np.where(in_cliff, BODY_STEEP_BAR_GRADE + 0.55, 0.02)
+
+    settlement = _make_settlement(
+        "canyon-city", (3_000.0, 2_000.0), population=36_000, density_km2=10_000.0
+    )
+    ground = _direct_ground(
+        settlement.id,
+        _SyntheticGroundSpec(bounds=bounds, step_m=50.0),
+        overrides={"height": height, "slope": slope},
+    )
+    body = form_body(ground, settlement, CityLayoutControls(), TEST_SEED)
+
+    assert not body.geometry.is_empty
+    assert body.covers((3_000.0, 2_000.0))
+    north_plateau = box(0.0, 2_450.0, 6_000.0, 4_000.0)
+    south_plateau = box(0.0, 0.0, 6_000.0, 1_550.0)
+    # Zero teleportation onto the 260 m plateaus above the sheer canyon walls.
+    assert body.geometry.intersection(north_plateau).area == 0.0
+    assert body.geometry.intersection(south_plateau).area == 0.0
+    west, south, east, north = body.geometry.bounds
+    assert (east - west) > 2.0 * (north - south)
+    assert "slope-deflection" in body.causes
+
+    # Fallback: if the settlement centre itself sits on steep ground, body is never empty.
+    perched = _make_settlement("cliff-perch", (3_000.0, 2_350.0), population=12_000)
+    perched_ground = _direct_ground(
+        perched.id,
+        _SyntheticGroundSpec(bounds=bounds, step_m=50.0),
+        overrides={"height": height, "slope": np.full_like(slope, BODY_STEEP_BAR_GRADE + 0.3)},
+    )
+    perched_body = form_body(perched_ground, perched, CityLayoutControls(), TEST_SEED)
+    assert not perched_body.geometry.is_empty
+    assert perched_body.area_m2 > 0.0
+
+
+def test_hard_exclusions_carved_out_and_never_refilled_by_hole_filling() -> None:
+    """Glacier terminus, veil opening, plunge pool and fire vent stay strictly excluded."""
+    bounds: Bounds = (0.0, 0.0, 4_000.0, 4_000.0)
+    glacier_face = Point(2_000.0, 2_380.0).buffer(110.0)
+    veil_eye = Point(2_340.0, 2_000.0).buffer(95.0)
+    plunge_pool = Point(1_660.0, 2_000.0).buffer(95.0)
+    fire_vent = Point(2_000.0, 1_640.0).buffer(95.0)
+    hard_exclusions = (glacier_face, veil_eye, plunge_pool, fire_vent)
+    encounters = (
+        SiteEncounter(
+            "glacier",
+            "glacier:terminus",
+            glacier_face,
+            0.9,
+            glacier_profile("glacier", GlacierRegime.TERMINUS),
+        ),
+        SiteEncounter("magic", "veil:opening", veil_eye, 0.9, magic_profile("veil", "opening")),
+        SiteEncounter("cascade", "waterfall", plunge_pool, 0.9, cascade_profile("waterfall")),
+        SiteEncounter("magic", "fire:vent", fire_vent, 0.9, magic_profile("fire", "vent")),
+    )
+
+    settlement = _make_settlement(
+        "rift-haven", (2_000.0, 2_000.0), population=60_000, density_km2=10_000.0
+    )
+    ground = _direct_ground(
+        settlement.id,
+        _SyntheticGroundSpec(
+            bounds=bounds,
+            step_m=40.0,
+            encounters=encounters,
+            hard_exclusions=hard_exclusions,
+        ),
+    )
+    body = form_body(ground, settlement, CityLayoutControls(), TEST_SEED)
+
+    assert not body.geometry.is_empty
+    assert body.covers((2_000.0, 2_000.0))
+    for excl in hard_exclusions:
+        assert body.geometry.intersection(excl).area == 0.0
+        rep = excl.representative_point()
+        assert not body.covers((float(rep.x), float(rep.y)))
+    for cause in ("glacier-terminus", "veil-opening", "waterfall-brink", "ember-vent"):
+        assert cause in body.causes
+
+
+def test_fungal_canopy_groves_oasis_springs_and_storm_exposure_shape_body() -> None:
+    """Dense fungal groves deflect growth, arid springs tighten oases, storms shift leeward."""
+    bounds: Bounds = (0.0, 0.0, 4_000.0, 4_000.0)
+    grid = Grid.cover(bounds, 50.0)
+    x, _ = grid.points()
+    center: XY = (2_000.0, 2_000.0)
+
+    # 1) Dense giant fungal groves east of center vs lighter clearing west of center.
+    east_grove = box(2_120.0, 1_550.0, 2_900.0, 2_450.0)
+    fungal_field = np.where(x >= 2_100.0, 0.88, 0.35)
+    fungal_city = _make_settlement("spore-haven", center, population=24_000, density_km2=10_000.0)
+    fungal_ground = _direct_ground(
+        fungal_city.id,
+        _SyntheticGroundSpec(
+            bounds=bounds,
+            step_m=50.0,
+            encounters=(
+                SiteEncounter(
+                    "ecosystem", "mushroom", east_grove, 0.9, ecosystem_profile("mushroom")
+                ),
+            ),
+            preserved_groves=(east_grove,),
+        ),
+        overrides={"fungal": fungal_field},
+    )
+    fungal_body = form_body(fungal_ground, fungal_city, CityLayoutControls(), TEST_SEED)
+    west_clearing = box(1_100.0, 1_550.0, 1_880.0, 2_450.0)
+    assert fungal_body.geometry.centroid.x < center[0] - 60.0
+    assert fungal_body.geometry.intersection(west_clearing).area > (
+        fungal_body.geometry.intersection(east_grove).area * 1.4
+    )
+    assert _compactness(fungal_body.geometry) < 0.92
+    assert "fungal-clearings" in fungal_body.causes
+
+    # 2) Arid desert spring oasis pulls growth tightly around the irrigated spring point.
+    spring_pt: XY = (2_280.0, 2_000.0)
+    oasis_city = _make_settlement("oasis-town", center, population=18_000, density_km2=10_000.0)
+    oasis_ground = _direct_ground(
+        oasis_city.id,
+        _SyntheticGroundSpec(
+            bounds=bounds,
+            step_m=50.0,
+            aridity=0.88,
+            mean_temp_c=30.0,
+            encounters=(
+                SiteEncounter(
+                    "spring", "resurgence", Point(spring_pt), 0.95, spring_profile("resurgence")
+                ),
+            ),
+            spring_points=(spring_pt,),
+        ),
+    )
+    barren_ground = _direct_ground(
+        oasis_city.id,
+        _SyntheticGroundSpec(bounds=bounds, step_m=50.0, aridity=0.88, mean_temp_c=30.0),
+    )
+    oasis_body = form_body(oasis_ground, oasis_city, CityLayoutControls(), TEST_SEED)
+    barren_body = form_body(barren_ground, oasis_city, CityLayoutControls(), TEST_SEED)
+    assert oasis_body.geometry.centroid.x > barren_body.geometry.centroid.x + 60.0
+    assert "oasis-spring" in oasis_body.causes
+
+    # 3) Storm-battered western headland shifts coastal city into sheltered eastern leeward cove.
+    storm_field = np.clip((2_200.0 - x) / 600.0, 0.0, 1.0)
+    storm_city = _make_settlement("leeward-port", center, population=20_000, density_km2=10_000.0)
+    storm_ground = _direct_ground(
+        storm_city.id,
+        _SyntheticGroundSpec(bounds=bounds, step_m=50.0),
+        overrides={"storm_exposure": storm_field},
+    )
+    calm_ground = _direct_ground(
+        storm_city.id,
+        _SyntheticGroundSpec(bounds=bounds, step_m=50.0),
+    )
+    storm_body = form_body(storm_ground, storm_city, CityLayoutControls(), TEST_SEED)
+    calm_body = form_body(calm_ground, storm_city, CityLayoutControls(), TEST_SEED)
+    assert storm_body.geometry.centroid.x > calm_body.geometry.centroid.x + 50.0
+    assert "storm-shelter" in storm_body.causes
+
+
+def test_glacier_regimes_produce_distinct_body_shapes_and_causes() -> None:
+    """TERMINUS, ON_ICE and SUBGLACIAL regimes yield distinct geometries and regime causes."""
+    bounds: Bounds = (0.0, 0.0, 4_000.0, 4_000.0)
+    grid = Grid.cover(bounds, 50.0)
+    x, y = grid.points()
+    center: XY = (2_000.0, 2_000.0)
+    city = _make_settlement("frost-hold", center, population=24_000, density_km2=10_000.0)
+
+    # 1) TERMINUS: ice front blocks north (y >= 2200) while meltwater portal pulls east.
+    ice_front = box(0.0, 2_200.0, 4_000.0, 4_000.0)
+    terminus_ground = _direct_ground(
+        city.id,
+        _SyntheticGroundSpec(
+            bounds=bounds,
+            step_m=50.0,
+            mean_temp_c=-6.0,
+            glacier_regime=GlacierRegime.TERMINUS,
+            encounters=(
+                SiteEncounter(
+                    "glacier",
+                    "glacier:terminus",
+                    ice_front,
+                    0.9,
+                    glacier_profile("glacier", GlacierRegime.TERMINUS),
+                ),
+            ),
+            hard_exclusions=(ice_front,),
+            meltwater_points=((2_550.0, 1_950.0),),
+        ),
+    )
+    terminus_body = form_body(terminus_ground, city, CityLayoutControls(), TEST_SEED)
+    assert terminus_body.geometry.intersection(ice_front).area == 0.0
+    assert terminus_body.geometry.centroid.y < 2_000.0
+    assert "glacier-terminus" in terminus_body.causes
+
+    # 2) ON_ICE: crevasse shear zone east of x=2200 pushes compact thermal body onto flat ice west.
+    crevasse_slope = np.where(x >= 2_200.0, 0.45, 0.02)
+    on_ice_ground = _direct_ground(
+        city.id,
+        _SyntheticGroundSpec(
+            bounds=bounds,
+            step_m=50.0,
+            mean_temp_c=-12.0,
+            glacier_regime=GlacierRegime.ON_ICE,
+            encounters=(
+                SiteEncounter(
+                    "glacier",
+                    "glacier:on-ice",
+                    box(*bounds),
+                    0.9,
+                    glacier_profile("glacier", GlacierRegime.ON_ICE),
+                ),
+            ),
+        ),
+        overrides={"slope": crevasse_slope, "ice_thickness_m": np.full_like(x, 120.0)},
+    )
+    on_ice_body = form_body(on_ice_ground, city, CityLayoutControls(), TEST_SEED)
+    assert on_ice_body.geometry.centroid.x < center[0] - 40.0
+    assert "glacier-top" in on_ice_body.causes
+
+    # 3) SUBGLACIAL: tunnels beneath steep overlying ice (slope >= BODY_STEEP_BAR_GRADE)
+    #    toward a thick-ice basal meltwater portal at (2350, 2350).
+    steep_overburden = np.where(y >= 2_100.0, BODY_STEEP_BAR_GRADE + 0.35, 0.03)
+    thick_ice = np.where(y >= 2_100.0, 160.0, 60.0)
+    subglacial_ground = _direct_ground(
+        city.id,
+        _SyntheticGroundSpec(
+            bounds=bounds,
+            step_m=50.0,
+            mean_temp_c=-14.0,
+            glacier_regime=GlacierRegime.SUBGLACIAL,
+            encounters=(
+                SiteEncounter(
+                    "glacier",
+                    "glacier:subglacial",
+                    box(*bounds),
+                    0.95,
+                    glacier_profile("glacier", GlacierRegime.SUBGLACIAL),
+                ),
+            ),
+            meltwater_points=((2_300.0, 2_320.0),),
+        ),
+        overrides={"slope": steep_overburden, "ice_thickness_m": thick_ice},
+    )
+    subglacial_body = form_body(subglacial_ground, city, CityLayoutControls(), TEST_SEED)
+    # Unlike non-subglacial regimes, subglacial caverns expand directly beneath the steep ice slope.
+    assert subglacial_body.geometry.centroid.y > terminus_body.geometry.centroid.y + 150.0
+    assert subglacial_body.geometry.bounds[3] > 2_250.0
+    assert "subglacial-cavern" in subglacial_body.causes
+    # Distinct shapes across all three regimes.
+    assert terminus_body.geometry.symmetric_difference(on_ice_body.geometry).area > 100_000.0
+    assert on_ice_body.geometry.symmetric_difference(subglacial_body.geometry).area > 100_000.0
+
+
+def test_open_crossroads_breathes_wider_and_diffuses_along_roads_vs_compact_fortress() -> None:
+    """Unconstrained fertile crossroads breathes wider with road ribbons than a compact fortress."""
+    bounds: Bounds = (0.0, 0.0, 6_000.0, 6_000.0)
+    center: XY = (3_000.0, 3_000.0)
+    grid = Grid.cover(bounds, 50.0)
+    x, y = grid.points()
+    # Two perpendicular regional highways crossing at center (E-W and N-S).
+    road_dist = np.minimum(np.abs(x - center[0]), np.abs(y - center[1]))
+
+    open_city = _make_settlement(
+        "verdant-crossroads",
+        center,
+        population=24_000,
+        density_km2=10_000.0,
+        built_character="terraced garden wards along radial trade highways",
+    )
+    fortress_uid = identity(TEST_SEED, "settlement/iron-keep")
+    fortress_domain = Settlement(
+        id=fortress_uid,
+        name="Iron Keep",
+        tier=SettlementTier.CITY,
+        role=SettlementRole.FORTRESS,
+        secondary_roles=(),
+        population=24_000,
+        density_km2=10_000.0,
+        urban_capable=True,
+        catchment_km=25.0,
+        supports=SiteSupports(defense=0.9),
+        causes=(),
+        built_character="curtain wall citadel and compact barracks",
+    )
+    fortress_city = known_settlement(fortress_domain, Point(center[0], center[1]), pinned=False)
+
+    open_ground = _direct_ground(
+        open_city.id,
+        _SyntheticGroundSpec(bounds=bounds, step_m=50.0, aridity=0.15, mean_temp_c=16.0),
+        overrides={
+            "fertility": np.full_like(x, 0.85),
+            "road_distance_m": road_dist,
+        },
+    )
+    fortress_ground = _direct_ground(
+        fortress_city.id,
+        _SyntheticGroundSpec(bounds=bounds, step_m=50.0, aridity=0.15, mean_temp_c=16.0),
+        overrides={
+            "fertility": np.full_like(x, 0.85),
+            "road_distance_m": np.full_like(x, 10_000.0),
+        },
+    )
+
+    open_body = form_body(open_ground, open_city, CityLayoutControls(), TEST_SEED)
+    fort_body = form_body(fortress_ground, fortress_city, CityLayoutControls(), TEST_SEED)
+
+    # Open fertile crossroads breathes significantly larger than a compact fortress of identical pop.
+    assert open_body.area_m2 > fort_body.area_m2 * 1.25
+    # Road-corridor ribbon diffusion produces a clearly non-circular starry silhouette.
+    assert _compactness(open_body.geometry) < 0.78
+    west, south, east, north = open_body.geometry.bounds
+    assert max(east - west, north - south) > 2.3 * open_body.characteristic_radius_m

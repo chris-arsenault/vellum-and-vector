@@ -40,7 +40,7 @@ from atlas.generation.copperhead.products.realms import OVERLAND_WAY_KINDS, Way
 from atlas.generation.copperhead.products.settlements import Settlement
 from atlas.generation.copperhead.subjects import Subject
 
-from .courses import Courses, Edge, Path, edge, edges, on_chart
+from .courses import SHORTEST, Courses, Edge, Path, edge, edges, on_chart
 from .rivers import LOADING_M, VISIT_M, Reach, Rivers, Tip, carriage, reaches
 from .seas import Seas, moored, split_at
 from .voyages import HARBOUR_M, Harbours, Voyages
@@ -776,7 +776,7 @@ class Roads:
         crossed: set[int] = set()
         for line in self.known_lanes:
             for part in runs(line.intersection(self.frame)):
-                along = geo.get_coordinates(part.segmentize(self.grid.step))
+                along = sampled(part, self.grid.step)
                 cells, inside = self.survey.cells_at(along[:, 0], along[:, 1])
                 met = names.ravel()[water.ravel()[cells[inside]]]
                 if met.size:
@@ -829,7 +829,7 @@ class Roads:
         """The nearest open water to each cell, in the one sea that a ship crosses here."""
         names, _ = self.seas.bodies
         water, _ = self.seas.offing(self.sailing_water)
-        along = geo.get_coordinates(LineString(line).segmentize(self.grid.step))
+        along = sampled(line, self.grid.step)
         cells, inside = self.survey.cells_at(along[:, 0], along[:, 1])
         met = names.ravel()[water.ravel()[cells[inside]]]
         if not met.size:
@@ -848,6 +848,7 @@ class Roads:
             LineString(leg)
             for piece in runs(way.geometry)
             for leg in split_at(np.array(piece.coords), stops, self.survey.period)
+            if len(leg) >= SHORTEST
         ]
         inside = [geo.clip_by_rect(leg, *self.frame.bounds) for leg in legs]
         for part in (p for shape in inside for p in runs(shape)):
@@ -896,7 +897,7 @@ class Roads:
             ]
             if ends[0] is not None and ends[1] is not None:
                 loose = (firm[0] is None, firm[1] is None)
-                along = geo.get_coordinates(part.segmentize(COUNTRY * self.grid.step))
+                along = sampled(part, COUNTRY * self.grid.step)
                 cells, inside = self.survey.cells_at(along[:, 0], along[:, 1])
                 country = self.country(cells[inside])
                 yield Errand(way.id, ends[0], ends[1], way.domain.traffic, loose, country)
@@ -1412,6 +1413,19 @@ def unbuilt(path: Path, roads: set[Edge]) -> list[Path]:
 
 def line_of(lines: Sequence[BaseGeometry]) -> BaseGeometry:
     return lines[0] if len(lines) == 1 else linemerge(runs(geo.union_all(list(lines))))
+
+
+def sampled(line: LineString | Field, step: float) -> Field:
+    """Coordinates along a line at no more than step apart, handling degenerate lines."""
+    if isinstance(line, LineString):
+        coords: Field = np.asarray(geo.get_coordinates(line), dtype=np.float64)
+        if line.is_empty or coords.shape[0] < SHORTEST or line.length <= 0.0:
+            return coords
+        return np.asarray(geo.get_coordinates(line.segmentize(step)), dtype=np.float64)
+    coords = np.asarray(line, dtype=np.float64).reshape(-1, 2)
+    if coords.shape[0] < SHORTEST or not np.any(np.diff(coords, axis=0)):
+        return coords
+    return np.asarray(geo.get_coordinates(LineString(coords).segmentize(step)), dtype=np.float64)
 
 
 def runs(shape: BaseGeometry) -> list[LineString]:

@@ -10,22 +10,39 @@ from pydantic import ValidationError
 from shapely import LineString, Polygon, box
 
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
+from atlas.generation.copperhead.catalogues.ecosystems import WILDS
+from atlas.generation.copperhead.catalogues.glaciers import FORMS as GLACIER_FORMS
+from atlas.generation.copperhead.catalogues.landforms import impacts as impact_forms
+from atlas.generation.copperhead.catalogues.landforms.definition import Group, ReliefForm, Section
 from atlas.generation.copperhead.catalogues.realms import PolityForm, WayKind
+from atlas.generation.copperhead.catalogues.resources.sources import SOURCES as RESOURCE_SOURCES
 from atlas.generation.copperhead.catalogues.urban import (
+    CASCADE_PROFILES,
     CIVIC_ORDERS,
+    CLIMATE_OCEAN_PROFILES,
     DISTRICT_TRAITS,
     ECONOMIC_ROLES,
+    ECOSYSTEM_PROFILES,
+    GLACIER_PROFILES,
     HOTSPOTS,
+    LANDFORM_PROFILES,
+    MAGIC_PROFILES,
+    RESOURCE_PROFILES,
     SOCIAL_CHARACTERS,
+    SPRING_PROFILES,
     TYPICAL_CIVIC_GROUND,
     TYPICAL_DISTRICT_GROUND,
     TYPICAL_HOTSPOT_GROUND,
     TYPICAL_WORK_GROUND,
     URBAN_WORKS,
+    VALLEY_PROFILES,
+    WILDLIFE_PROFILES,
+    BodyModifier,
     CityLayoutControls,
     CityProgramControls,
     CivicEconomyGround,
     CivicGround,
+    CivicModifier,
     CivicOrder,
     ClimateMagicGround,
     CompletionState,
@@ -35,25 +52,40 @@ from atlas.generation.copperhead.catalogues.urban import (
     DistrictHistory,
     DistrictTrait,
     EconomicRole,
+    EncounterProfile,
+    GlacierRegime,
     HotspotGround,
     HotspotKind,
     OrderPosture,
     SiteGround,
     SocialCharacter,
+    UnhandledUrbanEncounterError,
     UrbanWorkKind,
+    WayModifier,
     WorkGround,
     blend_postures,
+    cascade_profile,
     civic_order_spec,
+    climate_ocean_profile,
     district_trait_spec,
     economic_role_spec,
+    ecosystem_profile,
     expected_major_works,
     expected_ward_count,
+    glacier_profile,
     hotspot_spec,
+    landform_profile,
+    magic_profile,
+    resource_profile,
     social_character_spec,
+    spring_profile,
     trait_for_craft,
     urban_work_spec,
+    valley_profile,
     ward_reach_m,
+    wildlife_profile,
 )
+from atlas.generation.copperhead.catalogues.wildlife import TRAITS as WILDLIFE_TRAITS
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.urban import (
     USE_CIVIC_PRECINCT,
@@ -81,6 +113,7 @@ from atlas.generation.copperhead.products.urban import (
     DistrictMix,
     DistrictProgram,
     ReservePlan,
+    SiteEncounter,
     WallsResult,
     WaysResult,
     WorkKind,
@@ -765,3 +798,382 @@ def test_urban_catalogues_are_table_and_weighing_compatible() -> None:
         odds = table.weigh(inputs.id, inputs.typical)
         assert len(odds) == len(table.rows)
         assert isclose(sum(item.share for item in odds), 1.0, abs_tol=1e-6)
+
+
+def test_glacier_water_and_landform_encounter_catalogues_cover_all_kinds() -> None:
+    # Glaciers (all Copperhead forms x all regimes)
+    for form in GLACIER_FORMS:
+        terminus = glacier_profile(form.key, GlacierRegime.TERMINUS)
+        assert terminus.is_hard_exclusion
+        assert terminus.anchors_walls
+        assert isclose(terminus.civic.fortify_pull, 0.35)
+        assert terminus.cause_label == "glacier-terminus"
+
+        on_ice = glacier_profile(form.key, GlacierRegime.ON_ICE)
+        assert not on_ice.is_hard_exclusion
+        assert isclose(on_ice.body.favor_mult, 0.90)
+        assert isclose(on_ice.civic.fortify_pull, 0.25)
+        assert isclose(on_ice.way.road_cost_mult, 1.15)
+        assert on_ice.cause_label == "glacier-top"
+
+        subglacial = glacier_profile(form.key, GlacierRegime.SUBGLACIAL)
+        assert not subglacial.is_hard_exclusion
+        assert isclose(subglacial.body.favor_mult, 1.25)
+        assert isclose(subglacial.civic.sacred_pull, 0.20)
+        assert isclose(subglacial.civic.fortify_pull, 0.45)
+        assert subglacial.anchors_walls
+        assert subglacial.cause_label == "subglacial-cavern"
+
+        assert glacier_profile(form.key, GlacierRegime.NONE).is_hard_exclusion
+    assert len(GLACIER_PROFILES) == len(GLACIER_FORMS) * len(GlacierRegime)
+
+    # Cascades
+    for drop_kind in ("waterfall", "cataract", "rapids"):
+        assert cascade_profile(drop_kind).civic.working_pull > 0.0
+    assert cascade_profile("waterfall").is_hard_exclusion
+    assert cascade_profile("waterfall").avoids_core
+    assert cascade_profile("cataract").is_hard_exclusion
+    assert not cascade_profile("rapids").is_hard_exclusion
+    assert len(CASCADE_PROFILES) == 3
+
+    # Springs
+    for spring_form in ("resurgence", "seep"):
+        plain = spring_profile(spring_form, greenwood=False)
+        green = spring_profile(spring_form, greenwood=True)
+        assert plain.is_preserved_grove
+        assert isclose(plain.body.favor_mult, 1.45)
+        assert isclose(plain.civic.garden_pull, 0.65)
+        assert green.civic.sacred_pull > plain.civic.sacred_pull
+        assert plain.cause_label == "oasis-spring"
+    assert len(SPRING_PROFILES) == 4
+
+    # Valleys
+    for valley_kind in ("alluvial-plain", "river-valley", "gorge", "canyon"):
+        assert valley_profile(valley_kind).cause_label
+    assert valley_profile("canyon").anchors_walls
+    assert valley_profile("gorge").anchors_walls
+    assert valley_profile("alluvial-plain").civic.garden_pull > 0.0
+    assert valley_profile("river-valley").civic.garden_pull > 0.0
+    assert len(VALLEY_PROFILES) == 4
+
+
+def test_landform_and_magic_encounter_catalogues_cover_all_kinds() -> None:
+    # All 5 landform groups & every Copperhead landform kind
+    assert {group for group, _ in LANDFORM_PROFILES} == {g.value for g in Group}
+    orogen_forms = {
+        ReliefForm.CORDILLERA,
+        ReliefForm.FOLD_BELT,
+        ReliefForm.FAULT_BLOCK,
+        ReliefForm.UPLAND_DOME,
+        ReliefForm.SPUR,
+    }
+    for relief_form in ReliefForm:
+        group = Group.OROGEN.value if relief_form in orogen_forms else Group.PLATFORM.value
+        assert landform_profile(group, relief_form.value).cause_label
+    for section in Section:
+        assert landform_profile(Group.STRUCTURE.value, section.value).anchors_walls
+    for volcanic_kind in (
+        "stratocone",
+        "shield",
+        "caldera",
+        "scoria_cone",
+        "cinder cone",
+        "seamount",
+        "stratovolcano",
+        "cone",
+        "dome",
+        "ring",
+        "scoria",
+    ):
+        vp = landform_profile(Group.VOLCANO.value, volcanic_kind)
+        assert vp.anchors_walls
+        assert vp.civic.working_pull > 0.0
+    for impact_kind in (
+        impact_forms.SIMPLE_BOWL.key,
+        impact_forms.TERRACED.key,
+        impact_forms.PEAK_RING.key,
+        "crater",
+        "simple",
+        "complex",
+    ):
+        ip = landform_profile(Group.IMPACT.value, impact_kind)
+        assert ip.anchors_walls
+        assert ip.civic.sacred_pull > 0.0
+
+    # All 7 magic systems & structured sub-features
+    magic_pairs = (
+        ("fire", "vent"),
+        ("fire", "geothermal"),
+        ("veil", "opening"),
+        ("veil", "tear"),
+        ("greenwood", "grove"),
+        ("salt", "crust"),
+        ("hallowed", "sanctuary"),
+        ("aurora", "crystal"),
+        ("aurora", "ley"),
+        ("pressure", "locus"),
+        ("pressure", "flux"),
+    )
+    assert len(MAGIC_PROFILES) == len(magic_pairs)
+    for craft_key, feature_kind in magic_pairs:
+        assert magic_profile(craft_key, feature_kind).cause_label
+    assert magic_profile("fire", "vent").is_hard_exclusion
+    assert magic_profile("veil", "opening").is_hard_exclusion
+    assert magic_profile("pressure", "locus").is_hard_exclusion
+    assert magic_profile("greenwood", "grove").is_preserved_grove
+    assert magic_profile("salt", "crust").civic.garden_pull < 0.0
+    assert magic_profile("hallowed", "sanctuary").civic.working_pull < 0.0
+
+
+def test_resource_ecology_wildlife_and_climate_encounter_catalogues_cover_all_kinds() -> None:
+    # All 32 Copperhead resource materials from SOURCES
+    assert len(RESOURCE_SOURCES) == 32
+    assert set(RESOURCE_PROFILES) == set(RESOURCE_SOURCES)
+    allowed_resource_causes = {
+        "metal-ore",
+        "stone-quarry",
+        "fuel-mineral",
+        "timber-stand",
+        "botanical-harvest",
+        "fungal-harvest",
+        "marine-harvest",
+    }
+    for material in RESOURCE_SOURCES:
+        rp = resource_profile(material)
+        assert rp.civic.working_pull > 0.0
+        assert rp.cause_label in allowed_resource_causes
+
+    # All 7 ecosystem families + strange flora + ancient-grove
+    wild_keys = {wild.key for wild in WILDS}
+    assert wild_keys.issubset(set(ECOSYSTEM_PROFILES))
+    for family in (*sorted(wild_keys), "strange", "ancient-grove"):
+        assert ecosystem_profile(family).cause_label
+    assert ecosystem_profile("mushroom").is_preserved_grove
+    assert ecosystem_profile("strange").is_preserved_grove
+    assert ecosystem_profile("ancient-grove").is_preserved_grove
+    assert ecosystem_profile("desert").civic.garden_pull < 0.0
+
+    # All wildlife site kinds & magic silence
+    work_keys = {work.key for trait in WILDLIFE_TRAITS.values() for work in trait.works}
+    all_site_kinds = work_keys | {"home", "road", "far", "young", "silence"}
+    for site_kind in sorted(all_site_kinds):
+        benign = wildlife_profile(site_kind, dangerous=False)
+        danger = wildlife_profile(site_kind, dangerous=True)
+        assert benign.cause_label
+        assert danger.cause_label
+        if site_kind != "silence":
+            assert danger.is_hard_exclusion
+            assert not benign.is_hard_exclusion
+    assert wildlife_profile("silence").cause_label == "magic-silence"
+    assert wildlife_profile("living-reef").cause_label == "living-reef"
+    assert len(WILDLIFE_PROFILES) == len(all_site_kinds) * 2
+
+    # All climate/ocean/summit kinds
+    climate_kinds = (
+        "storm-coast",
+        "upwelling",
+        "heavy-fog",
+        "extreme-winter",
+        "monsoon",
+        "warm-plume",
+        "saline-lake",
+        "summit",
+    )
+    assert set(CLIMATE_OCEAN_PROFILES) == set(climate_kinds)
+    for kind in climate_kinds:
+        assert climate_ocean_profile(kind).cause_label
+    assert climate_ocean_profile("storm-coast").anchors_walls
+    assert climate_ocean_profile("summit").anchors_walls
+
+
+def test_every_encounter_lookup_raises_unhandled_error_on_unknown_kind() -> None:
+    calls = (
+        ("glacier", lambda: glacier_profile("ice-shelf", GlacierRegime.TERMINUS)),
+        ("cascade", lambda: cascade_profile("maelstrom")),
+        ("spring", lambda: spring_profile("geyser")),
+        ("valley", lambda: valley_profile("fjord")),
+        ("landform", lambda: landform_profile("orogens", "unknown-peak")),
+        ("landform", lambda: landform_profile("unknown-group", "mesa")),
+        ("magic", lambda: magic_profile("fire", "unknown-spark")),
+        ("magic", lambda: magic_profile("void", "rift")),
+        ("resource", lambda: resource_profile("Unobtanium")),
+        ("ecosystem", lambda: ecosystem_profile("crystal-steppe")),
+        ("wildlife", lambda: wildlife_profile("dragon-roost")),
+        ("climate-ocean", lambda: climate_ocean_profile("acid-rain")),
+    )
+    for expected_category, fn in calls:
+        with pytest.raises(UnhandledUrbanEncounterError) as exc_info:
+            fn()
+        err = exc_info.value
+        assert err.category == expected_category
+        assert err.kind
+        assert expected_category in str(err)
+        assert err.kind in str(err)
+
+
+def test_encounter_value_objects_and_city_ground_site_encounter_queries() -> None:
+    body_mod = BodyModifier(favor_mult=1.4, reach_m=120.0, cause="ember-geothermal")
+    assert body_mod.allows_building()
+    assert isclose(body_mod.effective_favor(0.5), 1.2)
+    assert body_mod.facts()["cause"] == "ember-geothermal"
+
+    blocked_mod = BodyModifier(favor_mult=1.4, hard_exclude=True, cause="ember-vent")
+    assert not blocked_mod.allows_building()
+    assert blocked_mod.effective_favor(1.0) == 0.0
+
+    civic_mod = CivicModifier(working_pull=0.6, fortify_pull=0.4, wall_anchor=True)
+    assert civic_mod.has_pull()
+    scaled_civic = civic_mod.scaled(0.5)
+    assert isclose(scaled_civic.working_pull, 0.3)
+    assert scaled_civic.wall_anchor
+
+    way_mod = WayModifier(road_cost_mult=3.0, alignment_rad=None, avoid_core=True)
+    assert not way_mod.guides_alignment()
+    assert isclose(way_mod.effective_cost(0.5), 2.0)
+
+    profile = EncounterProfile(
+        body_mod, civic_mod, way_mod, "Geothermal vent margin."
+    ).with_alignment(0.5)
+    assert profile.alignment_rad == 0.5
+    assert profile.way.guides_alignment()
+    assert profile.facts()["summary"] == "Geothermal vent margin."
+
+    base = _sample_ground()
+    x_mesh, _ = base.grid.points()
+    terrain = CityTerrain(
+        grid=base.grid,
+        height=base.terrain.height,
+        slope=base.terrain.slope,
+        dry_mask=base.terrain.dry_mask,
+        water_distance_m=base.terrain.water_distance_m,
+        ocean_distance_m=base.terrain.ocean_distance_m,
+        ice_thickness_m=np.full_like(x_mesh, 42.0),
+        glacier_regime=GlacierRegime.ON_ICE,
+        storm_exposure=np.full_like(x_mesh, 0.75),
+    )
+    civic = CityCivicFields(
+        grid=base.grid,
+        road_distance_m=base.civic.road_distance_m,
+        flow=base.civic.flow,
+        law=base.civic.law,
+        danger=base.civic.danger,
+        sanctity=base.civic.sanctity,
+        craft_fields=base.civic.craft_fields,
+        ley_axis_rad=np.full_like(x_mesh, 0.75),
+        pressure_flux_xy=(np.full_like(x_mesh, 0.3), np.full_like(x_mesh, -0.4)),
+    )
+    vent = SiteEncounter(
+        category="magic",
+        kind="fire:vent",
+        geometry=box(200.0, 100.0, 260.0, 160.0),
+        intensity=0.9,
+        profile=magic_profile("fire", "vent"),
+    )
+    canyon = SiteEncounter(
+        category="valley",
+        kind="canyon",
+        geometry=box(0.0, 0.0, 500.0, 300.0),
+        intensity=0.8,
+        profile=valley_profile("canyon"),
+    )
+    grove = SiteEncounter(
+        category="ecosystem",
+        kind="ancient-grove",
+        geometry=box(320.0, 120.0, 420.0, 220.0),
+        intensity=0.85,
+        profile=ecosystem_profile("ancient-grove"),
+    )
+    ground = CityGround(
+        settlement_id=base.settlement_id,
+        terrain=terrain,
+        environment=base.environment,
+        civic=civic,
+        approaches=base.approaches,
+        water_polygons=base.water_polygons,
+        selection_bounds=base.selection_bounds,
+        encounters=(vent, canyon, grove),
+        hard_exclusions=(vent.geometry,),
+        preserved_groves=(grove.geometry,),
+        spring_points=((180.0, 140.0),),
+        cascade_points=((120.0, 210.0),),
+        meltwater_points=((410.0, 260.0),),
+    )
+
+    assert base.glacier_regime() is GlacierRegime.NONE
+    assert base.sample_ice_thickness((250.0, 150.0)) == 0.0
+    assert base.sample_storm_exposure((250.0, 150.0)) == 0.0
+    assert base.ley_axis_at((250.0, 150.0)) is None
+    assert base.pressure_flux_at((250.0, 150.0)) == (0.0, 0.0)
+    assert not base.has_wall_anchor_encounter()
+
+    assert ground.glacier_regime() is GlacierRegime.ON_ICE
+    assert isclose(ground.sample_ice_thickness((250.0, 150.0)), 42.0)
+    assert isclose(ground.sample_storm_exposure((250.0, 150.0)), 0.75)
+    assert ground.ley_axis_at((250.0, 150.0)) == pytest.approx(0.75)
+    assert ground.pressure_flux_at((250.0, 150.0)) == pytest.approx((0.3, -0.4))
+    assert ground.encounters_in("magic") == (vent,)
+    assert ground.encounter_causes() == ("ember-vent", "canyon-floor", "ancient-grove")
+    assert ground.has_wall_anchor_encounter()
+    assert vent.facts()["hardExclusion"] is True
+    assert grove.facts()["preservedGrove"] is True
+    assert canyon.facts()["anchorsWalls"] is True
+    # Hard-exclusion encounter raises site_ground hazard at points it covers.
+    assert ground.site_ground((230.0, 130.0), (150.0, 150.0)).hazard >= 0.9
+    assert ground.site_ground((350.0, 150.0), (150.0, 150.0)).hazard < 0.5
+
+
+def test_demand_calibration_distinguishes_verdant_valleys_compact_cores_and_frontage_strips() -> (
+    None
+):
+    charter = CityCharter(
+        settlement_id=uuid4(),
+        civic_order=CivicOrder.COUNCIL_OF_ELDERS,
+        posture=civic_order_spec(CivicOrder.COUNCIL_OF_ELDERS).posture,
+    )
+    controls = CityProgramControls()
+    residential_mix = DistrictMix(EconomicRole.HOUSEHOLDS, SocialCharacter.GUILD)
+    market_mix = DistrictMix(EconomicRole.MARKET, SocialCharacter.GUILD)
+
+    # Verdant fertile valley -> Garden housing on residential lots & Common ground on open margins.
+    verdant_valley = DemandSite(
+        aridity=0.12,
+        mean_temp_c=16.0,
+        wetness=0.05,
+        woodland=0.45,
+        fertility=0.85,
+    )
+    valley_demand = Demand.compose(residential_mix, charter, verdant_valley, controls)
+    assert valley_demand.at_site(frontage=0.35, built=0.70, wet=0.0, grade=0.0).ground_use() == (
+        USE_GARDEN_HOUSING
+    )
+    assert valley_demand.at_site(frontage=0.15, built=0.10, wet=0.35, grade=0.05).ground_use() == (
+        USE_COMMON_GROUND
+    )
+
+    # Cold/arid compact core -> Crowded housing even at default density controls.
+    cold_arid = DemandSite(
+        aridity=0.80,
+        mean_temp_c=-4.0,
+        wetness=0.0,
+        woodland=0.05,
+        fertility=0.20,
+    )
+    compact_demand = Demand.compose(residential_mix, charter, cold_arid, controls)
+    assert compact_demand.at_site(frontage=0.35, built=0.80, wet=0.0, grade=0.0).ground_use() == (
+        USE_CROWDED_HOUSING
+    )
+    # Even on a sloped residential lot, housing stays dominant over trade (dry scales trade too).
+    sloped_lot = compact_demand.at_site(frontage=0.60, built=0.65, wet=0.0, grade=0.20)
+    assert sloped_lot.ground_use() == USE_CROWDED_HOUSING
+    assert sloped_lot.housing > sloped_lot.trade
+
+    # Trade frontage wins only along high-access commercial strips, not back-street market lots.
+    market_demand = Demand.compose(market_mix, charter, verdant_valley, controls)
+    strip = market_demand.at_site(frontage=0.95, built=0.80, wet=0.0, grade=0.0)
+    back_lot = market_demand.at_site(frontage=0.20, built=0.80, wet=0.0, grade=0.0)
+    assert strip.ground_use() == USE_TRADE_FRONTAGE
+    assert back_lot.ground_use() != USE_TRADE_FRONTAGE
+    assert back_lot.trade < strip.trade
+    # Wetness/slope reduce trade monotonically just like housing and work.
+    steep_strip = market_demand.at_site(frontage=0.95, built=0.80, wet=0.40, grade=0.25)
+    assert steep_strip.trade < strip.trade

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from math import hypot, isclose, pi
+from math import acos, cos, degrees, hypot, isclose, pi, sin
 from uuid import UUID
 
 import numpy as np
@@ -20,6 +20,11 @@ from atlas.generation.copperhead.catalogues.urban.destinations import (
 from atlas.generation.copperhead.catalogues.urban.districts import (
     EconomicRole,
     SocialCharacter,
+)
+from atlas.generation.copperhead.catalogues.urban.encounters import (
+    GlacierRegime,
+    ecosystem_profile,
+    magic_profile,
 )
 from atlas.generation.copperhead.catalogues.urban.orders import CivicOrder, OrderPosture
 from atlas.generation.copperhead.grid import Grid
@@ -39,6 +44,7 @@ from atlas.generation.copperhead.products.urban import (
     Demand,
     DistrictProgram,
     ReservePlan,
+    SiteEncounter,
     WorkKind,
 )
 from atlas.generation.copperhead.spatial import Geometry, union
@@ -686,3 +692,568 @@ def test_multibank_east_waterfront_quay_stays_on_east_bank_and_faces_water() -> 
     notch = quay.convex_hull.difference(quay)
     assert not notch.is_empty
     assert float(notch.centroid.x) < float(quay.centroid.x)
+
+
+def _max_interior_turn_deg(line: LineString) -> float:
+    coords = [(float(c[0]), float(c[1])) for c in line.coords]
+    max_turn = 0.0
+    for idx in range(1, len(coords) - 1):
+        ax, ay = coords[idx][0] - coords[idx - 1][0], coords[idx][1] - coords[idx - 1][1]
+        bx, by = coords[idx + 1][0] - coords[idx][0], coords[idx + 1][1] - coords[idx][1]
+        la, lb = hypot(ax, ay), hypot(bx, by)
+        if la < 1e-6 or lb < 1e-6:
+            continue
+        cos_theta = max(-1.0, min(1.0, (ax * bx + ay * by) / (la * lb)))
+        max_turn = max(max_turn, degrees(acos(cos_theta)))
+    return max_turn
+
+
+def test_island_city_never_emits_unbridged_open_sea_approach() -> None:
+    sid = identity(701, "city.island.sea")
+    # 420 m open sea channel (> 120 m bridge_span_m) separating west mainland from east island.
+    sea = box(260.0, 0.0, 680.0, 1000.0)
+    island_geom = box(720.0, 200.0, 1080.0, 800.0)
+    island_body = CityBody(
+        settlement_id=sid,
+        geometry=island_geom,
+        area_m2=float(island_geom.area),
+        characteristic_radius_m=320.0,
+    )
+    mainland_approaches = (
+        CityApproach(
+            way_id=identity(sid, "way.sea.1"),
+            way_kind=WayKind.TRADE_ROAD,
+            geometry=LineString([(0.0, 500.0), (240.0, 500.0)]),
+            entry_point=(0.0, 500.0),
+            anchor_point=(240.0, 500.0),
+            traffic=0.8,
+            quality=0.8,
+        ),
+        CityApproach(
+            way_id=identity(sid, "way.sea.2"),
+            way_kind=WayKind.IMPERIAL_HIGHWAY,
+            geometry=LineString([(0.0, 380.0), (760.0, 380.0)]),
+            entry_point=(0.0, 380.0),
+            anchor_point=(760.0, 380.0),
+            traffic=0.9,
+            quality=0.9,
+        ),
+    )
+    ground = _make_ground(
+        _GroundSpec(
+            settlement_id=sid,
+            water_polygons=(sea,),
+            approaches=mainland_approaches,
+            step_m=25.0,
+        )
+    )
+    program = CityProgram(
+        bodies=(island_body,),
+        charters=(_make_charter(sid, planned_order=0.5),),
+        districts=(
+            _make_district(sid, "n", (900.0, 660.0)),
+            _make_district(sid, "s", (900.0, 340.0)),
+        ),
+    )
+    opts = WaysOptions(seed=13, bridge_span_m=120.0)
+    res = route_ways(
+        ground, island_body, program, ReservePlan(works=(), avoid_geometry=Polygon()), opts
+    )
+
+    assert [w for w in res.works if w.kind is WorkKind.BRIDGE] == []
+    for work in res.works:
+        assert float(work.geometry.intersection(sea).length) == 0.0
+
+    # Two-bank city (mainland bank + island bank across 420 m sea): mainland approach anchors
+    # strictly to the mainland bank, never shooting across open ocean to the island.
+    two_bank_geom = MultiPolygon([box(60.0, 260.0, 250.0, 740.0), island_geom])
+    two_bank_body = CityBody(
+        settlement_id=sid,
+        geometry=two_bank_geom,
+        area_m2=float(two_bank_geom.area),
+        characteristic_radius_m=420.0,
+    )
+    two_prog = CityProgram(
+        bodies=(two_bank_body,),
+        charters=(_make_charter(sid, planned_order=0.5),),
+        districts=(
+            _make_district(sid, "main", (160.0, 500.0)),
+            _make_district(sid, "isl_n", (900.0, 660.0)),
+            _make_district(sid, "isl_s", (900.0, 340.0)),
+        ),
+    )
+    two_res = route_ways(
+        ground, two_bank_body, two_prog, ReservePlan(works=(), avoid_geometry=Polygon()), opts
+    )
+    approaches_out = [w for w in two_res.works if w.name == "Approach"]
+    assert len(approaches_out) == 1
+    for work in two_res.works:
+        assert float(work.geometry.intersection(sea).length) == 0.0
+
+
+def test_approach_around_concave_lake_avoids_bridgeless_lake_corner_cut() -> None:
+    sid = identity(702, "city.lake.corner")
+    # Lake juts across the direct chord from (20, 720) to city body at (440, 320).
+    lake = box(140.0, 440.0, 460.0, 820.0)
+    body_geom = box(380.0, 140.0, 1020.0, 420.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=320.0,
+    )
+    approach = CityApproach(
+        way_id=identity(sid, "way.lakeshore"),
+        way_kind=WayKind.TRADE_ROAD,
+        geometry=LineString([(20.0, 720.0), (440.0, 320.0)]),
+        entry_point=(20.0, 720.0),
+        anchor_point=(440.0, 320.0),
+        traffic=0.75,
+        quality=0.75,
+    )
+    ground = _make_ground(
+        _GroundSpec(settlement_id=sid, water_polygons=(lake,), approaches=(approach,), step_m=25.0)
+    )
+    program = CityProgram(
+        bodies=(body,),
+        charters=(_make_charter(sid, planned_order=0.4),),
+        districts=(
+            _make_district(sid, "w", (500.0, 280.0)),
+            _make_district(sid, "e", (880.0, 280.0)),
+        ),
+    )
+    res = route_ways(
+        ground,
+        body,
+        program,
+        ReservePlan(works=(), avoid_geometry=Polygon()),
+        WaysOptions(seed=29, bridge_span_m=120.0),
+    )
+    approaches_out = [w for w in res.works if w.name == "Approach"]
+    assert len(approaches_out) == 1
+    for work in res.works:
+        assert float(work.geometry.intersection(lake).length) <= 1.0
+
+
+def test_parallel_incoming_approaches_consolidate_and_strip_countryside_bypass_loop() -> None:
+    sid = identity(703, "city.bundles")
+    body_geom = box(240.0, 200.0, 960.0, 800.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=380.0,
+    )
+    # 6 closely spaced west approaches (including one huge countryside bypass boomerang!)
+    # plus 4 closely spaced east approaches = 10 incoming approaches.
+    west_bundle = [
+        CityApproach(
+            way_id=identity(sid, f"way.west.{idx}"),
+            way_kind=WayKind.TRADE_ROAD,
+            geometry=(
+                LineString([(0.0, 500.0), (600.0, 980.0), (1180.0, 500.0), (600.0, 20.0)])
+                if idx == 0
+                else LineString([(0.0, 420.0 + idx * 32.0), (280.0, 420.0 + idx * 32.0)])
+            ),
+            entry_point=(0.0, 500.0 if idx == 0 else 420.0 + idx * 32.0),
+            anchor_point=(280.0, 500.0 if idx == 0 else 420.0 + idx * 32.0),
+            traffic=0.85 if idx == 0 else 0.45,
+            quality=0.80,
+        )
+        for idx in range(6)
+    ]
+    east_bundle = [
+        CityApproach(
+            way_id=identity(sid, f"way.east.{idx}"),
+            way_kind=WayKind.COUNTRY_ROAD,
+            geometry=LineString([(1200.0, 440.0 + idx * 35.0), (920.0, 440.0 + idx * 35.0)]),
+            entry_point=(1200.0, 440.0 + idx * 35.0),
+            anchor_point=(920.0, 440.0 + idx * 35.0),
+            traffic=0.55 - idx * 0.05,
+            quality=0.65,
+        )
+        for idx in range(4)
+    ]
+    ground = _make_ground(
+        _GroundSpec(settlement_id=sid, approaches=tuple(west_bundle + east_bundle), step_m=25.0)
+    )
+    program = CityProgram(
+        bodies=(body,),
+        charters=(_make_charter(sid, planned_order=0.45),),
+        districts=(
+            _make_district(sid, "w", (360.0, 500.0)),
+            _make_district(sid, "e", (840.0, 500.0)),
+            _make_district(sid, "n", (600.0, 700.0)),
+        ),
+    )
+    res = route_ways(
+        ground,
+        body,
+        program,
+        ReservePlan(works=(), avoid_geometry=Polygon()),
+        WaysOptions(seed=41),
+    )
+    approaches_out = [w for w in res.works if w.name == "Approach"]
+    assert len(approaches_out) == 2
+    for app in approaches_out:
+        assert isinstance(app.geometry, LineString)
+        # No 1-km countryside bypass loop survives.
+        assert float(app.geometry.length) < 420.0
+
+    # 12 approaches evenly spaced every 30 deg around the compass also consolidate cleanly.
+    cx, cy = 600.0, 500.0
+    radial_approaches = tuple(
+        CityApproach(
+            way_id=identity(sid, f"way.rad.{idx}"),
+            way_kind=WayKind.TRADE_ROAD,
+            geometry=LineString(
+                [
+                    (cx + 460.0 * cos(idx * pi / 6.0), cy + 420.0 * sin(idx * pi / 6.0)),
+                    (cx + 220.0 * cos(idx * pi / 6.0), cy + 200.0 * sin(idx * pi / 6.0)),
+                ]
+            ),
+            entry_point=(cx + 460.0 * cos(idx * pi / 6.0), cy + 420.0 * sin(idx * pi / 6.0)),
+            anchor_point=(cx + 220.0 * cos(idx * pi / 6.0), cy + 200.0 * sin(idx * pi / 6.0)),
+            traffic=0.70 - 0.03 * idx,
+            quality=0.70,
+        )
+        for idx in range(12)
+    )
+    radial_ground = _make_ground(
+        _GroundSpec(settlement_id=sid, approaches=radial_approaches, step_m=25.0)
+    )
+    radial_res = route_ways(
+        radial_ground,
+        body,
+        program,
+        ReservePlan(works=(), avoid_geometry=Polygon()),
+        WaysOptions(seed=41),
+    )
+    radial_out = [w for w in radial_res.works if w.name == "Approach"]
+    assert 2 <= len(radial_out) <= 5
+
+
+def test_cross_river_routes_funnel_onto_shared_bridgeheads_and_omit_rural_bridges() -> None:
+    sid = identity(704, "city.bridgeheads")
+    # 50 m rural stream far west of the city body (200 m outside body), plus 60 m urban river.
+    rural_stream = box(90.0, 0.0, 140.0, 1000.0)
+    urban_river = box(670.0, 0.0, 730.0, 1000.0)
+    body_geom = MultiPolygon([box(340.0, 140.0, 670.0, 860.0), box(730.0, 140.0, 1100.0, 860.0)])
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=380.0,
+    )
+    west_approach = CityApproach(
+        way_id=identity(sid, "way.rural.stream"),
+        way_kind=WayKind.TRADE_ROAD,
+        geometry=LineString([(0.0, 500.0), (380.0, 500.0)]),
+        entry_point=(0.0, 500.0),
+        anchor_point=(380.0, 500.0),
+        traffic=0.80,
+        quality=0.80,
+    )
+    ground = _make_ground(
+        _GroundSpec(
+            settlement_id=sid,
+            water_polygons=(rural_stream, urban_river),
+            approaches=(west_approach,),
+            step_m=25.0,
+        )
+    )
+    districts = (
+        _make_district(sid, "w1", (460.0, 240.0)),
+        _make_district(sid, "w2", (460.0, 500.0)),
+        _make_district(sid, "w3", (460.0, 760.0)),
+        _make_district(sid, "e1", (960.0, 240.0)),
+        _make_district(sid, "e2", (960.0, 500.0)),
+        _make_district(sid, "e3", (960.0, 760.0)),
+    )
+    program = CityProgram(
+        bodies=(body,),
+        charters=(_make_charter(sid, planned_order=0.45),),
+        districts=districts,
+    )
+    options = WaysOptions(
+        seed=63, controls=CityLayoutControls(way_density=1.6), bridge_span_m=120.0
+    )
+    res = route_ways(
+        ground, body, program, ReservePlan(works=(), avoid_geometry=Polygon()), options
+    )
+
+    bridges = [w for w in res.works if w.kind is WorkKind.BRIDGE]
+    assert 1 <= len(bridges) <= 2
+    assert len(_way_network_components(res.works)) == 1
+
+    # Zero urban BRIDGE works emitted out in the rural countryside on the rural stream.
+    for bridge in bridges:
+        assert float(bridge.geometry.intersection(rural_stream).length) == 0.0
+        assert float(body_geom.distance(bridge.geometry)) <= 60.0
+
+    # Any multiple urban bridges must be well separated, never stacked 50-100 m apart.
+    mids = [
+        bridge.geometry.interpolate(0.5, normalized=True)
+        for bridge in bridges
+        if isinstance(bridge.geometry, LineString)
+    ]
+    for i, m1 in enumerate(mids):
+        for m2 in mids[i + 1 :]:
+            assert float(m1.distance(m2)) >= 180.0
+
+
+def test_high_planned_order_dry_chains_keep_smooth_curves_without_raw_right_angle_or_laser() -> (
+    None
+):
+    sid = identity(705, "city.planned.smooth")
+    ground = _make_ground(_GroundSpec(settlement_id=sid, step_m=25.0))
+    body_geom = box(100.0, 100.0, 1100.0, 900.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=450.0,
+    )
+    districts = (
+        _make_district(sid, "sw", (220.0, 220.0)),
+        _make_district(sid, "ne", (960.0, 780.0)),
+        _make_district(sid, "nw", (220.0, 760.0)),
+        _make_district(sid, "se", (960.0, 240.0)),
+    )
+    palace = _make_destination(
+        sid, "Central Citadel", (600.0, 500.0), 36_000.0, CompoundFootprint.COURTYARD
+    )
+    controls = CityLayoutControls(way_density=1.0)
+    planned_prog = CityProgram(
+        bodies=(body,),
+        charters=(_make_charter(sid, planned_order=0.85),),
+        districts=districts,
+        destinations=(palace,),
+    )
+    reserves = shape_reserves(ground, body, planned_prog, controls, seed=71)
+    planned_res = route_ways(
+        ground, body, planned_prog, reserves, WaysOptions(seed=71, controls=controls)
+    )
+
+    interior_lines = [
+        w.geometry
+        for w in planned_res.works
+        if w.kind is WorkKind.PRINCIPAL_WAY
+        and w.name != "Approach"
+        and isinstance(w.geometry, LineString)
+    ]
+    assert interior_lines
+    # High planned-order chains keep smoothed intermediate geometry (not raw 2-point laser beams)
+    # and never retain harsh 90-degree ruler corners.
+    assert max(len(list(line.coords)) for line in interior_lines) >= 4
+    assert max(_max_interior_turn_deg(line) for line in interior_lines) < 70.0
+
+
+def test_ways_avoid_hard_exclusions_and_bend_around_sheer_escarpment_cliffs() -> None:
+    sid = identity(801, "city.encounters.hazards")
+    grid = Grid.cover((0.0, 0.0, 1200.0, 1000.0), 25.0)
+    x_mesh, y_mesh = grid.points()
+
+    # Sheer escarpment cliff across the southern/central belt x in [520, 660], y <= 660,
+    # with a climbable gentler portage ramp across the northern flank y > 680.
+    on_cliff = (x_mesh >= 520.0) & (x_mesh <= 660.0) & (y_mesh <= 660.0)
+    height = np.where(x_mesh < 520.0, 80.0, np.where(x_mesh > 660.0, 20.0, 50.0))
+    height = np.where(
+        y_mesh > 680.0,
+        20.0 + 60.0 * np.clip((720.0 - x_mesh) / 480.0, 0.0, 1.0),
+        height,
+    )
+    slope = np.where(on_cliff, 0.58, np.where(y_mesh > 680.0, 0.12, 0.04))
+
+    veil_eye = Point(360.0, 480.0).buffer(55.0)
+    plunge_pool = Point(590.0, 500.0).buffer(60.0)
+    fire_vent = Point(820.0, 480.0).buffer(55.0)
+    exclusions = (veil_eye, plunge_pool, fire_vent)
+
+    # Incoming west approach aims straight through the veil rift eye toward the west district!
+    west_approach = CityApproach(
+        way_id=identity(sid, "way.west.rift"),
+        way_kind=WayKind.TRADE_ROAD,
+        geometry=LineString([(20.0, 480.0), (460.0, 480.0)]),
+        entry_point=(20.0, 480.0),
+        anchor_point=(460.0, 480.0),
+        traffic=0.80,
+        quality=0.80,
+    )
+
+    terrain = CityTerrain(
+        grid=grid,
+        height=height,
+        slope=slope,
+        dry_mask=np.ones(x_mesh.shape, dtype=np.bool_),
+        water_distance_m=np.full_like(x_mesh, 300.0),
+        ocean_distance_m=np.full_like(x_mesh, 5000.0),
+    )
+    zeros = np.zeros_like(x_mesh)
+    environment = CityEnvironment(
+        grid=grid,
+        fertility=np.full_like(x_mesh, 0.5),
+        wetness=zeros,
+        woodland=np.full_like(x_mesh, 0.2),
+        hazard=zeros,
+        aridity=np.full_like(x_mesh, 0.2),
+        mean_temp_c=np.full_like(x_mesh, 14.0),
+        wind_xy=(1.0, 0.0),
+    )
+    civic = CityCivicFields(
+        grid=grid,
+        road_distance_m=np.full_like(x_mesh, 150.0),
+        flow=np.full_like(x_mesh, 0.5),
+        law=np.full_like(x_mesh, 0.6),
+        danger=zeros,
+        sanctity=np.full_like(x_mesh, 0.2),
+    )
+    ground = CityGround(
+        settlement_id=sid,
+        terrain=terrain,
+        environment=environment,
+        civic=civic,
+        approaches=(west_approach,),
+        selection_bounds=(0.0, 0.0, 1200.0, 1000.0),
+        encounters=(
+            SiteEncounter("magic", "opening", veil_eye, 0.9, magic_profile("veil", "opening")),
+            SiteEncounter("magic", "vent", fire_vent, 0.9, magic_profile("fire", "vent")),
+        ),
+        hard_exclusions=exclusions,
+        cascade_points=((590.0, 500.0),),
+    )
+    body_geom = box(100.0, 140.0, 1100.0, 880.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=440.0,
+    )
+    districts = (
+        _make_district(sid, "west", (220.0, 480.0)),
+        _make_district(sid, "east", (980.0, 480.0)),
+        _make_district(sid, "north", (600.0, 780.0)),
+    )
+    program = CityProgram(
+        bodies=(body,),
+        charters=(_make_charter(sid, planned_order=0.65),),
+        districts=districts,
+    )
+    result = route_ways(
+        ground,
+        body,
+        program,
+        ReservePlan(works=(), avoid_geometry=Polygon()),
+        WaysOptions(seed=91, controls=CityLayoutControls(way_density=1.0)),
+    )
+    principal = [w for w in result.works if w.kind is WorkKind.PRINCIPAL_WAY]
+    assert principal
+
+    # Zero ways or approach chords ever intersect any hard exclusion.
+    for work in principal:
+        for excl in exclusions:
+            assert float(work.geometry.intersection(excl).length) == 0.0
+
+    # Roads cross between west and east via the climbable northern portage ramp, not the sheer cliff.
+    cliff_box = box(540.0, 160.0, 640.0, 630.0)
+    for work in principal:
+        assert float(work.geometry.intersection(cliff_box).length) == 0.0
+    assert any(float(w.geometry.bounds[3]) > 680.0 for w in principal)
+
+
+def test_ways_respond_to_preserved_groves_aurora_ley_and_glacier_regimes() -> None:
+    sid = identity(802, "city.encounters.magic_glacier")
+    grid = Grid.cover((0.0, 0.0, 1200.0, 1000.0), 25.0)
+    x_mesh, y_mesh = grid.points()
+    body_geom = box(100.0, 100.0, 1100.0, 900.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=440.0,
+    )
+    empty_reserves = ReservePlan(works=(), avoid_geometry=Polygon())
+
+    # 1. Preserved mushroom grove + dense fungal canopy deflects an E-W avenue around the grove.
+    grove = box(460.0, 380.0, 740.0, 620.0)
+    fungal_field = np.where(
+        (x_mesh >= 460.0) & (x_mesh <= 740.0) & (y_mesh >= 380.0) & (y_mesh <= 620.0), 0.92, 0.10
+    )
+    base_ground = _make_ground(_GroundSpec(settlement_id=sid, step_m=25.0))
+    grove_ground = CityGround(
+        settlement_id=sid,
+        terrain=base_ground.terrain,
+        environment=CityEnvironment(
+            grid=grid,
+            fertility=base_ground.environment.fertility,
+            wetness=base_ground.environment.wetness,
+            woodland=base_ground.environment.woodland,
+            hazard=base_ground.environment.hazard,
+            aridity=base_ground.environment.aridity,
+            mean_temp_c=base_ground.environment.mean_temp_c,
+            wind_xy=(1.0, 0.0),
+            fungal=fungal_field,
+        ),
+        civic=base_ground.civic,
+        selection_bounds=(0.0, 0.0, 1200.0, 1000.0),
+        encounters=(
+            SiteEncounter("ecosystem", "mushroom", grove, 0.9, ecosystem_profile("mushroom")),
+        ),
+        preserved_groves=(grove,),
+    )
+    ew_prog = CityProgram(
+        bodies=(body,),
+        charters=(_make_charter(sid, planned_order=0.80),),
+        districts=(
+            _make_district(sid, "w", (220.0, 500.0)),
+            _make_district(sid, "e", (980.0, 500.0)),
+        ),
+    )
+    open_res = route_ways(base_ground, body, ew_prog, empty_reserves, WaysOptions(seed=19))
+    grove_res = route_ways(grove_ground, body, ew_prog, empty_reserves, WaysOptions(seed=19))
+    open_in_grove = sum(
+        float(w.geometry.intersection(grove).length)
+        for w in open_res.works
+        if w.kind is WorkKind.PRINCIPAL_WAY
+    )
+    deflected_in_grove = sum(
+        float(w.geometry.intersection(grove).length)
+        for w in grove_res.works
+        if w.kind is WorkKind.PRINCIPAL_WAY
+    )
+    assert deflected_in_grove < open_in_grove * 0.5
+
+    # 2. Subglacial regime routes tunnels cleanly under steep ice-surface slope to meltwater portal.
+    steep_surface = np.full_like(x_mesh, 0.55)
+    subglacial_ground = CityGround(
+        settlement_id=sid,
+        terrain=CityTerrain(
+            grid=grid,
+            height=25.0 + 0.55 * (x_mesh - 100.0),
+            slope=steep_surface,
+            dry_mask=np.ones(x_mesh.shape, dtype=np.bool_),
+            water_distance_m=np.full_like(x_mesh, 300.0),
+            ocean_distance_m=np.full_like(x_mesh, 5000.0),
+            ice_thickness_m=np.full_like(x_mesh, 90.0),
+            glacier_regime=GlacierRegime.SUBGLACIAL,
+        ),
+        environment=base_ground.environment,
+        civic=CityCivicFields(
+            grid=grid,
+            road_distance_m=base_ground.civic.road_distance_m,
+            flow=base_ground.civic.flow,
+            law=base_ground.civic.law,
+            danger=base_ground.civic.danger,
+            sanctity=base_ground.civic.sanctity,
+            ley_axis_rad=np.full_like(x_mesh, pi * 0.25),
+            pressure_flux_xy=(np.full_like(x_mesh, 0.8), np.zeros_like(x_mesh)),
+        ),
+        selection_bounds=(0.0, 0.0, 1200.0, 1000.0),
+        meltwater_points=((140.0, 500.0),),
+    )
+    sub_res = route_ways(subglacial_ground, body, ew_prog, empty_reserves, WaysOptions(seed=19))
+    sub_ways = [w for w in sub_res.works if w.kind is WorkKind.PRINCIPAL_WAY]
+    assert sub_ways
+    assert any("Subglacial ice-tunnel gallery" in w.causes for w in sub_ways)
+    sub_union = union([w.geometry for w in sub_ways])
+    assert float(sub_union.distance(Point(140.0, 500.0))) <= 45.0

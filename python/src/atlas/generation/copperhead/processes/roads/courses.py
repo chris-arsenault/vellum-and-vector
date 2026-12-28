@@ -108,7 +108,10 @@ class Courses:
 
     def leaves_land(self, points: Field) -> bool:
         """Whether a drawn road cuts a corner over water."""
-        points = np.array(LineString(points).segmentize(self.grid.step / 2).coords)
+        if len(points) >= SHORTEST and np.any(np.diff(points, axis=0)):
+            points = np.array(LineString(points).segmentize(self.grid.step / 2).coords)
+        if not len(points):
+            return False
         x = points[:, 0]
         if self.period:
             x = self.grid.x.item(0) + (x - self.grid.x.item(0)) % self.period
@@ -147,4 +150,4 @@ def on_chart(run: Field, grid: Grid, period: float | None) -> list[LineString]:
     return [LineString(piece) for piece in cut_at_seam(run, west, period)]
 
 
-__all__ = ["Courses", "Edge", "Path", "edges", "on_chart"]
+__all__ = ["SHORTEST", "Courses", "Edge", "Path", "edges", "on_chart"]

@@ -5,8 +5,9 @@ from math import hypot, pi, sqrt
 from uuid import UUID
 
 import numpy as np
-from shapely import LineString, Polygon, box
+from shapely import LineString, Point, Polygon, box
 
+from atlas.generation.copperhead.arrays import XY
 from atlas.generation.copperhead.catalogues.cultures.land import (
     Access,
     Craft,
@@ -21,14 +22,27 @@ from atlas.generation.copperhead.catalogues.settlements import (
     tier_for_population,
 )
 from atlas.generation.copperhead.catalogues.urban import (
+    CityLayoutControls,
     CityProgramControls,
     CivicOrder,
     DestinationKind,
     DistrictHistory,
     DistrictTrait,
     EconomicRole,
+    HotspotKind,
     SocialCharacter,
     UrbanWorkKind,
+)
+from atlas.generation.copperhead.catalogues.urban.encounters import (
+    GlacierRegime,
+    cascade_profile,
+    climate_ocean_profile,
+    ecosystem_profile,
+    glacier_profile,
+    magic_profile,
+    resource_profile,
+    spring_profile,
+    wildlife_profile,
 )
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes.urban.charter import (
@@ -41,6 +55,7 @@ from atlas.generation.copperhead.processes.urban.charter import (
     derive_charter,
 )
 from atlas.generation.copperhead.processes.urban.program import generate_city_program
+from atlas.generation.copperhead.processes.urban.reserves import shape_reserves
 from atlas.generation.copperhead.products.cultures.people import Cultures, Ending, People, Placed
 from atlas.generation.copperhead.products.cultures.traits import (
     Admission,
@@ -81,7 +96,10 @@ from atlas.generation.copperhead.products.urban import (
     CityEnvironment,
     CityGround,
     CityTerrain,
+    SiteEncounter,
+    WorkKind,
 )
+from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.copperhead.subjects import Family
 
 
@@ -107,6 +125,14 @@ class _GroundSpec:
     danger: float = 0.20
     craft_fields: tuple[tuple[Craft, float], ...] = ()
     caravan: bool = False
+    fungal: float | None = None
+    glacier_regime: GlacierRegime = GlacierRegime.NONE
+    encounters: tuple[SiteEncounter, ...] = ()
+    hard_exclusions: tuple[Geometry, ...] = ()
+    preserved_groves: tuple[Geometry, ...] = ()
+    spring_points: tuple[XY, ...] = ()
+    cascade_points: tuple[XY, ...] = ()
+    meltwater_points: tuple[XY, ...] = ()
 
 
 def _uid(n: int) -> UUID:
@@ -317,12 +343,14 @@ def _build_ground(settlement_id: UUID, spec: _GroundSpec = _GroundSpec()) -> Cit
         dry_mask=dry_mask,
         water_distance_m=water_dist,
         ocean_distance_m=ocean_dist,
+        glacier_regime=spec.glacier_regime,
     )
     wood_grid = np.clip(
         spec.woodland * (0.45 + 0.85 * np.clip((y + half_span) / (2.0 * half_span), 0.0, 1.0)),
         0.0,
         1.0,
     )
+    fungal_grid = np.full_like(x, spec.fungal) if spec.fungal is not None else None
     env = CityEnvironment(
         grid=grid,
         fertility=np.clip(0.55 + 0.25 * (x / max(half_span, 1.0)), 0.1, 0.95),
@@ -332,6 +360,7 @@ def _build_ground(settlement_id: UUID, spec: _GroundSpec = _GroundSpec()) -> Cit
         aridity=np.full_like(x, spec.aridity),
         mean_temp_c=np.full_like(x, spec.mean_temp_c),
         wind_xy=(1.0, 0.2),
+        fungal=fungal_grid,
     )
     sanctity_grid = spec.sanctity_peak * np.exp(
         -(((x - 0.45 * half_span) ** 2 + (y - 0.40 * half_span) ** 2) / ((0.45 * half_span) ** 2))
@@ -379,6 +408,12 @@ def _build_ground(settlement_id: UUID, spec: _GroundSpec = _GroundSpec()) -> Cit
         approaches=approaches,
         water_polygons=(box(-pad, -pad, water_edge, pad),),
         selection_bounds=(-pad, -pad, pad, pad),
+        encounters=spec.encounters,
+        hard_exclusions=spec.hard_exclusions,
+        preserved_groves=spec.preserved_groves,
+        spring_points=spec.spring_points,
+        cascade_points=spec.cascade_points,
+        meltwater_points=spec.meltwater_points,
     )
 
 
@@ -1127,3 +1162,471 @@ def test_asymmetric_hinterland_does_not_leak_outside_body_into_charter() -> None
     practised = {item.craft for item in charter.practised_crafts}
     assert Craft.FIRE not in practised
     assert Craft.HALLOWED not in practised
+
+
+def test_decentralized_towns_realize_freehold_and_council_and_arcane_port_salt() -> None:
+    """Egalitarian towns avoid princely-seat dominance; arcane ports institutionalize Craft.SALT."""
+    sid = _uid(811)
+    ground = _build_ground(
+        sid,
+        _GroundSpec(
+            half_span=1_100.0,
+            step=100.0,
+            craft_fields=((Craft.SALT, 0.72),),
+        ),
+    )
+    body = _organic_body(sid, half_span=1_100.0)
+    egalitarian = _maritime_merchant_people()
+
+    # 1) Modest decentralized frontier town (no realm, council tradition, low wealth).
+    frontier_town = CitySocietyContext(
+        settlement=_settlement(
+            sid,
+            population=14_000,
+            role=SettlementRole.MARKET,
+            supports=SiteSupports(farmland=0.55, access=0.45, harbor=0.10, defense=0.20),
+        ),
+        ledger=TradeLedger(
+            settlement_id=sid,
+            exports=("grain",),
+            imports=("salt",),
+            strategic_resources=(),
+            prosperity=0.6,
+            trade_volume=8.0,
+        ),
+        peoples_shares=((egalitarian, 1.0),),
+    )
+    freehold_orders = [
+        derive_charter(ground, frontier_town, CityProgramControls(), seed=s, body=body).civic_order
+        for s in range(1, 13)
+    ]
+    assert CivicOrder.FREEHOLD in freehold_orders
+    assert freehold_orders.count(CivicOrder.PRINCELY_SEAT) <= 2
+    assert (
+        sum(
+            1
+            for order in freehold_orders
+            if order in (CivicOrder.FREEHOLD, CivicOrder.DEMOCRACY, CivicOrder.MERCHANT_COUNCIL)
+        )
+        >= 8
+    )
+
+    # 2) Non-capital council town inside a feudal kingdom realizes council-of-elders / freehold.
+    feudal_realm = Realm(
+        id=_uid(812),
+        name="Oakhaven Crown",
+        form=PolityForm.FEUDAL_KINGDOM,
+        capital_id=_uid(999),
+        settlement_ids=(_uid(999), _uid(998), sid),
+        wealth=8.0,
+        maritime_share=0.10,
+    )
+    feudal_town = CitySocietyContext(
+        settlement=_settlement(
+            sid,
+            population=22_000,
+            role=SettlementRole.MARKET,
+            supports=SiteSupports(farmland=0.65, access=0.50, harbor=0.05, defense=0.30),
+        ),
+        realm=feudal_realm,
+        peoples_shares=((egalitarian, 1.0),),
+    )
+    feudal_orders = [
+        derive_charter(ground, feudal_town, CityProgramControls(), seed=s, body=body).civic_order
+        for s in range(1, 13)
+    ]
+    assert CivicOrder.COUNCIL_OF_ELDERS in feudal_orders
+    assert feudal_orders.count(CivicOrder.PRINCELY_SEAT) < 6
+
+    # 3) High-magic ARCANE_PORT with Craft.SALT activates SALT craft & SALT_OSSUARY trait.
+    salt_people = _make_people(
+        8,
+        _PeopleSpec(
+            authority=egalitarian.authority,
+            war=egalitarian.war,
+            trade=egalitarian.trade,
+            built=egalitarian.built,
+            magic=MagicProfile(
+                crafts=(
+                    CraftPractice(
+                        craft=Craft.SALT,
+                        stance=MagicStance.PRACTISED,
+                        workers=0.03,
+                        keeper="guild",
+                        intensity=0.82,
+                    ),
+                ),
+                pervasive=None,
+            ),
+        ),
+    )
+    arcane_society = CitySocietyContext(
+        settlement=_settlement(
+            sid,
+            population=65_000,
+            role=SettlementRole.ARCANE_PORT,
+            supports=SiteSupports(harbor=0.75, magic=0.90, access=0.80, resource=0.50),
+        ),
+        peoples_shares=((salt_people, 1.0),),
+    )
+    arcane_prog = generate_city_program(ground, body, arcane_society, CityProgramControls(), seed=9)
+    arcane_charter = arcane_prog.charter_of(sid)
+    assert arcane_charter is not None
+    assert Craft.SALT in {item.craft for item in arcane_charter.practised_crafts}
+    assert any(DistrictTrait.SALT_OSSUARY in d.traits for d in arcane_prog.districts)
+
+
+def test_arid_dry_hilltop_without_water_never_gets_oasis_canal_or_cistern() -> None:
+    """Bone-dry landlocked hillside towns with zero water never trigger OASIS_CANAL or cisterns."""
+    sid = _uid(821)
+    half_span = 1_200.0
+    step = 100.0
+    pad = half_span + 3.0 * step
+    grid = Grid.cover((-pad, -pad, pad, pad), step)
+    x, y = grid.points()
+    dry_mask = np.ones_like(x, dtype=bool)
+    far_water = np.full_like(x, 18_000.0)
+    terrain = CityTerrain(
+        grid=grid,
+        height=180.0 + 0.08 * np.abs(x) + 0.05 * np.abs(y),
+        slope=np.full_like(x, 0.14),
+        dry_mask=dry_mask,
+        water_distance_m=far_water,
+        ocean_distance_m=far_water,
+    )
+    env = CityEnvironment(
+        grid=grid,
+        fertility=np.full_like(x, 0.25),
+        wetness=np.full_like(x, 0.02),
+        woodland=np.full_like(x, 0.05),
+        hazard=np.full_like(x, 0.15),
+        aridity=np.full_like(x, 0.88),
+        mean_temp_c=np.full_like(x, 29.0),
+        wind_xy=(2.0, 0.5),
+    )
+    civic = CityCivicFields(
+        grid=grid,
+        road_distance_m=np.abs(y),
+        flow=np.full_like(x, 0.50),
+        law=np.full_like(x, 0.70),
+        danger=np.full_like(x, 0.20),
+        sanctity=np.zeros_like(x),
+    )
+    dry_ground = CityGround(
+        settlement_id=sid,
+        terrain=terrain,
+        environment=env,
+        civic=civic,
+        approaches=(),
+        water_polygons=(),
+        selection_bounds=(-pad, -pad, pad, pad),
+    )
+    body = _organic_body(sid, half_span=half_span)
+    society = CitySocietyContext(
+        settlement=_settlement(
+            sid,
+            population=28_000,
+            role=SettlementRole.MARKET,
+            supports=SiteSupports(farmland=0.20, access=0.60, oasis=0.0, river=0.0, harbor=0.0),
+        ),
+        peoples_shares=((_maritime_merchant_people(), 1.0),),
+    )
+
+    for seed in (11, 29, 77):
+        prog = generate_city_program(dry_ground, body, society, CityProgramControls(), seed=seed)
+        assert all(DistrictTrait.OASIS_CANAL not in d.traits for d in prog.districts)
+        assert all(DistrictTrait.SPRING not in d.traits for d in prog.districts)
+        assert all(dest.label != HotspotKind.OASIS_CISTERN.value for dest in prog.destinations)
+
+    # Contrast: same arid city beside an actual river/water polygon DOES trigger OASIS_CANAL.
+    wet_arid_ground = _build_ground(
+        sid, _GroundSpec(half_span=half_span, step=step, aridity=0.88, mean_temp_c=29.0)
+    )
+    wet_prog = generate_city_program(wet_arid_ground, body, society, CityProgramControls(), seed=77)
+    assert any(DistrictTrait.OASIS_CANAL in d.traits for d in wet_prog.districts)
+
+
+def test_preserved_groves_attract_parks_and_reserves_hug_groves_outside_exclusions() -> None:
+    """Parks site into preserved fungal groves and reserves hug groves while avoiding exclusions."""
+    sid = _uid(831)
+    half_span = 1_400.0
+    grove_poly = Polygon(
+        [
+            (180.0, 120.0),
+            (520.0, 160.0),
+            (490.0, 440.0),
+            (220.0, 470.0),
+            (130.0, 300.0),
+        ]
+    )
+    rift_excl = Point(-180.0, -140.0).buffer(170.0)
+    vent_excl = Point(420.0, -260.0).buffer(160.0)
+    ground = _build_ground(
+        sid,
+        _GroundSpec(
+            half_span=half_span,
+            step=100.0,
+            woodland=0.20,
+            fungal=0.78,
+            encounters=(
+                SiteEncounter(
+                    "ecosystem", "mushroom", grove_poly, 0.9, ecosystem_profile("mushroom")
+                ),
+                SiteEncounter(
+                    "magic", "veil:opening", rift_excl, 0.95, magic_profile("veil", "opening")
+                ),
+                SiteEncounter("magic", "fire:vent", vent_excl, 0.95, magic_profile("fire", "vent")),
+            ),
+            hard_exclusions=(rift_excl, vent_excl),
+            preserved_groves=(grove_poly,),
+        ),
+    )
+    body = _organic_body(sid, half_span=half_span)
+    society = CitySocietyContext(
+        settlement=_settlement(sid, population=160_000),
+        peoples_shares=((_maritime_merchant_people(), 1.0),),
+    )
+    prog = generate_city_program(
+        ground, body, society, CityProgramControls(green_share=1.4, monumentality=1.5), seed=41
+    )
+
+    # Zero ward centers or destinations may ever land inside hard_exclusions.
+    for d in prog.districts:
+        pt = Point(d.center)
+        assert not rift_excl.covers(pt)
+        assert not vent_excl.covers(pt)
+    for dest in prog.destinations:
+        pt = Point(dest.point)
+        assert not rift_excl.covers(pt)
+        assert not vent_excl.covers(pt)
+
+    parks = [d for d in prog.destinations if d.kind is DestinationKind.PARK]
+    assert parks
+    assert any(grove_poly.covers(Point(p.point)) for p in parks)
+    assert any(p.label == "fungal-grove" for p in parks)
+
+    # Reserves strictly respect hard_exclusions and blend park footprints with the preserved grove.
+    plan = shape_reserves(ground, body, prog, CityLayoutControls(), seed=41)
+    assert plan.works
+    for work in plan.works:
+        assert work.geometry.intersection(rift_excl).area == 0.0
+        assert work.geometry.intersection(vent_excl).area == 0.0
+    park_works = [w for w in plan.works if w.kind is WorkKind.PARK]
+    assert park_works
+    best_overlap = max(
+        float(w.geometry.intersection(grove_poly).area) / max(float(w.geometry.area), 1.0)
+        for w in park_works
+    )
+    assert best_overlap > 0.70
+
+
+def test_all_seven_magic_encounters_and_subglacial_hearth_drive_charter_and_traits() -> None:
+    """Structured encounters for all 7 magic systems & subglacial ice elevate crafts and traits."""
+    cases: tuple[tuple[str, Craft, DistrictTrait], ...] = (
+        ("fire:geothermal", Craft.FIRE, DistrictTrait.FIRE_HEARTH),
+        ("aurora:crystal", Craft.AURORA, DistrictTrait.AURORA_SPIRE),
+        ("pressure:locus", Craft.PRESSURE, DistrictTrait.PRESSURE_VAULT),
+        ("salt:crust", Craft.SALT, DistrictTrait.SALT_OSSUARY),
+        ("greenwood:grove", Craft.GREENWOOD, DistrictTrait.GREENWOOD),
+        ("veil:opening", Craft.VEIL, DistrictTrait.VEIL),
+        ("hallowed:sanctuary", Craft.HALLOWED, DistrictTrait.HALLOWED_SANCTUARY),
+    )
+    controls = CityProgramControls()
+    for idx, (kind_key, craft, expected_trait) in enumerate(cases):
+        sid = _uid(850 + idx)
+        craft_key, feat_kind = kind_key.split(":")
+        profile = magic_profile(craft_key, feat_kind)
+        enc_geom = Point(260.0, 120.0).buffer(90.0)
+        excl = (enc_geom,) if profile.is_hard_exclusion else ()
+        ground = _build_ground(
+            sid,
+            _GroundSpec(
+                half_span=1_200.0,
+                step=100.0,
+                sanctity_peak=0.02,
+                encounters=(SiteEncounter("magic", kind_key, enc_geom, 0.95, profile),),
+                hard_exclusions=excl,
+            ),
+        )
+        body = _organic_body(sid, half_span=1_200.0)
+        society = CitySocietyContext(
+            settlement=_settlement(sid, population=90_000),
+            peoples_shares=((_maritime_merchant_people(), 1.0),),
+        )
+        charter = derive_charter(ground, society, controls, seed=23 + idx, body=body)
+        assert any(item.craft is craft for item in charter.practised_crafts)
+        assert profile.cause_label in charter.causes
+
+        ctx = DistrictContext(
+            ground=ground,
+            charter=charter,
+            society=society,
+            controls=controls,
+            core=(0.0, 0.0),
+            body_radius_m=body.characteristic_radius_m,
+        )
+        _, _, traits, _, _ = characterize_district(ctx, (380.0, 120.0), DistrictHistory(), seed=23)
+        assert expected_trait in traits
+
+    # Subglacial cavern elevates Craft.FIRE hearth visibility and records glacier causes.
+    sub_id = _uid(870)
+    sub_ground = _build_ground(
+        sub_id,
+        _GroundSpec(
+            half_span=1_200.0,
+            step=100.0,
+            mean_temp_c=-14.0,
+            glacier_regime=GlacierRegime.SUBGLACIAL,
+            encounters=(
+                SiteEncounter(
+                    "glacier",
+                    "glacier:subglacial",
+                    box(-1_200.0, -1_200.0, 1_200.0, 1_200.0),
+                    0.9,
+                    glacier_profile("glacier", GlacierRegime.SUBGLACIAL),
+                ),
+            ),
+        ),
+    )
+    sub_body = _organic_body(sub_id, half_span=1_200.0)
+    sub_society = CitySocietyContext(
+        settlement=_settlement(sub_id, population=80_000),
+        peoples_shares=((_maritime_merchant_people(), 1.0),),
+    )
+    sub_prog = generate_city_program(sub_ground, sub_body, sub_society, controls, seed=29)
+    sub_charter = sub_prog.charter_of(sub_id)
+    assert sub_charter is not None
+    assert any(item.craft is Craft.FIRE for item in sub_charter.practised_crafts)
+    assert any("subglacial-cavern" in cause for cause in sub_charter.causes)
+    assert any(DistrictTrait.FIRE_HEARTH in d.traits for d in sub_prog.districts)
+
+
+def test_resource_waterfall_sanctuary_oasis_and_hazard_encounters_shift_program() -> None:
+    """Resources/waterfalls boost working wards; sanctuaries pull Sanctums; oases site gardens."""
+    sid = _uid(881)
+    half_span = 1_400.0
+    body = _organic_body(sid, half_span=half_span)
+    society = CitySocietyContext(
+        settlement=_settlement(sid, population=140_000, role=SettlementRole.MARKET),
+        peoples_shares=((_maritime_merchant_people(), 1.0),),
+    )
+    controls = CityProgramControls(monumentality=1.8, green_share=1.4)
+
+    # 1) Resource ore seam + waterfall brink (with plunge pool exclusion) drives working ground
+    #    and waterfall overlook parks without entering the plunge pool.
+    plunge = Point(320.0, 160.0).buffer(130.0)
+    ore_seam = Point(240.0, -180.0).buffer(220.0)
+    work_ground = _build_ground(
+        sid,
+        _GroundSpec(
+            half_span=half_span,
+            step=100.0,
+            encounters=(
+                SiteEncounter("cascade", "waterfall", plunge, 0.95, cascade_profile("waterfall")),
+                SiteEncounter("resource", "Iron", ore_seam, 0.95, resource_profile("Iron")),
+            ),
+            hard_exclusions=(plunge,),
+            cascade_points=((320.0, 160.0),),
+        ),
+    )
+    # 2) Hallowed sanctuary + aurora crystal + storm/wildlife frontier on identical base society.
+    lair = Point(-380.0, -240.0).buffer(140.0)
+    sacred_ground = _build_ground(
+        sid,
+        _GroundSpec(
+            half_span=half_span,
+            step=100.0,
+            encounters=(
+                SiteEncounter(
+                    "magic",
+                    "hallowed:sanctuary",
+                    Point(300.0, 260.0).buffer(260.0),
+                    0.95,
+                    magic_profile("hallowed", "sanctuary"),
+                ),
+                SiteEncounter(
+                    "magic",
+                    "aurora:crystal",
+                    Point(280.0, 220.0).buffer(180.0),
+                    0.90,
+                    magic_profile("aurora", "crystal"),
+                ),
+                SiteEncounter(
+                    "wildlife",
+                    "hoard",
+                    lair,
+                    0.95,
+                    wildlife_profile("hoard", dangerous=True),
+                ),
+                SiteEncounter(
+                    "climate-ocean",
+                    "storm-coast",
+                    box(-1_400.0, -600.0, -700.0, 600.0),
+                    0.85,
+                    climate_ocean_profile("storm-coast"),
+                ),
+            ),
+            hard_exclusions=(lair,),
+        ),
+    )
+    # 3) Desert oasis spring pulls oasis palm garden parks and OASIS_CISTERN hotspots.
+    spring_pt: XY = (260.0, -120.0)
+    oasis_ground = _build_ground(
+        sid,
+        _GroundSpec(
+            half_span=half_span,
+            step=100.0,
+            aridity=0.86,
+            mean_temp_c=30.0,
+            woodland=0.05,
+            encounters=(
+                SiteEncounter(
+                    "spring", "resurgence", Point(spring_pt), 0.95, spring_profile("resurgence")
+                ),
+            ),
+            spring_points=(spring_pt,),
+        ),
+    )
+
+    work_prog = generate_city_program(work_ground, body, society, controls, seed=61)
+    sacred_prog = generate_city_program(sacred_ground, body, society, controls, seed=61)
+    oasis_prog = generate_city_program(oasis_ground, body, society, controls, seed=61)
+
+    work_mean = sum(d.demand.work for d in work_prog.districts) / len(work_prog.districts)
+    sacred_mean_work = sum(d.demand.work for d in sacred_prog.districts) / len(
+        sacred_prog.districts
+    )
+    sacred_mean_civic = sum(d.demand.civic for d in sacred_prog.districts) / len(
+        sacred_prog.districts
+    )
+    work_mean_civic = sum(d.demand.civic for d in work_prog.districts) / len(work_prog.districts)
+    assert work_mean > sacred_mean_work
+    assert sacred_mean_civic > work_mean_civic
+
+    # Waterfall brink attracts cascade-overlook parks; oasis spring attracts oasis-garden parks.
+    assert any(
+        d.kind is DestinationKind.PARK and d.label == "cascade-overlook"
+        for d in work_prog.destinations
+    )
+    assert any(
+        d.kind is DestinationKind.PARK and d.label == "oasis-garden"
+        for d in oasis_prog.destinations
+    )
+
+    # Sacred + storm/wildlife city raises Sanctum/Citadel works and stays strictly outside lair.
+    sacred_works = {
+        d.label for d in sacred_prog.destinations if d.kind is DestinationKind.MAJOR_WORK
+    }
+    assert sacred_works & {
+        UrbanWorkKind.CATHEDRAL.value,
+        UrbanWorkKind.ARCANE_SANCTUM.value,
+        UrbanWorkKind.CITADEL.value,
+    }
+    for d in work_prog.districts:
+        assert not plunge.covers(Point(d.center))
+    for dest in work_prog.destinations:
+        assert not plunge.covers(Point(dest.point))
+    for d in sacred_prog.districts:
+        assert not lair.covers(Point(d.center))
+    for dest in sacred_prog.destinations:
+        assert not lair.covers(Point(dest.point))

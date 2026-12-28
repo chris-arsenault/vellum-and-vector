@@ -20,6 +20,7 @@ from atlas.generation.copperhead.products.cultures.people import Cultures
 from atlas.generation.copperhead.products.ecosystems import Ecosystems
 from atlas.generation.copperhead.products.ice import Ice
 from atlas.generation.copperhead.products.magic import Occurrence
+from atlas.generation.copperhead.products.monuments import Monuments
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.resources import Resources
@@ -35,7 +36,7 @@ from .marks import GroupedMark, Mark, kind
 from .realm_layers import realm_marks, way_marks
 from .resource_layers import resource_marks
 from .settlement_layers import settlement_marks
-from .urban_layers import urban_marks
+from .urban_layers import monument_marks, urban_marks
 from .wildlife_layers import wildlife
 
 
@@ -48,6 +49,8 @@ def civilization(w: World) -> Iterator[Mark]:
         yield from way_marks(w)
     if w.find(Realms):
         yield from realm_marks(w)
+    if w.find(Monuments):
+        yield from monument_marks(w)
     if w.find(CityProgram) or w.find(CityLayout):
         yield from urban_marks(w)
 

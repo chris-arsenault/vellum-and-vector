@@ -13,6 +13,7 @@ from shapely.affinity import scale as scale_geom
 from shapely.ops import nearest_points
 
 from atlas.generation.copperhead.arrays import XY, identity, key
+from atlas.generation.copperhead.catalogues.monuments import MonumentShape
 from atlas.generation.copperhead.catalogues.realms import WayKind
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.urban.controls import CityLayoutControls
@@ -86,18 +87,23 @@ MIN_VIABLE_AREA_M2 = 100.0
 CRAMPED_SCALE_STEPS = (0.82, 0.68, 0.55)
 INWARD_NUDGE_SHARE = 0.35
 MIN_UNIT_AREA = 1e-6
+GROVE_HUG_MIN_SHARE = 0.35
+GROVE_HUG_MAX_SHARE = 2.20
+GROVE_CARVE_SCALE = 1.35
+GROVE_HALO_SCALE = 0.85
 
 type _CompoundShaper = Callable[[XY, float, float, int], Geometry]
 
 
 @dataclass(frozen=True)
 class _PlacementSpace:
-    """Dry buildable ground and water geometry used to orient and clip reserves."""
+    """Dry buildable ground, preserved groves and water geometry used to orient and clip reserves."""
 
     ground: CityGround
     body: CityBody
     buildable: Geometry
     water_union: Geometry
+    preserved_groves: tuple[Geometry, ...] = ()
 
 
 def site_orientation(
@@ -163,12 +169,17 @@ def shape_reserves(
 
 
 def _ordered_reserves(destinations: tuple[CityDestination, ...]) -> list[CityDestination]:
-    """Order major works before parks, largest footprint first for clean siting priority."""
+    """Order wonders first, then city major works, then parks (largest footprint first)."""
     kept = [dest for dest in destinations if dest.kind is not DestinationKind.HOTSPOT]
+    order_rank = {
+        DestinationKind.WONDER: 0,
+        DestinationKind.MAJOR_WORK: 1,
+        DestinationKind.PARK: 2,
+    }
     return sorted(
         kept,
         key=lambda dest: (
-            0 if dest.kind is DestinationKind.MAJOR_WORK else 1,
+            order_rank.get(dest.kind, 2),
             -dest.area_m2,
             str(dest.id),
         ),
@@ -179,17 +190,20 @@ def _build_space(ground: CityGround, body: CityBody) -> _PlacementSpace:
     water_union = area(union(ground.water_polygons)) if ground.water_polygons else Polygon()
     exclusions = list(ground.water_polygons)
     exclusions.extend(ground.neighbor_exclusions)
+    exclusions.extend(ground.hard_exclusions)
     excluded = area(union(exclusions)) if exclusions else Polygon()
     buildable = (
         area(body.geometry.difference(excluded)) if not excluded.is_empty else area(body.geometry)
     )
     geo.prepare(water_union)
     geo.prepare(buildable)
+    groves = tuple(g for g in ground.preserved_groves if not g.is_empty)
     return _PlacementSpace(
         ground=ground,
         body=body,
         buildable=buildable,
         water_union=water_union,
+        preserved_groves=groves,
     )
 
 
@@ -301,6 +315,41 @@ def _nearest_water_approach_point(
     return best_pt
 
 
+def _blend_park_with_groves(
+    raw: Geometry,
+    available: Geometry,
+    groves: tuple[Geometry, ...],
+    center: XY,
+    target_area: float,
+) -> Geometry:
+    """Organically hug or blend with any overlapping preserved grove inside `available`."""
+    if not groves:
+        return raw
+    pt = Point(center[0], center[1])
+    matching = [grove for grove in groves if grove.covers(pt) or grove.intersects(raw)]
+    if not matching:
+        return raw
+    grove_comp = _pick_component(area(union(matching).intersection(available)), center)
+    if grove_comp is None or float(grove_comp.area) < MIN_VIABLE_AREA_M2:
+        return raw
+    grove_area = float(grove_comp.area)
+    if grove_area > GROVE_HUG_MAX_SHARE * target_area:
+        expanded = scale_geom(raw, xfact=GROVE_CARVE_SCALE, yfact=GROVE_CARVE_SCALE, origin=center)
+        carved = _pick_component(area(expanded.intersection(grove_comp)), center)
+        chosen: Geometry = (
+            carved
+            if carved is not None and float(carved.area) >= target_area * MIN_VIABLE_SHARE
+            else grove_comp
+        )
+    elif grove_area < GROVE_HUG_MIN_SHARE * target_area:
+        halo = scale_geom(raw, xfact=GROVE_HALO_SCALE, yfact=GROVE_HALO_SCALE, origin=center)
+        blended = _pick_component(area(union([grove_comp, halo]).intersection(available)), center)
+        chosen = blended if blended is not None else grove_comp
+    else:
+        chosen = grove_comp
+    return chosen
+
+
 def _place_destination(
     space: _PlacementSpace,
     dest: CityDestination,
@@ -321,12 +370,29 @@ def _place_destination(
     if available.is_empty:
         return None
 
-    center = _snap_inside(dest.point, available, sqrt(target_area / pi))
+    radius = sqrt(target_area / pi)
+    center = _snap_inside(dest.point, available, radius)
+    if (
+        dest.kind is DestinationKind.WONDER
+        and dest.monument_shape is not MonumentShape.BASIN_COMPLEX
+    ):
+        center = _nudge_wonder_interior(center, available, radius)
     orient = _site_orientation_with_water(space.ground, space.water_union, center, seed, dest.id)
     dest_seed = key(dest.id, "urban.reserve.shape") ^ seed
 
     if is_park:
         raw = _shape_organic_park(center, target_area, orient, dest_seed)
+        raw = _blend_park_with_groves(raw, available, space.preserved_groves, center, target_area)
+    elif dest.kind is DestinationKind.WONDER:
+        m_shape = dest.monument_shape or MonumentShape.ACROPOLIS_COURT
+        if m_shape is MonumentShape.BASIN_COMPLEX:
+            orient = _quay_facing_angle(space, center, orient)
+        elif (
+            m_shape is MonumentShape.SPIRE_STAR
+            and (ley := space.ground.ley_axis_at(center)) is not None
+        ):
+            orient = ley
+        raw = _MONUMENT_SHAPERS[m_shape](center, target_area, orient, dest_seed)
     else:
         footprint = dest.footprint or CompoundFootprint.PRECINCT
         if footprint is CompoundFootprint.QUAY:
@@ -358,6 +424,20 @@ def _snap_inside(point: XY, available: Geometry, radius: float) -> XY:
         if target_poly.covers(Point(nudged[0], nudged[1])):
             return nudged
     return (ex, ey)
+
+
+def _nudge_wonder_interior(point: XY, available: Geometry, radius: float) -> XY:
+    """Keep non-waterfront wonder precincts clear of the city rim so silhouettes stay intact."""
+    pt = Point(point[0], point[1])
+    for share in (0.95, 0.70, 0.45):
+        eroded = area(available.buffer(-radius * share))
+        if eroded.is_empty:
+            continue
+        if eroded.covers(pt):
+            return point
+        nearest = nearest_points(eroded, pt)[0]
+        return (float(nearest.x), float(nearest.y))
+    return point
 
 
 def _fit_clean_polygon(
@@ -518,12 +598,159 @@ def _shape_organic_park(center: XY, target_area: float, orient: float, draw_seed
     return _normalize_rough_oval(Polygon(ring), center, target_area)
 
 
+def _shape_stepped_pyramid(
+    center: XY, target_area: float, orient: float, _draw_seed: int
+) -> Geometry:
+    """Monumental cruciform stepped ziggurat / necropolis precinct with ceremonial forecourt."""
+    pts: list[XY] = [
+        (-0.55, -0.78),
+        (0.55, -0.78),
+        (0.55, -0.55),
+        (0.78, -0.55),
+        (0.78, 0.55),
+        (0.55, 0.55),
+        (0.55, 0.78),
+        (0.28, 0.78),
+        (0.28, 0.98),
+        (-0.28, 0.98),
+        (-0.28, 0.78),
+        (-0.55, 0.78),
+        (-0.55, 0.55),
+        (-0.78, 0.55),
+        (-0.78, -0.55),
+        (-0.55, -0.55),
+    ]
+    return _place_local_polygon(pts, center, target_area, orient)
+
+
+def _shape_acropolis_court(
+    center: XY, target_area: float, orient: float, _draw_seed: int
+) -> Geometry:
+    """Grand terraced acropolis / imperial palace-basilica precinct with monumental forecourt."""
+    pts: list[XY] = [
+        (-0.85, -0.58),
+        (0.85, -0.58),
+        (0.95, -0.35),
+        (0.95, 0.38),
+        (0.65, 0.58),
+        (0.32, 0.58),
+        (0.32, 0.85),
+        (-0.32, 0.85),
+        (-0.32, 0.58),
+        (-0.65, 0.58),
+        (-0.95, 0.38),
+        (-0.95, -0.35),
+    ]
+    return _place_local_polygon(pts, center, target_area, orient)
+
+
+def _shape_ring_arena(center: XY, target_area: float, orient: float, _draw_seed: int) -> Geometry:
+    """Colossal elliptical amphitheatre / hippodrome complex with axial triumphal gates."""
+    steps = 24
+    pts: list[XY] = []
+    for idx in range(steps):
+        ang = 2.0 * pi * idx / steps
+        boost = 1.14 if idx in (0, steps // 2) else 1.0
+        pts.append((1.22 * boost * cos(ang), 0.82 * sin(ang)))
+    return _place_local_polygon(pts, center, target_area, orient)
+
+
+def _shape_basin_complex(
+    center: XY, target_area: float, orient: float, _draw_seed: int
+) -> Geometry:
+    """Monumental stepped canal-lock & harbor basin complex opening toward water."""
+    pts: list[XY] = [
+        (-1.10, -0.60),
+        (-0.68, -0.82),
+        (0.68, -0.82),
+        (1.10, -0.60),
+        (1.10, 0.85),
+        (0.52, 0.85),
+        (0.42, 0.12),
+        (-0.42, 0.12),
+        (-0.52, 0.85),
+        (-1.10, 0.85),
+    ]
+    return _place_local_polygon(pts, center, target_area, orient)
+
+
+def _shape_spire_star(center: XY, target_area: float, orient: float, _draw_seed: int) -> Geometry:
+    """Radiant 8-pointed celestial / arcane star-citadel precinct."""
+    total = 16
+    pts: list[XY] = [
+        (
+            (1.0 if idx % 2 == 0 else 0.62) * cos(2.0 * pi * idx / total),
+            (1.0 if idx % 2 == 0 else 0.62) * sin(2.0 * pi * idx / total),
+        )
+        for idx in range(total)
+    ]
+    return _place_local_polygon(pts, center, target_area, orient)
+
+
+def _shape_garden_terraces(
+    center: XY, target_area: float, orient: float, _draw_seed: int
+) -> Geometry:
+    """Concentric 12-faceted hanging-garden / world-tree / qanat sanctuary precinct."""
+    total = 12
+    pts: list[XY] = [
+        (
+            (1.05 if idx % 3 == 0 else 0.90) * cos(2.0 * pi * idx / total),
+            (0.95 if idx % 3 == 0 else 0.82) * sin(2.0 * pi * idx / total),
+        )
+        for idx in range(total)
+    ]
+    return _place_local_polygon(pts, center, target_area, orient)
+
+
+def _shape_bridge_fortress(
+    center: XY, target_area: float, orient: float, _draw_seed: int
+) -> Geometry:
+    """Elongated canyon/cataract span-citadel with twin bastion bridgeheads."""
+    pts: list[XY] = [
+        (-1.25, -0.36),
+        (-0.78, -0.62),
+        (0.78, -0.62),
+        (1.25, -0.36),
+        (1.25, 0.36),
+        (0.78, 0.62),
+        (-0.78, 0.62),
+        (-1.25, 0.36),
+    ]
+    return _place_local_polygon(pts, center, target_area, orient)
+
+
+def _shape_ruined_megalith(
+    center: XY, target_area: float, orient: float, _draw_seed: int
+) -> Geometry:
+    """Broken horseshoe concentric elder-megalithic sanctuary court."""
+    pts: list[XY] = [
+        (-0.95, -0.42),
+        (-0.62, -0.92),
+        (0.62, -0.92),
+        (0.95, -0.42),
+        (0.95, 0.58),
+        (0.45, 0.92),
+        (0.32, 0.42),
+        (0.48, -0.28),
+        (-0.48, -0.28),
+        (-0.32, 0.42),
+        (-0.45, 0.92),
+        (-0.95, 0.58),
+    ]
+    return _place_local_polygon(pts, center, target_area, orient)
+
+
 def _work_for_destination(
     settlement_id: UUID,
     dest: CityDestination,
     placed: Geometry,
 ) -> CityWork:
-    work_kind = WorkKind.PARK if dest.kind is DestinationKind.PARK else WorkKind.RESERVATION
+    if dest.kind is DestinationKind.PARK:
+        work_kind = WorkKind.PARK
+    elif dest.kind is DestinationKind.WONDER:
+        work_kind = WorkKind.MONUMENT
+    else:
+        work_kind = WorkKind.RESERVATION
     return CityWork(
         id=identity(dest.id, "urban.reserve"),
         settlement_id=settlement_id,
@@ -543,6 +770,17 @@ _COMPOUND_SHAPERS: dict[CompoundFootprint, _CompoundShaper] = {
     CompoundFootprint.QUAY: _shape_quay,
     CompoundFootprint.PRECINCT: _shape_precinct,
     CompoundFootprint.SANCTUM: _shape_sanctum,
+}
+
+_MONUMENT_SHAPERS: dict[MonumentShape, _CompoundShaper] = {
+    MonumentShape.STEPPED_PYRAMID: _shape_stepped_pyramid,
+    MonumentShape.ACROPOLIS_COURT: _shape_acropolis_court,
+    MonumentShape.RING_ARENA: _shape_ring_arena,
+    MonumentShape.BASIN_COMPLEX: _shape_basin_complex,
+    MonumentShape.SPIRE_STAR: _shape_spire_star,
+    MonumentShape.GARDEN_TERRACES: _shape_garden_terraces,
+    MonumentShape.BRIDGE_FORTRESS: _shape_bridge_fortress,
+    MonumentShape.RUINED_MEGALITH: _shape_ruined_megalith,
 }
 
 __all__ = ["shape_reserves", "site_orientation"]

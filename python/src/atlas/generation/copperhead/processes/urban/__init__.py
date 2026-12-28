@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 import shapely as geo
 
+from atlas.generation.copperhead.catalogues.settlements import SettlementRole
 from atlas.generation.copperhead.catalogues.urban.controls import (
     CityLayoutControls,
     CityProgramControls,
@@ -29,7 +30,7 @@ from atlas.generation.copperhead.scale import Bounds
 from atlas.generation.copperhead.subjects import Subject
 
 from .body import form_body
-from .charter import CitySocietyContext, derive_charter
+from .charter import CitySocietyContext
 from .ground import (
     CityClimateInputs,
     CityMagicInputs,
@@ -85,6 +86,14 @@ class CityInputs:
         """Economic trade ledger for one settlement, if recorded."""
         return self.social.ledger_of(settlement_id)
 
+    def resolved_social(self) -> CitySocialInputs:
+        """Return `social` with `realms` and `cultures` propagated when absent on `social`."""
+        realms = self.social.realms if self.social.realms is not None else self.realms
+        cultures = self.social.cultures if self.social.cultures is not None else self.cultures
+        if realms is self.social.realms and cultures is self.social.cultures:
+            return self.social
+        return replace(self.social, realms=realms, cultures=cultures)
+
 
 @dataclass(frozen=True)
 class CityRunControls:
@@ -107,10 +116,10 @@ def _people_index(cultures: Cultures | None) -> dict[UUID, People]:
 
 def build_society_context(settlement: Settlement, inputs: CityInputs) -> CitySocietyContext:
     """Assemble cultural, religious, economic and political context for one settlement."""
-    realms = inputs.realms
+    realms = inputs.realms if inputs.realms is not None else inputs.social.realms
     realm = realms.realm_of(settlement.id) if realms is not None else None
     ledger = inputs.ledger_of(settlement.id)
-    cultures = inputs.cultures
+    cultures = inputs.cultures if inputs.cultures is not None else inputs.social.cultures
 
     raw_culture_shares = (
         realms.local_cultures_of(settlement.id) if realms is not None else ()
@@ -174,10 +183,9 @@ def run_city_program(
     districts: list[DistrictProgram] = []
     destinations: list[CityDestination] = []
 
+    social = inputs.resolved_social()
     for subj in inputs.eligible_settlements(selection_bounds, controls.pinned_settlements):
-        ground = build_city_ground(
-            subj, selection_bounds, inputs.physical, inputs.social, inputs.magic
-        )
+        ground = build_city_ground(subj, selection_bounds, inputs.physical, social, inputs.magic)
         body = form_body(ground, subj, controls.layout, controls.seed)
         if body.area_m2 <= 0.0:
             continue
@@ -208,13 +216,12 @@ def run_city_layout(
     all_tracts: list[CityTract] = []
     all_works: list[CityWork] = []
 
+    social = inputs.resolved_social()
     for body in program.bodies:
         subj = inputs.settlement_by_id(body.settlement_id)
         if subj is None or body.area_m2 <= 0.0:
             continue
-        ground = build_city_ground(
-            subj, selection_bounds, inputs.physical, inputs.social, inputs.magic
-        )
+        ground = build_city_ground(subj, selection_bounds, inputs.physical, social, inputs.magic)
         society = build_society_context(subj.domain, inputs)
         reserves = shape_reserves(ground, body, program, controls.layout, controls.seed)
         ways = route_ways(
@@ -236,6 +243,8 @@ def run_city_layout(
                 conflict_intensity=conflict,
                 trade_openness=trade_open,
                 war_fortification=war_fort,
+                is_fortress=subj.domain.role is SettlementRole.FORTRESS,
+                population=subj.domain.population,
             ),
             controls.seed,
         )
@@ -272,23 +281,7 @@ __all__ = [
     "CityPhysicalInputs",
     "CityRunControls",
     "CitySocialInputs",
-    "CitySocietyContext",
-    "NamingSpec",
-    "PartitionBarriers",
-    "PartitionOptions",
-    "VoiceRow",
-    "WallContext",
-    "WaysOptions",
     "build_city_ground",
-    "build_naming_spec",
-    "build_society_context",
-    "compose_layout",
-    "derive_charter",
-    "enclose_city",
-    "form_body",
-    "generate_city_program",
-    "route_ways",
     "run_city_layout",
     "run_city_program",
-    "shape_reserves",
 ]

@@ -48,6 +48,7 @@ from atlas.generation.copperhead.products.magic import (
     Sanctuaries,
     VeilLayer,
 )
+from atlas.generation.copperhead.products.monuments import Monuments
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.resources import Resources
@@ -71,6 +72,7 @@ from . import (
     landforms,
     magic,
     markets,
+    monuments,
     provinces,
     realms,
     settlements,
@@ -782,6 +784,32 @@ def make_realms(w: World, parent: World | None) -> World:
     )
 
 
+def make_monuments(w: World, parent: World | None) -> World:
+    view = View(w.scale, w.domain, None)
+    if parent is not None and (parent_monuments := parent.find(Monuments)) is not None:
+        return w.adding(monuments.refine(view, parent_monuments))
+    magic_inputs = monuments.MonumentMagicInputs(
+        fire=w.find(FireLayer),
+        veil=w.find(VeilLayer),
+        greenwood=w.find(GreenwoodLayer),
+        salt=w.find(SaltLayer),
+        hallowed=w.find(Sanctuaries),
+        aurora=w.find(Aurora),
+        pressure=w.find(Pressure),
+    )
+    inputs = monuments.MonumentInputs(
+        terrain=w.terrain,
+        water=w.water,
+        settlements=w.read(Settlements),
+        realms=w.find(Realms),
+        ways=w.find(Ways),
+        cultures=w.find(Cultures),
+        ice=w.find(Ice),
+        magic=magic_inputs,
+    )
+    return w.adding(monuments.world(view, inputs, w.seed))
+
+
 def city_inputs(w: World) -> urban.CityInputs:
     """Assemble M1-M4 products and magic layers for city-scale urban composition."""
     climate_inputs = urban.CityClimateInputs(
@@ -797,11 +825,26 @@ def city_inputs(w: World) -> urban.CityInputs:
         ecosystems=w.living,
         climate=climate_inputs,
         biogeography=w.find(Biogeography),
+        ice=w.find(Ice),
+        landforms=w.find(Landforms),
+        raised=w.find(Raised),
+        summits=w.find(Summits),
+        structure=w.find(Structure),
+        substrate=w.find(Substrate),
+        ocean=w.find(Ocean),
+        resources=w.find(Resources),
+        dislocation=w.find(Dislocation),
     )
+    realms_product = w.find(Realms)
+    cultures_product = w.find(Cultures)
+    monuments_product = w.find(Monuments)
     social = urban.CitySocialInputs(
         settlements=w.read(Settlements),
         ways=w.read(Ways),
         civilization=w.read(Civilization),
+        realms=realms_product,
+        cultures=cultures_product,
+        monuments=monuments_product,
     )
     magic_inputs = urban.CityMagicInputs(
         fire=w.find(FireLayer),
@@ -816,8 +859,8 @@ def city_inputs(w: World) -> urban.CityInputs:
         physical=physical,
         social=social,
         magic=magic_inputs,
-        cultures=w.find(Cultures),
-        realms=w.find(Realms),
+        cultures=cultures_product,
+        realms=realms_product,
     )
 
 
@@ -896,6 +939,7 @@ STAGES = (
     Stage("settlements", (Settlements,), make_settlements),
     Stage("realms", (Ways, Realms), make_realms),
     Stage("civilization", (Civilization,), make_civilization),
+    Stage("monuments", (Monuments,), make_monuments),
     Stage("city-program", (CityProgram,), make_city_program),
     Stage("city-layout", (CityLayout,), make_city_layout),
     # Keep the finder last so it sees the geography that will be published.

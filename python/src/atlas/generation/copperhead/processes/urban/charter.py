@@ -1,16 +1,17 @@
 """City civic charter synthesis and district characterization from M1-M4 context."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import exp, hypot
 from math import pow as fpow
 from uuid import UUID
 
 import numpy as np
 import shapely as geo
+from shapely import Point
 
 from atlas.generation.copperhead.arrays import XY, Mask, key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
-from atlas.generation.copperhead.catalogues.realms import WayKind
+from atlas.generation.copperhead.catalogues.realms import PolityForm, WayKind
 from atlas.generation.copperhead.catalogues.resources.sources import SOURCES, Lode
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.settlements import SettlementRole, SiteSupports
@@ -34,8 +35,16 @@ from atlas.generation.copperhead.catalogues.urban.districts import (
     social_character_spec,
     trait_for_craft,
 )
+from atlas.generation.copperhead.catalogues.urban.encounters import (
+    CivicModifier,
+    EncounterProfile,
+    GlacierRegime,
+)
 from atlas.generation.copperhead.catalogues.urban.orders import (
+    TYPICAL_CIVIC_GROUND,
     CivicGround,
+    CivicOrderSpec,
+    OrderPosture,
     civic_order_spec,
 )
 from atlas.generation.copperhead.chance import keyed, ranked
@@ -64,6 +73,7 @@ from atlas.generation.copperhead.products.urban import (
     CityGround,
     Demand,
     DistrictMix,
+    SiteEncounter,
 )
 
 SEED_MASK = (1 << 64) - 1
@@ -86,12 +96,17 @@ SUBSTRATE_COUNT_SCALE = 0.65
 APPROACH_GOODS_REACH_M = 850.0
 PORT_WATER_DECAY_M = 350.0
 BROKER_SHARE_GAIN = 2.2
-CAPITAL_NON_CAPITAL_SHARE = 0.15
+CAPITAL_NON_CAPITAL_SHARE = 0.0
+CAPITAL_SCALE_HALF_MEMBERS = 3.0
+CITY_STATE_CAPITAL_MAX = 0.15
+REALM_CAPITAL_BASE = 0.35
 CONTESTED_RIVAL_BONUS = 0.55
 HISTORIC_CONFLICT_BONUS = 0.35
 
 # Sharpness and blending weights for charter and district draws.
 ORDER_WEIGHT_POWER = 3.5
+ORDER_BASELINE_SMOOTH = 1.0
+ORDER_BASELINE_EXPONENT = 0.45
 ROLE_WEIGHT_POWER = 1.6
 SOCIAL_WEIGHT_POWER = 1.6
 POSTURE_GROUND_BLEND = 0.40
@@ -112,6 +127,7 @@ CRAFT_STRENGTH_NORM = 2.2
 CRAFT_MIN_STRENGTH = 0.20
 CRAFT_LOCAL_BOOST = 0.45
 CRAFT_TRAIT_CHARTER_MULT = 1.35
+ARCANE_PORT_CRAFT_BONUS = 0.25
 
 # District trait activation and cause-reporting thresholds.
 TRAIT_STRONG_THRESHOLD = 0.55
@@ -120,7 +136,7 @@ SANCTITY_STRONG_THRESHOLD = 0.50
 TRAIT_DIMINISHING_STEP = 0.85
 MAX_REASONABLE_TRAIT_LOAD = 4
 SPRING_ARIDITY_MIN = 0.30
-SPRING_WATER_REACH_M = 650.0
+LOCAL_WATER_REACH_RATIO = 0.85
 ROOKERY_HAZARD_MIN = 0.32
 ROOKERY_WOODLAND_MIN = 0.25
 ROOKERY_HIGH_HAZARD = 0.55
@@ -130,11 +146,63 @@ OLD_WALL_CONFLICT_MIN = 0.30
 RUINS_SUBSTRATE_MIN = 0.20
 FUNGAL_SUPPORT_MIN = 0.30
 OASIS_SUPPORT_MIN = 0.20
-OASIS_HIGH_ARIDITY = 0.65
 EXTREME_ENCROACHMENT_MIN = 0.72
 SIGNIFICANT_CAUSE_SHARE = 0.15
 HIGH_SIGNAL_CAUSE = 0.55
 HISTORIC_TRAIT_PROB_SCALE = 0.78
+
+# Encounter civic, magic and glacier modulation constants.
+SUBGLACIAL_FIRE_BONUS = 0.65
+SUBGLACIAL_LOCAL_FIRE = 0.60
+ENCOUNTER_FORTIFY_CIVIC_GAIN = 0.18
+ENCOUNTER_SACRED_CIVIC_GAIN = 0.15
+ENCOUNTER_RIM_RADIUS_SHARE = 0.35
+ENCOUNTER_LOCAL_REACH_SHARE = 0.75
+ENCOUNTER_MIN_PROX_WEIGHT = 0.05
+ENCOUNTER_CAUSE_MIN_WEIGHT = 0.25
+ENCOUNTER_WORK_ECONOMY_GAIN = 0.55
+ENCOUNTER_GARDEN_FOOD_GAIN = 0.50
+ENCOUNTER_GARDEN_FERTILITY_GAIN = 0.35
+ENCOUNTER_WORK_ROLE_BOOST = 1.25
+ENCOUNTER_SACRED_ROLE_BOOST = 1.35
+ENCOUNTER_GARDEN_ROLE_BOOST = 1.20
+ENCOUNTER_MIN_ROLE_MULT = 0.25
+ENCOUNTER_FORTIFY_WALL_GAIN = 0.35
+
+WONDER_ROLE_BOOST = 3.2
+WONDER_SOCIAL_BOOST = 2.8
+WONDER_TRAIT_PROX_MIN = 0.25
+WONDER_CAUSE_PROX_MIN = 0.22
+WONDER_DEMAND_WORK_WEIGHT = 0.42
+WONDER_DEMAND_CIVIC_WEIGHT = 0.45
+WONDER_DEMAND_GREEN_WEIGHT = 0.42
+WONDER_DEMAND_TRADE_WEIGHT = 0.38
+
+_GLACIER_CHARTER_CAUSES: dict[GlacierRegime, str] = {
+    GlacierRegime.TERMINUS: "glacier-terminus moraine settlement",
+    GlacierRegime.ON_ICE: "glacier-top shelter charter",
+    GlacierRegime.SUBGLACIAL: "subglacial-cavern geothermal hearth",
+}
+_GLACIER_DISTRICT_CAUSES: dict[GlacierRegime, str] = {
+    GlacierRegime.ON_ICE: "glacier-top cold-adapted ward",
+    GlacierRegime.SUBGLACIAL: "subglacial-cavern sheltered ward",
+}
+_MAGIC_CAUSE_CRAFT: dict[str, Craft] = {
+    "ember-vent": Craft.FIRE,
+    "ember-geothermal": Craft.FIRE,
+    "veil-opening": Craft.VEIL,
+    "veil-ward": Craft.VEIL,
+    "greenwood-grove": Craft.GREENWOOD,
+    "salt-pans": Craft.SALT,
+    "hallowed-sanctuary": Craft.HALLOWED,
+    "aurora-crystal": Craft.AURORA,
+    "aurora-ley": Craft.AURORA,
+    "pressure-locus": Craft.PRESSURE,
+    "pressure-flux": Craft.PRESSURE,
+}
+_CRAFT_BY_VALUE: dict[str, Craft] = {craft.value: craft for craft in Craft}
+_FUNGAL_ENCOUNTER_CAUSES: frozenset[str] = frozenset({"fungal-clearings", "fungal-harvest"})
+_WILDLIFE_ENCOUNTER_CAUSES: frozenset[str] = frozenset({"wildlife-hazard", "wildlife-site"})
 
 # Cultural built-form demand modulation constants.
 BUILT_FLOOR_REF_M2 = 65.0
@@ -408,6 +476,10 @@ class CitySocietyContext:
         scope = _LineageScope.from_peoples(peoples)
         return tuple(ending for ending in self.cultures.gone if scope.connects(ending))
 
+    def is_oasis_settlement(self) -> bool:
+        """True when this settlement's primary role is an arid oasis hub."""
+        return self.settlement.role is SettlementRole.OASIS
+
     def is_realm_capital(self) -> bool:
         """True when this settlement serves as the sovereign capital of its realm."""
         return self.realm is not None and self.realm.capital_id == self.settlement.id
@@ -543,6 +615,147 @@ class _TraitEvidence:
     trait: DistrictTrait
     strength: float
     cause: str
+
+
+@dataclass(frozen=True)
+class _CivicPulls:
+    """Aggregated continuous civic axis pulls from nearby site encounters."""
+
+    working: float = 0.0
+    sacred: float = 0.0
+    garden: float = 0.0
+    fortify: float = 0.0
+
+    def role_multiplier(self, role: EconomicRole) -> float:
+        if role is EconomicRole.WORKSHOPS:
+            return max(ENCOUNTER_MIN_ROLE_MULT, 1.0 + ENCOUNTER_WORK_ROLE_BOOST * self.working)
+        if role is EconomicRole.LEARNED:
+            return max(ENCOUNTER_MIN_ROLE_MULT, 1.0 + ENCOUNTER_SACRED_ROLE_BOOST * self.sacred)
+        if role is EconomicRole.PROVISION:
+            return max(ENCOUNTER_MIN_ROLE_MULT, 1.0 + ENCOUNTER_GARDEN_ROLE_BOOST * self.garden)
+        return 1.0
+
+
+@dataclass(frozen=True)
+class _EncounterPulls:
+    """Aggregated civic, ecological and magical encounter context for a city or district."""
+
+    civic: _CivicPulls = _CivicPulls()
+    fungal: float = 0.0
+    wildlife: float = 0.0
+    magic_crafts: tuple[tuple[Craft, float], ...] = ()
+    causes: tuple[str, ...] = ()
+
+
+def _craft_pull(pulls: _EncounterPulls, craft: Craft) -> float:
+    return next((val for item, val in pulls.magic_crafts if item is craft), 0.0)
+
+
+def _scaled_civic(profile: EncounterProfile, weight: float) -> CivicModifier:
+    return profile.civic.scaled(weight)
+
+
+def _encounter_craft(encounter: SiteEncounter) -> Craft | None:
+    """Resolve the magical `Craft` represented by a structured magic site encounter."""
+    if encounter.category != "magic":
+        return None
+    by_cause = _MAGIC_CAUSE_CRAFT.get(encounter.cause_label)
+    if by_cause is not None:
+        return by_cause
+    head = encounter.kind.lower().split(":", 1)[0].split("-", 1)[0]
+    return _CRAFT_BY_VALUE.get(head)
+
+
+def _aggregate_encounters(
+    weighted: list[tuple[SiteEncounter, float]],
+) -> _EncounterPulls:
+    """Combine proximity-weighted site encounters into continuous civic and craft pulls."""
+    if not weighted:
+        return _EncounterPulls()
+    working = 0.0
+    sacred = 0.0
+    garden = 0.0
+    fortify = 0.0
+    fungal = 0.0
+    wildlife = 0.0
+    craft_peaks: dict[Craft, float] = {}
+    cause_ranks: dict[str, float] = {}
+
+    for enc, weight in weighted:
+        if weight <= 0.0:
+            continue
+        civic = _scaled_civic(enc.profile, enc.intensity * weight)
+        working = max(-1.0, min(1.0, working + civic.working_pull))
+        sacred = max(-1.0, min(1.0, sacred + civic.sacred_pull))
+        garden = max(-1.0, min(1.0, garden + civic.garden_pull))
+        fortify = max(fortify, civic.fortify_pull)
+        strength = unit(enc.intensity * weight)
+        craft = _encounter_craft(enc)
+        if craft is not None:
+            craft_peaks[craft] = max(craft_peaks.get(craft, 0.0), strength)
+        label = enc.cause_label
+        if label in _FUNGAL_ENCOUNTER_CAUSES:
+            fungal = max(fungal, strength)
+        elif label in _WILDLIFE_ENCOUNTER_CAUSES:
+            wildlife = max(wildlife, strength)
+        if label and strength >= ENCOUNTER_CAUSE_MIN_WEIGHT:
+            cause_ranks[label] = max(cause_ranks.get(label, 0.0), strength)
+
+    ordered_causes = tuple(
+        label for label, _ in sorted(cause_ranks.items(), key=lambda pair: (-pair[1], pair[0]))
+    )
+    return _EncounterPulls(
+        civic=_CivicPulls(working=working, sacred=sacred, garden=garden, fortify=fortify),
+        fungal=fungal,
+        wildlife=wildlife,
+        magic_crafts=tuple(craft_peaks.items()),
+        causes=ordered_causes,
+    )
+
+
+def _city_encounter_pulls(ground: CityGround, body: CityBody | None) -> _EncounterPulls:
+    """Aggregate city-level encounters touching `body` (or all window encounters if `body` is None)."""
+    if not ground.encounters:
+        return _EncounterPulls()
+    if body is None or body.geometry.is_empty:
+        return _aggregate_encounters([(enc, 1.0) for enc in ground.encounters])
+    rim_m = max(ground.step_m * 2.5, body.characteristic_radius_m * ENCOUNTER_RIM_RADIUS_SHARE)
+    zone = body.geometry.buffer(rim_m)
+    near: list[tuple[SiteEncounter, float]] = []
+    for enc in ground.encounters:
+        if enc.geometry.is_empty:
+            continue
+        if zone.intersects(enc.geometry):
+            dist = float(body.geometry.distance(enc.geometry))
+            weight = exp(-((dist / max(rim_m, 1.0)) ** 2))
+            near.append((enc, weight))
+    return _aggregate_encounters(near)
+
+
+def _local_encounter_pulls(ground: CityGround, center: XY, reach_m: float) -> _EncounterPulls:
+    """Aggregate encounters weighted by smooth Gaussian proximity to a district `center`."""
+    if not ground.encounters:
+        return _EncounterPulls()
+    pt = Point(center[0], center[1])
+    safe_reach = max(reach_m, ground.step_m)
+    weighted: list[tuple[SiteEncounter, float]] = []
+    for enc in ground.encounters:
+        if enc.geometry.is_empty:
+            continue
+        dist = float(enc.geometry.distance(pt))
+        weight = exp(-((dist / safe_reach) ** 2))
+        if weight >= ENCOUNTER_MIN_PROX_WEIGHT:
+            weighted.append((enc, weight))
+    return _aggregate_encounters(weighted)
+
+
+@dataclass(frozen=True)
+class _CraftWindow:
+    """City dry-ground anchor, interior mask and nearby encounter pulls for craft scoring."""
+
+    core: XY
+    mask: Mask
+    pulls: _EncounterPulls
 
 
 def _normalize_weighted[T](items: tuple[tuple[T, float], ...]) -> tuple[tuple[T, float], ...]:
@@ -725,10 +938,16 @@ def build_civic_ground(
     ledger = society.ledger
     realm = society.realm
 
+    enc_civic = _city_encounter_pulls(ground, body).civic
     faith_auth_mod = sum(share * faith.authority_mod() for faith, share in faiths)
     hierarchy = unit(cultural.hierarchy + faith_auth_mod)
     fort_bonus = ROLE_FORT_BONUS.get(society.settlement.role, 0.0)
-    fortification = unit(0.68 * cultural.fortification + 0.32 * supports.defense + fort_bonus)
+    fortification = unit(
+        0.68 * cultural.fortification
+        + 0.32 * supports.defense
+        + fort_bonus
+        + ENCOUNTER_FORTIFY_CIVIC_GAIN * max(0.0, enc_civic.fortify)
+    )
     ledger_vol = (
         saturate(ledger.trade_volume, TRADE_VOLUME_HALF_SCALE)
         if ledger is not None
@@ -737,11 +956,19 @@ def build_civic_ground(
     trade_open = unit(0.62 * cultural.trade_openness + 0.22 * ledger_vol + 0.16 * supports.access)
     maritime = _maritime_signal(ground, society)
     danger, local_sanctity = _masked_danger_and_sanctity(ground, anchor, mask)
-    clergy = _clergy_signal(cultural.clergy_standing, faiths, society, local_sanctity)
+    clergy = unit(
+        _clergy_signal(cultural.clergy_standing, faiths, society, local_sanctity)
+        + ENCOUNTER_SACRED_CIVIC_GAIN * max(0.0, enc_civic.sacred)
+    )
     wealth = society.city_wealth()
     rival_pressure = unit(0.62 * society.conflict_intensity() + 0.38 * cultural.war_pressure)
-    if society.is_realm_capital():
-        capital_pull = 1.0
+    if society.is_realm_capital() and realm is not None:
+        extra_members = max(0, len(realm.settlement_ids) - 1)
+        realm_scale = saturate(float(extra_members), CAPITAL_SCALE_HALF_MEMBERS)
+        if realm.form is PolityForm.CITY_STATE:
+            capital_pull = CITY_STATE_CAPITAL_MAX * realm_scale
+        else:
+            capital_pull = REALM_CAPITAL_BASE + (1.0 - REALM_CAPITAL_BASE) * realm_scale
     elif realm is not None:
         capital_pull = CAPITAL_NON_CAPITAL_SHARE
     else:
@@ -817,12 +1044,14 @@ def _score_single_craft(
     craft: Craft,
     ground: CityGround,
     society: CitySocietyContext,
-    anchor_and_mask: tuple[XY, Mask],
+    window: _CraftWindow,
 ) -> tuple[_CraftSignals | None, str | None]:
-    core, mask = anchor_and_mask
     peoples = society.resolved_peoples()
     practised_depth, refused_share, pervasive_people = _people_craft_standing(peoples, craft)
-    local_field = _field_peak_and_mean(ground, craft, core, mask)
+    grid_field = _field_peak_and_mean(ground, craft, window.core, window.mask)
+    enc_field = _craft_pull(window.pulls, craft)
+    subglacial_fire = craft is Craft.FIRE and ground.glacier_regime() is GlacierRegime.SUBGLACIAL
+    local_field = max(grid_field, enc_field, SUBGLACIAL_LOCAL_FIRE if subglacial_fire else 0.0)
     is_pervasive = society.settlement.pervasive_craft is craft
     realm_focus_key = society.realm.magic_focus if society.realm is not None else None
     is_realm_focus = _realm_focus_matches(realm_focus_key, craft)
@@ -837,12 +1066,21 @@ def _score_single_craft(
             else None
         )
         return None, note
+    arcane_port_bonus = (
+        ARCANE_PORT_CRAFT_BONUS * society.site_supports().magic
+        if society.settlement.role is SettlementRole.ARCANE_PORT
+        and (local_field > 0.0 or practised_depth > 0.0)
+        else 0.0
+    )
+    subglacial_bonus = SUBGLACIAL_FIRE_BONUS if subglacial_fire else 0.0
     raw = (
         1.35 * practised_depth
         + 0.90 * pervasive_people
         + (1.15 if is_pervasive else 0.0)
         + (0.45 if is_realm_focus else 0.0)
         + 1.10 * local_field
+        + arcane_port_bonus
+        + subglacial_bonus
     )
     score = raw * max(0.0, 1.0 - CRAFT_REFUSAL_DRAG * refused_share)
     if score < CRAFT_ACTIVATION_MIN:
@@ -862,14 +1100,12 @@ def _score_single_craft(
 def _evaluate_craft_signals(
     ground: CityGround,
     society: CitySocietyContext,
-    core: XY,
-    mask: Mask,
+    window: _CraftWindow,
 ) -> tuple[list[_CraftSignals], list[str]]:
     signals: list[_CraftSignals] = []
     taboo_notes: list[str] = []
-    anchor_and_mask = (core, mask)
     for craft in Craft:
-        sig, note = _score_single_craft(craft, ground, society, anchor_and_mask)
+        sig, note = _score_single_craft(craft, ground, society, window)
         if sig is not None:
             signals.append(sig)
         if note is not None:
@@ -895,12 +1131,11 @@ def _select_practised_crafts(
     ground: CityGround,
     society: CitySocietyContext,
     controls: CityProgramControls,
-    anchor_and_mask: tuple[XY, Mask],
+    window: _CraftWindow,
     seed: int,
 ) -> tuple[tuple[CityCraft, ...], list[str]]:
-    core, mask = anchor_and_mask
     settlement_id = society.settlement.id
-    signals, taboo_notes = _evaluate_craft_signals(ground, society, core, mask)
+    signals, taboo_notes = _evaluate_craft_signals(ground, society, window)
     chosen: list[CityCraft] = []
     causes: list[str] = list(taboo_notes)
     taken: set[Craft] = set()
@@ -947,6 +1182,46 @@ def _select_practised_crafts(
     return tuple(chosen), causes
 
 
+def _calibrated_order_weights(
+    civic_ground: CivicGround,
+) -> tuple[tuple[CivicOrderSpec, float], ...]:
+    """Normalize order weights against neutral ground so high-sum orders do not crowd others out."""
+    typical = {spec.key: score for spec, score in TYPICAL_CIVIC_GROUND.weighted_orders()}
+    return tuple(
+        (
+            spec,
+            max(0.0, score)
+            / fpow(max(typical[spec.key], 0.0) + ORDER_BASELINE_SMOOTH, ORDER_BASELINE_EXPONENT),
+        )
+        for spec, score in civic_ground.weighted_orders()
+    )
+
+
+def _apply_wonder_posture(
+    ground: CityGround, posture: OrderPosture
+) -> tuple[OrderPosture, list[str]]:
+    """Shift a host city's civic posture continuously around its wonder-scale monuments."""
+    if not ground.wonders:
+        return posture, []
+    planned = posture.planned_order
+    citadel = posture.citadel_focus
+    fortify = posture.fortification
+    notes: list[str] = []
+    for wonder in ground.wonders:
+        imp = wonder.impact
+        planned = unit(planned + imp.charter_planned_shift)
+        citadel = unit(citadel + imp.charter_citadel_shift)
+        fortify = unit(fortify + imp.charter_fortify_shift)
+        notes.append(f"Revolves around {wonder.name}")
+    shifted = replace(
+        posture,
+        fortification=fortify,
+        planned_order=planned,
+        citadel_focus=citadel,
+    )
+    return shifted, notes
+
+
 def derive_charter(
     ground: CityGround,
     society: CitySocietyContext,
@@ -967,7 +1242,7 @@ def derive_charter(
         posture = civic_ground.posture_for(order, blend_share=POSTURE_LOCKED_BLEND)
         causes.append(f"authored civic order {spec.name}")
     else:
-        weighted = civic_ground.weighted_orders()
+        weighted = _calibrated_order_weights(civic_ground)
         options = {
             key(0, spec.key.value): (spec, fpow(max(0.0, score), ORDER_WEIGHT_POWER))
             for spec, score in weighted
@@ -985,11 +1260,21 @@ def derive_charter(
         causes.append("heightened fortification posture from martial & border pressure")
     if society.is_realm_capital():
         causes.append("sovereign realm capital standing")
+    glacier_note = _GLACIER_CHARTER_CAUSES.get(ground.glacier_regime())
+    if glacier_note is not None:
+        causes.append(glacier_note)
 
+    posture, wonder_notes = _apply_wonder_posture(ground, posture)
+    causes.extend(wonder_notes)
+
+    enc_pulls = _city_encounter_pulls(ground, body)
     practised_crafts, craft_causes = _select_practised_crafts(
-        ground, society, controls, (core, mask), seed
+        ground, society, controls, _CraftWindow(core, mask, enc_pulls), seed
     )
     causes.extend(craft_causes)
+    for enc_cause in enc_pulls.causes[:3]:
+        if enc_cause not in causes:
+            causes.append(enc_cause)
     return CityCharter(
         settlement_id=settlement.id,
         civic_order=order,
@@ -1117,6 +1402,7 @@ def _local_site_and_climate(
     center: XY,
     core: XY,
     refused: frozenset[Craft],
+    local_pulls: _EncounterPulls,
 ) -> tuple[SiteGround, ClimateMagicGround, float, float]:
     ground = context.ground
     charter = context.charter
@@ -1124,21 +1410,27 @@ def _local_site_and_climate(
     app_pull, app_ind, app_food = _approach_goods_and_traffic(ground, center)
     flow_norm = saturate(ground.flow_at(center), FLOW_HALF_SCALE)
     arrivals = unit(max(raw_site.arrivals, app_pull, 0.75 * flow_norm))
+    civic_pulls = local_pulls.civic
+    fertility = unit(raw_site.fertility + ENCOUNTER_GARDEN_FERTILITY_GAIN * civic_pulls.garden)
     site = SiteGround(
         arrivals=arrivals,
         wind_alignment=raw_site.wind_alignment,
         wetness=raw_site.wetness,
-        fertility=raw_site.fertility,
+        fertility=fertility,
         woodland=raw_site.woodland,
         hazard=raw_site.hazard,
     )
     raw_climate = ground.climate_magic(center)
     boosted_crafts: list[tuple[Craft, float]] = []
     present = dict(raw_climate.crafts)
+    subglacial = ground.glacier_regime() is GlacierRegime.SUBGLACIAL
+    effective_sanctity = unit(max(raw_climate.sanctity, 0.85 * max(0.0, civic_pulls.sacred)))
     for craft in Craft:
-        local_val = present.get(craft, 0.0)
+        local_val = max(present.get(craft, 0.0), _craft_pull(local_pulls, craft))
         if craft is Craft.HALLOWED:
-            local_val = max(local_val, raw_climate.sanctity)
+            local_val = max(local_val, effective_sanctity)
+        if craft is Craft.FIRE and subglacial:
+            local_val = max(local_val, SUBGLACIAL_LOCAL_FIRE)
         if craft in refused and local_val < EXTREME_ENCROACHMENT_MIN:
             continue
         charter_str = charter.craft_strength(craft)
@@ -1149,8 +1441,8 @@ def _local_site_and_climate(
             boosted_crafts.append((craft, unit(0.35 * charter_str)))
     climate = ClimateMagicGround(
         aridity=raw_climate.aridity,
-        sanctity=raw_climate.sanctity,
-        fungal=raw_climate.fungal,
+        sanctity=effective_sanctity,
+        fungal=max(raw_climate.fungal, local_pulls.fungal),
         crafts=tuple(boosted_crafts),
     )
     return site, climate, app_ind, app_food
@@ -1159,10 +1451,11 @@ def _local_site_and_climate(
 def _build_economy_ground(
     context: DistrictContext,
     center: XY,
-    app_ind: float,
-    app_food: float,
+    app_goods: tuple[float, float],
     cultural_density_shift: float,
+    local_pulls: _EncounterPulls,
 ) -> CivicEconomyGround:
+    app_ind, app_food = app_goods
     society = context.society
     settlement = society.settlement
     supports = society.site_supports()
@@ -1179,6 +1472,7 @@ def _build_economy_ground(
         )
         for p, share in peoples
     )
+    civic_pulls = local_pulls.civic
     craft_bonus = 0.25 if context.charter.has_craft() else 0.0
     industrial = unit(
         0.30 * ledger_ind
@@ -1187,6 +1481,7 @@ def _build_economy_ground(
         + 0.20 * mining_share
         + ROLE_INDUSTRIAL_BONUS.get(settlement.role, 0.0)
         + craft_bonus
+        + ENCOUNTER_WORK_ECONOMY_GAIN * max(0.0, civic_pulls.working)
     )
     food_trade = unit(
         0.28 * ledger_food
@@ -1194,6 +1489,7 @@ def _build_economy_ground(
         + 0.28 * max(supports.farmland, supports.oasis, supports.fungal)
         + 0.22 * food_live
         + ROLE_FOOD_BONUS.get(settlement.role, 0.0)
+        + ENCOUNTER_GARDEN_FOOD_GAIN * civic_pulls.garden
     )
     local_water = 1.0 / (1.0 + max(0.0, context.ground.water_distance(center)) / PORT_WATER_DECAY_M)
     port_share = unit(0.55 * _maritime_signal(context.ground, society) + 0.45 * local_water)
@@ -1237,35 +1533,57 @@ def _collect_environment_traits(
     site: SiteGround,
     climate: ClimateMagicGround,
     center: XY,
+    local_pulls: _EncounterPulls,
 ) -> list[_TraitEvidence]:
+    ground = context.ground
     supports = context.society.site_supports()
-    water_d = context.ground.water_distance(center)
+    water_d = ground.water_distance(center)
+    local_water_reach_m = LOCAL_WATER_REACH_RATIO * _radial_reference_m(context)
+    spring_d = (
+        min(hypot(center[0] - px, center[1] - py) for px, py in ground.spring_points)
+        if ground.spring_points
+        else float("inf")
+    )
+    has_spring_here = spring_d <= local_water_reach_m
+    has_local_water = water_d <= local_water_reach_m or has_spring_here
+    has_oasis_aquifer = supports.oasis >= OASIS_SUPPORT_MIN and (
+        bool(ground.water_polygons) or has_local_water or context.society.is_oasis_settlement()
+    )
     out: list[_TraitEvidence] = []
 
     if site.wetness >= FLOOD_TRAIT_THRESHOLD:
         out.append(
             _TraitEvidence(DistrictTrait.FLOOD, unit(site.wetness * 1.15), "floodplain exposure")
         )
-    if climate.aridity >= SPRING_ARIDITY_MIN and (
-        supports.oasis >= OASIS_SUPPORT_MIN or water_d <= SPRING_WATER_REACH_M
+    if has_spring_here or (
+        climate.aridity >= SPRING_ARIDITY_MIN and (has_local_water or has_oasis_aquifer)
     ):
-        spring_str = unit(0.45 * site.fertility + 0.35 * climate.aridity + 0.35 * supports.oasis)
+        spring_prox = max(0.0, 1.0 - spring_d / max(local_water_reach_m, 1.0))
+        spring_str = unit(
+            max(
+                0.75 * spring_prox,
+                0.45 * site.fertility + 0.35 * climate.aridity + 0.35 * supports.oasis,
+            )
+        )
         if spring_str >= TRAIT_MIN_EVIDENCE:
             out.append(_TraitEvidence(DistrictTrait.SPRING, spring_str, "reliable aquifer spring"))
-    if climate.aridity >= ARID_OASIS_THRESHOLD and (
-        supports.oasis >= OASIS_SUPPORT_MIN
-        or water_d <= SPRING_WATER_REACH_M
-        or climate.aridity >= OASIS_HIGH_ARIDITY
-    ):
-        oasis_str = unit(0.65 * climate.aridity + 0.45 * supports.oasis)
-        out.append(_TraitEvidence(DistrictTrait.OASIS_CANAL, oasis_str, "arid oasis canals"))
+    if climate.aridity >= ARID_OASIS_THRESHOLD and (has_local_water or has_oasis_aquifer):
+        near_d = min(water_d, spring_d)
+        water_prox = max(0.0, 1.0 - near_d / max(local_water_reach_m, 1.0))
+        water_evidence = max(water_prox, supports.oasis if has_oasis_aquifer else 0.0)
+        oasis_str = unit(
+            (0.55 * climate.aridity + 0.45 * water_evidence) * (0.45 + 0.55 * water_evidence)
+        )
+        if oasis_str >= TRAIT_MIN_EVIDENCE:
+            out.append(_TraitEvidence(DistrictTrait.OASIS_CANAL, oasis_str, "arid oasis canals"))
     if climate.fungal >= FUNGAL_CANOPY_THRESHOLD or supports.fungal >= FUNGAL_SUPPORT_MIN:
         fungal_str = unit(max(climate.fungal, 0.85 * supports.fungal))
         out.append(_TraitEvidence(DistrictTrait.FUNGAL_CANOPY, fungal_str, "giant fungal canopy"))
-    if site.hazard >= ROOKERY_HAZARD_MIN and (
-        site.woodland >= ROOKERY_WOODLAND_MIN or site.hazard >= ROOKERY_HIGH_HAZARD
+    if local_pulls.wildlife >= TRAIT_MIN_EVIDENCE or (
+        site.hazard >= ROOKERY_HAZARD_MIN
+        and (site.woodland >= ROOKERY_WOODLAND_MIN or site.hazard >= ROOKERY_HIGH_HAZARD)
     ):
-        rook_str = unit(0.65 * site.hazard + 0.45 * site.woodland)
+        rook_str = unit(max(0.65 * site.hazard + 0.45 * site.woodland, 0.80 * local_pulls.wildlife))
         out.append(_TraitEvidence(DistrictTrait.ROOKERY, rook_str, "urban wildlife rookery"))
     return out
 
@@ -1283,6 +1601,7 @@ def _collect_historic_traits(
     site: SiteGround,
     center: XY,
     core: XY,
+    local_pulls: _EncounterPulls,
 ) -> list[_TraitEvidence]:
     society = context.society
     charter = context.charter
@@ -1305,13 +1624,16 @@ def _collect_historic_traits(
             out.append(_TraitEvidence(DistrictTrait.RUINS, ruin_str, cause))
 
     fort_role = ROLE_FORT_BONUS.get(society.settlement.role, 0.0)
+    fort_enc = ENCOUNTER_FORTIFY_WALL_GAIN * max(0.0, local_pulls.civic.fortify)
     if (
         conflict >= OLD_WALL_CONFLICT_MIN
         or charter.posture.fortification >= OLD_WALL_FORT_MIN
         or fort_role > 0.0
+        or fort_enc >= TRAIT_MIN_EVIDENCE
     ):
         wall_str = unit(
-            (0.55 * conflict + 0.40 * charter.posture.fortification + fort_role) * ring_pull
+            (0.55 * conflict + 0.40 * charter.posture.fortification + fort_role + fort_enc)
+            * ring_pull
         )
         if wall_str >= TRAIT_MIN_EVIDENCE:
             out.append(
@@ -1385,6 +1707,53 @@ def _apply_cultural_demand(base: Demand, delta: DemandDelta) -> Demand:
     )
 
 
+def _wonder_orbit_pulls(
+    ground: CityGround, center: XY
+) -> tuple[
+    dict[EconomicRole, float],
+    dict[SocialCharacter, float],
+    list[_TraitEvidence],
+    DemandDelta,
+    list[str],
+]:
+    """Compute role, social, trait, demand and cause pulls from nearby wonder-scale monuments."""
+    role_mults: dict[EconomicRole, float] = {}
+    social_mults: dict[SocialCharacter, float] = {}
+    traits: list[_TraitEvidence] = []
+    work_d = civic_d = green_d = trade_d = density_d = 0.0
+    notes: list[str] = []
+    for wonder in ground.wonders:
+        prox = wonder.proximity(center)
+        if prox < WONDER_CAUSE_PROX_MIN:
+            continue
+        imp = wonder.impact
+        for role in imp.orbit_roles:
+            role_mults[role] = role_mults.get(role, 1.0) * (1.0 + WONDER_ROLE_BOOST * prox)
+        for social in imp.orbit_socials:
+            social_mults[social] = social_mults.get(social, 1.0) * (
+                1.0 + WONDER_SOCIAL_BOOST * prox
+            )
+        if prox >= WONDER_TRAIT_PROX_MIN:
+            traits.extend(
+                _TraitEvidence(trait, unit(0.88 * prox), f"orbit of {wonder.name}")
+                for trait in imp.orbit_traits
+            )
+        work_d += WONDER_DEMAND_WORK_WEIGHT * imp.working_pull * prox
+        civic_d += WONDER_DEMAND_CIVIC_WEIGHT * imp.sacred_pull * prox
+        green_d += WONDER_DEMAND_GREEN_WEIGHT * imp.garden_pull * prox
+        trade_d += WONDER_DEMAND_TRADE_WEIGHT * imp.trade_pull * prox
+        density_d += imp.density_shift * prox
+        notes.append(f"Revolves around {wonder.name}")
+    delta = DemandDelta(
+        work=work_d,
+        trade=trade_d,
+        civic=civic_d,
+        green=green_d,
+        density=density_d,
+    )
+    return role_mults, social_mults, traits, delta, notes
+
+
 def characterize_district(
     context: DistrictContext,
     center: XY,
@@ -1401,8 +1770,14 @@ def characterize_district(
     refused = _refused_crafts(peoples)
     built_delta, built_note = _cultural_built_delta(peoples)
 
-    site, climate, app_ind, app_food = _local_site_and_climate(context, center, core, refused)
-    economy = _build_economy_ground(context, center, app_ind, app_food, built_delta.density)
+    local_reach = ENCOUNTER_LOCAL_REACH_SHARE * _radial_reference_m(context)
+    local_pulls = _local_encounter_pulls(ground, center, local_reach)
+    site, climate, app_ind, app_food = _local_site_and_climate(
+        context, center, core, refused, local_pulls
+    )
+    economy = _build_economy_ground(
+        context, center, (app_ind, app_food), built_delta.density, local_pulls
+    )
     district_ground = DistrictGround(
         site=site,
         climate=climate,
@@ -1414,12 +1789,23 @@ def characterize_district(
 
     slot_index = len(history.earlier_roles)
     district_uid = key(society.settlement.id, f"district-char/{slot_index}")
+    local_civic = local_pulls.civic
+    w_roles, w_socials, w_traits, w_delta, w_notes = _wonder_orbit_pulls(ground, center)
     role_options = {
-        key(0, role.value): (role, fpow(max(0.0, weight), ROLE_WEIGHT_POWER))
+        key(0, role.value): (
+            role,
+            fpow(
+                max(0.0, weight * local_civic.role_multiplier(role) * w_roles.get(role, 1.0)),
+                ROLE_WEIGHT_POWER,
+            ),
+        )
         for role, weight in district_ground.role_scores()
     }
     social_options = {
-        key(0, social.value): (social, fpow(max(0.0, weight), SOCIAL_WEIGHT_POWER))
+        key(0, social.value): (
+            social,
+            fpow(max(0.0, weight * w_socials.get(social, 1.0)), SOCIAL_WEIGHT_POWER),
+        )
         for social, weight in district_ground.social_scores()
     }
     role = ranked(_seed_u64(seed), "urban.district_role", [(district_uid, role_options)])[0][0]
@@ -1428,13 +1814,14 @@ def characterize_district(
     ]
 
     evidence = _collect_magic_trait_evidence(climate, charter, refused)
-    evidence.extend(_collect_environment_traits(context, site, climate, center))
-    evidence.extend(_collect_historic_traits(context, site, center, core))
+    evidence.extend(_collect_environment_traits(context, site, climate, center, local_pulls))
+    evidence.extend(_collect_historic_traits(context, site, center, core, local_pulls))
+    evidence.extend(w_traits)
     traits, trait_causes = _select_district_traits(evidence, district_uid, seed)
 
     mix = DistrictMix(role=role, social=social, traits=traits)
     composed = Demand.compose(mix, charter, ground.demand_site(center), controls)
-    demand = _apply_cultural_demand(composed, built_delta)
+    demand = _apply_cultural_demand(_apply_cultural_demand(composed, built_delta), w_delta)
 
     role_name = economic_role_spec(role).name
     social_name = social_character_spec(social).name
@@ -1443,7 +1830,12 @@ def characterize_district(
         f"role {role_name}",
         f"character {social_name} under {order_name}",
         *trait_causes,
+        *w_notes,
     ]
+    glacier_note = _GLACIER_DISTRICT_CAUSES.get(ground.glacier_regime())
+    if glacier_note is not None:
+        causes.append(glacier_note)
+    causes.extend(local_pulls.causes[:3])
     if built_note is not None:
         causes.append(built_note)
     return role, social, traits, demand, tuple(causes)

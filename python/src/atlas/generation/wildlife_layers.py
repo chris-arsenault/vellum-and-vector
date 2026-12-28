@@ -99,7 +99,9 @@ def wildlife(w: World) -> Iterator[Mark]:
     for s in addressable(made.sites):
         if s.parent is None:
             continue
-        owner = whose[s.parent]
+        owner = whose.get(s.parent)
+        if owner is None:
+            continue
         yield GroupedMark(
             s.id,
             "animal-places",

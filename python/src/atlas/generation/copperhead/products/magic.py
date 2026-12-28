@@ -59,6 +59,10 @@ class Occurrence:
     def model(self) -> Model:
         return self.source.model
 
+    @property
+    def centre_xy(self) -> XY:
+        return (float(self.subject.centre.x), float(self.subject.centre.y))
+
     def shifted(self, site: Subject[Source]) -> "Occurrence":
         dx = site.centre.x - self.subject.centre.x
         if not dx:

@@ -27,6 +27,15 @@ from atlas.generation.copperhead.catalogues.urban.districts import (
     EconomicRole,
     SocialCharacter,
 )
+from atlas.generation.copperhead.catalogues.urban.encounters import (
+    GlacierRegime,
+    cascade_profile,
+    ecosystem_profile,
+    magic_profile,
+    resource_profile,
+    spring_profile,
+    valley_profile,
+)
 from atlas.generation.copperhead.catalogues.urban.orders import CivicOrder, OrderPosture
 from atlas.generation.copperhead.families.settlements import known as known_settlement
 from atlas.generation.copperhead.grid import Grid
@@ -70,6 +79,11 @@ from atlas.generation.copperhead.products.cultures.traits import (
 from atlas.generation.copperhead.products.realms import Realm, TradeLedger
 from atlas.generation.copperhead.products.settlements import Settlement
 from atlas.generation.copperhead.products.urban import (
+    USE_CIVIC_PRECINCT,
+    USE_COMMON_GROUND,
+    USE_CROWDED_HOUSING,
+    USE_GARDEN_HOUSING,
+    USE_WORKING_GROUND,
     CityApproach,
     CityBody,
     CityCharter,
@@ -83,6 +97,7 @@ from atlas.generation.copperhead.products.urban import (
     Demand,
     DistrictProgram,
     ReservePlan,
+    SiteEncounter,
     WallsResult,
     WaysResult,
     WorkKind,
@@ -1181,3 +1196,686 @@ def test_extreme_populations_and_custom_vs_generic_work_names() -> None:
     assert by_work[inner_wall_id] != "Inner wall"
     assert by_work[inner_wall_id].endswith("Wall")
     assert by_work[outer_wall_id] != by_work[inner_wall_id]
+
+
+def test_substrate_echo_capped_at_one_and_zero_duplicate_district_stems() -> None:
+    sid = identity(TEST_SEED, "havsana-substrates")
+    ground = _make_ground(sid, _SiteSpec(tag="havsana-substrates", step_m=40.0))
+    body_geom = box(200.0, 200.0, 1_800.0, 1_800.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=800.0,
+    )
+    roles = (
+        EconomicRole.MARKET,
+        EconomicRole.WORKSHOPS,
+        EconomicRole.HOUSEHOLDS,
+        EconomicRole.PROVISION,
+        EconomicRole.LEARNED,
+        EconomicRole.MARKET,
+        EconomicRole.WORKSHOPS,
+        EconomicRole.HOUSEHOLDS,
+    )
+    centers: tuple[XY, ...] = (
+        (450.0, 450.0),
+        (1_000.0, 450.0),
+        (1_550.0, 450.0),
+        (450.0, 1_000.0),
+        (1_550.0, 1_000.0),
+        (450.0, 1_550.0),
+        (1_000.0, 1_550.0),
+        (1_550.0, 1_550.0),
+    )
+    ruins_districts = tuple(
+        DistrictProgram(
+            id=identity(sid, f"ruins-ward-{i}"),
+            settlement_id=sid,
+            name=f"Ward {i}",
+            center=centers[i],
+            role=roles[i],
+            social=SocialCharacter.GUILD,
+            traits=(DistrictTrait.RUINS, DistrictTrait.OLD_WALL),
+            demand=Demand(housing=0.55, work=0.45, trade=0.45, density=0.60),
+        )
+        for i in range(8)
+    )
+    ring = _make_ring_walls(sid, CENTER, 520.0, WaysResult(works=(), junctions=()))
+    barriers = PartitionBarriers(
+        reserves=ReservePlan(works=(), avoid_geometry=Polygon()),
+        ways=WaysResult(works=(), junctions=()),
+        walls=ring,
+    )
+    layout = compose_layout(
+        ground,
+        body,
+        CityProgram(bodies=(body,), districts=ruins_districts),
+        barriers,
+        PartitionOptions(
+            seed=TEST_SEED,
+            population=60_000,
+            naming=NamingSpec(
+                voice_rows=(("marches", None, None, ()),),
+                substrate_names=("Tryseby", "Ecias"),
+            ),
+        ),
+    )
+    assert len(layout.districts) == 8
+    old_names = [d.name for d in layout.districts if d.name.startswith("Old ")]
+    assert len(old_names) == 1
+    stems = [d.name.rsplit(" ", 1)[0].strip().lower() for d in layout.districts]
+    assert len(set(stems)) == len(stems)
+
+    # Ordinary districts without RUINS/OLD_WALL get at most 1 Old name and usually 0 (~75%).
+    ordinary_districts = tuple(
+        DistrictProgram(
+            id=identity(sid, f"ord-ward-{i}"),
+            settlement_id=sid,
+            name=f"Ord {i}",
+            center=centers[i],
+            role=roles[i],
+            social=SocialCharacter.FREE_COMMONS,
+            traits=(DistrictTrait.ORDINARY,),
+            demand=Demand(housing=0.55, work=0.45, trade=0.45, density=0.60),
+        )
+        for i in range(6)
+    )
+    cities_with_old = 0
+    for idx in range(20):
+        city_id = identity(TEST_SEED + idx, f"ordinary-city-{idx}")
+        c_body = CityBody(
+            settlement_id=city_id,
+            geometry=body_geom,
+            area_m2=float(body_geom.area),
+            characteristic_radius_m=800.0,
+        )
+        c_progs = tuple(
+            DistrictProgram(
+                id=identity(city_id, f"ord-{i}"),
+                settlement_id=city_id,
+                name=d.name,
+                center=d.center,
+                role=d.role,
+                social=d.social,
+                traits=d.traits,
+                demand=d.demand,
+            )
+            for i, d in enumerate(ordinary_districts)
+        )
+        c_layout = compose_layout(
+            ground,
+            c_body,
+            CityProgram(bodies=(c_body,), districts=c_progs),
+            PartitionBarriers(
+                reserves=ReservePlan(works=(), avoid_geometry=Polygon()),
+                ways=WaysResult(works=(), junctions=()),
+                walls=WallsResult(works=(), sheltered=()),
+            ),
+            PartitionOptions(
+                seed=TEST_SEED + idx,
+                population=30_000,
+                naming=NamingSpec(
+                    voice_rows=(("marches", None, None, ()),),
+                    substrate_names=("Tryseby", "Ecias"),
+                ),
+            ),
+        )
+        old_count = sum(1 for d in c_layout.districts if d.name.startswith("Old "))
+        assert old_count <= 1
+        cities_with_old += old_count
+    assert cities_with_old <= 10
+
+
+def test_landlocked_freight_avoids_wharf_and_unwalled_strips_old_wall_trait() -> None:
+    sid = identity(TEST_SEED, "inland-freight-unwalled")
+    inland_ground = _make_ground(sid, _SiteSpec(tag="inland-freight-unwalled", step_m=40.0))
+    body_geom = box(300.0, 300.0, 1_700.0, 1_700.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=700.0,
+    )
+    centers: tuple[XY, ...] = (
+        (600.0, 600.0),
+        (1_400.0, 600.0),
+        (600.0, 1_400.0),
+        (1_400.0, 1_400.0),
+        (1_000.0, 1_000.0),
+    )
+    freight_progs = tuple(
+        DistrictProgram(
+            id=identity(sid, f"freight-{i}"),
+            settlement_id=sid,
+            name=f"Freight {i}",
+            center=centers[i],
+            role=EconomicRole.FREIGHT,
+            social=SocialCharacter.GUILD,
+            traits=(DistrictTrait.OLD_WALL, DistrictTrait.RUINS),
+            demand=Demand(housing=0.50, work=0.60, trade=0.55, density=0.60),
+        )
+        for i in range(len(centers))
+    )
+    unwalled = PartitionBarriers(
+        reserves=ReservePlan(works=(), avoid_geometry=Polygon()),
+        ways=WaysResult(works=(), junctions=()),
+        walls=WallsResult(works=(), sheltered=()),
+    )
+    inland_layout = compose_layout(
+        inland_ground,
+        body,
+        CityProgram(bodies=(body,), districts=freight_progs),
+        unwalled,
+        PartitionOptions(
+            seed=TEST_SEED,
+            population=45_000,
+            naming=NamingSpec(voice_rows=(("marches", None, None, ()),)),
+        ),
+    )
+    assert inland_layout.districts
+    for district in inland_layout.districts:
+        assert not district.name.endswith(("Wharf", "Landing"))
+        assert DistrictTrait.OLD_WALL not in district.traits
+        assert DistrictTrait.RUINS in district.traits
+
+    # Waterfront freight districts retain Wharf/Landing suffixes and walled cities retain OLD_WALL.
+    river = box(0.0, 150.0, 2_000.0, 310.0)
+    river_ground = _make_ground(
+        sid, _SiteSpec(tag="river-freight-walled", water_polygons=(river,), step_m=40.0)
+    )
+    waterfront_progs = tuple(
+        DistrictProgram(
+            id=identity(sid, f"dock-{i}"),
+            settlement_id=sid,
+            name=f"Dock {i}",
+            center=(450.0 + 250.0 * i, 370.0),
+            role=EconomicRole.FREIGHT,
+            social=SocialCharacter.GUILD,
+            traits=(DistrictTrait.OLD_WALL,),
+            demand=Demand(housing=0.50, work=0.60, trade=0.55, density=0.60),
+        )
+        for i in range(5)
+    )
+    walled = PartitionBarriers(
+        reserves=ReservePlan(works=(), avoid_geometry=Polygon()),
+        ways=WaysResult(works=(), junctions=()),
+        walls=_make_ring_walls(sid, CENTER, 450.0, WaysResult(works=(), junctions=())),
+    )
+    river_layout = compose_layout(
+        river_ground,
+        body,
+        CityProgram(bodies=(body,), districts=waterfront_progs),
+        walled,
+        PartitionOptions(
+            seed=TEST_SEED,
+            population=45_000,
+            naming=NamingSpec(voice_rows=(("isles", None, None, ()),)),
+        ),
+    )
+    assert any(d.name.endswith(("Wharf", "Landing")) for d in river_layout.districts)
+    assert all(DistrictTrait.OLD_WALL in d.traits for d in river_layout.districts)
+
+
+def test_sub_three_percent_sliver_district_folded_into_neighbor() -> None:
+    sid = identity(TEST_SEED, "kesashisama-sliver")
+    ground = _make_ground(sid, _SiteSpec(tag="kesashisama-sliver", step_m=40.0))
+    body_geom = box(200.0, 200.0, 1_800.0, 1_800.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=800.0,
+    )
+    # Corner wall pinches off a tiny ~1.2% corner pocket (180m x 180m = 32,400 m2 of 2,560,000 m2).
+    corner_wall = CityWork(
+        id=identity(sid, "corner-wall"),
+        settlement_id=sid,
+        kind=WorkKind.WALL,
+        name="Outer wall",
+        geometry=LineString([(150.0, 380.0), (380.0, 380.0), (380.0, 150.0)]),
+        width_m=6.0,
+        strength=0.90,
+    )
+    sliver_id = identity(sid, "corner-sliver")
+    districts = (
+        DistrictProgram(
+            id=sliver_id,
+            settlement_id=sid,
+            name="Pinched Corner",
+            center=(280.0, 280.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.TENEMENTS,
+            demand=Demand(housing=0.40, work=0.30, density=0.45),
+        ),
+        DistrictProgram(
+            id=identity(sid, "west-ward"),
+            settlement_id=sid,
+            name="West",
+            center=(600.0, 1_100.0),
+            role=EconomicRole.MARKET,
+            social=SocialCharacter.GUILD,
+            demand=Demand(housing=0.60, work=0.50, trade=0.60, density=0.65),
+        ),
+        DistrictProgram(
+            id=identity(sid, "east-ward"),
+            settlement_id=sid,
+            name="East",
+            center=(1_400.0, 1_100.0),
+            role=EconomicRole.WORKSHOPS,
+            social=SocialCharacter.GUILD,
+            demand=Demand(housing=0.60, work=0.60, density=0.65),
+        ),
+        DistrictProgram(
+            id=identity(sid, "south-ward"),
+            settlement_id=sid,
+            name="South",
+            center=(1_100.0, 450.0),
+            role=EconomicRole.PROVISION,
+            social=SocialCharacter.FREE_COMMONS,
+            demand=Demand(housing=0.60, work=0.50, density=0.60),
+        ),
+    )
+    barriers = PartitionBarriers(
+        reserves=ReservePlan(works=(), avoid_geometry=Polygon()),
+        ways=WaysResult(works=(), junctions=()),
+        walls=WallsResult(works=(corner_wall,), sheltered=()),
+    )
+    layout = compose_layout(
+        ground,
+        body,
+        CityProgram(bodies=(body,), districts=districts),
+        barriers,
+        PartitionOptions(seed=TEST_SEED, population=70_900),
+    )
+    assert sliver_id not in {d.id for d in layout.districts}
+    assert len(layout.districts) == 3
+    total_area = sum(d.area_m2 for d in layout.districts)
+    assert all(d.area_m2 >= 0.03 * total_area for d in layout.districts)
+    _assert_layout_geometry_invariants(layout, ground, body, barriers, 70_900)
+
+
+def test_encounter_modifiers_shift_tract_ground_use_and_record_district_causes() -> None:
+    sid = identity(TEST_SEED, "encounter-flavor-city")
+    base_ground = _make_ground(sid, _SiteSpec(tag="encounter-flavor-city", step_m=40.0))
+    body_geom = box(200.0, 200.0, 1_800.0, 1_800.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=800.0,
+    )
+
+    # Four identical balanced-demand districts in NW, NE, SE, SW quadrants.
+    balanced = Demand(housing=0.46, work=0.30, trade=0.20, civic=0.28, green=0.14, density=0.58)
+    nw_id = identity(sid, "quad-nw")
+    ne_id = identity(sid, "quad-ne")
+    se_id = identity(sid, "quad-se")
+    sw_id = identity(sid, "quad-sw")
+    districts = (
+        DistrictProgram(
+            id=nw_id,
+            settlement_id=sid,
+            name="NW",
+            center=(600.0, 1_400.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.GUILD,
+            demand=balanced,
+        ),
+        DistrictProgram(
+            id=ne_id,
+            settlement_id=sid,
+            name="NE",
+            center=(1_400.0, 1_400.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.GUILD,
+            demand=balanced,
+        ),
+        DistrictProgram(
+            id=se_id,
+            settlement_id=sid,
+            name="SE",
+            center=(1_400.0, 600.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.GUILD,
+            demand=balanced,
+        ),
+        DistrictProgram(
+            id=sw_id,
+            settlement_id=sid,
+            name="SW",
+            center=(600.0, 600.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.GUILD,
+            demand=balanced,
+        ),
+    )
+
+    encounters = (
+        SiteEncounter(
+            "resource", "Iron", box(320.0, 1_120.0, 880.0, 1_680.0), 0.95, resource_profile("Iron")
+        ),
+        SiteEncounter(
+            "cascade",
+            "waterfall",
+            Point(600.0, 1_400.0),
+            0.90,
+            cascade_profile("waterfall"),
+        ),
+        SiteEncounter(
+            "magic",
+            "sanctuary",
+            box(1_120.0, 1_120.0, 1_680.0, 1_680.0),
+            0.95,
+            magic_profile("hallowed", "sanctuary"),
+        ),
+        SiteEncounter(
+            "magic",
+            "opening",
+            Point(1_400.0, 1_400.0),
+            0.85,
+            magic_profile("veil", "opening"),
+        ),
+        SiteEncounter(
+            "spring",
+            "resurgence",
+            box(1_120.0, 320.0, 1_680.0, 880.0),
+            0.95,
+            spring_profile("resurgence"),
+        ),
+        SiteEncounter(
+            "valley",
+            "alluvial-plain",
+            box(1_040.0, 240.0, 1_760.0, 960.0),
+            0.85,
+            valley_profile("alluvial-plain"),
+        ),
+        SiteEncounter(
+            "ecosystem",
+            "mushroom",
+            box(260.0, 260.0, 920.0, 920.0),
+            0.90,
+            ecosystem_profile("mushroom"),
+        ),
+    )
+    ground = CityGround(
+        settlement_id=sid,
+        terrain=base_ground.terrain,
+        environment=base_ground.environment,
+        civic=base_ground.civic,
+        selection_bounds=BOUNDS,
+        encounters=encounters,
+    )
+    barriers = PartitionBarriers(
+        reserves=ReservePlan(works=(), avoid_geometry=Polygon()),
+        ways=WaysResult(works=(), junctions=()),
+        walls=WallsResult(works=(), sheltered=()),
+    )
+    layout = compose_layout(
+        ground,
+        body,
+        CityProgram(bodies=(body,), districts=districts),
+        barriers,
+        PartitionOptions(seed=TEST_SEED, population=40_000),
+    )
+
+    by_district = {d.id: d for d in layout.districts}
+    tracts_of = {
+        d.id: [t for t in layout.tracts if t.district_id == d.id] for d in layout.districts
+    }
+
+    # NW near Iron seam + waterfall brink -> Working ground + salient causes.
+    assert any(t.ground_use == USE_WORKING_GROUND for t in tracts_of[nw_id])
+    assert "Iron ore seam workings" in by_district[nw_id].causes
+    assert "Waterfall mill frontage" in by_district[nw_id].causes
+
+    # NE near Hallowed sanctuary + Veil opening -> Civic precinct + salient causes.
+    assert any(t.ground_use == USE_CIVIC_PRECINCT for t in tracts_of[ne_id])
+    assert "Hallowed sanctuary cloisters" in by_district[ne_id].causes
+    assert "Veil rift warded rim" in by_district[ne_id].causes
+
+    # SE near Oasis spring + alluvial valley -> Garden housing or Common ground + salient cause.
+    assert any(t.ground_use in (USE_GARDEN_HOUSING, USE_COMMON_GROUND) for t in tracts_of[se_id])
+    assert "Oasis spring garden ring" in by_district[se_id].causes
+
+    # SW inside mushroom forest -> Fungal canopy clearings recorded on district causes.
+    assert "Fungal canopy clearings" in by_district[sw_id].causes
+
+
+def test_glacier_on_ice_and_subglacial_regimes_compact_density_and_record_causes() -> None:
+    sid = identity(TEST_SEED, "glacier-density-city")
+    base_ground = _make_ground(sid, _SiteSpec(tag="glacier-density-city", step_m=40.0))
+    body_geom = box(300.0, 300.0, 1_700.0, 1_700.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=700.0,
+    )
+    # Mild-density housing demand that reads as Garden housing off-ice, Crowded housing on-ice.
+    mild = Demand(housing=0.55, work=0.22, trade=0.18, civic=0.16, green=0.22, density=0.42)
+    districts = (
+        DistrictProgram(
+            id=identity(sid, "glac-w"),
+            settlement_id=sid,
+            name="West",
+            center=(700.0, 1_000.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.GUILD,
+            demand=mild,
+        ),
+        DistrictProgram(
+            id=identity(sid, "glac-e"),
+            settlement_id=sid,
+            name="East",
+            center=(1_300.0, 1_000.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.GUILD,
+            demand=mild,
+        ),
+    )
+    barriers = PartitionBarriers(
+        reserves=ReservePlan(works=(), avoid_geometry=Polygon()),
+        ways=WaysResult(works=(), junctions=()),
+        walls=WallsResult(works=(), sheltered=()),
+    )
+    program = CityProgram(bodies=(body,), districts=districts)
+    opts = PartitionOptions(seed=TEST_SEED, population=30_000)
+
+    def _run_regime(regime: GlacierRegime) -> CityLayout:
+        t = base_ground.terrain
+        g = CityGround(
+            settlement_id=sid,
+            terrain=CityTerrain(
+                grid=t.grid,
+                height=t.height,
+                slope=t.slope,
+                dry_mask=t.dry_mask,
+                water_distance_m=t.water_distance_m,
+                ocean_distance_m=t.ocean_distance_m,
+                glacier_regime=regime,
+            ),
+            environment=base_ground.environment,
+            civic=base_ground.civic,
+            selection_bounds=BOUNDS,
+        )
+        return compose_layout(g, body, program, barriers, opts)
+
+    none_layout = _run_regime(GlacierRegime.NONE)
+    on_ice_layout = _run_regime(GlacierRegime.ON_ICE)
+    sub_layout = _run_regime(GlacierRegime.SUBGLACIAL)
+
+    none_density = sum(t.demand.density for t in none_layout.tracts) / len(none_layout.tracts)
+    on_ice_density = sum(t.demand.density for t in on_ice_layout.tracts) / len(on_ice_layout.tracts)
+    sub_density = sum(t.demand.density for t in sub_layout.tracts) / len(sub_layout.tracts)
+
+    assert on_ice_density > none_density + 0.15
+    assert sub_density > none_density + 0.20
+    assert all(t.ground_use == USE_CROWDED_HOUSING for t in on_ice_layout.tracts)
+    assert all(t.ground_use == USE_CROWDED_HOUSING for t in sub_layout.tracts)
+    assert all("Glacier-top ice quarter" in d.causes for d in on_ice_layout.districts)
+    assert all("Subglacial cavern vault" in d.causes for d in sub_layout.districts)
+
+
+def test_gated_walls_avoid_single_outer_margin_ring_district() -> None:
+    """Gates open traversable wall passages so one outer seed cannot trace a 360-degree margin."""
+    sid = identity(TEST_SEED, "gated-sector-city")
+    ground = _make_ground(sid, _SiteSpec(tag="gated-sector-city", step_m=50.0))
+    body_geom = Point(1_000.0, 1_000.0).buffer(700.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=700.0,
+    )
+    enclosure = Point(1_000.0, 1_000.0).buffer(480.0)
+    wall_ring = LineString(enclosure.exterior.coords)
+    wall_work = CityWork(
+        id=identity(sid, "wall/outer"),
+        settlement_id=sid,
+        kind=WorkKind.WALL,
+        name="Outer wall",
+        geometry=wall_ring,
+        width_m=4.0,
+        strength=0.85,
+    )
+    gate_pts = (
+        Point(1_480.0, 1_000.0),
+        Point(520.0, 1_000.0),
+        Point(1_000.0, 1_480.0),
+        Point(1_000.0, 520.0),
+    )
+    gate_works = tuple(
+        CityWork(
+            id=identity(sid, f"gate/{idx}"),
+            settlement_id=sid,
+            kind=WorkKind.GATE,
+            name=f"Gate {idx}",
+            geometry=pt,
+            width_m=10.0,
+            strength=0.82,
+        )
+        for idx, pt in enumerate(gate_pts)
+    )
+    # 3 seeds inside the walls (E, N, S) and 1 seed outside on the West.
+    demand = Demand(housing=0.55, work=0.35, trade=0.30, density=0.60)
+    districts = (
+        DistrictProgram(
+            id=identity(sid, "east-in"),
+            settlement_id=sid,
+            name="East In",
+            center=(1_260.0, 1_000.0),
+            role=EconomicRole.MARKET,
+            social=SocialCharacter.GUILD,
+            demand=demand,
+        ),
+        DistrictProgram(
+            id=identity(sid, "north-in"),
+            settlement_id=sid,
+            name="North In",
+            center=(1_000.0, 1_260.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.GUILD,
+            demand=demand,
+        ),
+        DistrictProgram(
+            id=identity(sid, "south-in"),
+            settlement_id=sid,
+            name="South In",
+            center=(1_000.0, 740.0),
+            role=EconomicRole.WORKSHOPS,
+            social=SocialCharacter.GUILD,
+            demand=demand,
+        ),
+        DistrictProgram(
+            id=identity(sid, "west-out"),
+            settlement_id=sid,
+            name="West Out",
+            center=(420.0, 1_000.0),
+            role=EconomicRole.PROVISION,
+            social=SocialCharacter.FREE_COMMONS,
+            demand=demand,
+        ),
+    )
+    barriers = PartitionBarriers(
+        reserves=ReservePlan(works=(), avoid_geometry=Polygon()),
+        ways=WaysResult(works=(), junctions=()),
+        walls=WallsResult(works=(wall_work, *gate_works), sheltered=(enclosure,)),
+    )
+    layout = compose_layout(
+        ground,
+        body,
+        CityProgram(bodies=(body,), districts=districts),
+        barriers,
+        PartitionOptions(seed=TEST_SEED, population=28_000),
+    )
+    outer_ring = body_geom.difference(enclosure.buffer(10.0))
+    outer_shares = [
+        float(d.geometry.intersection(outer_ring).area) / max(float(outer_ring.area), 1.0)
+        for d in layout.districts
+    ]
+    # No single district should wrap around the entire outer margin (> 60% of the outer rim).
+    assert max(outer_shares) < 0.60
+    assert sum(1 for share in outer_shares if share >= 0.12) >= 3
+
+
+def test_unwalled_peri_urban_fringe_diffuses_to_lower_density_and_greener_outskirts() -> None:
+    """Unwalled outer fringe tracts taper continuously to lower density and greener ground."""
+    sid = identity(TEST_SEED, "diffused-fringe-city")
+    ground = _make_ground(sid, _SiteSpec(tag="diffused-fringe-city", step_m=50.0))
+    # Elongated open-ground body with an eastern road finger extending well beyond 1.2 * R.
+    body_geom = union((Point(750.0, 1_000.0).buffer(360.0), box(750.0, 860.0, 1_820.0, 1_140.0)))
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=420.0,
+    )
+    core_demand = Demand(housing=0.55, work=0.25, trade=0.35, civic=0.25, green=0.18, density=0.62)
+    fringe_demand = Demand(
+        housing=0.55, work=0.25, trade=0.20, civic=0.15, green=0.18, density=0.62
+    )
+    core_id = identity(sid, "core-ward")
+    fringe_id = identity(sid, "fringe-ward")
+    districts = (
+        DistrictProgram(
+            id=core_id,
+            settlement_id=sid,
+            name="Core",
+            center=(750.0, 1_000.0),
+            role=EconomicRole.MARKET,
+            social=SocialCharacter.GUILD,
+            demand=core_demand,
+        ),
+        DistrictProgram(
+            id=fringe_id,
+            settlement_id=sid,
+            name="Fringe",
+            center=(1_550.0, 1_000.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.GUILD,
+            demand=fringe_demand,
+        ),
+    )
+    barriers = PartitionBarriers(
+        reserves=ReservePlan(works=(), avoid_geometry=Polygon()),
+        ways=WaysResult(works=(), junctions=()),
+        walls=WallsResult(works=(), sheltered=()),
+    )
+    layout = compose_layout(
+        ground,
+        body,
+        CityProgram(bodies=(body,), districts=districts),
+        barriers,
+        PartitionOptions(seed=TEST_SEED, population=24_000),
+    )
+    core_tracts = [t for t in layout.tracts if t.district_id == core_id]
+    fringe_tracts = [t for t in layout.tracts if t.district_id == fringe_id]
+    assert core_tracts
+    assert fringe_tracts
+    core_density = sum(t.demand.density for t in core_tracts) / len(core_tracts)
+    fringe_density = sum(t.demand.density for t in fringe_tracts) / len(fringe_tracts)
+    core_green = sum(t.demand.green for t in core_tracts) / len(core_tracts)
+    fringe_green = sum(t.demand.green for t in fringe_tracts) / len(fringe_tracts)
+    assert fringe_density < core_density - 0.05
+    assert fringe_green > core_green + 0.03

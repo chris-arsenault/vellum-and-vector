@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from math import hypot, sqrt
+from math import atan2, hypot, pi, radians, sqrt
 from math import pow as fpow
 from uuid import UUID
 
 import numpy as np
 import shapely as geo
 from scipy import ndimage as ndi
-from shapely import LineString, MultiLineString, Point, Polygon, box
+from shapely import LineString, Point, Polygon, box
 from shapely.ops import nearest_points
 
 from atlas.generation.copperhead.arrays import XY, Field, Mask
@@ -19,15 +19,21 @@ from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.ecosystems import EVERY
 from atlas.generation.copperhead.catalogues.realms import WayKind
 from atlas.generation.copperhead.catalogues.urban.controls import BODY_MAX_EXTENT_MULT
+from atlas.generation.copperhead.catalogues.urban.districts import REF_CITY_RADIUS_M
 from atlas.generation.copperhead.families.settlements import urban_diameter_m
 from atlas.generation.copperhead.grid import Grid, gradient
+from atlas.generation.copperhead.processes.coherence import Summits
 from atlas.generation.copperhead.products.biogeography import Biogeography
 from atlas.generation.copperhead.products.civilization import Civilization
-from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Thermal
+from atlas.generation.copperhead.products.climate import Atmosphere, Moisture, Ocean, Thermal
 from atlas.generation.copperhead.products.continents import Continents
+from atlas.generation.copperhead.products.cultures.people import Cultures
 from atlas.generation.copperhead.products.ecosystems import Ecosystems
+from atlas.generation.copperhead.products.ice import Ice
+from atlas.generation.copperhead.products.landforms import Landforms, Raised
 from atlas.generation.copperhead.products.magic import (
     Aurora,
+    Dislocation,
     FireLayer,
     GreenwoodLayer,
     Pressure,
@@ -35,7 +41,16 @@ from atlas.generation.copperhead.products.magic import (
     Sanctuaries,
     VeilLayer,
 )
-from atlas.generation.copperhead.products.realms import OVERLAND_WAY_KINDS, TradeLedger, Way, Ways
+from atlas.generation.copperhead.products.monuments import Monuments
+from atlas.generation.copperhead.products.provinces import Structure, Substrate
+from atlas.generation.copperhead.products.realms import (
+    OVERLAND_WAY_KINDS,
+    Realms,
+    TradeLedger,
+    Way,
+    Ways,
+)
+from atlas.generation.copperhead.products.resources import Resources
 from atlas.generation.copperhead.products.settlements import Settlement, Settlements
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
 from atlas.generation.copperhead.products.urban import (
@@ -44,6 +59,7 @@ from atlas.generation.copperhead.products.urban import (
     CityEnvironment,
     CityGround,
     CityTerrain,
+    CityWonder,
 )
 from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.scale import Bounds
@@ -58,7 +74,23 @@ from atlas.generation.copperhead.spatial import (
 )
 from atlas.generation.copperhead.subjects import Subject
 
-OUTSKIRTS_MARGIN_SHARE = 0.10
+from .encounters import (
+    EncounterSurveys,
+    GlacierSurvey,
+    HydroTerrainSurvey,
+    LivingClimateSurvey,
+    MagicSurvey,
+    WindowFrame,
+    WindowSurfaces,
+)
+
+OUTSKIRTS_MARGIN_SHARE = 0.22
+GRID_SPILLOVER_HEADROOM = 1.15
+BYPASS_CORE_RADIUS_MULT = 1.25
+CORRIDOR_MIN_ANGLE_RAD = radians(38.0)
+CORRIDOR_SMALL_EXTRA_RAD = radians(24.0)
+CORRIDOR_SCALE_EXPONENT = 0.55
+CORRIDOR_TRAFFIC_MERGE_BONUS = 0.25
 TARGET_RADIUS_CELLS = 16.0
 TARGET_WINDOW_CELLS = 72.0
 QUALITY_STEP_EXPONENT = 0.35
@@ -142,7 +174,7 @@ class CityClimateInputs:
 
 @dataclass(frozen=True)
 class CityPhysicalInputs:
-    """Terrain, shoreline, water, ecology, climate and wildlife products for one city."""
+    """Terrain, shoreline, water, ecology, climate, ice, landforms and wildlife for one city."""
 
     elevation: Elevation | Surface
     continents: Continents
@@ -150,6 +182,15 @@ class CityPhysicalInputs:
     ecosystems: Ecosystems
     climate: CityClimateInputs
     biogeography: Biogeography | None = None
+    ice: Ice | None = None
+    landforms: Landforms | None = None
+    raised: Raised | None = None
+    summits: Summits | None = None
+    structure: Structure | None = None
+    substrate: Substrate | None = None
+    ocean: Ocean | None = None
+    resources: Resources | None = None
+    dislocation: Dislocation | None = None
 
     def build_terrain(
         self,
@@ -173,12 +214,15 @@ class CityPhysicalInputs:
 
 @dataclass(frozen=True)
 class CitySocialInputs:
-    """Settlements, multimodal ways and civilization fields surrounding one city."""
+    """Settlements, multimodal ways, realms, cultures and civilization fields around one city."""
 
     settlements: Settlements
     ways: Ways
     civilization: Civilization
     neighbor_bodies: tuple[tuple[UUID, Geometry], ...] = ()
+    realms: Realms | None = None
+    cultures: Cultures | None = None
+    monuments: Monuments | None = None
 
     def resolved_settlements(self) -> tuple[Subject[Settlement], ...]:
         """All resolved settlements in the map."""
@@ -197,6 +241,26 @@ class CitySocialInputs:
     def other_settlements(self, settlement_id: UUID) -> tuple[Subject[Settlement], ...]:
         """Resolved settlements in the map other than `settlement_id`."""
         return tuple(item for item in self.resolved_settlements() if item.id != settlement_id)
+
+    def build_social_context(
+        self,
+        frame: WindowFrame,
+        selection_box: Polygon,
+        civic_magic: _CivicMagic,
+        far_m: float,
+    ) -> tuple[tuple[CityApproach, ...], CityCivicFields, tuple[Geometry, ...]]:
+        """Assemble consolidated approaches, civic fields and neighbor footprints for one city."""
+        approaches, overland_lines = _extract_approaches(
+            self.ways, frame.settlement, frame.char_radius_m, frame.grid_box, selection_box
+        )
+        civic = _build_civic(frame.grid, overland_lines, self.civilization, civic_magic, far_m)
+        neighbors = _collect_neighbors(
+            self.other_settlements(frame.settlement.id),
+            self.neighbor_bodies,
+            frame.char_radius_m,
+            frame.grid_box,
+        )
+        return approaches, civic, neighbors
 
 
 @dataclass(frozen=True)
@@ -222,8 +286,8 @@ def _city_grid(
     selection_bounds: Bounds,
     coarse: float,
 ) -> tuple[Grid, Bounds]:
-    """Construct a continuous-step city grid with ~10% outskirts context margin."""
-    reach_m = char_radius_m * BODY_MAX_EXTENT_MULT
+    """Construct a continuous-step city grid with ~22% outskirts context margin."""
+    reach_m = char_radius_m * BODY_MAX_EXTENT_MULT * GRID_SPILLOVER_HEADROOM
     s_west, s_south, s_east, s_north = selection_bounds
     w_west = max(s_west, center[0] - reach_m)
     w_south = max(s_south, center[1] - reach_m)
@@ -350,23 +414,28 @@ def _collect_water(
     continents: Continents,
     water: Water,
     grid_box: Polygon,
-) -> tuple[tuple[Geometry, ...], tuple[Geometry, ...], tuple[Geometry, ...]]:
-    """Collect clipped ocean/lake/river/delta polygons plus channel lines inside `grid_box`."""
+) -> tuple[tuple[Geometry, ...], tuple[Geometry, ...], tuple[Geometry, ...], tuple[Geometry, ...]]:
+    """Collect clipped ocean/lake/river/delta polygons, fresh water polygons and channel lines."""
     ocean_parts = _collect_ocean_water(continents, grid_box)
     inland_polys: list[Geometry] = []
+    fresh_inland_polys: list[Geometry] = []
     for lake_subj in water.lakes.resolved:
         geom = lake_subj.geometry
         if not geom.is_empty and geom.intersects(grid_box):
-            clipped = area(geom.intersection(grid_box))
-            inland_polys.extend(polygons(clipped))
+            clipped_polys = polygons(area(geom.intersection(grid_box)))
+            inland_polys.extend(clipped_polys)
+            if not lake_subj.domain.saline:
+                fresh_inland_polys.extend(clipped_polys)
 
     river_polys, river_lines = _collect_river_water(water, grid_box)
     mouth_polys, mouth_lines = _collect_mouth_water(water, grid_box)
     inland_polys.extend(river_polys)
     inland_polys.extend(mouth_polys)
+    fresh_inland_polys.extend(river_polys)
+    fresh_inland_polys.extend(mouth_polys)
     all_lines = (*river_lines, *mouth_lines)
     all_polys = (*ocean_parts, *inland_polys)
-    return all_polys, tuple(inland_polys), all_lines
+    return all_polys, tuple(inland_polys), tuple(fresh_inland_polys), all_lines
 
 
 def _domain_mask(continents: Continents, x: Field, y: Field) -> Mask:
@@ -465,12 +534,15 @@ def _build_terrain(
         np.where(ocean_mask, 0.0, np.minimum(coast_dist, far_m)), dtype=np.float64
     )
 
-    water_polys, inland_polys, river_lines = _collect_water(continents, physical.water, grid_box)
+    water_polys, inland_polys, fresh_inland_polys, river_lines = _collect_water(
+        continents, physical.water, grid_box
+    )
     inland_poly_mask = _rasterize_geometries(grid, inland_polys)
     dry_mask = np.asarray((~ocean_mask) & (~inland_poly_mask), dtype=bool)
 
+    fresh_poly_mask = _rasterize_geometries(grid, fresh_inland_polys)
     river_line_mask = _rasterize_geometries(grid, river_lines)
-    any_water_mask = np.asarray(ocean_mask | inland_poly_mask | river_line_mask, dtype=bool)
+    any_water_mask = np.asarray(ocean_mask | fresh_poly_mask | river_line_mask, dtype=bool)
     edt_water = _edt_metres(any_water_mask, grid.step, far_m)
     water_distance_m = np.asarray(np.minimum(edt_water, ocean_distance_m), dtype=np.float64)
 
@@ -633,19 +705,41 @@ def _build_environment(
     )
 
 
+@dataclass(frozen=True)
+class _OverlandCandidate:
+    """Overland approach paired with its compass arrival bearing and direct incidence."""
+
+    approach: CityApproach
+    bearing: float
+    incident: bool
+
+
+def _farthest_hit(boundary_hits: Geometry, center_pt: Point) -> XY | None:
+    """Return the boundary intersection coordinate farthest from `center_pt`, if any."""
+    if boundary_hits.is_empty:
+        return None
+    hit_coords = coords(boundary_hits)
+    if not len(hit_coords):
+        return None
+    dists = np.hypot(hit_coords[:, 0] - center_pt.x, hit_coords[:, 1] - center_pt.y)
+    best = int(np.argmax(dists))
+    return (float(hit_coords.item(best, 0)), float(hit_coords.item(best, 1)))
+
+
 def _approach_endpoints(
-    clipped: Geometry, center_pt: Point, selection_box: Polygon
+    clipped: Geometry,
+    center_pt: Point,
+    grid_box: Polygon,
+    selection_box: Polygon,
 ) -> tuple[XY, XY]:
     """Resolve outer entry point and inner anchor point of one clipped regional approach."""
     near_geom, _ = nearest_points(clipped, center_pt)
     anchor_pt: XY = (float(near_geom.x), float(near_geom.y))
 
-    boundary_hits = clipped.intersection(selection_box.boundary)
-    hit_coords = coords(boundary_hits) if not boundary_hits.is_empty else np.empty((0, 2))
-    if len(hit_coords):
-        dists = np.hypot(hit_coords[:, 0] - center_pt.x, hit_coords[:, 1] - center_pt.y)
-        best = int(np.argmax(dists))
-        return (float(hit_coords.item(best, 0)), float(hit_coords.item(best, 1))), anchor_pt
+    for frame in (selection_box, grid_box):
+        hit = _farthest_hit(clipped.intersection(frame.boundary), center_pt)
+        if hit is not None:
+            return hit, anchor_pt
 
     all_coords = coords(clipped)
     if len(all_coords) >= MIN_PAIR_POINTS:
@@ -655,68 +749,154 @@ def _approach_endpoints(
     return anchor_pt, anchor_pt
 
 
-def _line_or_point(geom: Geometry) -> Geometry | None:
-    """Keep linear or point parts from a clipped corridor geometry."""
+def _line_or_point(geom: Geometry, center_pt: Point) -> Geometry | None:
+    """Keep the connected linear or point part closest to `center_pt`."""
     if geom.is_empty:
         return None
-    if isinstance(geom, (LineString, MultiLineString, Point)):
+    if isinstance(geom, (LineString, Point)):
         return geom
     lines = [p for p in parts(geo.get_parts(geom)) if isinstance(p, LineString)]
-    if len(lines) == 1:
-        return lines[0]
     if lines:
-        return MultiLineString(lines)
+        return min(lines, key=lambda line: float(line.distance(center_pt)))
     pts = [p for p in parts(geo.get_parts(geom)) if isinstance(p, Point)]
-    return pts[0] if pts else None
+    return min(pts, key=lambda pt: float(pt.distance(center_pt))) if pts else None
+
+
+def _corridor_angle_rad(char_radius_m: float) -> float:
+    """Continuous minimum bearing separation (rad) between overland trunk approaches."""
+    scale_ratio = max(char_radius_m, MIN_STEP_M) / REF_CITY_RADIUS_M
+    return CORRIDOR_MIN_ANGLE_RAD + CORRIDOR_SMALL_EXTRA_RAD / (
+        1.0 + fpow(scale_ratio, CORRIDOR_SCALE_EXPONENT)
+    )
+
+
+def _bearing_delta(first: float, second: float) -> float:
+    """Shortest unsigned angular separation in [0, pi] between two compass bearings."""
+    return abs((first - second + pi) % (2.0 * pi) - pi)
+
+
+def _consolidate_overland(
+    candidates: Sequence[_OverlandCandidate],
+    sep_rad: float,
+) -> list[CityApproach]:
+    """Bundle narrow-bearing overland approaches into clean trunk corridors."""
+    ordered = sorted(
+        candidates,
+        key=lambda item: (
+            -item.approach.traffic,
+            -item.approach.quality,
+            not item.incident,
+            str(item.approach.way_id),
+        ),
+    )
+    clusters: list[tuple[_OverlandCandidate, list[CityApproach]]] = []
+    for cand in ordered:
+        best_idx = -1
+        best_delta = sep_rad
+        for idx, (primary_cand, _) in enumerate(clusters):
+            delta = _bearing_delta(cand.bearing, primary_cand.bearing)
+            if delta <= best_delta:
+                best_delta = delta
+                best_idx = idx
+        if best_idx >= 0:
+            clusters[best_idx][1].append(cand.approach)
+        else:
+            clusters.append((cand, []))
+
+    consolidated: list[CityApproach] = []
+    for primary_cand, secondaries in clusters:
+        primary = primary_cand.approach
+        if not secondaries:
+            consolidated.append(primary)
+            continue
+        extra_traffic = sum(
+            CORRIDOR_TRAFFIC_MERGE_BONUS * sec.traffic / (idx + 1)
+            for idx, sec in enumerate(secondaries)
+        )
+        merged_goods = tuple(
+            dict.fromkeys((*primary.goods, *(good for sec in secondaries for good in sec.goods)))
+        )
+        consolidated.append(
+            CityApproach(
+                way_id=primary.way_id,
+                way_kind=primary.way_kind,
+                geometry=primary.geometry,
+                entry_point=primary.entry_point,
+                anchor_point=primary.anchor_point,
+                traffic=primary.traffic + extra_traffic,
+                quality=primary.quality,
+                goods=merged_goods,
+            )
+        )
+    return consolidated
 
 
 def _extract_approaches(
     ways: Ways,
     settlement_subject: Subject[Settlement],
+    char_radius_m: float,
     grid_box: Polygon,
     selection_box: Polygon,
 ) -> tuple[tuple[CityApproach, ...], list[Geometry]]:
-    """Extract all multimodal regional ways touching the city window and overland lines."""
+    """Extract consolidated overland trunks and multimodal regional ways touching the city."""
     settlement_id = settlement_subject.id
     center_pt = settlement_subject.centre
-    approaches: list[CityApproach] = []
-    overland_lines: list[Geometry] = []
+    bypass_limit_m = BYPASS_CORE_RADIUS_MULT * char_radius_m
+    overland_candidates: list[_OverlandCandidate] = []
+    non_overland: list[CityApproach] = []
     for subj in ways.routes.resolved:
         domain: Way = subj.domain
-        if domain.kind in _INCIDENT_ONLY_WAY_KINDS and settlement_id not in (
-            domain.first,
-            domain.second,
-        ):
+        incident = settlement_id in (domain.first, domain.second)
+        if domain.kind in _INCIDENT_ONLY_WAY_KINDS and not incident:
             continue
         geom = subj.geometry
         if geom.is_empty or not geom.intersects(grid_box):
             continue
-        clipped = _line_or_point(geom.intersection(grid_box))
+        clipped = _line_or_point(geom.intersection(grid_box), center_pt)
         if clipped is None:
             continue
-        entry_pt, anchor_pt = _approach_endpoints(clipped, center_pt, selection_box)
-        approaches.append(
-            CityApproach(
-                way_id=subj.id,
-                way_kind=domain.kind,
-                geometry=clipped,
-                entry_point=entry_pt,
-                anchor_point=anchor_pt,
-                traffic=domain.traffic,
-                quality=domain.quality,
-                goods=domain.goods,
-            )
+        is_overland = domain.kind in OVERLAND_WAY_KINDS
+        if is_overland and not incident and float(clipped.distance(center_pt)) > bypass_limit_m:
+            continue
+        entry_pt, anchor_pt = _approach_endpoints(clipped, center_pt, grid_box, selection_box)
+        approach = CityApproach(
+            way_id=subj.id,
+            way_kind=domain.kind,
+            geometry=clipped,
+            entry_point=entry_pt,
+            anchor_point=anchor_pt,
+            traffic=domain.traffic,
+            quality=domain.quality,
+            goods=domain.goods,
         )
-        if domain.kind in OVERLAND_WAY_KINDS:
-            overland_lines.append(clipped)
-    return tuple(approaches), overland_lines
+        if is_overland:
+            bearing = atan2(entry_pt[1] - center_pt.y, entry_pt[0] - center_pt.x)
+            overland_candidates.append(
+                _OverlandCandidate(approach=approach, bearing=bearing, incident=incident)
+            )
+        else:
+            non_overland.append(approach)
+
+    consolidated = _consolidate_overland(overland_candidates, _corridor_angle_rad(char_radius_m))
+    overland_lines = [app.geometry for app in consolidated]
+    return (*consolidated, *non_overland), overland_lines
+
+
+@dataclass(frozen=True)
+class _CivicMagic:
+    """Sampled sanctity, craft fields and vector magic fields attached to civic grids."""
+
+    sanctity: Field
+    craft_fields: tuple[tuple[Craft, Field], ...]
+    ley_axis_rad: Field | None = None
+    pressure_flux_xy: tuple[Field, Field] | None = None
 
 
 def _build_civic(
     grid: Grid,
     overland_lines: Sequence[Geometry],
     civilization: Civilization,
-    magic_data: tuple[Field, tuple[tuple[Craft, Field], ...]],
+    magic_data: _CivicMagic,
     far_m: float,
 ) -> CityCivicFields:
     """Compute overland road EDT and sample civilization & magic fields onto the city grid."""
@@ -731,28 +911,29 @@ def _build_civic(
     law = np.clip(civ_grid.linear(civilization.law, x, y, wraps=civ_wraps), 0.0, 1.0)
     danger = np.clip(civ_grid.linear(civilization.danger, x, y, wraps=civ_wraps), 0.0, 1.0)
 
-    sanctity, craft_fields = magic_data
     return CityCivicFields(
         grid=grid,
         road_distance_m=road_distance_m,
         flow=flow,
         law=law,
         danger=danger,
-        sanctity=sanctity,
-        craft_fields=craft_fields,
+        sanctity=magic_data.sanctity,
+        craft_fields=magic_data.craft_fields,
+        ley_axis_rad=magic_data.ley_axis_rad,
+        pressure_flux_xy=magic_data.pressure_flux_xy,
     )
 
 
 def _collect_neighbors(
-    settlement_id: UUID,
+    others: Sequence[Subject[Settlement]],
+    neighbor_bodies: Sequence[tuple[UUID, Geometry]],
     char_radius_m: float,
     grid_box: Polygon,
-    social: CitySocialInputs,
 ) -> tuple[Geometry, ...]:
     """Collect neighboring settlement footprints + clearance buffers intersecting the city window."""
-    known_bodies = dict(social.neighbor_bodies)
+    known_bodies = dict(neighbor_bodies)
     exclusions: list[Geometry] = []
-    for other in social.other_settlements(settlement_id):
+    for other in others:
         other_radius = 0.5 * urban_diameter_m(other.domain)
         if other.id in known_bodies:
             footprint = known_bodies[other.id]
@@ -766,6 +947,56 @@ def _collect_neighbors(
             clipped = area(buffered.intersection(grid_box))
             exclusions.extend(polygons(clipped))
     return tuple(exclusions)
+
+
+def _nearest_dry_xy(terrain: CityTerrain, target: XY) -> XY:
+    """Snap `target` onto the nearest dry cell inside `terrain` when it fell in open water."""
+    if terrain.is_dry(target) or not terrain.dry_mask.any():
+        return target
+    xs, ys = terrain.grid.points()
+    dry_x = xs[terrain.dry_mask]
+    dry_y = ys[terrain.dry_mask]
+    dists = np.hypot(dry_x - target[0], dry_y - target[1])
+    best = int(np.argmin(dists))
+    return (float(dry_x.item(best)), float(dry_y.item(best)))
+
+
+def _collect_city_wonders(
+    monuments: Monuments | None,
+    settlement_id: UUID,
+    grid_bounds: Bounds,
+    terrain: CityTerrain,
+    char_radius_m: float,
+) -> tuple[CityWonder, ...]:
+    """Inherit world-scale wonder monuments hosted by or bordering this city window."""
+    if monuments is None:
+        return ()
+    seen: dict[UUID, CityWonder] = {}
+    hosted = monuments.for_settlement(settlement_id)
+    nearby = monuments.within_bounds(grid_bounds, margin_m=0.25 * char_radius_m)
+    west, south, east, north = grid_bounds
+    for subj in (*hosted, *nearby):
+        mon = subj.domain
+        if mon.id in seen:
+            continue
+        raw_xy: XY = (float(subj.centre.x), float(subj.centre.y))
+        clamped: XY = (
+            min(max(raw_xy[0], west + terrain.step_m), east - terrain.step_m),
+            min(max(raw_xy[1], south + terrain.step_m), north - terrain.step_m),
+        )
+        point = _nearest_dry_xy(terrain, clamped)
+        seen[mon.id] = CityWonder(
+            id=mon.id,
+            kind=mon.kind,
+            name=mon.name,
+            state=mon.state,
+            point=point,
+            radius_m=mon.radius_m,
+            craft=mon.craft,
+            origin_culture=mon.origin_culture,
+            causes=mon.causes,
+        )
+    return tuple(sorted(seen.values(), key=lambda w: (-w.radius_m, str(w.id))))
 
 
 def build_city_ground(
@@ -791,19 +1022,74 @@ def build_city_ground(
     terrain, water_polys = physical.build_terrain(grid, grid_box, far_m)
     sanctity, craft_fields = _sample_magic(grid, magic, char_radius_m)
     environment = physical.build_environment(grid, grid_box, center, craft_fields)
-    approaches, overland_lines = _extract_approaches(
-        social.ways, settlement_subject, grid_box, selection_box
+
+    frame = WindowFrame(
+        settlement=settlement_subject,
+        center=center,
+        char_radius_m=char_radius_m,
+        grid=grid,
+        grid_box=grid_box,
     )
-    civic = _build_civic(grid, overland_lines, social.civilization, (sanctity, craft_fields), far_m)
-    neighbors = _collect_neighbors(settlement_subject.id, char_radius_m, grid_box, social)
+    surfaces = WindowSurfaces(
+        terrain=terrain,
+        environment=environment,
+        sanctity=sanctity,
+        craft_fields=craft_fields,
+    )
+    surveys = EncounterSurveys(
+        glacier=GlacierSurvey(ice=physical.ice, realms=social.realms, cultures=social.cultures),
+        hydro=HydroTerrainSurvey(
+            water=physical.water,
+            landforms=physical.landforms,
+            summits=physical.summits,
+            resources=physical.resources,
+        ),
+        living=LivingClimateSurvey(
+            ecosystems=physical.ecosystems,
+            thermal=physical.climate.thermal,
+            moisture=physical.climate.moisture,
+            biogeography=physical.biogeography,
+            ocean=physical.ocean,
+        ),
+        magic=MagicSurvey(
+            fire=magic.fire,
+            veil=magic.veil,
+            greenwood=magic.greenwood,
+            salt=magic.salt,
+            hallowed=magic.hallowed,
+            aurora=magic.aurora,
+            pressure=magic.pressure,
+        ),
+    )
+    outcome = surveys.run(frame, surfaces)
+
+    civic_magic = _CivicMagic(
+        sanctity=sanctity,
+        craft_fields=craft_fields,
+        ley_axis_rad=outcome.ley_axis_rad,
+        pressure_flux_xy=outcome.pressure_flux_xy,
+    )
+    approaches, civic, neighbors = social.build_social_context(
+        frame, selection_box, civic_magic, far_m
+    )
+    wonders = _collect_city_wonders(
+        social.monuments, settlement_subject.id, grid_bounds, outcome.terrain, char_radius_m
+    )
 
     return CityGround(
         settlement_id=settlement_subject.id,
-        terrain=terrain,
+        terrain=outcome.terrain,
         environment=environment,
         civic=civic,
         approaches=approaches,
         water_polygons=water_polys,
         neighbor_exclusions=neighbors,
         selection_bounds=selection_bounds,
+        encounters=outcome.encounters,
+        hard_exclusions=outcome.hard_exclusions,
+        preserved_groves=outcome.preserved_groves,
+        spring_points=outcome.spring_points,
+        cascade_points=outcome.cascade_points,
+        meltwater_points=outcome.meltwater_points,
+        wonders=wonders,
     )

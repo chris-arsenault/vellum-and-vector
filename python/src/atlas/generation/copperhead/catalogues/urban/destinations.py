@@ -30,6 +30,7 @@ RUINED_WORK_SHARE = 0.05
 class DestinationKind(StrEnum):
     """Broad structural class of an urban focal destination."""
 
+    WONDER = "wonder"
     MAJOR_WORK = "major-work"
     PARK = "park"
     HOTSPOT = "hotspot"

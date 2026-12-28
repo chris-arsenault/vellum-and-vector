@@ -22,6 +22,7 @@ from atlas.generation.copperhead.arrays import (
     key,
     unpack,
 )
+from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.urban.controls import (
     WALL_SHELTER_DENSITY_BOOST,
@@ -29,10 +30,12 @@ from atlas.generation.copperhead.catalogues.urban.controls import (
 )
 from atlas.generation.copperhead.catalogues.urban.destinations import URBAN_WORKS
 from atlas.generation.copperhead.catalogues.urban.districts import DistrictTrait, EconomicRole
+from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.urban import (
     APPROACH_DECAY_M,
     MIN_DEMAND_DENSITY,
+    MIN_DEMAND_GREEN,
     CityBody,
     CityGround,
     CityLayout,
@@ -43,6 +46,7 @@ from atlas.generation.copperhead.products.urban import (
     District,
     DistrictProgram,
     ReservePlan,
+    SiteEncounter,
     WallsResult,
     WaysResult,
     WorkKind,
@@ -67,6 +71,7 @@ SLOPE_QUAD_TOLL = 60.0
 WETNESS_TOLL = 1.5
 WAY_BARRIER_STEP_SHARE = 0.65
 WAY_BARRIER_TOLL = 7.0
+GATE_PASSAGE_STEP_MULT = 1.45
 RESERVE_BARRIER_TOLL = 10.0
 ELEV_BAND_RATE = 0.018
 PULL_BASE = 0.80
@@ -89,6 +94,8 @@ MIN_DEGENERATE_AREA_M2 = 1.0
 DEGENERATE_CELL_SHARE = 0.01
 SLIVER_CELL_SHARE = 0.75
 SLIVER_BODY_SHARE = 0.015
+MIN_DISTRICT_AREA_SHARE = 0.03
+MIN_DISTRICTS_FOR_FOLD = 2
 MIN_AREA_EPS = 1.0
 
 # Site-modulated demand, wall shelter density boost and population apportionment constants.
@@ -105,20 +112,137 @@ SHELTER_INSIDE_DENSITY_GAIN = 0.14
 SHELTER_OUTSIDE_DENSITY_BASE = 0.72
 SHELTER_OUTSIDE_DENSITY_SLOPE = 0.28
 SHELTER_SEGREGATION_GAIN = 0.15
+PERI_URBAN_START_R = 0.65
+PERI_URBAN_SPAN_R = 0.90
+PERI_URBAN_DENSITY_TAPER = 0.30
+PERI_URBAN_GREEN_LIFT = 0.18
 CENSUS_DENSITY_FLOOR = 0.10
 CENSUS_HOUSING_FLOOR = 0.20
 
+# Site-encounter demand modulation and glacier thermal-compaction constants.
+ENCOUNTER_MIN_REACH_M = 120.0
+ENCOUNTER_REACH_RADIUS_SHARE = 0.22
+ENCOUNTER_LOCAL_AREA_SHARE = 0.25
+ENCOUNTER_PULL_MIN = -0.85
+ENCOUNTER_PULL_MAX = 1.40
+ENCOUNTER_WORK_WEIGHT = 0.52
+ENCOUNTER_CIVIC_WEIGHT = 0.52
+ENCOUNTER_GREEN_WEIGHT = 0.48
+ENCOUNTER_GARDEN_DENSITY_RELIEF = 0.16
+WONDER_AURA_PROX_MIN = 0.08
+WONDER_AURA_TRADE_WEIGHT = 0.42
+GLACIER_GREEN_DAMP = 0.55
+
+# Continuous local magic-field modulation on tract demand across all 7 Copperhead magic systems.
+MAGIC_FIELD_FLOOR = 0.20
+MAGIC_FIRE_WORK = 0.30
+MAGIC_FIRE_DENSITY = 0.10
+MAGIC_VEIL_CIVIC = 0.22
+MAGIC_VEIL_TRADE = 0.14
+MAGIC_GREENWOOD_GREEN = 0.42
+MAGIC_GREENWOOD_HOUSING = 0.18
+MAGIC_GREENWOOD_DENSITY_RELIEF = 0.28
+MAGIC_GREENWOOD_WORK_DAMP = 0.48
+MAGIC_SALT_WORK = 0.28
+MAGIC_SALT_CIVIC = 0.28
+MAGIC_SALT_GREEN_DAMP = 0.72
+MAGIC_HALLOWED_CIVIC = 0.62
+MAGIC_HALLOWED_GREEN = 0.16
+MAGIC_HALLOWED_TRADE_DAMP = 0.42
+MAGIC_HALLOWED_WORK_DAMP = 0.38
+MAGIC_AURORA_CIVIC = 0.28
+MAGIC_PRESSURE_WORK = 0.24
+MAGIC_PRESSURE_DENSITY = 0.14
+
+_GLACIER_DENSITY_BOOST: dict[GlacierRegime, float] = {
+    GlacierRegime.ON_ICE: 0.22,
+    GlacierRegime.SUBGLACIAL: 0.26,
+}
+_GLACIER_DISTRICT_CAUSES: dict[GlacierRegime, str] = {
+    GlacierRegime.ON_ICE: "Glacier-top ice quarter",
+    GlacierRegime.SUBGLACIAL: "Subglacial cavern vault",
+    GlacierRegime.TERMINUS: "Glacier terminus moraine edge",
+}
+_ENCOUNTER_CAUSE_TEMPLATES: dict[str, str] = {
+    "glacier-terminus": "Glacier terminus moraine edge",
+    "glacier-top": "Glacier-top ice quarter",
+    "subglacial-cavern": "Subglacial cavern vault",
+    "waterfall-brink": "Waterfall mill frontage",
+    "cataract-portage": "Cataract portage yards",
+    "rapids-portage": "Rapids mill frontage",
+    "oasis-spring": "Oasis spring garden ring",
+    "alluvial-valley": "Alluvial valley garden terraces",
+    "river-valley": "River valley garden benches",
+    "gorge-floor": "Gorge cliff-anchored quarter",
+    "canyon-floor": "Canyon terrace quarter",
+    "mountain-flank": "Mountain ridge flank",
+    "upland-ridge": "Upland acropolis ridge",
+    "mountain-pass": "Mountain pass gate quarter",
+    "plateau-scarp": "Plateau scarp rim",
+    "tableland-bench": "Tableland bench quarter",
+    "platform-basin": "Sheltered basin gardens",
+    "volcanic-rim": "Volcanic rim citadel",
+    "volcanic-slope": "Volcanic basalt workings",
+    "volcanic-seamount": "Volcanic headland harbor",
+    "impact-ring": "Impact rim sanctuary",
+    "structural-rift": "Rift scarp workings",
+    "structural-trough": "Trough arterial corridor",
+    "ember-vent": "Ember vent foundry ring",
+    "ember-geothermal": "Geothermal hearth workings",
+    "veil-opening": "Veil rift warded rim",
+    "veil-ward": "Veil discontinuity watch",
+    "greenwood-grove": "Greenwood canopy reserve",
+    "salt-pans": "Salt-pan curing workings",
+    "hallowed-sanctuary": "Hallowed sanctuary cloisters",
+    "aurora-crystal": "Aurora crystal observatory rim",
+    "aurora-ley": "Aurora ley processional axis",
+    "pressure-locus": "Pressure locus warded vaults",
+    "pressure-flux": "Pressure flux sheltered lanes",
+    "metal-ore": "{kind} ore seam workings",
+    "stone-quarry": "{kind} quarry workings",
+    "fuel-mineral": "{kind} mineral workings",
+    "timber-stand": "{kind} timber yards",
+    "botanical-harvest": "{kind} botanical gardens",
+    "fungal-harvest": "{kind} spore cellars",
+    "marine-harvest": "{kind} fishery wharves",
+    "fungal-clearings": "Fungal canopy clearings",
+    "woodland-clearings": "Woodland greenbelt clearings",
+    "jungle-clearings": "Jungle canopy clearings",
+    "verdant-meadow": "Verdant meadow gardens",
+    "wetland-margin": "Wetland causeway margin",
+    "arid-margin": "Arid shaded lanes",
+    "moorland-heath": "Moorland compact stone quarter",
+    "strange-flora": "Strange flora botanical park",
+    "ancient-grove": "Ancient grove sanctuary",
+    "wildlife-hazard": "Wilds hazard watch rim",
+    "magic-silence": "Magic silence shrine watch",
+    "living-reef": "Living reef fishery harbor",
+    "wildlife-site": "Taming yards and pastures",
+    "storm-coast": "Storm-coast breakwater ward",
+    "upwelling-fishery": "Upwelling fishery wharves",
+    "fog-coast": "Fog-coast beacon quarter",
+    "extreme-winter": "Winter-sheltered compact core",
+    "monsoon-drainage": "Monsoon drainage gardens",
+    "warm-plume": "Warm microclimate gardens",
+    "saline-lake": "Saline lake evaporation pans",
+    "high-summit": "Summit beacon citadel",
+}
+
 # Cultural naming & deduplication constants.
 DEFAULT_FALLBACK_PROFILE = "marches"
-MAX_NAME_RETRIES = 6
+MAX_NAME_RETRIES = 8
 PRIMARY_VOICE_MOD = 5
 PRIMARY_VOICE_CUTOFF = 3
-SUBSTRATE_ECHO_MOD = 5
+SUBSTRATE_FALLBACK_MOD = 4
+WATERFRONT_REACH_MIN_M = 120.0
+WATERFRONT_REACH_RADIUS_SHARE = 0.15
 
 _BUFFERED_BED_KINDS: frozenset[WorkKind] = frozenset({WorkKind.WALL, WorkKind.PRINCIPAL_WAY})
-_FOOTPRINT_EXCLUDE_KINDS: frozenset[WorkKind] = frozenset({WorkKind.PARK, WorkKind.RESERVATION})
-_SUBSTRATE_TRAITS: frozenset[DistrictTrait] = frozenset(
-    {DistrictTrait.RUINS, DistrictTrait.OLD_WALL, DistrictTrait.HALLOWED_SANCTUARY}
+_FOOTPRINT_EXCLUDE_KINDS: frozenset[WorkKind] = frozenset(
+    {WorkKind.PARK, WorkKind.RESERVATION, WorkKind.MONUMENT}
+)
+_PRIMARY_SUBSTRATE_TRAITS: frozenset[DistrictTrait] = frozenset(
+    {DistrictTrait.RUINS, DistrictTrait.OLD_WALL}
 )
 
 _ROLE_SUFFIXES: dict[EconomicRole, tuple[str, ...]] = {
@@ -129,6 +253,7 @@ _ROLE_SUFFIXES: dict[EconomicRole, tuple[str, ...]] = {
     EconomicRole.HOUSEHOLDS: ("Ward", "Quarter", "Heights"),
     EconomicRole.LEARNED: ("Precinct", "Close", "Quarter"),
 }
+_DRY_FREIGHT_SUFFIXES: tuple[str, ...] = ("Gate", "Yard", "Depot", "Exchange", "Ward")
 
 _PARK_SUFFIXES: tuple[str, ...] = ("Park", "Gardens", "Common")
 _WAY_LABEL_SUFFIXES: dict[str, str] = {
@@ -144,6 +269,7 @@ _GENERIC_WORK_LABELS: dict[WorkKind, frozenset[str]] = {
     WorkKind.RESERVATION: frozenset(
         {"", "reservation", "major work", *(spec.name.lower() for spec in URBAN_WORKS)}
     ),
+    WorkKind.MONUMENT: frozenset({"", "monument", "great work"}),
     WorkKind.PARK: frozenset({"", "park", "city common"}),
     WorkKind.GATE: frozenset({"", "gate", "city gate"}),
     WorkKind.PRINCIPAL_WAY: frozenset({"", *_WAY_LABEL_SUFFIXES}),
@@ -152,6 +278,7 @@ _GENERIC_WORK_LABELS: dict[WorkKind, frozenset[str]] = {
 }
 _DEFAULT_WORK_SUFFIXES: dict[WorkKind, str] = {
     WorkKind.RESERVATION: "Precinct",
+    WorkKind.MONUMENT: "Monument",
     WorkKind.PARK: "Park",
     WorkKind.GATE: "Gate",
     WorkKind.PRINCIPAL_WAY: "Way",
@@ -526,6 +653,17 @@ class _FaceSplitter:
 
 
 @dataclass(frozen=True)
+class _EncounterZone:
+    """Buffered spatial reach, scaled civic pulls and readable cause for one site encounter."""
+
+    zone: Geometry
+    working_pull: float
+    sacred_pull: float
+    garden_pull: float
+    cause_text: str
+
+
+@dataclass(frozen=True)
 class _TractDraft:
     """Pre-apportionment tract geometry, site-modulated demand and census weight."""
 
@@ -547,6 +685,10 @@ class _TractComposer:
     frontage_reach: float
     sheltered_union: Geometry
     segregation: float
+    core_xy: XY = (0.0, 0.0)
+    city_radius_m: float = 0.0
+    encounter_zones: tuple[_EncounterZone, ...] = ()
+    glacier_regime: GlacierRegime = GlacierRegime.NONE
 
     def compose_drafts(
         self,
@@ -573,6 +715,116 @@ class _TractComposer:
             by_district[prog.id] = indices
         return drafts, by_district
 
+    def _apply_site_encounters(self, demand: Demand, rep_pt: Geometry, rep: XY) -> Demand:
+        work_pull = 0.0
+        sacred_pull = 0.0
+        garden_pull = 0.0
+        for item in self.encounter_zones:
+            if item.zone.covers(rep_pt):
+                work_pull += item.working_pull
+                sacred_pull += item.sacred_pull
+                garden_pull += item.garden_pull
+        glacier_boost = _GLACIER_DENSITY_BOOST.get(self.glacier_regime, 0.0)
+        if work_pull != 0.0 or sacred_pull != 0.0 or garden_pull != 0.0 or glacier_boost != 0.0:
+            w_clamped = min(ENCOUNTER_PULL_MAX, max(ENCOUNTER_PULL_MIN, work_pull))
+            s_clamped = min(ENCOUNTER_PULL_MAX, max(ENCOUNTER_PULL_MIN, sacred_pull))
+            g_clamped = min(ENCOUNTER_PULL_MAX, max(ENCOUNTER_PULL_MIN, garden_pull))
+            work_val = max(0.0, demand.work + ENCOUNTER_WORK_WEIGHT * w_clamped)
+            civic_val = max(0.0, demand.civic + ENCOUNTER_CIVIC_WEIGHT * s_clamped)
+            green_raw = demand.green + ENCOUNTER_GREEN_WEIGHT * g_clamped
+            if glacier_boost > 0.0:
+                green_raw *= GLACIER_GREEN_DAMP
+            green_val = min(1.0, max(MIN_DEMAND_GREEN, green_raw))
+            density_shift = glacier_boost - ENCOUNTER_GARDEN_DENSITY_RELIEF * max(0.0, g_clamped)
+            density_val = min(1.0, max(MIN_DEMAND_DENSITY, demand.density + density_shift))
+            demand = replace(
+                demand,
+                work=work_val,
+                civic=civic_val,
+                green=green_val,
+                density=density_val,
+            )
+        return self._apply_wonder_aura(self._apply_local_magic(demand, rep), rep)
+
+    def _apply_wonder_aura(self, demand: Demand, rep: XY) -> Demand:
+        """Radiate continuous district-revolving demand pull from nearby wonder monuments."""
+        if not self.ground.wonders:
+            return demand
+        work_d = civic_d = green_d = trade_d = density_d = 0.0
+        for wonder in self.ground.wonders:
+            prox = wonder.proximity(rep)
+            if prox < WONDER_AURA_PROX_MIN:
+                continue
+            imp = wonder.impact
+            work_d += ENCOUNTER_WORK_WEIGHT * imp.working_pull * prox
+            civic_d += ENCOUNTER_CIVIC_WEIGHT * imp.sacred_pull * prox
+            green_d += ENCOUNTER_GREEN_WEIGHT * imp.garden_pull * prox
+            trade_d += WONDER_AURA_TRADE_WEIGHT * imp.trade_pull * prox
+            density_d += imp.density_shift * prox
+        if not any((work_d, civic_d, green_d, trade_d, density_d)):
+            return demand
+        return replace(
+            demand,
+            work=max(0.0, demand.work + work_d),
+            trade=max(0.0, demand.trade + trade_d),
+            civic=max(0.0, demand.civic + civic_d),
+            green=min(1.0, max(MIN_DEMAND_GREEN, demand.green + green_d)),
+            density=min(1.0, max(MIN_DEMAND_DENSITY, demand.density + density_d)),
+        )
+
+    def _apply_local_magic(self, demand: Demand, rep: XY) -> Demand:
+        """Modulate tract demand continuously across all 7 physical magic fields."""
+        strengths = dict(self.ground.craft_strengths_at(rep))
+        sanctity = max(self.ground.sanctity_at(rep), strengths.get(Craft.HALLOWED, 0.0))
+        fire = strengths.get(Craft.FIRE, 0.0)
+        veil = strengths.get(Craft.VEIL, 0.0)
+        greenwood = strengths.get(Craft.GREENWOOD, 0.0)
+        salt = strengths.get(Craft.SALT, 0.0)
+        aurora = strengths.get(Craft.AURORA, 0.0)
+        pressure = strengths.get(Craft.PRESSURE, 0.0)
+        if max(sanctity, fire, veil, greenwood, salt, aurora, pressure) < MAGIC_FIELD_FLOOR:
+            return demand
+
+        housing = demand.housing + MAGIC_GREENWOOD_HOUSING * greenwood
+        work = demand.work
+        if greenwood >= MAGIC_FIELD_FLOOR:
+            work *= max(0.25, 1.0 - MAGIC_GREENWOOD_WORK_DAMP * greenwood)
+        if sanctity >= MAGIC_FIELD_FLOOR:
+            work *= max(0.30, 1.0 - MAGIC_HALLOWED_WORK_DAMP * sanctity)
+        work = max(
+            0.0,
+            work + MAGIC_FIRE_WORK * fire + MAGIC_SALT_WORK * salt + MAGIC_PRESSURE_WORK * pressure,
+        )
+        trade = demand.trade + MAGIC_VEIL_TRADE * veil
+        if sanctity >= MAGIC_FIELD_FLOOR:
+            trade *= max(0.30, 1.0 - MAGIC_HALLOWED_TRADE_DAMP * sanctity)
+        civic = max(
+            0.0,
+            demand.civic
+            + MAGIC_HALLOWED_CIVIC * sanctity
+            + MAGIC_AURORA_CIVIC * aurora
+            + MAGIC_VEIL_CIVIC * veil
+            + MAGIC_SALT_CIVIC * salt,
+        )
+        green = (
+            demand.green + MAGIC_GREENWOOD_GREEN * greenwood + MAGIC_HALLOWED_GREEN * sanctity
+        ) * (1.0 - MAGIC_SALT_GREEN_DAMP * salt if salt >= MAGIC_FIELD_FLOOR else 1.0)
+        density = (
+            demand.density
+            + MAGIC_FIRE_DENSITY * fire
+            + MAGIC_PRESSURE_DENSITY * pressure
+            - MAGIC_GREENWOOD_DENSITY_RELIEF * greenwood
+        )
+        return replace(
+            demand,
+            housing=max(0.0, housing),
+            work=work,
+            trade=max(0.0, trade),
+            civic=civic,
+            green=min(1.0, max(MIN_DEMAND_GREEN, green)),
+            density=min(1.0, max(MIN_DEMAND_DENSITY, density)),
+        )
+
     def _draft_tract(self, prog: DistrictProgram, poly: Polygon, slot: int) -> _TractDraft:
         rep_pt = poly.representative_point()
         rep: XY = (float(rep_pt.x), float(rep_pt.y))
@@ -593,7 +845,9 @@ class _TractComposer:
             - BUILT_WETNESS_DRAG * wet
             - BUILT_WOODLAND_DRAG * woodland
         )
-        demand = prog.demand.at_site(frontage, built, wet, grade)
+        demand = self._apply_site_encounters(
+            prog.demand.at_site(frontage, built, wet, grade), rep_pt, rep
+        )
         tract_area = float(poly.area)
 
         is_sheltered = False
@@ -614,6 +868,25 @@ class _TractComposer:
                 + (WALL_SHELTER_DENSITY_BOOST - 1.0 + SHELTER_SEGREGATION_GAIN * self.segregation)
                 * share
             )
+
+        if (
+            not is_sheltered
+            and self.city_radius_m > 0.0
+            and self.glacier_regime not in (GlacierRegime.ON_ICE, GlacierRegime.SUBGLACIAL)
+        ):
+            norm_r = hypot(rep[0] - self.core_xy[0], rep[1] - self.core_xy[1]) / max(
+                self.city_radius_m, MIN_AREA_EPS
+            )
+            if norm_r > PERI_URBAN_START_R:
+                fringe = unit((norm_r - PERI_URBAN_START_R) / PERI_URBAN_SPAN_R)
+                demand = replace(
+                    demand,
+                    density=max(
+                        MIN_DEMAND_DENSITY,
+                        demand.density * (1.0 - PERI_URBAN_DENSITY_TAPER * fringe),
+                    ),
+                    green=min(1.0, demand.green + PERI_URBAN_GREEN_LIFT * fringe),
+                )
 
         weight = (
             tract_area
@@ -653,14 +926,16 @@ def compose_layout(
     """Partition buildable city ground globally across barriers and compose final CityLayout."""
     settlement_id = body.settlement_id
     space = _build_space(ground, body, barriers)
-    planned = program.districts_of(settlement_id)
+    has_walls = any(work.kind is WorkKind.WALL for work in barriers.walls.works)
+    planned = _reconcile_wall_traits(program.districts_of(settlement_id), has_walls=has_walls)
     if body.geometry.is_empty or space.buildable.is_empty or not planned:
         named_works = _name_works(space.raw_works, settlement_id, options)
         return CityLayout(bodies=(body,), districts=(), tracts=(), works=named_works)
 
-    district_geoms = _partition_buildable(ground, body, planned, space, options)
+    raw_geoms = _partition_buildable(ground, body, planned, space, options)
+    district_geoms = _fold_sliver_districts(raw_geoms, body)
     district_names, named_works = _assign_cultural_names(
-        planned, district_geoms, space.raw_works, options
+        (ground, body), planned, district_geoms, space.raw_works, options
     )
     charter = program.charter_of(settlement_id)
     segregation = (
@@ -668,17 +943,130 @@ def compose_layout(
         if charter is not None
         else DEFAULT_STANDING_SEGREGATION
     )
-    composer = _make_tract_composer(ground, body, space, barriers.walls.sheltered, segregation)
+    composer = _make_tract_composer(
+        ground, body, space, barriers.walls.sheltered, (segregation, planned)
+    )
     drafts, by_district = composer.compose_drafts(planned, district_geoms)
     allocations = _apportion_population(options.population, drafts)
     tracts = _materialize_tracts(settlement_id, drafts, allocations)
-    districts = _materialize_districts(planned, district_names, tracts, by_district)
+    districts = _materialize_districts(
+        planned,
+        district_names,
+        tracts,
+        by_district,
+        (composer.encounter_zones, composer.glacier_regime),
+    )
     return CityLayout(
         bodies=(body,),
         districts=districts,
         tracts=tracts,
         works=named_works,
     )
+
+
+def _reconcile_wall_traits(
+    planned: tuple[DistrictProgram, ...], *, has_walls: bool
+) -> tuple[DistrictProgram, ...]:
+    if has_walls:
+        return planned
+    return tuple(
+        replace(prog, traits=tuple(t for t in prog.traits if t is not DistrictTrait.OLD_WALL))
+        if DistrictTrait.OLD_WALL in prog.traits
+        else prog
+        for prog in planned
+    )
+
+
+def _fold_sliver_districts(
+    district_geoms: dict[UUID, Geometry], body: CityBody
+) -> dict[UUID, Geometry]:
+    active: dict[UUID, Geometry] = {
+        uid: geom
+        for uid, geom in district_geoms.items()
+        if not geom.is_empty and float(geom.area) > 0.0
+    }
+    if len(active) <= MIN_DISTRICTS_FOR_FOLD:
+        return active
+
+    total_area = sum(float(geom.area) for geom in active.values())
+    if total_area <= 0.0:
+        return active
+    min_area = total_area * MIN_DISTRICT_AREA_SHARE
+
+    while len(active) > MIN_DISTRICTS_FOR_FOLD:
+        smallest_id = min(active, key=lambda uid: (float(active[uid].area), str(uid)))
+        sliver_geom = active[smallest_id]
+        if float(sliver_geom.area) >= min_area:
+            break
+        target_id = _strongest_district_neighbor(smallest_id, sliver_geom, active, body)
+        if target_id is None:
+            break
+        active[target_id] = area(union((active[target_id], sliver_geom)))
+        del active[smallest_id]
+    return active
+
+
+def _strongest_district_neighbor(
+    sliver_id: UUID,
+    sliver_geom: Geometry,
+    active: dict[UUID, Geometry],
+    body: CityBody,
+) -> UUID | None:
+    candidates = [uid for uid in active if uid != sliver_id]
+    if not candidates:
+        return None
+    sliver_bound = sliver_geom.boundary
+    best_shared_id: UUID | None = None
+    best_shared_len = 0.0
+    for uid in candidates:
+        shared = float(sliver_bound.intersection(active[uid].boundary).length)
+        if shared > best_shared_len:
+            best_shared_len = shared
+            best_shared_id = uid
+    if best_shared_id is not None:
+        return best_shared_id
+
+    same_bank = _same_bank_candidates(sliver_geom, candidates, active, body)
+    pool = same_bank or candidates
+    sc = sliver_geom.centroid
+    sx, sy = float(sc.x), float(sc.y)
+    return min(
+        pool,
+        key=lambda uid: (
+            float(sliver_geom.distance(active[uid])),
+            hypot(float(active[uid].centroid.x) - sx, float(active[uid].centroid.y) - sy),
+            -float(active[uid].area),
+            str(uid),
+        ),
+    )
+
+
+def _same_bank_candidates(
+    sliver_geom: Geometry,
+    candidates: list[UUID],
+    active: dict[UUID, Geometry],
+    body: CityBody,
+) -> list[UUID]:
+    if len(body.dry_banks) <= 1:
+        return candidates
+    sliver_bank = max(
+        body.dry_banks,
+        key=lambda bank: float(sliver_geom.intersection(bank).area),
+    )
+    if float(sliver_geom.intersection(sliver_bank).area) <= 0.0:
+        return candidates
+    return [uid for uid in candidates if float(active[uid].intersection(sliver_bank).area) > 0.0]
+
+
+def _gated_wall_barrier(
+    wall_lines: list[Geometry], gate_passages: list[Geometry]
+) -> Geometry | None:
+    """Keep unbroken walls as hard barriers while punching traversable openings at city gates."""
+    if not wall_lines:
+        return None
+    raw_walls = union(wall_lines)
+    gated = raw_walls.difference(union(gate_passages)) if gate_passages else raw_walls
+    return None if gated.is_empty else gated
 
 
 def _build_space(
@@ -692,6 +1080,8 @@ def _build_space(
     exclusions: list[Geometry] = [*ground.water_polygons, *ground.neighbor_exclusions]
     way_bed_parts: list[Geometry] = []
     way_ribbon_parts: list[Geometry] = []
+    wall_line_parts: list[Geometry] = []
+    gate_passages: list[Geometry] = []
     hard_parts: list[Geometry] = [g for g in ground.water_polygons if not g.is_empty]
 
     for work in raw_works:
@@ -704,10 +1094,15 @@ def _build_space(
                 exclusions.append(bed)
                 if work.kind is WorkKind.PRINCIPAL_WAY:
                     way_bed_parts.append(bed)
-                    ribbon_r = max(half_width, WAY_BARRIER_STEP_SHARE * step)
-                    way_ribbon_parts.append(work.geometry.buffer(ribbon_r))
-            if work.kind is WorkKind.WALL:
-                hard_parts.append(work.geometry)
+                    way_ribbon_parts.append(
+                        work.geometry.buffer(max(half_width, WAY_BARRIER_STEP_SHARE * step))
+                    )
+                elif work.kind is WorkKind.WALL:
+                    wall_line_parts.append(work.geometry)
+        elif work.kind is WorkKind.GATE:
+            gate_passages.append(
+                work.geometry.buffer(max(work.width_m, GATE_PASSAGE_STEP_MULT * step))
+            )
         elif work.kind in _FOOTPRINT_EXCLUDE_KINDS:
             exclusions.append(work.geometry)
 
@@ -719,6 +1114,9 @@ def _build_space(
     )
     way_beds = area(union(way_bed_parts)) if way_bed_parts else Polygon()
     way_barrier = area(union(way_ribbon_parts)) if way_ribbon_parts else Polygon()
+    gated_walls = _gated_wall_barrier(wall_line_parts, gate_passages)
+    if gated_walls is not None:
+        hard_parts.append(gated_walls)
     hard_barrier = union(hard_parts) if hard_parts else Polygon()
     return _BuildableSpace(
         buildable=buildable,
@@ -969,13 +1367,87 @@ def _longest_border_neighbor(
     return best_idx
 
 
+def _encounter_cause_phrase(encounter: SiteEncounter) -> str:
+    label = encounter.cause_label
+    if not label:
+        return ""
+    template = _ENCOUNTER_CAUSE_TEMPLATES.get(label)
+    if template is not None:
+        return template.format(kind=encounter.kind)
+    return label.replace("-", " ").capitalize()
+
+
+def _build_encounter_zones(ground: CityGround, body: CityBody) -> tuple[_EncounterZone, ...]:
+    if not ground.encounters:
+        return ()
+    default_reach = max(
+        ENCOUNTER_MIN_REACH_M, ENCOUNTER_REACH_RADIUS_SHARE * body.characteristic_radius_m
+    )
+    local_area_limit = body.area_m2 * ENCOUNTER_LOCAL_AREA_SHARE
+    ordered = sorted(
+        ground.encounters,
+        key=lambda item: (-item.intensity, item.category, item.kind),
+    )
+    zones: list[_EncounterZone] = []
+    for encounter in ordered:
+        if encounter.geometry.is_empty:
+            continue
+        profile = encounter.profile
+        body_mod = profile.body
+        civic = profile.civic.scaled(encounter.intensity)
+        geom_area = float(encounter.geometry.area)
+        if body_mod.reach_m > 0.0:
+            reach_m = body_mod.reach_m
+        elif geom_area <= 0.0 or encounter.is_hard_exclusion:
+            reach_m = default_reach
+        elif geom_area < local_area_limit:
+            reach_m = min(default_reach, max(ground.step_m * 1.5, 0.5 * default_reach))
+        else:
+            reach_m = ground.step_m
+        zone_geom = encounter.geometry.buffer(reach_m)
+        if zone_geom.is_empty:
+            continue
+        geo.prepare(zone_geom)
+        zones.append(
+            _EncounterZone(
+                zone=zone_geom,
+                working_pull=civic.working_pull,
+                sacred_pull=civic.sacred_pull,
+                garden_pull=civic.garden_pull,
+                cause_text=_encounter_cause_phrase(encounter),
+            )
+        )
+    return tuple(zones)
+
+
+def _urban_core_xy(body: CityBody, planned: tuple[DistrictProgram, ...]) -> XY:
+    """Locate the dense inner urban core (most central high-demand district, or body interior)."""
+    if planned:
+        weights = [max(0.1, d.demand.density + d.demand.trade + d.demand.civic) for d in planned]
+        cx = sum(d.center[0] * w for d, w in zip(planned, weights, strict=True)) / sum(weights)
+        cy = sum(d.center[1] * w for d, w in zip(planned, weights, strict=True)) / sum(weights)
+        # Anchor to the densest/most central district near the urban gravity center.
+        best = min(
+            planned,
+            key=lambda d: (
+                hypot(d.center[0] - cx, d.center[1] - cy)
+                / max(0.35, d.demand.density + 0.5 * d.demand.trade + 0.5 * d.demand.civic),
+                str(d.id),
+            ),
+        )
+        return best.center
+    rep = body.geometry.representative_point()
+    return (float(rep.x), float(rep.y))
+
+
 def _make_tract_composer(
     ground: CityGround,
     body: CityBody,
     space: _BuildableSpace,
     sheltered_geoms: tuple[Geometry, ...],
-    segregation: float,
+    civic_ctx: tuple[float, tuple[DistrictProgram, ...]],
 ) -> _TractComposer:
+    segregation, planned = civic_ctx
     sheltered_union = area(union(sheltered_geoms)) if sheltered_geoms else Polygon()
     if not sheltered_union.is_empty:
         geo.prepare(sheltered_union)
@@ -988,6 +1460,10 @@ def _make_tract_composer(
         frontage_reach=frontage_reach,
         sheltered_union=sheltered_union,
         segregation=segregation,
+        core_xy=_urban_core_xy(body, planned),
+        city_radius_m=body.characteristic_radius_m,
+        encounter_zones=_build_encounter_zones(ground, body),
+        glacier_regime=ground.glacier_regime(),
     )
 
 
@@ -1035,12 +1511,30 @@ def _materialize_tracts(
     )
 
 
+def _district_causes(
+    base_causes: tuple[str, ...],
+    realized_geom: Geometry,
+    encounter_zones: tuple[_EncounterZone, ...],
+    glacier_regime: GlacierRegime,
+) -> tuple[str, ...]:
+    seen: dict[str, None] = {item: None for item in base_causes if item}
+    glacier_cause = _GLACIER_DISTRICT_CAUSES.get(glacier_regime)
+    if glacier_cause:
+        seen[glacier_cause] = None
+    for item in encounter_zones:
+        if item.cause_text and item.zone.intersects(realized_geom):
+            seen[item.cause_text] = None
+    return tuple(seen)
+
+
 def _materialize_districts(
     planned: tuple[DistrictProgram, ...],
     district_names: dict[UUID, str],
     tracts: tuple[CityTract, ...],
     by_district: dict[UUID, list[int]],
+    site_context: tuple[tuple[_EncounterZone, ...], GlacierRegime] = ((), GlacierRegime.NONE),
 ) -> tuple[District, ...]:
+    encounter_zones, glacier_regime = site_context
     districts: list[District] = []
     for prog in planned:
         tract_indices = by_district.get(prog.id)
@@ -1048,6 +1542,7 @@ def _materialize_districts(
             continue
         d_tracts = [tracts[i] for i in tract_indices]
         realized_geom = area(union(t.geometry for t in d_tracts))
+        causes = _district_causes(prog.causes, realized_geom, encounter_zones, glacier_regime)
         districts.append(
             District(
                 id=prog.id,
@@ -1061,7 +1556,7 @@ def _materialize_districts(
                 demand=prog.demand,
                 area_m2=sum(t.area_m2 for t in d_tracts),
                 population=sum(t.population for t in d_tracts),
-                causes=prog.causes,
+                causes=causes,
             )
         )
     return tuple(districts)
@@ -1089,19 +1584,53 @@ def _pick_voice(item_id: UUID, voices: tuple[VoiceRow, ...]) -> VoiceRow:
     return secondary[(roll // PRIMARY_VOICE_MOD) % len(secondary)]
 
 
-def _district_suffix(prog: DistrictProgram) -> str:
-    options = _ROLE_SUFFIXES[prog.role]
+def _district_is_waterfront(
+    ground: CityGround,
+    body: CityBody,
+    prog: DistrictProgram,
+    geom: Geometry,
+    water_union: Geometry,
+) -> bool:
+    reach = max(
+        WATERFRONT_REACH_MIN_M, WATERFRONT_REACH_RADIUS_SHARE * body.characteristic_radius_m
+    )
+    if not water_union.is_empty and float(geom.distance(water_union)) <= reach:
+        return True
+    rep = geom.representative_point()
+    dist_center = ground.water_distance(prog.center)
+    dist_rep = ground.water_distance((float(rep.x), float(rep.y)))
+    return min(dist_center, dist_rep) <= reach
+
+
+def _district_suffix(prog: DistrictProgram, *, waterfront: bool) -> str:
+    options = (
+        _DRY_FREIGHT_SUFFIXES
+        if prog.role is EconomicRole.FREIGHT and not waterfront
+        else _ROLE_SUFFIXES[prog.role]
+    )
     return options[key(prog.id, "urban.district.suffix") % len(options)]
 
 
-def _district_substrate_hint(prog: DistrictProgram, substrates: tuple[str, ...]) -> str | None:
-    if not substrates:
+def _select_substrate_district(
+    active: list[DistrictProgram],
+    substrates: tuple[str, ...],
+    settlement_id: UUID,
+) -> tuple[UUID, str] | None:
+    if not substrates or not active:
         return None
-    has_old_trait = any(trait in _SUBSTRATE_TRAITS for trait in prog.traits)
-    roll = key(prog.id, "urban.district.substrate")
-    if not has_old_trait and roll % SUBSTRATE_ECHO_MOD != 0:
-        return None
-    return substrates[roll % len(substrates)]
+    primary = [
+        prog for prog in active if any(trait in _PRIMARY_SUBSTRATE_TRAITS for trait in prog.traits)
+    ]
+    if primary:
+        chosen = primary[key(settlement_id, "urban.district.substrate.pick") % len(primary)]
+    else:
+        if key(settlement_id, "urban.district.substrate.chance") % SUBSTRATE_FALLBACK_MOD != 0:
+            return None
+        sanctuaries = [prog for prog in active if DistrictTrait.HALLOWED_SANCTUARY in prog.traits]
+        pool = sanctuaries or active
+        chosen = pool[key(settlement_id, "urban.district.substrate.pick") % len(pool)]
+    substrate = substrates[key(chosen.id, "urban.district.substrate") % len(substrates)]
+    return (chosen.id, substrate)
 
 
 def _work_needs_naming(work: CityWork) -> bool:
@@ -1133,6 +1662,13 @@ def _format_candidate(root: str, req: _NameRequest) -> str:
     return f"{root} {req.suffix}"
 
 
+def _district_stems(root: str, substrate_hint: str | None) -> tuple[str, ...]:
+    if substrate_hint is not None:
+        cleaned = substrate_hint.strip().lower()
+        return (f"old {cleaned}", cleaned)
+    return (root.strip().lower(),)
+
+
 def _generate_unique_names(
     requests: list[_NameRequest],
     taken: set[str],
@@ -1154,42 +1690,76 @@ def _generate_unique_names(
     ]
     roots = atlas_native.culture_names(batch)
     resolved: dict[UUID, str] = {}
+    taken_district_stems: set[str] = set()
     collisions: list[tuple[_NameRequest, str]] = []
 
     for req, root in zip(requests, roots, strict=True):
         candidate = _format_candidate(root, req)
-        if candidate not in taken:
+        stems = _district_stems(root, req.substrate_hint) if req.scope == "district" else ()
+        stem_conflict = any(stem in taken_district_stems for stem in stems)
+        if candidate not in taken and not stem_conflict:
             taken.add(candidate)
+            taken_district_stems.update(stems)
             resolved[req.item_id] = candidate
         else:
             collisions.append((req, root))
 
     if collisions:
-        retry_batch: list[NativeNameRow] = [
-            (
-                f"{seed}/urban/{settlement_id}/{req.scope}/{req.item_id}/{attempt}",
-                req.voice[0],
-                req.voice[1],
-                req.voice[2],
-                list(req.voice[3]),
-            )
-            for req, _ in collisions
-            for attempt in range(1, MAX_NAME_RETRIES + 1)
-        ]
-        retry_roots = atlas_native.culture_names(retry_batch)
-        for idx, (req, initial_root) in enumerate(collisions):
-            start = idx * MAX_NAME_RETRIES
-            attempts = [f"{r} {req.suffix}" for r in retry_roots[start : start + MAX_NAME_RETRIES]]
-            chosen = next((name for name in attempts if name not in taken), None)
-            if chosen is None:
-                base = f"{initial_root} {req.suffix}"
-                ordinal = 2
-                while f"{base} {ordinal}" in taken:
-                    ordinal += 1
-                chosen = f"{base} {ordinal}"
-            taken.add(chosen)
-            resolved[req.item_id] = chosen
+        _resolve_name_collisions(
+            collisions, (taken, taken_district_stems), resolved, seed, settlement_id
+        )
     return resolved
+
+
+def _resolve_name_collisions(
+    collisions: list[tuple[_NameRequest, str]],
+    used: tuple[set[str], set[str]],
+    resolved: dict[UUID, str],
+    seed: int,
+    settlement_id: UUID,
+) -> None:
+    taken, taken_district_stems = used
+    retry_batch: list[NativeNameRow] = [
+        (
+            f"{seed}/urban/{settlement_id}/{req.scope}/{req.item_id}/{attempt}",
+            req.voice[0],
+            req.voice[1],
+            req.voice[2],
+            list(req.voice[3]),
+        )
+        for req, _ in collisions
+        for attempt in range(1, MAX_NAME_RETRIES + 1)
+    ]
+    retry_roots = atlas_native.culture_names(retry_batch)
+    for idx, (req, initial_root) in enumerate(collisions):
+        start = idx * MAX_NAME_RETRIES
+        chosen: str | None = None
+        chosen_stem: str | None = None
+        for retry_root in retry_roots[start : start + MAX_NAME_RETRIES]:
+            cand = f"{retry_root} {req.suffix}"
+            stem = retry_root.strip().lower()
+            if cand in taken or (req.scope == "district" and stem in taken_district_stems):
+                continue
+            chosen = cand
+            chosen_stem = stem
+            break
+        if chosen is None:
+            ordinal = 2
+            while True:
+                fallback_root = f"{initial_root} {ordinal}"
+                cand = f"{fallback_root} {req.suffix}"
+                stem = fallback_root.strip().lower()
+                if cand not in taken and (
+                    req.scope != "district" or stem not in taken_district_stems
+                ):
+                    chosen = cand
+                    chosen_stem = stem
+                    break
+                ordinal += 1
+        taken.add(chosen)
+        if req.scope == "district" and chosen_stem is not None:
+            taken_district_stems.add(chosen_stem)
+        resolved[req.item_id] = chosen
 
 
 def _name_works(
@@ -1218,28 +1788,44 @@ def _name_works(
 
 
 def _assign_cultural_names(
+    site: tuple[CityGround, CityBody],
     planned: tuple[DistrictProgram, ...],
     district_geoms: dict[UUID, Geometry],
     raw_works: tuple[CityWork, ...],
     options: PartitionOptions,
 ) -> tuple[dict[UUID, str], tuple[CityWork, ...]]:
+    ground, body = site
     settlement_id = planned[0].settlement_id
     voices = _resolve_voices(settlement_id, options)
     substrates = options.naming.substrate_names if options.naming is not None else ()
+    water_union = area(union(ground.water_polygons)) if ground.water_polygons else Polygon()
     taken: set[str] = {
         w.name.strip() for w in raw_works if not _work_needs_naming(w) and w.name.strip()
     }
+
+    active_progs = [
+        prog
+        for prog in planned
+        if prog.id in district_geoms and not district_geoms[prog.id].is_empty
+    ]
+    substrate_pick = _select_substrate_district(active_progs, substrates, settlement_id)
+    substrate_id = substrate_pick[0] if substrate_pick is not None else None
+    substrate_name = substrate_pick[1] if substrate_pick is not None else None
 
     requests: list[_NameRequest] = [
         _NameRequest(
             item_id=prog.id,
             scope="district",
-            suffix=_district_suffix(prog),
+            suffix=_district_suffix(
+                prog,
+                waterfront=_district_is_waterfront(
+                    ground, body, prog, district_geoms[prog.id], water_union
+                ),
+            ),
             voice=_pick_voice(prog.id, voices),
-            substrate_hint=_district_substrate_hint(prog, substrates),
+            substrate_hint=substrate_name if prog.id == substrate_id else None,
         )
-        for prog in planned
-        if prog.id in district_geoms and not district_geoms[prog.id].is_empty
+        for prog in active_progs
     ]
     requests.extend(
         _NameRequest(

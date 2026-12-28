@@ -11,7 +11,9 @@ import shapely as geo
 from atlas.contracts import Record
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.urban.destinations import DestinationKind
+from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.world import World
+from atlas.generation.copperhead.products.monuments import Monuments
 from atlas.generation.copperhead.products.settlements import Settlements
 from atlas.generation.copperhead.products.urban import (
     CityBody,
@@ -34,7 +36,7 @@ type _WorkExtra = Callable[
     tuple[Record, tuple[tuple[str, UUID], ...]],
 ]
 
-_ENTITY_WORK_KINDS: frozenset[WorkKind] = frozenset({WorkKind.RESERVATION})
+_ENTITY_WORK_KINDS: frozenset[WorkKind] = frozenset({WorkKind.RESERVATION, WorkKind.MONUMENT})
 _HOTSPOT_DEST_KINDS: frozenset[DestinationKind] = frozenset({DestinationKind.HOTSPOT})
 
 
@@ -234,6 +236,24 @@ def _reservation_extra(
     return attrs, tuple(links)
 
 
+def _monument_extra(
+    work: CityWork, destinations: dict[UUID, CityDestination]
+) -> tuple[Record, tuple[tuple[str, UUID], ...]]:
+    dest, attrs, links = _destination_links(work, destinations)
+    attrs["scale"] = "wonder"
+    if work.name:
+        attrs["entityId"] = str(work.destination_id or work.id)
+    if dest is not None:
+        attrs["destinationKind"] = dest.kind.value
+        attrs["label"] = dest.label
+        attrs["completion"] = dest.completion.value
+        if dest.monument_kind is not None:
+            attrs["monumentKind"] = dest.monument_kind.value
+        if dest.monument_shape is not None:
+            attrs["monumentShape"] = dest.monument_shape.value
+    return attrs, tuple(links)
+
+
 @dataclass(frozen=True)
 class _WorkSpec:
     """Declarative publication target and attribute hook for one urban work kind."""
@@ -269,6 +289,7 @@ _WORK_SPECS: dict[WorkKind, _WorkSpec] = {
     WorkKind.RESERVATION: _WorkSpec(
         "settlements", "cityPlace", "City quarters", _reservation_extra
     ),
+    WorkKind.MONUMENT: _WorkSpec("landmarks", "great-work", "Great works", _monument_extra),
 }
 
 
@@ -394,30 +415,88 @@ def urban_marks(w: World) -> Iterator[Mark]:
         yield from _program_marks(program, materialized_dests)
 
 
+def monument_marks(w: World) -> Iterator[Mark]:
+    """Emit world/regional wonder-scale monument marks not already materialized in city layout."""
+    monuments = w.find(Monuments)
+    if monuments is None:
+        return
+    layout = w.find(CityLayout)
+    materialized_ids: set[UUID] = (
+        {
+            work.destination_id
+            for work in layout.works
+            if work.kind is WorkKind.MONUMENT and work.destination_id is not None
+        }
+        if layout is not None
+        else set()
+    )
+    for subj in addressable(monuments.places):
+        mon = subj.domain
+        if mon.id in materialized_ids:
+            continue
+        attrs: Record = mon.facts()
+        attrs["entityId"] = str(mon.id)
+        links: list[tuple[str, UUID]] = []
+        if mon.settlement_id is not None:
+            links.append(("Settlement", mon.settlement_id))
+        if mon.realm_id is not None:
+            links.append(("Realm", mon.realm_id))
+        yield Mark(
+            mon.id,
+            "landmarks",
+            "great-work",
+            "Great works",
+            subj.geometry,
+            attrs,
+            causes=mon.causes[:6],
+            links=tuple(links),
+            name=mon.name,
+        )
+
+
 def urban_entities(w: World) -> list[Entity]:
-    """Emit Entity records for realized city districts and named major work reservations."""
+    """Emit Entity records for realized city districts, major works and wonder monuments."""
+    entities: list[Entity] = []
+    seen: set[UUID] = set()
+    if monuments := w.find(Monuments):
+        for subj in monuments.places.resolved:
+            mon = subj.domain
+            seen.add(mon.id)
+            entities.append(
+                Entity(id=mon.id, name=mon.name, kind="great-work", people=0.0, places=1.0)
+            )
     layout = w.find(CityLayout)
     if layout is None:
-        return []
-    entities: list[Entity] = [
-        Entity(
-            id=district.id,
-            name=district.name,
-            kind="district",
-            people=float(district.population),
-            places=1.0,
+        return entities
+    for district in layout.districts:
+        seen.add(district.id)
+        entities.append(
+            Entity(
+                id=district.id,
+                name=district.name,
+                kind="district",
+                people=float(district.population),
+                places=1.0,
+            )
         )
-        for district in layout.districts
-    ]
-    entities.extend(
-        Entity(
-            id=work.id,
-            name=work.name,
-            kind="cityPlace",
-            people=0.0,
-            places=1.0,
+    for work in layout.works:
+        if work.kind not in _ENTITY_WORK_KINDS or not work.name:
+            continue
+        eid = (
+            work.destination_id
+            if work.kind is WorkKind.MONUMENT and work.destination_id
+            else work.id
         )
-        for work in layout.works
-        if work.kind in _ENTITY_WORK_KINDS and work.name
-    )
+        if eid in seen:
+            continue
+        seen.add(eid)
+        entities.append(
+            Entity(
+                id=eid,
+                name=work.name,
+                kind="great-work" if work.kind is WorkKind.MONUMENT else "cityPlace",
+                people=0.0,
+                places=1.0,
+            )
+        )
     return entities

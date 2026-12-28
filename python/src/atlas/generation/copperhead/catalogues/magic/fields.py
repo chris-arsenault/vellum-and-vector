@@ -47,6 +47,10 @@ class Pressure:
     # The same footprint used for marine flux, including inherited launch uncertainty.
     sigma: float = 1.2
 
+    @property
+    def grid(self) -> Grid:
+        return self.arrivals.grid
+
     def origins(self, coast: Field) -> tuple[BeamOrigin, ...]:
         # Preserve the native lane tag. Summed flux can cancel, or belong
         # entirely to a neighbouring source whose footprint overlaps this one.

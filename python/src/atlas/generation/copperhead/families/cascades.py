@@ -181,9 +181,9 @@ class Stretches:
             result.append(Subject(member.id, site.point, radii, fall))
         return result
 
-    def attach(
+    def try_attach(
         self, request: RequiredFall, old: Subject[Cascade] | None = None
-    ) -> Subject[Cascade]:
+    ) -> Subject[Cascade] | None:
         point = geo.Point(request.point)
         options = [
             r for r in self.rivers.values() if request.river in (None, r.id, r.domain.inherited)
@@ -207,9 +207,17 @@ class Stretches:
             return Subject(
                 request.id, centre, radius, fall, request.tolerance_m, old.pinned if old else True
             )
-        raise ValueError(
-            f"Fall {request.id} at {request.point} needs {request.drop_m:g} m of available descent on a perennial river within {request.tolerance_m:g} m"
-        )
+        return None
+
+    def attach(
+        self, request: RequiredFall, old: Subject[Cascade] | None = None
+    ) -> Subject[Cascade]:
+        attached = self.try_attach(request, old)
+        if attached is None:
+            raise ValueError(
+                f"Fall {request.id} at {request.point} needs {request.drop_m:g} m of available descent on a perennial river within {request.tolerance_m:g} m"
+            )
+        return attached
 
 
 def inherit_head(rivers: Family[River], prior: Family[River]) -> dict[UUID, float]:
@@ -241,7 +249,7 @@ def inherited_hosts(
             continue
         options = [r for r in reaches.values() if old.domain.host in (r.id, r.domain.inherited)]
         if not options:
-            raise ValueError(f"Missing parent river at cascade {old.id}")
+            continue
         r = min(options, key=lambda a: a.geometry.distance(old.centre))
         if r.geometry.distance(old.centre) > old.uncertainty_m and not r.pinned:
             r = through(r, old.centre)
@@ -290,9 +298,9 @@ def resolve_falls(
             toleranceM=old.uncertainty_m,
             dropM=old.domain.drop_m,
         )
-        known.append(
-            replace(model.attach(pin, old), uncertainty_m=min(view.scale.detail, old.uncertainty_m))
-        )
+        attached = model.try_attach(pin, old)
+        if attached is not None:
+            known.append(replace(attached, uncertainty_m=min(view.scale.detail, old.uncertainty_m)))
     # The new graph partitions each parent reach at fresh joins. Reopen
     # only the head left after established crests have been charged once.
     inherited = Family[Cascade](subjects=tuple(known))

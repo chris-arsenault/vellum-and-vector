@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from math import atan2, hypot, isfinite, log1p, pi, sqrt
+from math import atan2, exp, hypot, isfinite, log1p, pi, sqrt
 from math import pow as fpow
 
 import numpy as np
@@ -10,6 +10,7 @@ import shapely as geo
 from shapely import Point
 
 from atlas.generation.copperhead.arrays import XY, Field, identity, key
+from atlas.generation.copperhead.catalogues.monuments import MonumentState
 from atlas.generation.copperhead.catalogues.realms import WayKind
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.settlements import URBAN_POPULATION_GATE
@@ -21,6 +22,7 @@ from atlas.generation.copperhead.catalogues.urban.destinations import (
     UNDER_CONSTRUCTION_SHARE,
     URBAN_WORKS,
     CompletionState,
+    CompoundFootprint,
     DestinationKind,
     HotspotGround,
     HotspotKind,
@@ -39,6 +41,11 @@ from atlas.generation.copperhead.catalogues.urban.districts import (
     district_trait_spec,
     expected_ward_count,
     ward_reach_m,
+)
+from atlas.generation.copperhead.catalogues.urban.encounters import (
+    CivicModifier,
+    EncounterProfile,
+    GlacierRegime,
 )
 from atlas.generation.copperhead.catalogues.urban.orders import civic_order_spec
 from atlas.generation.copperhead.chance import fields, keyed, ranked
@@ -59,6 +66,7 @@ from atlas.generation.copperhead.products.urban import (
     CityProgram,
     DistrictProgram,
 )
+from atlas.generation.copperhead.spatial import Geometry, area, union
 
 SEED_MASK = (1 << 64) - 1
 EPSILON_DIST_M = 1e-6
@@ -119,6 +127,33 @@ OASIS_CISTERN_TRAIT_BOOST = 2.20
 APPROACH_HOTSPOT_BOOST = 1.15
 HIGH_GROUND_JITTER = 18.0
 DEFAULT_SITE_JITTER = 110.0
+
+# Encounter-aware ward, park and destination siting weights.
+ENCOUNTER_SITE_REACH_RATIO = 0.65
+ENCOUNTER_MIN_PROX_WEIGHT = 0.05
+SPRING_HOTSPOT_PROX_MIN = 0.40
+GROVE_PARK_REACH_RATIO = 0.35
+SPRING_PARK_REACH_RATIO = 0.50
+CASCADE_PARK_REACH_RATIO = 0.72
+PARK_GROVE_BONUS = 2.40
+PARK_FUNGAL_BONUS = 0.75
+PARK_SPRING_BONUS = 1.95
+PARK_CASCADE_BONUS = 1.85
+PARK_GARDEN_PULL_BONUS = 0.85
+PARK_NATURAL_RESERVE_COUNT_BONUS = 0.55
+PARK_GROVE_LABEL_MIN = 0.75
+PARK_FUNGAL_LABEL_MIN = 0.35
+PARK_POINT_LABEL_MIN = 0.55
+PARK_CASCADE_LABEL_MIN = 0.45
+PARK_GROVE_CORE_BYPASS = 0.50
+PARK_POINT_CORE_BYPASS = 0.55
+WARD_ENCOUNTER_GAIN = 0.28
+WARD_GROVE_DRAG = 0.35
+WORK_FORTIFY_WEIGHT_BONUS = 1.65
+WORK_WORKING_WEIGHT_BONUS = 1.20
+WORK_SACRED_WEIGHT_BONUS = 1.90
+WORK_HARBOR_ENCOUNTER_BONUS = 0.90
+HOTSPOT_ENCOUNTER_BONUS = 1.45
 
 WATER_WAY_KINDS: frozenset[WayKind] = frozenset(
     {WayKind.COASTAL_LANE, WayKind.OCEAN_LANE, WayKind.RIVERWAY}
@@ -217,11 +252,123 @@ class _SiteAccess:
 
 
 @dataclass(frozen=True)
+class _SiteEncounters:
+    """Proximity-weighted upstream encounter pulls and natural reserve proximity at one site."""
+
+    working_pull: float = 0.0
+    sacred_pull: float = 0.0
+    garden_pull: float = 0.0
+    fortify_pull: float = 0.0
+    in_grove: float = 0.0
+    spring_prox: float = 0.0
+    cascade_prox: float = 0.0
+    fungal: float = 0.0
+
+    def ward_factor(self) -> float:
+        """Modulate ward nucleus suitability toward active encounters and around dense groves."""
+        activity = (
+            max(0.0, self.working_pull)
+            + max(0.0, self.sacred_pull)
+            + max(0.0, self.garden_pull)
+            + 0.60 * self.spring_prox
+        )
+        grove_drag = max(0.0, self.in_grove - self.spring_prox)
+        return (1.0 + WARD_ENCOUNTER_GAIN * activity) * (1.0 - WARD_GROVE_DRAG * grove_drag)
+
+    def park_bonus(self) -> float:
+        """Strong attraction for parks into preserved groves, oasis springs and cascade brinks."""
+        return (
+            PARK_GROVE_BONUS * self.in_grove
+            + PARK_FUNGAL_BONUS * self.fungal
+            + PARK_SPRING_BONUS * self.spring_prox
+            + PARK_CASCADE_BONUS * self.cascade_prox
+            + PARK_GARDEN_PULL_BONUS * max(0.0, self.garden_pull)
+        )
+
+    def encounter_park_label(self) -> tuple[str, str] | None:
+        """Return specialized park label and cause when anchored on a natural reserve encounter."""
+        if self.in_grove >= PARK_GROVE_LABEL_MIN:
+            return (
+                ("fungal-grove", "preserved giant fungal canopy grove")
+                if self.fungal >= PARK_FUNGAL_LABEL_MIN
+                else ("preserved-grove", "preserved living grove reserve")
+            )
+        if self.spring_prox >= PARK_POINT_LABEL_MIN:
+            return ("oasis-garden", "irrigated oasis spring palm garden")
+        if self.cascade_prox >= PARK_CASCADE_LABEL_MIN:
+            return ("cascade-overlook", "scenic waterfall brink overlook")
+        return None
+
+    def bypasses_core_clear(self) -> bool:
+        """True when a natural grove, spring or waterfall overlook overrides off-center clearance."""
+        return (
+            self.in_grove >= PARK_GROVE_CORE_BYPASS
+            or self.spring_prox >= PARK_POINT_CORE_BYPASS
+            or self.cascade_prox >= PARK_POINT_CORE_BYPASS
+        )
+
+    def compound_score_bonus(self, footprint: CompoundFootprint | None) -> float:
+        """Site siting pull for architectural compound footprints from nearby encounters."""
+        if footprint is None:
+            return 0.0
+        scorer = _COMPOUND_ENCOUNTER_PULLS.get(footprint)
+        return scorer(self) if scorer is not None else 0.0
+
+    def hotspot_score_bonus(self, hotspot_kind: HotspotKind | None) -> float:
+        """Site siting pull for district hotspots from nearby encounters."""
+        if hotspot_kind is None:
+            return 0.0
+        scorer = _HOTSPOT_ENCOUNTER_PULLS.get(hotspot_kind)
+        return scorer(self) if scorer is not None else 0.0
+
+
+def _bastion_encounter_pull(enc: _SiteEncounters) -> float:
+    return 280.0 * max(0.0, enc.fortify_pull) + 110.0 * max(0.0, enc.working_pull)
+
+
+def _sanctum_encounter_pull(enc: _SiteEncounters) -> float:
+    return 340.0 * max(0.0, enc.sacred_pull)
+
+
+def _precinct_encounter_pull(enc: _SiteEncounters) -> float:
+    return (
+        240.0 * max(0.0, enc.working_pull)
+        + 150.0 * max(0.0, enc.garden_pull)
+        + 140.0 * max(0.0, enc.sacred_pull)
+    )
+
+
+def _courtyard_encounter_pull(enc: _SiteEncounters) -> float:
+    return 140.0 * max(0.0, enc.garden_pull) + 120.0 * enc.spring_prox
+
+
+_COMPOUND_ENCOUNTER_PULLS: dict[CompoundFootprint, Callable[[_SiteEncounters], float]] = {
+    CompoundFootprint.BASTION: _bastion_encounter_pull,
+    CompoundFootprint.SANCTUM: _sanctum_encounter_pull,
+    CompoundFootprint.PRECINCT: _precinct_encounter_pull,
+    CompoundFootprint.COURTYARD: _courtyard_encounter_pull,
+}
+
+_HOTSPOT_ENCOUNTER_PULLS: dict[HotspotKind, Callable[[_SiteEncounters], float]] = {
+    HotspotKind.OASIS_CISTERN: lambda e: 340.0 * e.spring_prox + 180.0 * max(0.0, e.garden_pull),
+    HotspotKind.FOUNDRY: lambda e: 260.0 * max(0.0, e.working_pull),
+    HotspotKind.GUILD_HALL: lambda e: 180.0 * max(0.0, e.working_pull),
+    HotspotKind.SHRINE: lambda e: 280.0 * max(0.0, e.sacred_pull),
+    HotspotKind.CRAFT_SANCTUM: lambda e: (
+        260.0 * max(0.0, e.sacred_pull) + 120.0 * max(0.0, e.working_pull)
+    ),
+    HotspotKind.WATCHHOUSE: lambda e: 260.0 * max(0.0, e.fortify_pull),
+}
+
+
+@dataclass(frozen=True)
 class _SiteScoreContext:
     anchor: XY
     reach: float
     mean_height: float
     prefer_caravan: bool = False
+    footprint: CompoundFootprint | None = None
+    hotspot_kind: HotspotKind | None = None
 
 
 @dataclass(frozen=True)
@@ -251,6 +398,7 @@ class _CandidateSite:
     physical: _SitePhysical
     exposure: _SiteExposure
     access: _SiteAccess
+    encounters: _SiteEncounters
     noise: float
     site_key: int
 
@@ -271,12 +419,18 @@ class _CandidateSite:
             * (1.0 + water_term + approach_term + flow_term + sanctity_term)
             * self.physical.slope_fit()
             * self.exposure.ground_fit()
+            * self.encounters.ward_factor()
             * noise_mod
         )
 
     def score_preference(self, pref: UrbanSitePreference, ctx: _SiteScoreContext) -> float:
-        """Score this site for a destination's topographic or positional preference."""
-        return SITE_PREFERENCE_SCORERS[pref](self, ctx)
+        """Score this site for a destination's topographic, positional and encounter preference."""
+        base = SITE_PREFERENCE_SCORERS[pref](self, ctx)
+        return (
+            base
+            + self.encounters.compound_score_bonus(ctx.footprint)
+            + self.encounters.hotspot_score_bonus(ctx.hotspot_kind)
+        )
 
     def score_high_ground(self, ctx: _SiteScoreContext) -> float:
         relief = self.physical.height - ctx.mean_height
@@ -327,7 +481,7 @@ class _CandidateSite:
         height_stats: tuple[float, float],
         scale_pair: tuple[float, float],
     ) -> float:
-        """Score this site as an off-center woodland, waterfront or hillside park."""
+        """Score this site as an off-center grove, oasis, overlook, woodland or hillside park."""
         mean_h, span_h = height_stats
         reach, radius = scale_pair
         rel_dist = self.physical.distance_to(body_center) / max(radius, 1.0)
@@ -338,6 +492,7 @@ class _CandidateSite:
         ) + 0.35 * min(1.0, self.physical.slope / 0.18)
         return (
             self.exposure.park_ecology_score()
+            + self.encounters.park_bonus()
             + water_bonus
             + hillside
             + 0.45 * min(0.85, self.physical.margin)
@@ -345,7 +500,10 @@ class _CandidateSite:
         )
 
     def park_label_and_cause(self, reach: float, slot: int) -> tuple[str, str]:
-        """Classify a sited park by its strongest physical ground driver."""
+        """Classify a sited park by its strongest physical or ecological ground driver."""
+        reserve_label = self.encounters.encounter_park_label()
+        if reserve_label is not None:
+            return reserve_label
         if self.physical.water_dist < PARK_WATER_LABEL_RATIO * max(reach, 1.0):
             return (
                 "waterfront-promenade" if slot > 0 else "city-common",
@@ -404,6 +562,37 @@ class _SurveyConnectivity:
 
 
 @dataclass(frozen=True)
+class _SurveyEncounters:
+    """City-wide peak encounter signals observed across surveyed interior sites."""
+
+    working_pull: float = 0.0
+    sacred_pull: float = 0.0
+    garden_pull: float = 0.0
+    fortify_pull: float = 0.0
+    marine_working: float = 0.0
+    has_natural_reserves: bool = False
+
+    def work_bonus(self, kind: UrbanWorkKind) -> float:
+        """Continuous monument selection pull contributed by encountered upstream features."""
+        fn = _WORK_ENCOUNTER_WEIGHT_BONUS.get(kind)
+        return fn(self) if fn is not None else 0.0
+
+
+_WORK_ENCOUNTER_WEIGHT_BONUS: dict[UrbanWorkKind, Callable[[_SurveyEncounters], float]] = {
+    UrbanWorkKind.CITADEL: lambda e: (
+        WORK_FORTIFY_WEIGHT_BONUS * e.fortify_pull + 0.55 * e.working_pull
+    ),
+    UrbanWorkKind.CATHEDRAL: lambda e: WORK_SACRED_WEIGHT_BONUS * e.sacred_pull,
+    UrbanWorkKind.ARCANE_SANCTUM: lambda e: WORK_SACRED_WEIGHT_BONUS * e.sacred_pull,
+    UrbanWorkKind.COLOSSUS: lambda e: (
+        WORK_WORKING_WEIGHT_BONUS * e.working_pull + 0.45 * e.fortify_pull
+    ),
+    UrbanWorkKind.SUBSTRATE_RUIN: lambda e: 0.70 * e.working_pull + 0.60 * e.sacred_pull,
+    UrbanWorkKind.GRAND_HARBOR: lambda e: WORK_HARBOR_ENCOUNTER_BONUS * e.marine_working,
+}
+
+
+@dataclass(frozen=True)
 class _SiteSurvey:
     """Surveyed dry interior sites inside `CityBody` with ward and destination siting methods."""
 
@@ -413,6 +602,7 @@ class _SiteSurvey:
     relief: tuple[float, float]
     climate: _SurveyClimate
     connectivity: _SurveyConnectivity
+    encounters: _SurveyEncounters
 
     def site_keys(self) -> list[int]:
         return [cand.site_key for cand in self.sites]
@@ -503,7 +693,10 @@ class _SiteSurvey:
         best: _CandidateSite | None = None
         best_score = -float("inf")
         for idx, cand in enumerate(self.sites):
-            if cand.physical.distance_to(self.body_center) < core_clear:
+            if (
+                not cand.encounters.bypasses_core_clear()
+                and cand.physical.distance_to(self.body_center) < core_clear
+            ):
                 continue
             if not site_filter.allows(cand.xy):
                 continue
@@ -514,6 +707,13 @@ class _SiteSurvey:
                 best_score = score
                 best = cand
         return best
+
+    def local_encounters(self, center: XY) -> _SiteEncounters:
+        """Return the surveyed encounter signals at the interior site nearest to `center`."""
+        if not self.sites:
+            return _SiteEncounters()
+        nearest = min(self.sites, key=lambda cand: cand.physical.distance_to(center))
+        return nearest.encounters
 
 
 @dataclass(frozen=True)
@@ -543,17 +743,22 @@ class _DestinationPlanner:
             or supports.river >= WORK_RIVER_MIN
         )
 
-    def plan(self, districts: tuple[DistrictProgram, ...]) -> tuple[CityDestination, ...]:
-        """Site destinations in strict order: major works, off-center parks, then hotspots."""
-        major_works = self._site_major_works()
-        parks = self._site_parks(districts, tuple(major_works))
-        hotspots = self._site_hotspots(districts, (*major_works, *parks))
-        return (*major_works, *parks, *hotspots)
+    def plan(
+        self,
+        districts: tuple[DistrictProgram, ...],
+        wonders: tuple[CityDestination, ...] = (),
+    ) -> tuple[CityDestination, ...]:
+        """Site destinations in strict order: inherited wonders, major works, parks, hotspots."""
+        major_works = self._site_major_works(wonders)
+        parks = self._site_parks(districts, (*wonders, *major_works))
+        hotspots = self._site_hotspots(districts, (*wonders, *major_works, *parks))
+        return (*wonders, *major_works, *parks, *hotspots)
 
     def _work_weight(self, spec: UrbanWorkSpec, work_ground: WorkGround) -> float:
         base = spec.weight(work_ground)
         if base <= 0.0:
             return 0.0
+        base += self.survey.encounters.work_bonus(spec.key)
         if spec.key is UrbanWorkKind.CARAVANSERAI:
             base += self.survey.connectivity.caravan_bonus()
         if spec.key is UrbanWorkKind.SUBSTRATE_RUIN:
@@ -581,7 +786,7 @@ class _DestinationPlanner:
             return CompletionState.UNDER_CONSTRUCTION
         return CompletionState.STANDING
 
-    def _site_major_works(self) -> list[CityDestination]:
+    def _site_major_works(self, wonders: tuple[CityDestination, ...] = ()) -> list[CityDestination]:
         settlement = self.society.settlement
         if self.controls.monumentality <= 0.0 or not self.survey.sites:
             return []
@@ -592,6 +797,8 @@ class _DestinationPlanner:
             )
             * self.controls.monumentality
         )
+        if wonders:
+            expected = max(0.0, expected - 0.65 * len(wonders))
         count_u = float(
             keyed(
                 _seed_u64(self.seed), "urban.work_count", [key(settlement.id, "work-count")], 1
@@ -601,15 +808,23 @@ class _DestinationPlanner:
         if target <= 0:
             return []
 
+        suppressed = tuple(
+            w.impact.suppresses_city_work
+            for w in self.ground.wonders
+            if w.impact.suppresses_city_work is not None
+        )
         supports = self.society.site_supports()
         climate = self.survey.climate
         work_ground = WorkGround(
             civic_order=self.charter.civic_order,
             has_water=self.has_city_water(),
             practises_craft=self.charter.has_craft(),
-            sanctity=unit(max(climate.max_sanctity, supports.sanctuary)),
+            sanctity=unit(
+                max(climate.max_sanctity, supports.sanctuary, self.survey.encounters.sacred_pull)
+            ),
             aridity=climate.mean_aridity,
             substrate_age=self.society.substrate_depth(),
+            existing_works=suppressed,
         )
         options = {
             key(0, spec.key.value): (spec, self._work_weight(spec, work_ground))
@@ -646,12 +861,13 @@ class _DestinationPlanner:
                 reach=self.reach,
                 mean_height=self.survey.relief[0],
                 prefer_caravan=spec.key is UrbanWorkKind.CARAVANSERAI,
+                footprint=spec.footprint,
             )
             col = jitter[:, idx]
             chosen = self.survey.pick_for_preference(
-                spec.site_preference, score_ctx, _SiteFilter(tuple(placed), min_sep), col
+                spec.site_preference, score_ctx, _SiteFilter((*wonders, *placed), min_sep), col
             ) or self.survey.pick_for_preference(
-                spec.site_preference, score_ctx, _SiteFilter(tuple(placed), relax_sep), col
+                spec.site_preference, score_ctx, _SiteFilter((*wonders, *placed), relax_sep), col
             )
             if chosen is None:
                 continue
@@ -686,12 +902,13 @@ class _DestinationPlanner:
         mean_green = sum(d.demand.green for d in districts) / len(districts)
         climate_green = climate.park_climate_factor()
         ward_scale = sqrt(max(1, len(districts)) / PARK_REF_WARDS)
-        expected = (
-            (0.35 + 2.0 * mean_green + 0.65 * climate.mean_woodland)
-            * climate_green
-            * ward_scale
-            * self.controls.green_share
+        reserve_bonus = (
+            PARK_NATURAL_RESERVE_COUNT_BONUS if self.survey.encounters.has_natural_reserves else 0.0
         )
+        expected = (
+            (0.35 + 2.0 * mean_green + 0.65 * climate.mean_woodland) * climate_green * ward_scale
+            + reserve_bonus
+        ) * self.controls.green_share
         count_u = float(
             keyed(
                 _seed_u64(self.seed), "urban.park_count", [key(settlement.id, "park-count")], 1
@@ -798,18 +1015,21 @@ class _DestinationPlanner:
                 0.75 if DistrictTrait.OASIS_CANAL in district.traits else 0.0,
             )
             near_approach = self.ground.road_distance(district.center) < 0.65 * self.reach
+            local_enc = self.survey.local_encounters(district.center)
             h_ground = HotspotGround(
                 role=district.role,
-                has_water=has_water,
+                has_water=has_water or local_enc.spring_prox >= SPRING_HOTSPOT_PROX_MIN,
                 practises_craft=self.charter.has_craft(),
-                sanctity=self.ground.sanctity_at(district.center),
+                sanctity=max(self.ground.sanctity_at(district.center), local_enc.sacred_pull),
                 aridity=unit(aridity),
-                danger=self.ground.danger_at(district.center),
+                danger=max(self.ground.danger_at(district.center), local_enc.fortify_pull),
             )
             options = {
                 key(0, spec.key.value): (
                     spec,
-                    _hotspot_weight(spec, h_ground, district, near_approach=near_approach),
+                    _hotspot_weight(
+                        spec, h_ground, district, local_enc, near_approach=near_approach
+                    ),
                 )
                 for spec in HOTSPOTS
             }
@@ -832,6 +1052,7 @@ class _DestinationPlanner:
                     anchor=district.center,
                     reach=self.reach,
                     mean_height=self.survey.relief[0],
+                    hotspot_kind=spec.key,
                 )
                 col = jitter[:, s_idx]
                 chosen = (
@@ -876,9 +1097,21 @@ class _DestinationPlanner:
         return hotspots
 
 
-def _collect_interior_points(ground: CityGround, body: CityBody) -> tuple[XY, ...]:
-    """Return dry grid cell centres strictly inside `body.geometry`."""
+def _safe_interior_polygon(ground: CityGround, body: CityBody) -> Geometry:
+    """Return `body.geometry` trimmed strictly outside `ground.hard_exclusions`."""
     poly = body.geometry
+    if not ground.hard_exclusions:
+        return poly
+    excluded = union(ground.hard_exclusions)
+    if excluded.is_empty:
+        return poly
+    safe_poly = area(poly.difference(excluded))
+    return safe_poly if not safe_poly.is_empty else poly
+
+
+def _collect_interior_points(ground: CityGround, body: CityBody) -> tuple[XY, ...]:
+    """Return dry grid cell centres strictly inside `body.geometry` and outside hard exclusions."""
+    poly = _safe_interior_polygon(ground, body)
     geo.prepare(poly)
     terrain = ground.terrain
     x_grid, y_grid = terrain.grid.points()
@@ -924,6 +1157,73 @@ def _collect_interior_points(ground: CityGround, body: CityBody) -> tuple[XY, ..
         return tuple(dict.fromkeys(wet_pts))
     rep = poly.representative_point()
     return ((float(rep.x), float(rep.y)),)
+
+
+def _scaled_civic(profile: EncounterProfile, weight: float) -> CivicModifier:
+    return profile.civic.scaled(weight)
+
+
+def _site_encounters(ground: CityGround, xy: XY, reach_safe: float) -> _SiteEncounters:
+    """Evaluate local upstream encounter civic pulls and natural reserve proximity at `xy`."""
+    pt = Point(xy[0], xy[1])
+    enc_reach = max(ENCOUNTER_SITE_REACH_RATIO * reach_safe, ground.step_m)
+    working = 0.0
+    sacred = 0.0
+    garden = 0.0
+    fortify = 0.0
+    for enc in ground.encounters:
+        if enc.geometry.is_empty:
+            continue
+        dist = float(enc.geometry.distance(pt))
+        weight = exp(-((dist / enc_reach) ** 2))
+        if weight < ENCOUNTER_MIN_PROX_WEIGHT:
+            continue
+        civic = _scaled_civic(enc.profile, enc.intensity * weight)
+        working = max(-1.0, min(1.0, working + civic.working_pull))
+        sacred = max(-1.0, min(1.0, sacred + civic.sacred_pull))
+        garden = max(-1.0, min(1.0, garden + civic.garden_pull))
+        fortify = max(fortify, civic.fortify_pull)
+    if ground.glacier_regime() is GlacierRegime.SUBGLACIAL:
+        sacred = max(sacred, 0.35)
+        fortify = max(fortify, 0.35)
+
+    grove_reach = max(GROVE_PARK_REACH_RATIO * reach_safe, ground.step_m)
+    in_grove = 0.0
+    for grove in ground.preserved_groves:
+        if grove.is_empty:
+            continue
+        if grove.covers(pt):
+            in_grove = 1.0
+            break
+        gd = float(grove.distance(pt))
+        in_grove = max(in_grove, exp(-((gd / grove_reach) ** 2)))
+
+    spring_reach = max(SPRING_PARK_REACH_RATIO * reach_safe, ground.step_m)
+    spring_prox = max(
+        (
+            exp(-((hypot(xy[0] - px, xy[1] - py) / spring_reach) ** 2))
+            for px, py in ground.spring_points
+        ),
+        default=0.0,
+    )
+    cascade_reach = max(CASCADE_PARK_REACH_RATIO * reach_safe, ground.step_m)
+    cascade_prox = max(
+        (
+            exp(-((hypot(xy[0] - px, xy[1] - py) / cascade_reach) ** 2))
+            for px, py in ground.cascade_points
+        ),
+        default=0.0,
+    )
+    return _SiteEncounters(
+        working_pull=working,
+        sacred_pull=sacred,
+        garden_pull=garden,
+        fortify_pull=fortify,
+        in_grove=in_grove,
+        spring_prox=spring_prox,
+        cascade_prox=cascade_prox,
+        fungal=unit(ground.sample_fungal(xy)),
+    )
 
 
 def _approach_distances(ground: CityGround, xy: XY) -> tuple[float, float, float]:
@@ -995,6 +1295,7 @@ def _survey_body_sites(
                 physical=physical,
                 exposure=exposure,
                 access=access,
+                encounters=_site_encounters(ground, xy, reach_safe),
                 noise=float(noise_grid.item(0, i)),
                 site_key=key(ground.settlement_id, f"site/{i}"),
             )
@@ -1029,6 +1330,24 @@ def _survey_body_sites(
             default=0.0,
         ),
     )
+    marine_working = max(
+        (
+            max(0.0, c.encounters.working_pull)
+            for c in candidates
+            if c.physical.water_dist < WATER_PRESENCE_REACH_RATIO * reach_safe
+        ),
+        default=0.0,
+    )
+    survey_encounters = _SurveyEncounters(
+        working_pull=max((max(0.0, c.encounters.working_pull) for c in candidates), default=0.0),
+        sacred_pull=max((max(0.0, c.encounters.sacred_pull) for c in candidates), default=0.0),
+        garden_pull=max((max(0.0, c.encounters.garden_pull) for c in candidates), default=0.0),
+        fortify_pull=max((max(0.0, c.encounters.fortify_pull) for c in candidates), default=0.0),
+        marine_working=marine_working,
+        has_natural_reserves=bool(
+            ground.preserved_groves or ground.spring_points or ground.cascade_points
+        ),
+    )
     return _SiteSurvey(
         sites=tuple(candidates),
         core=(mean_x, mean_y),
@@ -1036,6 +1355,7 @@ def _survey_body_sites(
         relief=(mean_h, height_span),
         climate=climate,
         connectivity=connectivity,
+        encounters=survey_encounters,
     )
 
 
@@ -1070,21 +1390,90 @@ def _ward_name(
     return unique
 
 
+_HOTSPOT_ENCOUNTER_WEIGHT_BONUS: dict[HotspotKind, Callable[[_SiteEncounters], float]] = {
+    HotspotKind.OASIS_CISTERN: lambda e: (
+        HOTSPOT_ENCOUNTER_BONUS * e.spring_prox + 0.70 * max(0.0, e.garden_pull)
+    ),
+    HotspotKind.FOUNDRY: lambda e: HOTSPOT_ENCOUNTER_BONUS * max(0.0, e.working_pull),
+    HotspotKind.GUILD_HALL: lambda e: 0.90 * max(0.0, e.working_pull),
+    HotspotKind.SHRINE: lambda e: HOTSPOT_ENCOUNTER_BONUS * max(0.0, e.sacred_pull),
+    HotspotKind.CRAFT_SANCTUM: lambda e: HOTSPOT_ENCOUNTER_BONUS * max(0.0, e.sacred_pull),
+    HotspotKind.WATCHHOUSE: lambda e: HOTSPOT_ENCOUNTER_BONUS * max(0.0, e.fortify_pull),
+}
+
+
 def _hotspot_weight(
     spec: HotspotSpec,
     hotspot_ground: HotspotGround,
     district: DistrictProgram,
+    local_enc: _SiteEncounters,
     *,
     near_approach: bool,
 ) -> float:
     base = spec.weight(hotspot_ground)
     if base <= 0.0:
         return 0.0
-    if spec.key is HotspotKind.OASIS_CISTERN and DistrictTrait.OASIS_CANAL in district.traits:
-        base += OASIS_CISTERN_TRAIT_BOOST
+    if spec.key is HotspotKind.OASIS_CISTERN:
+        has_oasis_water = (
+            hotspot_ground.has_water
+            or local_enc.spring_prox >= SPRING_HOTSPOT_PROX_MIN
+            or DistrictTrait.OASIS_CANAL in district.traits
+            or DistrictTrait.SPRING in district.traits
+        )
+        if not has_oasis_water:
+            return 0.0
+        if DistrictTrait.OASIS_CANAL in district.traits:
+            base += OASIS_CISTERN_TRAIT_BOOST
+    enc_fn = _HOTSPOT_ENCOUNTER_WEIGHT_BONUS.get(spec.key)
+    if enc_fn is not None:
+        base += enc_fn(local_enc)
     if near_approach and spec.key in APPROACH_HOTSPOT_KINDS:
         base += APPROACH_HOTSPOT_BOOST
     return base
+
+
+def _wonder_completion(state: MonumentState) -> CompletionState:
+    if state is MonumentState.RUINED:
+        return CompletionState.RUINED
+    if state is MonumentState.UNDER_CONSTRUCTION:
+        return CompletionState.UNDER_CONSTRUCTION
+    return CompletionState.STANDING
+
+
+def _build_wonder_destinations(
+    ground: CityGround,
+    body: CityBody,
+    dev: float,
+) -> tuple[CityDestination, ...]:
+    """Materialize inherited world-heritage wonders as district-scale city destinations."""
+    if not ground.wonders or body.area_m2 <= 0.0:
+        return ()
+    out: list[CityDestination] = []
+    for wonder in ground.wonders:
+        imp = wonder.impact
+        share = imp.area_share_min + (imp.area_share_max - imp.area_share_min) * unit(dev)
+        target_area = body.area_m2 * share
+        world_area = pi * wonder.radius_m * wonder.radius_m
+        area_m2 = min(body.area_m2 * imp.area_share_max, max(target_area, world_area * 0.55))
+        out.append(
+            CityDestination(
+                id=wonder.id,
+                settlement_id=body.settlement_id,
+                district_id=None,
+                name=wonder.name,
+                kind=DestinationKind.WONDER,
+                label=wonder.kind.value,
+                point=wonder.point,
+                area_m2=area_m2,
+                influence_m=wonder.influence_m,
+                footprint=None,
+                completion=_wonder_completion(wonder.state),
+                monument_kind=wonder.kind,
+                monument_shape=wonder.spec.shape,
+                causes=wonder.causes or (f"{wonder.spec.name} wonder precinct",),
+            )
+        )
+    return tuple(out)
 
 
 def generate_city_program(
@@ -1094,7 +1483,7 @@ def generate_city_program(
     controls: CityProgramControls,
     seed: int,
 ) -> CityProgram:
-    """Synthesize a city's charter, non-radial ward programs and 3-way focal destinations."""
+    """Synthesize a city's charter, non-radial ward programs and wonder/focal destinations."""
     settlement = society.settlement
     expected = expected_ward_count(body.area_m2, settlement.population, controls.catchment_scale)
     min_wards = (
@@ -1107,6 +1496,9 @@ def generate_city_program(
 
     survey = _survey_body_sites(ground, body, reach, seed)
     charter = derive_charter(ground, society, controls, seed, body)
+    pop_term = log1p(max(0, settlement.population) / DEV_POP_NORM) / log1p(DEV_POP_LOG_MAX)
+    dev = unit(0.55 * society.city_wealth() + 0.45 * pop_term)
+    wonder_dests = _build_wonder_destinations(ground, body, dev)
     ward_centers = survey.ward_centers(society, reach, target_wards, seed)
 
     district_ctx = DistrictContext(
@@ -1158,7 +1550,7 @@ def generate_city_program(
         reach=reach,
         seed=seed,
     )
-    all_destinations = planner.plan(tuple(districts))
+    all_destinations = planner.plan(tuple(districts), wonder_dests)
 
     return CityProgram(
         bodies=(body,),

@@ -12,11 +12,11 @@ from atlas.generation.copperhead.catalogues.urban.orders import CivicOrder
 
 # --- City body growth physical constants ---
 BODY_ROAD_CORRIDOR_M = 260.0
-BODY_ROAD_BOOST = 1.75
-BODY_WATER_BOOST = 1.45
+BODY_ROAD_BOOST = 2.65
+BODY_WATER_BOOST = 1.55
 BODY_SLOPE_DRAG = 10.0
 BODY_STEEP_BAR_GRADE = 0.85
-BODY_PACE_STRENGTH = 0.62
+BODY_PACE_STRENGTH = 0.78
 BODY_WARP_FRACTION = 0.13
 BODY_MAX_EXTENT_MULT = 2.4
 

@@ -108,7 +108,8 @@ def deposits(s: Subject[Mouth], grid: Grid, channel: Field, gain: Mask) -> tuple
     if lines.is_empty:
         distance = np.full_like(h, np.inf)
     else:
-        stations = geo.get_coordinates(geo.segmentize(lines, max(spacing, width * 0.5)))
+        valid_lines = lines if lines.is_valid else geo.make_valid(lines)
+        stations = geo.get_coordinates(geo.segmentize(valid_lines, max(spacing, width * 0.5)))
         distance = np.asarray(cKDTree(stations).query(points)[0], dtype=float)
     samples = points - np.asarray(m.approach.coords[-1])
     grain = noise(key(s.id, "bars"), "levees", samples, Spectrum(width * 15, hurst=0.57), spacing)
@@ -241,7 +242,18 @@ def banked(arm: Arm, gain: Geometry, outer: Geometry) -> Arm:
     tip = geo.Point(line.coords[-1])
     if tip.distance(gain) <= arm.width:
         return arm
-    banks = line.intersection(gain.buffer(arm.width))
+    zone = gain if gain.is_valid else geo.make_valid(gain)
+    padded = zone.buffer(arm.width)
+    if not padded.is_valid:
+        padded = geo.make_valid(padded)
+    path = line if line.is_valid else geo.make_valid(line)
+    try:
+        banks = path.intersection(padded)
+    except geo.GEOSException:
+        try:
+            banks = geo.intersection(path, padded, grid_size=1e-3)
+        except geo.GEOSException:
+            return arm
     if banks.is_empty:
         return arm
     stations: Field = np.asarray(line.project(geo.points(geo.get_coordinates(banks))), dtype=float)

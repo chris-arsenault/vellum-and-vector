@@ -115,6 +115,7 @@ from atlas.generation.copperhead.products.magic import (
     Sanctuaries,
     VeilLayer,
 )
+from atlas.generation.copperhead.products.monuments import Monuments
 from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.realms import Realm, Realms, TradeLedger, Way, Ways
 from atlas.generation.copperhead.products.resources import Resources
@@ -699,7 +700,7 @@ def _synthetic_city_world(
     atmosphere, ocean, thermal, moisture = _make_climate(scale, partial.stations.grid)
     cultures, settlements, ways, realms, civ = _make_city_social(grid, ids)
     world = partial.adding(
-        atmosphere, ocean, thermal, moisture, cultures, settlements, ways, realms, civ
+        atmosphere, ocean, thermal, moisture, cultures, settlements, ways, realms, civ, Monuments()
     )
     return world, ids
 

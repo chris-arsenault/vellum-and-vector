@@ -59,14 +59,25 @@ export function outlinedCityRoad(
   return [road, casing];
 }
 
-export function cityGroundStyle(
-  feature: RenderFeature,
-  ink = false,
-  labels = false,
-  streetResolution?: number
-) {
-  const text = cityLabel(feature, labels);
-  if (feature.kind === "cityPlace")
+function greatWorkStyle(text: Text | undefined, ink: boolean) {
+  return new Style({
+    text,
+    fill: new Fill({ color: ink ? "#d8c7a0" : "rgba(186, 134, 48, 0.85)" }),
+    stroke: new Stroke({ color: "#5c3b10", width: 2.2 }),
+    image: new RegularShape({
+      points: 8,
+      radius: 8,
+      radius2: 4,
+      fill: new Fill({ color: "#d49b35" }),
+      stroke: new Stroke({ color: "#3d2608", width: 1.5 }),
+    }),
+    zIndex: 6.5e9,
+  });
+}
+
+function cityLandmarkStyle(kind: string, text: Text | undefined, ink: boolean) {
+  if (kind === "great-work") return greatWorkStyle(text, ink);
+  if (kind === "cityPlace")
     return new Style({
       text,
       image: new RegularShape({
@@ -77,16 +88,28 @@ export function cityGroundStyle(
       }),
       zIndex: 5e9,
     });
-  if (feature.kind === "park")
+  if (kind === "park")
     return new Style({ text, fill: new Fill({ color: ink ? "#cbd1bf" : "#99b285" }) });
-  if (feature.kind === "district")
+  if (kind === "district")
     return new Style({
       text,
       stroke: new Stroke({ color: "#414e56", width: 1.5, lineDash: [8, 4] }),
       zIndex: 6e9,
     });
-  if (feature.kind === "cityWall")
+  if (kind === "cityWall")
     return new Style({ text, stroke: new Stroke({ color: "#695d5b", width: 2.5 }) });
+  return undefined;
+}
+
+export function cityGroundStyle(
+  feature: RenderFeature,
+  ink = false,
+  labels = false,
+  streetResolution?: number
+) {
+  const text = cityLabel(feature, labels);
+  const landmark = cityLandmarkStyle(feature.kind, text, ink);
+  if (landmark) return landmark;
   if (!isCityGround(feature.kind)) return undefined;
   const colour = streetTract(tractColor(feature, ink), streetResolution);
   return new Style({
@@ -106,13 +129,13 @@ function streetTract(colour: string | number[], resolution?: number) {
 }
 function cityLabel(feature: RenderFeature, labels: boolean) {
   if (!labels || feature.attributes.nameStatus === "label") return undefined;
-  const district = feature.kind === "district";
+  const prominent = feature.kind === "district" || feature.kind === "great-work";
   return new Text({
     text: feature.name,
-    font: district ? "bold 15px Georgia, serif" : "12px Georgia, serif",
-    offsetY: feature.kind === "cityPlace" ? -12 : 0,
-    overflow: district,
-    fill: new Fill({ color: "#353934" }),
+    font: prominent ? "bold 15px Georgia, serif" : "12px Georgia, serif",
+    offsetY: feature.kind === "cityPlace" ? -12 : feature.kind === "great-work" ? -14 : 0,
+    overflow: prominent,
+    fill: new Fill({ color: feature.kind === "great-work" ? "#4a2c08" : "#353934" }),
     stroke: new Stroke({ color: "#faf1dd", width: 3 }),
   });
 }

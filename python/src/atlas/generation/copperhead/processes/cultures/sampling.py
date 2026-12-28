@@ -36,18 +36,34 @@ FAINT = 0.02
 STEPS = ((0, 1), (1, 0), (1, 1), (1, -1))
 
 
+def _sanitize(shape: Geometry) -> Geometry:
+    """Turn degenerate lines or rings into valid geometries safe for segmentize."""
+    if shape.is_empty:
+        return shape
+    if isinstance(shape, geo.LinearRing):
+        shape = geo.LineString(shape.coords)
+    elif type(shape) is geo.GeometryCollection:
+        return geo.GeometryCollection([_sanitize(part) for part in shape.geoms])
+    if not shape.is_valid:
+        return geo.make_valid(shape)
+    return shape
+
+
 def touched(grid: Grid, shapes: Sequence[Geometry], strength: list[float] | None = None) -> Field:
     """The strongest line that crosses or area that covers each cell, and nought elsewhere."""
     result = np.zeros((len(grid.y), len(grid.x)))
     if not shapes:
         return result
+    cleaned = [_sanitize(s) for s in shapes]
     x, y = grid.points()
-    areas = [s for s in shapes if s.area > 0]
+    areas = [s for s in cleaned if s.area > 0]
     if areas:
         result[geo.contains_xy(geo.union_all(areas), x, y)] = 1
-    fine = geo.segmentize(np.array(list(shapes), dtype=object), grid.step)
+    fine = geo.segmentize(np.array(cleaned, dtype=object), grid.step)
     points, whose = geo.get_coordinates(fine, return_index=True)
-    held = np.ones(len(shapes)) if strength is None else np.array(strength)
+    if not points.size:
+        return result
+    held = np.ones(len(cleaned)) if strength is None else np.array(strength)
     col = np.rint((points[:, 0] - grid.x[0]) / grid.step).astype(int)
     row = np.rint((points[:, 1] - grid.y[0]) / grid.step).astype(int)
     inside = (row >= 0) & (row < len(grid.y)) & (col >= 0) & (col < len(grid.x))
