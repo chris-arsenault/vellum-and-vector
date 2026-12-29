@@ -182,7 +182,7 @@ class Report:
 
     def whole(self, album: Album, base: Surface | None) -> None:
         """The map itself: water and outcrops over generated geology, or every street symbol."""
-        if base and self.descriptor.geological:
+        if base and self.descriptor.geological and not self.real:
             canvas = Canvas(album.frame)
             hydrology_overview(canvas, self.layers.get("hydrology", []))
             for f in self.exposures:

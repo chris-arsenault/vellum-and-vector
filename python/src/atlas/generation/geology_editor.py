@@ -24,10 +24,18 @@ from atlas.generation.controls import (
     Wind,
     WorldPast,
 )
+from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues import ecosystems, glaciers, water
 from atlas.generation.copperhead.catalogues.cultures.controls import CultureControls
 from atlas.generation.copperhead.catalogues.realms import RealmsControls
 from atlas.generation.copperhead.catalogues.settlements import SettlementControls
+from atlas.generation.copperhead.catalogues.street.controls import (
+    LocalHoldingsControls,
+    LocalWorksControls,
+    PremisesControls,
+    StreetLayoutControls,
+)
+from atlas.generation.copperhead.catalogues.street.tiers import street_tier_spec
 from atlas.generation.copperhead.catalogues.urban.controls import (
     CityLayoutControls,
     CityProgramControls,
@@ -52,6 +60,12 @@ from atlas.generation.copperhead.products.monuments import Monuments
 from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.settlements import Settlements
+from atlas.generation.copperhead.products.street import (
+    AccessNetwork,
+    Holdings,
+    LocalWorks,
+    Premises,
+)
 from atlas.generation.copperhead.products.urban import CityLayout, WorkKind
 from atlas.generation.copperhead.products.water import Cascade, Lake, Shaping, Spring, Water
 from atlas.generation.copperhead.products.wonders import LakeIsland, NaturalWonders
@@ -139,10 +153,19 @@ def preview_features(w: World) -> list[JsonValue]:
     return features
 
 
+def _social_preview_features(w: World) -> Iterator[tuple[_Previewable, str, str]]:
+    yield from civilization_features(w)
+    yield from urban_features(w)
+    yield from street_features(w)
+    if monuments := w.find(Monuments):
+        for item in addressable(monuments.places):
+            yield item, str(Owner.REGIONAL_PLACES), "great-work"
+
+
 def stage_preview_features(
     w: World,
 ) -> Iterator[tuple[_Previewable, str, str, list[JsonValue] | None]]:
-    """Expose hydrology, ice and M1-M3 civilization features when present on the world."""
+    """Expose hydrology, ice and M1-M6 civilization features when present on the world."""
     if sheet := w.find(IceProduct):
         for body in addressable(sheet.glaciers):
             yield body, "ice", body.domain.key, None
@@ -151,13 +174,8 @@ def stage_preview_features(
             yield river, "rivers-lakes", "river", list(river.domain.dimensions)
     for item, label in water_features(w):
         yield item, "rivers-lakes", label, None
-    for item, owner, label in civilization_features(w):
+    for item, owner, label in _social_preview_features(w):
         yield item, owner, label, None
-    for item, owner, label in urban_features(w):
-        yield item, owner, label, None
-    if monuments := w.find(Monuments):
-        for item in addressable(monuments.places):
-            yield item, str(Owner.REGIONAL_PLACES), "great-work", None
 
 
 def water_features(
@@ -201,6 +219,51 @@ def urban_features(w: World) -> Iterator[tuple[_Previewable, str, str]]:
         for work in layout.works:
             if label := _URBAN_WORK_PREVIEW.get(work.kind):
                 yield _PreviewItem(work.id, work.geometry), city_owner, label
+
+
+def _street_network_features(network: AccessNetwork) -> Iterator[tuple[_Previewable, str, str]]:
+    street_owner = str(Owner.STREET_LAYOUT)
+    for canal in network.carved_waters:
+        yield _PreviewItem(canal.id, canal.geometry), street_owner, "channel-surface"
+    for link in network.links:
+        kind_label = street_tier_spec(link.kind).catalogue_kind
+        yield _PreviewItem(link.id, link.axis()), street_owner, kind_label
+    for crossing in network.crossings:
+        yield (
+            _PreviewItem(crossing.id, crossing.geometry),
+            street_owner,
+            "bridge" if crossing.bridge else "ford",
+        )
+    for sq in network.squares:
+        yield _PreviewItem(sq.id, sq.geometry), street_owner, "square"
+
+
+def _local_works_features(works: LocalWorks) -> Iterator[tuple[_Previewable, str, str]]:
+    work_owner = str(Owner.LOCAL_WORKS)
+    for fac in works.sites:
+        yield _PreviewItem(fac.id, fac.published_geometry()), work_owner, fac.service.value
+    for race in works.millraces:
+        yield (
+            _PreviewItem(identity(race.mill_id, "millrace"), race.channel),
+            work_owner,
+            "mill-intake",
+        )
+
+
+def street_features(w: World) -> Iterator[tuple[_Previewable, str, str]]:
+    """Expose M6 street links, crossings, squares, holdings, buildings, works and millraces."""
+    if network := w.find(AccessNetwork):
+        yield from _street_network_features(network)
+    if holdings := w.find(Holdings):
+        lot_owner = str(Owner.LOCAL_HOLDINGS)
+        for lot in holdings.lots:
+            yield _PreviewItem(lot.id, lot.geometry), lot_owner, lot.use_kind.value
+    if premises := w.find(Premises):
+        bld_owner = str(Owner.PREMISES)
+        for bld in premises.buildings:
+            yield _PreviewItem(bld.id, bld.geometry), bld_owner, bld.occupation.value
+    if works := w.find(LocalWorks):
+        yield from _local_works_features(works)
 
 
 def preview(draft: CopperDraft, published: MapRef | None) -> Record:
@@ -382,12 +445,32 @@ def city_layout_controls(run: Run, raw: JsonValue) -> Run:
     return replace(run, city_layout=CityLayoutControls.model_validate(raw))
 
 
+def street_layout_controls(run: Run, raw: JsonValue) -> Run:
+    return replace(run, street_layout=StreetLayoutControls.model_validate(raw))
+
+
+def local_holdings_controls(run: Run, raw: JsonValue) -> Run:
+    return replace(run, local_holdings=LocalHoldingsControls.model_validate(raw))
+
+
+def premises_controls(run: Run, raw: JsonValue) -> Run:
+    return replace(run, premises=PremisesControls.model_validate(raw))
+
+
+def local_works_controls(run: Run, raw: JsonValue) -> Run:
+    return replace(run, local_works=LocalWorksControls.model_validate(raw))
+
+
 _CIVILIZATION_CONTROLS = {
     Owner.CULTURES: culture_controls,
     Owner.SETTLEMENTS: settlement_controls,
     Owner.REALMS: realm_controls,
     Owner.CITY_PROGRAM: city_program_controls,
     Owner.CITY_LAYOUT: city_layout_controls,
+    Owner.STREET_LAYOUT: street_layout_controls,
+    Owner.LOCAL_HOLDINGS: local_holdings_controls,
+    Owner.PREMISES: premises_controls,
+    Owner.LOCAL_WORKS: local_works_controls,
 }
 
 

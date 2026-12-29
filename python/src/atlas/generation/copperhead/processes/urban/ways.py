@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
-from math import atan2, ceil, hypot, pi, sin, sqrt
+from math import atan2, ceil, cos, hypot, pi, sin, sqrt
 from math import pow as fpow
 from uuid import UUID
 
@@ -15,7 +15,7 @@ from scipy import ndimage as ndi
 from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from shapely import LineString, MultiLineString, Point, Polygon, contains_xy
-from shapely.ops import nearest_points, substring
+from shapely.ops import linemerge, nearest_points, substring
 
 from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask, identity, key
 from atlas.generation.copperhead.catalogues.selection import unit
@@ -40,7 +40,7 @@ from atlas.generation.copperhead.products.urban import (
     WaysResult,
     WorkKind,
 )
-from atlas.generation.copperhead.spatial import Geometry, area, parts, union
+from atlas.generation.copperhead.spatial import Geometry, area, parts, polygons, union
 
 type _Edge = tuple[int, int]
 type _Chain = tuple[int, ...]
@@ -184,6 +184,65 @@ MIN_POLY_POINTS = 2
 MIN_SMOOTH_POINTS = 3
 DEGREE_PASS_THROUGH = 2
 APPROACH_CLEAR_SCALES = (1.0, 0.5, 0.2)
+
+# Perimeter promenade thoroughfares and processional Wonder approach connections.
+WONDER_PRECINCT_WALL_BASE_M = 2.6
+WONDER_PRECINCT_WALL_CITADEL_M = 0.6
+WONDER_PROMENADE_WIDTH_M = 8.4
+WONDER_PROMENADE_SEAL_M = 0.12
+WONDER_PROMENADE_UNWALLED_SEAL_M = 0.05
+WONDER_PROMENADE_STRENGTH = 0.84
+WONDER_MIN_PROMENADE_AREA_M2 = 500.0
+WONDER_GATE_MIN_COUNT = 2
+WONDER_GATE_MAX_COUNT = 4
+WONDER_GATE_MIN_ANGLE_RAD = pi * 62.0 / 180.0
+WONDER_GATE_MIN_SEP_SHARE = 0.60
+
+RESERVE_PROMENADE_WIDTH_M = 5.6
+RESERVE_PROMENADE_SEAL_M = 0.22
+RESERVE_PROMENADE_STRENGTH = 0.62
+RESERVE_MAX_CONNECTIONS = 3
+SUBSTANTIAL_RESERVE_MIN_AREA_M2 = 6_000.0
+SUBSTANTIAL_RESERVE_CELL_MULT = 2.5
+
+PROMENADE_MIN_ARC_M = 24.0
+PROMENADE_SIMPLIFY_MAX_M = 3.5
+PROMENADE_SIMPLIFY_MIN_M = 1.4
+PROMENADE_SIMPLIFY_STEP_SHARE = 0.12
+PROMENADE_CHAIKIN_CUT = 0.22
+PROMENADE_MAX_TURN_COS = 0.56
+PROMENADE_FILLET_MAX_M = 0.40
+PROMENADE_FILLET_SLACK_M = 0.08
+PROMENADE_CONNECT_STEPS = 2.4
+PROMENADE_CONNECT_MIN_M = 65.0
+PROMENADE_WONDER_SEARCH_STEPS = 4.5
+PROMENADE_WONDER_SEARCH_MIN_M = 160.0
+PROMENADE_JUNCTION_SEP_MIN_M = 36.0
+PROMENADE_SPLIT_DEDUP_M = 1.5
+PROMENADE_EMIT_CONNECTOR_MIN_M = 0.05
+PROMENADE_RING_CLOSURE_M = 1.0
+PROMENADE_CLEAR_TOL_M = 0.25
+PROMENADE_OTHER_TOL_M = 0.50
+PROMENADE_MIN_CHORD_M = 0.10
+PROMENADE_CONNECT_EPS_M = 0.05
+PROMENADE_TRIM_MAX_M = 1.0
+PROMENADE_VEC_EPS = 1e-6
+PROMENADE_SEAM_EPS_M = 1e-3
+PROMENADE_MIN_GROUP_SIZE = 2
+
+
+@dataclass(frozen=True)
+class _PromenadeSpec:
+    """Physical width, rim offset bounds and connection budget for one reserve perimeter ring."""
+
+    offset_m: float
+    min_offset_m: float
+    max_offset_m: float
+    width_m: float
+    strength: float
+    max_connections: int
+    is_wonder: bool
+    cause: str
 
 
 @dataclass(frozen=True)
@@ -419,6 +478,7 @@ class _NetworkState:
     edge_traffic: dict[_Edge, float] = field(default_factory=dict[_Edge, float])
     edge_tier: dict[_Edge, int] = field(default_factory=dict[_Edge, int])
     edge_civic: set[_Edge] = field(default_factory=set[_Edge])
+    virtual_edges: set[_Edge] = field(default_factory=set[_Edge])
     approach_bridge_mids: tuple[XY, ...] = ()
     _active_cache: tuple[dict[int, int], csr_matrix] | None = field(default=None, repr=False)
 
@@ -432,11 +492,20 @@ class _NetworkState:
                 self.edge_civic.add(edge)
         self._active_cache = None
 
+    def add_virtual_ring(self, cells: tuple[int, ...]) -> None:
+        if len(cells) < MIN_POLY_POINTS:
+            return
+        for idx, cell_a in enumerate(cells):
+            cell_b = cells[(idx + 1) % len(cells)]
+            if cell_a != cell_b:
+                self.virtual_edges.add(_canon_edge(cell_a, cell_b))
+        self._active_cache = None
+
     def active_distance(self, survey: _GridSurvey, start: int, goal: int) -> float:
-        if not self.edge_traffic:
+        if not self.edge_traffic and not self.virtual_edges:
             return float("inf")
         if self._active_cache is None:
-            self._active_cache = _build_active_csr(survey, self.edge_traffic)
+            self._active_cache = _build_active_csr(survey, self.edge_traffic, self.virtual_edges)
         nodes, mat = self._active_cache
         if start not in nodes or goal not in nodes:
             return float("inf")
@@ -458,13 +527,19 @@ def route_ways(
 
     charter = program.charter_of(settlement_id)
     planned_order = charter.posture.planned_order if charter is not None else DEFAULT_PLANNED_ORDER
-    survey = _build_survey(ground, body, program, reserves, options.bridge_span_m)
+    citadel_focus = charter.posture.citadel_focus if charter is not None else 0.0
+    wall_outer_by_dest = _wonder_wall_outer_map(ground, options.controls, citadel_focus)
+    survey = _build_survey(
+        ground, body, program, reserves, (options.bridge_span_m, wall_outer_by_dest)
+    )
     graph = _build_movement_graph(ground, survey, planned_order, options.seed)
 
     approach_works, approach_terms, approach_bridge_mids = _resolve_approaches(
         ground, survey, planned_order, options.seed
     )
-    terminals = _collect_terminals(ground, survey, program, reserves, approach_terms)
+    terminals = _collect_terminals(
+        ground, survey, program, (reserves, wall_outer_by_dest), approach_terms
+    )
     if len(terminals) < MIN_POLY_POINTS:
         junctions = tuple(term.point for term in terminals)
         return WaysResult(works=tuple(approach_works), junctions=junctions)
@@ -473,7 +548,26 @@ def route_ways(
     interior_works, junctions = _emit_interior_works(
         survey, graph, state, terminals, (planned_order, settlement_id)
     )
-    return WaysResult(works=(*approach_works, *interior_works), junctions=junctions)
+    base_works = (*approach_works, *interior_works)
+    promenade_works, prom_junctions = _synthesize_reserve_promenades(
+        survey, (reserves, wall_outer_by_dest), base_works, settlement_id
+    )
+    all_junctions = (*junctions, *prom_junctions)
+    return WaysResult(works=(*base_works, *promenade_works), junctions=all_junctions)
+
+
+def _wonder_wall_outer_map(
+    ground: CityGround, controls: CityLayoutControls, citadel_focus: float
+) -> dict[UUID, float]:
+    """Map walled Wonder IDs to the outer masonry face distance matching `walls.py`."""
+    if controls.fortification <= 0.0 or not ground.wonders:
+        return {}
+    wall_outer_m = WONDER_PRECINCT_WALL_BASE_M + WONDER_PRECINCT_WALL_CITADEL_M * unit(
+        citadel_focus
+    )
+    return {
+        wonder.id: wall_outer_m for wonder in ground.wonders if wonder.impact.enclose_in_inner_wall
+    }
 
 
 def _canon_edge(a: int, b: int) -> _Edge:
@@ -481,13 +575,18 @@ def _canon_edge(a: int, b: int) -> _Edge:
 
 
 def _build_active_csr(
-    survey: _GridSurvey, edge_traffic: dict[_Edge, float]
+    survey: _GridSurvey,
+    edge_traffic: dict[_Edge, float],
+    virtual_edges: set[_Edge] | None = None,
 ) -> tuple[dict[int, int], csr_matrix]:
     nodes: dict[int, int] = {}
     rows: list[int] = []
     cols: list[int] = []
     data: list[float] = []
-    for a, b in edge_traffic:
+    all_edges: set[_Edge] = set(edge_traffic)
+    if virtual_edges:
+        all_edges.update(virtual_edges)
+    for a, b in all_edges:
         ia = nodes.setdefault(a, len(nodes))
         ib = nodes.setdefault(b, len(nodes))
         dist = _dist_xy(survey.cell_xy(a), survey.cell_xy(b))
@@ -510,14 +609,23 @@ def _build_survey(
     body: CityBody,
     program: CityProgram,
     reserves: ReservePlan,
-    bridge_span_m: float,
+    span_and_walls: tuple[float, dict[UUID, float]],
 ) -> _GridSurvey:
+    bridge_span_m, wall_outer_by_dest = span_and_walls
     grid = ground.grid
     x_mesh, y_mesh = grid.points()
     terrain = ground.terrain
     water_union = area(union(ground.water_polygons)) if ground.water_polygons else Polygon()
     hard_excl_geom = union(ground.hard_exclusions) if ground.hard_exclusions else Polygon()
     avoid_parts = [g for g in (reserves.avoid_geometry, hard_excl_geom) if not g.is_empty]
+    for work in reserves.works:
+        if work.kind is WorkKind.MONUMENT and not work.geometry.is_empty:
+            wall_outer = (
+                wall_outer_by_dest.get(work.destination_id, 0.0)
+                if work.destination_id is not None
+                else 0.0
+            )
+            avoid_parts.append(work.geometry.buffer(wall_outer + WONDER_PROMENADE_WIDTH_M))
     avoid_geom = union(avoid_parts) if avoid_parts else Polygon()
     geo.prepare(water_union)
     geo.prepare(hard_excl_geom)
@@ -1678,25 +1786,34 @@ def _collect_terminals(
     ground: CityGround,
     survey: _GridSurvey,
     program: CityProgram,
-    reserves: ReservePlan,
+    reserves_ctx: tuple[ReservePlan, dict[UUID, float]],
     approach_terms: list[_Terminal],
 ) -> list[_Terminal]:
+    reserves, wall_outer_by_dest = reserves_ctx
     settlement_id = survey.settlement_id
     reserve_by_dest = {
         work.destination_id: work for work in reserves.works if work.destination_id is not None
     }
     raw: list[_Terminal] = list(approach_terms)
-    for district in program.districts_of(settlement_id):
+    districts = program.districts_of(settlement_id)
+    for district in districts:
         cell = _nearest_dry_cell(survey, district.center)
         if cell is not None:
             point = _clear_terminal_point(district.center, cell, survey)
             attract = DISTRICT_ATTRACT_BASE + district.demand.access + district.demand.civic
             raw.append(_Terminal(cell=cell, point=point, attract=attract))
 
+    approach_pts = tuple(term.point for term in approach_terms)
+    district_pts = tuple(d.center for d in districts)
     for dest in program.destinations_of(settlement_id):
-        term = _terminal_for_destination(dest, reserve_by_dest, survey)
-        if term is not None:
-            raw.append(term)
+        raw.extend(
+            _terminals_for_destination(
+                dest,
+                (reserves, reserve_by_dest, wall_outer_by_dest),
+                survey,
+                (*approach_pts, *district_pts),
+            )
+        )
 
     if survey.glacier_regime is GlacierRegime.SUBGLACIAL and ground.meltwater_points:
         max_portal_dist = survey.grid.step * PORTAL_MAX_DIST_STEPS
@@ -1714,27 +1831,39 @@ def _collect_terminals(
     return _deduplicate_terminals(raw)
 
 
-def _terminal_for_destination(
+def _terminals_for_destination(
     dest: CityDestination,
-    reserve_by_dest: dict[UUID, CityWork],
+    reserves_bundle: tuple[ReservePlan, dict[UUID, CityWork], dict[UUID, float]],
     survey: _GridSurvey,
-) -> _Terminal | None:
+    focus_points: tuple[XY, ...],
+) -> list[_Terminal]:
+    reserves, reserve_by_dest, wall_outer_by_dest = reserves_bundle
     if dest.kind is DestinationKind.HOTSPOT:
         cell = _nearest_dry_cell(survey, dest.point)
         if cell is None:
-            return None
-        return _Terminal(
-            cell=cell,
-            point=_clear_terminal_point(dest.point, cell, survey),
-            attract=HOTSPOT_ATTRACT,
-            destination_id=dest.id,
-        )
+            return []
+        return [
+            _Terminal(
+                cell=cell,
+                point=_clear_terminal_point(dest.point, cell, survey),
+                attract=HOTSPOT_ATTRACT,
+                destination_id=dest.id,
+            )
+        ]
 
     work = reserve_by_dest.get(dest.id)
+    if dest.kind is DestinationKind.WONDER and work is not None and not work.geometry.is_empty:
+        wall_outer_m = wall_outer_by_dest.get(dest.id, 0.0)
+        wonder_terms = _wonder_perimeter_terminals(
+            dest, work, (reserves, wall_outer_m), survey, focus_points
+        )
+        if wonder_terms:
+            return wonder_terms
+
     gate_xy = _perimeter_gate_xy(work.geometry, survey.core_xy) if work is not None else dest.point
     cell = _nearest_dry_cell(survey, gate_xy)
     if cell is None:
-        return None
+        return []
     is_wonder = dest.kind is DestinationKind.WONDER
     is_major = dest.kind is DestinationKind.MAJOR_WORK or is_wonder
     if is_wonder:
@@ -1743,13 +1872,105 @@ def _terminal_for_destination(
         attract = CIVIC_ATTRACT_BASE + dest.influence_m / CIVIC_INFLUENCE_NORM_M
     else:
         attract = PARK_ATTRACT
-    return _Terminal(
-        cell=cell,
-        point=survey.cell_xy(cell),
-        attract=attract,
-        is_civic=is_major,
-        destination_id=dest.id,
+    return [
+        _Terminal(
+            cell=cell,
+            point=survey.cell_xy(cell),
+            attract=attract,
+            is_civic=is_major,
+            destination_id=dest.id,
+        )
+    ]
+
+
+def _wonder_candidate_bearings(
+    center: XY,
+    radius: float,
+    core_xy: XY,
+    focus_points: tuple[XY, ...],
+    arcs: list[LineString],
+) -> list[float]:
+    cx, cy = center
+    bearings: list[float] = []
+    if _dist_xy(center, core_xy) > MIN_BRIDGE_LEN_M:
+        bearings.append(atan2(core_xy[1] - cy, core_xy[0] - cx))
+    for arc in arcs:
+        arc_coords = [(float(c[0]), float(c[1])) for c in arc.coords]
+        if not _is_closed_coords(arc_coords):
+            for frac in (0.10, 0.90):
+                ep = arc.interpolate(frac, normalized=True)
+                bearings.append(atan2(float(ep.y) - cy, float(ep.x) - cx))
+    bearings.extend(
+        atan2(fy - cy, fx - cx)
+        for fx, fy in focus_points
+        if _dist_xy(center, (fx, fy)) > radius * 0.5
     )
+    base_ang = bearings[0] if bearings else 0.0
+    bearings.extend(base_ang + idx * pi * 0.25 for idx in range(8))
+    return bearings
+
+
+def _wonder_perimeter_terminals(
+    dest: CityDestination,
+    work: CityWork,
+    reserves_wall: tuple[ReservePlan, float],
+    survey: _GridSurvey,
+    focus_points: tuple[XY, ...],
+) -> list[_Terminal]:
+    """Select 2-4 angularly spaced dry perimeter gate terminals around a Wonder district."""
+    reserves, wall_outer_m = reserves_wall
+    work_poly = _largest_polygon(work.geometry)
+    if work_poly is None:
+        return []
+    arcs = _reserve_landward_arcs(
+        work, work_poly, reserves, survey, _promenade_spec(work, wall_outer_m)
+    )
+    if not arcs:
+        return []
+
+    rep = work_poly.centroid
+    center: XY = (float(rep.x), float(rep.y))
+    radius = sqrt(float(work_poly.area) / pi)
+    bearings = _wonder_candidate_bearings(center, radius, survey.core_xy, focus_points, arcs)
+
+    arc_union = union(arcs)
+    ray_reach = max(radius * 2.4, survey.grid.step * 4.0)
+    max_snap = max(survey.grid.step * 2.6, 80.0)
+    min_sep = max(survey.grid.step * 2.2, radius * WONDER_GATE_MIN_SEP_SHARE)
+    base_attract = WONDER_ATTRACT_BASE + dest.influence_m / CIVIC_INFLUENCE_NORM_M
+
+    chosen: list[tuple[float, int, XY]] = []
+    for angle in bearings:
+        if len(chosen) >= WONDER_GATE_MAX_COUNT:
+            break
+        if any(
+            _angle_diff(angle, prev_ang) < WONDER_GATE_MIN_ANGLE_RAD for prev_ang, _, _ in chosen
+        ):
+            continue
+        target = Point(center[0] + ray_reach * cos(angle), center[1] + ray_reach * sin(angle))
+        rim_pt = nearest_points(arc_union, target)[0]
+        rim_xy: XY = (float(rim_pt.x), float(rim_pt.y))
+        cell = _nearest_dry_cell(survey, rim_xy)
+        if cell is None:
+            continue
+        cell_xy = survey.cell_xy(cell)
+        if _dist_xy(rim_xy, cell_xy) > max_snap or any(
+            cell == prev_cell or _dist_xy(cell_xy, prev_xy) < min_sep
+            for _, prev_cell, prev_xy in chosen
+        ):
+            continue
+        chosen.append((angle, cell, cell_xy))
+
+    return [
+        _Terminal(
+            cell=cell,
+            point=cell_xy,
+            attract=base_attract * (1.0 if idx == 0 else 0.90),
+            is_civic=True,
+            destination_id=dest.id,
+        )
+        for idx, (_, cell, cell_xy) in enumerate(chosen)
+    ]
 
 
 def _perimeter_gate_xy(reserve_geom: Geometry, core_xy: XY) -> XY:
@@ -1816,19 +2037,40 @@ def _route_tier1_backbone(
     terminals: list[_Terminal],
     state: _NetworkState,
 ) -> None:
-    built_cells: set[int] = {terminals[0].cell}
+    # Group multi-gate Wonder terminals so the perimeter promenade acts as their ring link
+    # instead of building a redundant jagged grid loop 20 m outside the Wonder rim.
+    dest_groups: dict[UUID, list[int]] = defaultdict(list)
+    for term in terminals:
+        if term.destination_id is not None and term.is_civic:
+            dest_groups[term.destination_id].append(term.cell)
+    promenade_groups = {
+        dest_id: tuple(cells)
+        for dest_id, cells in dest_groups.items()
+        if len(cells) >= PROMENADE_MIN_GROUP_SIZE
+    }
+    for group in promenade_groups.values():
+        state.add_virtual_ring(group)
+
+    def _activate_group(term: _Terminal, built: set[int]) -> None:
+        built.add(term.cell)
+        if term.destination_id is not None and term.destination_id in promenade_groups:
+            built.update(promenade_groups[term.destination_id])
+
+    built_cells: set[int] = set()
+    _activate_group(terminals[0], built_cells)
     for term in terminals[1:]:
+        if term.cell in built_cells:
+            continue
         dist, pred = _single_source_dijkstra(graph.sharing_matrix(survey, state), term.cell)
         best_target = _cheapest_target(dist, built_cells)
         if best_target is None:
-            built_cells.add(term.cell)
+            _activate_group(term, built_cells)
             continue
         path = _reconstruct_path(pred, term.cell, best_target)
         if len(path) >= MIN_POLY_POINTS:
             state.commit_path(path, term.attract, tier=1, civic=term.is_civic)
             built_cells.update(path)
-        else:
-            built_cells.add(term.cell)
+        _activate_group(term, built_cells)
 
 
 def _route_tier2_collectors(
@@ -1860,6 +2102,8 @@ def _route_tier2_collectors(
                 continue
             seen_pairs.add(pair)
             term_b = terminals[idx_b]
+            if term_a.destination_id is not None and term_a.destination_id == term_b.destination_id:
+                continue
             traffic = (term_a.attract + term_b.attract) * COLLECTOR_TRAFFIC_SHARE
             _try_loop_link(
                 survey,
@@ -2123,7 +2367,7 @@ def _find_junctions(
     state: _NetworkState,
     terminal_cells: frozenset[int],
 ) -> set[int]:
-    junctions: set[int] = set(terminal_cells)
+    junctions: set[int] = {cell for cell in terminal_cells if cell in adj}
     for cell, neighbors in adj.items():
         if len(neighbors) != DEGREE_PASS_THROUGH:
             junctions.add(cell)
@@ -2322,6 +2566,707 @@ def _line_crosses_sheer_cliff(line: LineString, survey: _GridSurvey) -> bool:
         if bool(survey.sheer_cliff_mask.item(row, col)):
             return True
     return False
+
+
+def _largest_polygon(geom: Geometry) -> Polygon | None:
+    polys = [poly for poly in polygons(geom) if not poly.is_empty and float(poly.area) > 0.0]
+    return max(polys, key=lambda poly: float(poly.area)) if polys else None
+
+
+def _promenade_spec(work: CityWork, wall_outer_m: float = 0.0) -> _PromenadeSpec:
+    if work.kind is WorkKind.MONUMENT:
+        half_w = WONDER_PROMENADE_WIDTH_M * 0.5
+        if wall_outer_m > 0.0:
+            offset_m = wall_outer_m + half_w - WONDER_PROMENADE_SEAL_M
+            min_offset_m = wall_outer_m + half_w - 0.30
+            max_offset_m = wall_outer_m + half_w - 0.02
+        else:
+            offset_m = half_w - WONDER_PROMENADE_UNWALLED_SEAL_M
+            min_offset_m = half_w - 0.12
+            max_offset_m = half_w - 0.02
+        return _PromenadeSpec(
+            offset_m=offset_m,
+            min_offset_m=min_offset_m,
+            max_offset_m=max_offset_m,
+            width_m=WONDER_PROMENADE_WIDTH_M,
+            strength=WONDER_PROMENADE_STRENGTH,
+            max_connections=WONDER_GATE_MAX_COUNT,
+            is_wonder=True,
+            cause="Wonder perimeter promenade",
+        )
+    half_w = RESERVE_PROMENADE_WIDTH_M * 0.5
+    return _PromenadeSpec(
+        offset_m=half_w - RESERVE_PROMENADE_SEAL_M,
+        min_offset_m=half_w - 0.30,
+        max_offset_m=half_w - 0.01,
+        width_m=RESERVE_PROMENADE_WIDTH_M,
+        strength=RESERVE_PROMENADE_STRENGTH,
+        max_connections=RESERVE_MAX_CONNECTIONS,
+        is_wonder=False,
+        cause="Reserve perimeter promenade",
+    )
+
+
+def _eligible_promenade_reserves(reserves: ReservePlan, step_m: float) -> list[CityWork]:
+    min_reserve_area = max(
+        SUBSTANTIAL_RESERVE_MIN_AREA_M2, SUBSTANTIAL_RESERVE_CELL_MULT * step_m * step_m
+    )
+    rank = {WorkKind.MONUMENT: 0, WorkKind.RESERVATION: 1, WorkKind.PARK: 2}
+    eligible: list[CityWork] = []
+    for work in reserves.works:
+        if work.kind not in rank or work.geometry.is_empty:
+            continue
+        poly_area = float(work.geometry.area)
+        min_area = (
+            WONDER_MIN_PROMENADE_AREA_M2 if work.kind is WorkKind.MONUMENT else min_reserve_area
+        )
+        if poly_area >= min_area:
+            eligible.append(work)
+    eligible.sort(key=lambda w: (rank[w.kind], -float(w.geometry.area), str(w.id)))
+    return eligible
+
+
+def _other_reserves_union(work: CityWork, reserves: ReservePlan) -> Geometry:
+    others = [
+        other.geometry
+        for other in reserves.works
+        if other.id != work.id and not other.geometry.is_empty
+    ]
+    return area(union(others)) if others else Polygon()
+
+
+def _extract_lines(geom: Geometry) -> list[LineString]:
+    if geom.is_empty:
+        return []
+    if isinstance(geom, LineString):
+        return [geom] if float(geom.length) > 0.0 else []
+    if isinstance(geom, MultiLineString):
+        return [part for part in geom.geoms if float(part.length) > 0.0]
+    return [
+        part
+        for part in parts(geo.get_parts(geom))
+        if isinstance(part, LineString) and float(part.length) > 0.0
+    ]
+
+
+def _merge_promenade_lines(lines: list[LineString]) -> list[LineString]:
+    if len(lines) <= 1:
+        return lines
+    return _extract_lines(linemerge(lines))
+
+
+def _filter_promenade_cliffs(line: LineString, survey: _GridSurvey) -> list[LineString]:
+    if not survey.has_sheer_cliff or survey.glacier_regime is GlacierRegime.SUBGLACIAL:
+        return [line]
+    length = float(line.length)
+    if length <= MIN_BRIDGE_LEN_M:
+        return []
+    grid = survey.grid
+    step = grid.step
+    samples = max(2, ceil(length / max(0.5 * step, 1.0)))
+    x0 = float(grid.x.item(0))
+    y0 = float(grid.y.item(0))
+    rows, cols = survey.shape
+    pts = [
+        (float(p.x), float(p.y))
+        for p in (line.interpolate(i / samples, normalized=True) for i in range(samples + 1))
+    ]
+    runs: list[LineString] = []
+    cur: list[XY] = []
+    for a, b in pairwise(pts):
+        mx = 0.5 * (a[0] + b[0])
+        my = 0.5 * (a[1] + b[1])
+        col = min(max(round((mx - x0) / step), 0), cols - 1)
+        row = min(max(round((my - y0) / step), 0), rows - 1)
+        if not bool(survey.sheer_cliff_mask.item(row, col)):
+            if not cur:
+                cur.append(a)
+            cur.append(b)
+        else:
+            if len(cur) >= MIN_POLY_POINTS:
+                runs.append(LineString(cur))
+            cur = []
+    if len(cur) >= MIN_POLY_POINTS:
+        runs.append(LineString(cur))
+    return runs
+
+
+def _reserve_landward_arcs(
+    work: CityWork,
+    work_poly: Polygon,
+    reserves: ReservePlan,
+    survey: _GridSurvey,
+    spec: _PromenadeSpec,
+) -> list[LineString]:
+    """Trace developed landward boundary arcs around `work_poly`, excluding water/cliffs/exclusions."""
+    outer = work_poly.buffer(spec.offset_m, join_style="round", quad_segs=10)
+    outer_poly = _largest_polygon(outer)
+    if outer_poly is None:
+        return []
+    ring: Geometry = LineString(outer_poly.exterior.coords)
+    ring = ring.intersection(survey.body_geom.buffer(0.5))
+    if ring.is_empty:
+        return []
+
+    half_w = spec.width_m * 0.5
+    blockers: list[Geometry] = []
+    if not survey.water_union.is_empty:
+        blockers.append(survey.water_union.buffer(half_w + 1.0))
+    if not survey.hard_exclusion_geom.is_empty:
+        blockers.append(survey.hard_exclusion_geom.buffer(half_w + 1.0))
+    other_res = _other_reserves_union(work, reserves)
+    if not other_res.is_empty:
+        blockers.append(other_res.buffer(1.0))
+    if blockers:
+        ring = ring.difference(union(blockers))
+
+    raw_segs = _merge_promenade_lines(_extract_lines(ring))
+    dry_segs: list[LineString] = []
+    for seg in raw_segs:
+        dry_segs.extend(_filter_promenade_cliffs(seg, survey))
+
+    min_len = max(PROMENADE_MIN_ARC_M, survey.grid.step * 0.8)
+    merged = [seg for seg in _merge_promenade_lines(dry_segs) if float(seg.length) >= min_len]
+    return [
+        _smooth_promenade_line(seg, work_poly, spec, other_res, survey)
+        for seg in merged
+        if float(seg.length) >= min_len
+    ]
+
+
+def _is_closed_coords(pts: list[XY]) -> bool:
+    return (
+        len(pts) >= MIN_CHAIKIN_TRIM_LEN and _dist_xy(pts[0], pts[-1]) <= PROMENADE_RING_CLOSURE_M
+    )
+
+
+def _chaikin_promenade_step(pts: list[XY], cut: float, *, closed: bool) -> list[XY]:
+    keep = 1.0 - cut
+    if closed:
+        ring = pts[:-1] if _dist_xy(pts[0], pts[-1]) <= PROMENADE_RING_CLOSURE_M else pts
+        out: list[XY] = []
+        n = len(ring)
+        for i in range(n):
+            a = ring[i]
+            b = ring[(i + 1) % n]
+            out.append((keep * a[0] + cut * b[0], keep * a[1] + cut * b[1]))
+            out.append((cut * a[0] + keep * b[0], cut * a[1] + keep * b[1]))
+        out.append(out[0])
+        return out
+    return _chaikin_step(pts, cut)
+
+
+def _soften_sharp_corners(pts: list[XY], max_fillet_m: float, *, closed: bool) -> list[XY]:
+    """Fillet any remaining sharp corner (> ~56 deg) with a compact clearance-safe bevel."""
+    if len(pts) < MIN_SMOOTH_POINTS:
+        return pts
+    work = (
+        pts[:-1] if closed and _dist_xy(pts[0], pts[-1]) <= PROMENADE_RING_CLOSURE_M else list(pts)
+    )
+    n = len(work)
+    if n < MIN_SMOOTH_POINTS:
+        return pts
+    out: list[XY] = []
+    for idx in range(n):
+        if not closed and idx in (0, n - 1):
+            out.append(work[idx])
+            continue
+        prev_pt = work[(idx - 1) % n]
+        cur_pt = work[idx]
+        next_pt = work[(idx + 1) % n]
+        ax, ay = cur_pt[0] - prev_pt[0], cur_pt[1] - prev_pt[1]
+        bx, by = next_pt[0] - cur_pt[0], next_pt[1] - cur_pt[1]
+        la, lb = hypot(ax, ay), hypot(bx, by)
+        if la < PROMENADE_VEC_EPS or lb < PROMENADE_VEC_EPS:
+            out.append(cur_pt)
+            continue
+        cos_t = (ax * bx + ay * by) / (la * lb)
+        if cos_t < PROMENADE_MAX_TURN_COS:
+            fillet = min(max_fillet_m, 0.30 * min(la, lb))
+            ta = fillet / la
+            tb = fillet / lb
+            out.append((cur_pt[0] - ax * ta, cur_pt[1] - ay * ta))
+            out.append((cur_pt[0] + bx * tb, cur_pt[1] + by * tb))
+        else:
+            out.append(cur_pt)
+    if closed and out:
+        out.append(out[0])
+    return out
+
+
+def _crosses_geometry(line: LineString, geom: Geometry, tol_m: float) -> bool:
+    return not geom.is_empty and float(line.intersection(geom).length) > tol_m
+
+
+def _is_dry_clear(line: LineString, survey: _GridSurvey, tol_m: float) -> bool:
+    if _crosses_geometry(line, survey.water_union, tol_m):
+        return False
+    return survey.hard_exclusion_geom.is_empty or not survey.hard_exclusion_geom.intersects(line)
+
+
+def _promenade_line_valid(
+    line: LineString,
+    bounds_geoms: tuple[Polygon, Geometry],
+    spec: _PromenadeSpec,
+    survey: _GridSurvey,
+    *,
+    fillet_slack_m: float = 0.0,
+) -> bool:
+    work_poly, other_res = bounds_geoms
+    if line.is_empty or float(line.length) <= MIN_BRIDGE_LEN_M or not line.is_simple:
+        return False
+    if not _is_dry_clear(line, survey, PROMENADE_CLEAR_TOL_M) or _line_crosses_sheer_cliff(
+        line, survey
+    ):
+        return False
+    inner_guard = work_poly.buffer(spec.min_offset_m) if spec.is_wonder else work_poly
+    if _crosses_geometry(line, inner_guard, PROMENADE_CLEAR_TOL_M) or _crosses_geometry(
+        line, other_res, PROMENADE_OTHER_TOL_M
+    ):
+        return False
+    return bool(work_poly.buffer(spec.max_offset_m + fillet_slack_m).covers(line))
+
+
+def _simplify_promenade_pts(
+    line: LineString,
+    pts: list[XY],
+    bounds_geoms: tuple[Polygon, Geometry],
+    spec: _PromenadeSpec,
+    survey: _GridSurvey,
+) -> list[XY]:
+    closed = _is_closed_coords(pts)
+    tol = min(
+        PROMENADE_SIMPLIFY_MAX_M,
+        spec.offset_m * 0.24,
+        max(PROMENADE_SIMPLIFY_MIN_M * 0.4, survey.grid.step * PROMENADE_SIMPLIFY_STEP_SHARE),
+    )
+    simp = line.simplify(tol, preserve_topology=True)
+    if not isinstance(simp, LineString) or len(simp.coords) < MIN_SMOOTH_POINTS:
+        return pts
+    simp_pts = [(float(c[0]), float(c[1])) for c in simp.coords]
+    if closed and not _is_closed_coords(simp_pts):
+        simp_pts.append(simp_pts[0])
+    return (
+        simp_pts if _promenade_line_valid(LineString(simp_pts), bounds_geoms, spec, survey) else pts
+    )
+
+
+def _smooth_promenade_line(
+    line: LineString,
+    work_poly: Polygon,
+    spec: _PromenadeSpec,
+    other_res: Geometry,
+    survey: _GridSurvey,
+) -> LineString:
+    pts = [(float(c[0]), float(c[1])) for c in line.coords]
+    if len(pts) <= MIN_SMOOTH_POINTS:
+        return line
+    bounds_geoms = (work_poly, other_res)
+    closed = _is_closed_coords(pts)
+    pts = _simplify_promenade_pts(line, pts, bounds_geoms, spec, survey)
+
+    for _ in range(2):
+        cand_pts = _chaikin_promenade_step(pts, PROMENADE_CHAIKIN_CUT, closed=closed)
+        if _promenade_line_valid(LineString(cand_pts), bounds_geoms, spec, survey):
+            pts = cand_pts
+        else:
+            break
+
+    max_fillet_m = min(PROMENADE_FILLET_MAX_M, spec.offset_m * 0.45)
+    for _ in range(3):
+        filleted = _soften_sharp_corners(pts, max_fillet_m, closed=closed)
+        if len(filleted) == len(pts):
+            break
+        if _promenade_line_valid(
+            LineString(filleted),
+            bounds_geoms,
+            spec,
+            survey,
+            fillet_slack_m=PROMENADE_FILLET_SLACK_M,
+        ):
+            pts = filleted
+        else:
+            break
+    return LineString(pts)
+
+
+def _connector_clear(
+    chord: LineString,
+    work_poly: Polygon,
+    other_res: Geometry,
+    survey: _GridSurvey,
+) -> bool:
+    if float(chord.length) <= PROMENADE_MIN_CHORD_M:
+        return True
+    if not _is_dry_clear(chord, survey, PROMENADE_CLEAR_TOL_M):
+        return False
+    if _crosses_geometry(chord, other_res, PROMENADE_OTHER_TOL_M) or _crosses_geometry(
+        chord, work_poly, PROMENADE_OTHER_TOL_M
+    ):
+        return False
+    return not _line_crosses_sheer_cliff(chord, survey)
+
+
+def _chord_crosses_network(
+    chord: LineString,
+    source_road_id: UUID,
+    existing_roads: list[CityWork],
+    arcs: list[LineString],
+) -> bool:
+    """True when the interior of `chord` crosses another road or promenade arc unsplit."""
+    length = float(chord.length)
+    if length <= PROMENADE_OTHER_TOL_M:
+        return False
+    trim = min(PROMENADE_TRIM_MAX_M, 0.15 * length)
+    inner = substring(chord, trim, length - trim)
+    if inner.is_empty:
+        return False
+    if any(
+        other.id != source_road_id
+        and not other.geometry.is_empty
+        and inner.intersects(other.geometry)
+        for other in existing_roads
+    ):
+        return True
+    return any(inner.intersects(arc) for arc in arcs)
+
+
+def _promenade_connection_candidates(
+    arcs: list[LineString],
+    existing_roads: list[CityWork],
+    bounds_geoms: tuple[Polygon, Geometry],
+    search_reach: float,
+    survey: _GridSurvey,
+) -> list[tuple[float, float, int, XY, XY, float]]:
+    """Gather `(priority_key, dist, arc_idx, road_pt, prom_pt, road_width)` dry connectors."""
+    work_poly, other_res = bounds_geoms
+    candidates: list[tuple[float, float, int, XY, XY, float]] = []
+    for road in existing_roads:
+        if road.geometry.is_empty:
+            continue
+        for arc_idx, arc in enumerate(arcs):
+            dist = float(road.geometry.distance(arc))
+            if dist > search_reach:
+                continue
+            r_pt, p_pt = nearest_points(road.geometry, arc)
+            r_xy: XY = (float(r_pt.x), float(r_pt.y))
+            p_xy: XY = (float(p_pt.x), float(p_pt.y))
+            chord = LineString([r_xy, p_xy])
+            if dist > PROMENADE_CONNECT_EPS_M and (
+                not _connector_clear(chord, work_poly, other_res, survey)
+                or _chord_crosses_network(chord, road.id, existing_roads, arcs)
+            ):
+                continue
+            prio = -road.width_m - 2.0 * road.strength + 0.04 * dist
+            candidates.append((prio, dist, arc_idx, r_xy, p_xy, road.width_m))
+    candidates.sort(key=lambda row: (row[0], row[1], row[2]))
+    return candidates
+
+
+def _backfill_promenade_connections(
+    candidates: list[tuple[float, float, int, XY, XY, float]],
+    selected: list[tuple[int, XY, XY, float]],
+    *,
+    is_wonder: bool,
+) -> None:
+    connected_arcs = {item[0] for item in selected}
+    for _, _, arc_idx, r_xy, p_xy, r_width in candidates:
+        if arc_idx not in connected_arcs:
+            selected.append((arc_idx, r_xy, p_xy, r_width))
+            connected_arcs.add(arc_idx)
+    if not is_wonder or len(selected) >= WONDER_GATE_MIN_COUNT:
+        return
+    min_relaxed = PROMENADE_JUNCTION_SEP_MIN_M * 0.65
+    for _, _, arc_idx, r_xy, p_xy, r_width in candidates:
+        if len(selected) >= WONDER_GATE_MIN_COUNT:
+            break
+        if all(_dist_xy(p_xy, prev[2]) >= min_relaxed for prev in selected):
+            selected.append((arc_idx, r_xy, p_xy, r_width))
+
+
+def _select_promenade_connections(
+    bounds_geoms: tuple[Polygon, Geometry],
+    arcs: list[LineString],
+    existing_roads: list[CityWork],
+    spec: _PromenadeSpec,
+    survey: _GridSurvey,
+) -> list[tuple[int, XY, XY, float]]:
+    """Choose well-spaced dry arterial connections linking `arcs` into `existing_roads`."""
+    work_poly, _ = bounds_geoms
+    primary_reach = max(PROMENADE_CONNECT_MIN_M, survey.grid.step * PROMENADE_CONNECT_STEPS)
+    wonder_reach = max(
+        PROMENADE_WONDER_SEARCH_MIN_M, survey.grid.step * PROMENADE_WONDER_SEARCH_STEPS
+    )
+    candidates = _promenade_connection_candidates(
+        arcs, existing_roads, bounds_geoms, primary_reach, survey
+    )
+    if spec.is_wonder and len(candidates) < WONDER_GATE_MIN_COUNT:
+        candidates = _promenade_connection_candidates(
+            arcs, existing_roads, bounds_geoms, wonder_reach, survey
+        )
+    if not candidates:
+        return []
+
+    rep = work_poly.centroid
+    cx, cy = float(rep.x), float(rep.y)
+    radius = sqrt(float(work_poly.area) / pi)
+    min_sep = max(PROMENADE_JUNCTION_SEP_MIN_M, radius * (0.45 if spec.is_wonder else 0.55))
+
+    selected: list[tuple[int, XY, XY, float]] = []
+    used_angles: list[float] = []
+    for _, _, arc_idx, r_xy, p_xy, r_width in candidates:
+        if len(selected) >= spec.max_connections:
+            break
+        ang = atan2(p_xy[1] - cy, p_xy[0] - cx)
+        too_close = any(_dist_xy(p_xy, prev[2]) < min_sep for prev in selected)
+        too_narrow = spec.is_wonder and any(
+            _angle_diff(ang, prev_ang) < WONDER_GATE_MIN_ANGLE_RAD * 0.75
+            for prev_ang in used_angles
+        )
+        if too_close or too_narrow:
+            continue
+        selected.append((arc_idx, r_xy, p_xy, r_width))
+        used_angles.append(ang)
+
+    _backfill_promenade_connections(candidates, selected, is_wonder=spec.is_wonder)
+    return selected
+
+
+def _join_ring_wrap(tail: Geometry, head: Geometry) -> LineString | None:
+    wrap_pts: list[XY] = []
+    if isinstance(tail, LineString):
+        wrap_pts.extend((float(c[0]), float(c[1])) for c in tail.coords)
+    if isinstance(head, LineString):
+        head_pts = [(float(c[0]), float(c[1])) for c in head.coords]
+        if wrap_pts and head_pts and _dist_xy(wrap_pts[-1], head_pts[0]) <= PROMENADE_SEAM_EPS_M:
+            head_pts = head_pts[1:]
+        wrap_pts.extend(head_pts)
+    if len(wrap_pts) < MIN_POLY_POINTS:
+        return None
+    wrap = LineString(wrap_pts)
+    return wrap if float(wrap.length) > MIN_BRIDGE_LEN_M else None
+
+
+def _split_closed_ring(arc: LineString, dedup: list[float], length: float) -> list[LineString]:
+    if not dedup:
+        return [arc]
+    cuts = sorted((dedup[0], (dedup[0] + 0.5 * length) % length)) if len(dedup) == 1 else dedup
+    pieces: list[LineString] = []
+    for a, b in pairwise(cuts):
+        seg = substring(arc, a, b)
+        if isinstance(seg, LineString) and float(seg.length) > MIN_BRIDGE_LEN_M:
+            pieces.append(seg)
+    wrap = _join_ring_wrap(substring(arc, cuts[-1], length), substring(arc, 0.0, cuts[0]))
+    if wrap is not None:
+        pieces.append(wrap)
+    return pieces or [arc]
+
+
+def _split_arc_at_points(arc: LineString, pts: list[XY]) -> list[LineString]:
+    """Split an open or closed promenade polyline at `pts`, trimming open dead-end stubs."""
+    length = float(arc.length)
+    if length <= MIN_BRIDGE_LEN_M or not pts:
+        return [arc]
+    coords = [(float(c[0]), float(c[1])) for c in arc.coords]
+    closed = _is_closed_coords(coords)
+
+    raw_dists = sorted(float(arc.project(Point(px, py))) for px, py in pts)
+    dedup: list[float] = []
+    for d in raw_dists:
+        d_clamped = d % length if closed else min(max(d, 0.0), length)
+        if not dedup or abs(d_clamped - dedup[-1]) > PROMENADE_SPLIT_DEDUP_M:
+            dedup.append(d_clamped)
+    if (
+        closed
+        and len(dedup) >= MIN_POLY_POINTS
+        and (length - dedup[-1] + dedup[0]) <= PROMENADE_SPLIT_DEDUP_M
+    ):
+        dedup.pop()
+
+    if closed:
+        return _split_closed_ring(arc, dedup, length)
+
+    # On open partial arcs cut by water/cliffs, trim dangling dead-end tails beyond the
+    # outermost connected junctions whenever at least 2 junctions span the arc.
+    if len(dedup) >= MIN_POLY_POINTS:
+        span_cuts = dedup
+    else:
+        cuts = [d for d in dedup if PROMENADE_SPLIT_DEDUP_M < d < length - PROMENADE_SPLIT_DEDUP_M]
+        span_cuts = [0.0, *cuts, length] if cuts else [0.0, length]
+    pieces = [
+        seg
+        for a, b in pairwise(span_cuts)
+        if isinstance((seg := substring(arc, a, b)), LineString)
+        and float(seg.length) > MIN_BRIDGE_LEN_M
+    ]
+    return pieces or [arc]
+
+
+def _emit_promenade_connector(
+    work: CityWork,
+    work_poly: Polygon,
+    conn: tuple[int, XY, XY, float],
+    spec: _PromenadeSpec,
+    context: tuple[Geometry, _GridSurvey, UUID, int],
+) -> list[CityWork]:
+    """Emit planar approach connector `[r_xy, p_xy]` and separate Wonder gate `[p_xy, rim_xy]`."""
+    _, r_xy, p_xy, r_width = conn
+    other_res, survey, settlement_id, conn_idx = context
+    out: list[CityWork] = []
+    conn_len = _dist_xy(r_xy, p_xy)
+    conn_width = (
+        max(spec.width_m, min(r_width, WONDER_PROMENADE_WIDTH_M + 2.0))
+        if spec.is_wonder
+        else min(spec.width_m, max(COLLECTOR_WIDTH_BASE_M, r_width * 0.85))
+    )
+    conn_name = "Civic approach" if spec.is_wonder else "Collector"
+
+    if conn_len > PROMENADE_EMIT_CONNECTOR_MIN_M:
+        out.append(
+            CityWork(
+                id=identity(work.id, f"urban.promenade.conn.{conn_idx}"),
+                settlement_id=settlement_id,
+                kind=WorkKind.PRINCIPAL_WAY,
+                name=conn_name,
+                geometry=LineString([r_xy, p_xy]),
+                width_m=conn_width,
+                strength=spec.strength,
+                destination_id=work.destination_id,
+                causes=(
+                    "Wonder processional approach"
+                    if spec.is_wonder
+                    else "Reserve promenade connector",
+                ),
+            )
+        )
+
+    if spec.is_wonder:
+        rim_pt = nearest_points(work_poly.boundary, Point(p_xy[0], p_xy[1]))[0]
+        rim_xy: XY = (float(rim_pt.x), float(rim_pt.y))
+        if _dist_xy(p_xy, rim_xy) > PROMENADE_OTHER_TOL_M and _connector_clear(
+            LineString([p_xy, rim_xy]), Polygon(), other_res, survey
+        ):
+            out.append(
+                CityWork(
+                    id=identity(work.id, f"urban.promenade.gate.{conn_idx}"),
+                    settlement_id=settlement_id,
+                    kind=WorkKind.PRINCIPAL_WAY,
+                    name="Civic approach",
+                    geometry=LineString([p_xy, rim_xy]),
+                    width_m=spec.width_m,
+                    strength=spec.strength,
+                    destination_id=work.destination_id,
+                    causes=("Wonder processional gate threshold",),
+                )
+            )
+    return out
+
+
+def _road_arc_intersections(arc: LineString, existing_roads: list[CityWork]) -> list[XY]:
+    pts: list[XY] = []
+    for road in existing_roads:
+        if road.geometry.is_empty or not arc.intersects(road.geometry):
+            continue
+        hit = arc.intersection(road.geometry)
+        for part in parts(geo.get_parts(hit)):
+            if isinstance(part, Point):
+                pts.append((float(part.x), float(part.y)))
+            elif isinstance(part, LineString) and float(part.length) > 0.0:
+                mid = part.interpolate(0.5, normalized=True)
+                pts.append((float(mid.x), float(mid.y)))
+    return pts
+
+
+def _build_one_reserve_promenade(
+    work: CityWork,
+    reserves_wall: tuple[ReservePlan, dict[UUID, float]],
+    existing_roads: list[CityWork],
+    survey: _GridSurvey,
+    settlement_id: UUID,
+) -> tuple[list[CityWork], list[XY]]:
+    reserves, wall_outer_by_dest = reserves_wall
+    work_poly = _largest_polygon(work.geometry)
+    if work_poly is None:
+        return [], []
+    wall_outer_m = (
+        wall_outer_by_dest.get(work.destination_id, 0.0) if work.destination_id is not None else 0.0
+    )
+    spec = _promenade_spec(work, wall_outer_m)
+    arcs = _reserve_landward_arcs(work, work_poly, reserves, survey, spec)
+    if not arcs:
+        return [], []
+    other_res = _other_reserves_union(work, reserves)
+    connections = _select_promenade_connections(
+        (work_poly, other_res), arcs, existing_roads, spec, survey
+    )
+    if not connections:
+        return [], []
+
+    emitted: list[CityWork] = []
+    junctions: list[XY] = []
+    pts_by_arc: dict[int, list[XY]] = defaultdict(list)
+    for conn_idx, conn in enumerate(connections):
+        arc_idx, _, p_xy, _ = conn
+        pts_by_arc[arc_idx].append(p_xy)
+        junctions.append(p_xy)
+        emitted.extend(
+            _emit_promenade_connector(
+                work, work_poly, conn, spec, (other_res, survey, settlement_id, conn_idx)
+            )
+        )
+
+    arc_seq = 0
+    for arc_idx, arc in enumerate(arcs):
+        arc_pts = pts_by_arc.get(arc_idx)
+        if not arc_pts:
+            continue
+        split_pts = [*arc_pts, *_road_arc_intersections(arc, existing_roads)]
+        for piece in _split_arc_at_points(arc, split_pts):
+            emitted.append(
+                CityWork(
+                    id=identity(work.id, f"urban.promenade.arc.{arc_seq}"),
+                    settlement_id=settlement_id,
+                    kind=WorkKind.PRINCIPAL_WAY,
+                    name="Promenade",
+                    geometry=piece,
+                    width_m=spec.width_m,
+                    strength=spec.strength,
+                    destination_id=work.destination_id,
+                    causes=(spec.cause,),
+                )
+            )
+            arc_seq += 1
+    return emitted, junctions
+
+
+def _synthesize_reserve_promenades(
+    survey: _GridSurvey,
+    reserves_wall: tuple[ReservePlan, dict[UUID, float]],
+    base_works: tuple[CityWork, ...],
+    settlement_id: UUID,
+) -> tuple[tuple[CityWork, ...], tuple[XY, ...]]:
+    """Synthesize smooth landward perimeter promenades and processional links for reserves."""
+    reserves, _ = reserves_wall
+    eligible = _eligible_promenade_reserves(reserves, survey.grid.step)
+    existing_roads = [
+        work
+        for work in base_works
+        if work.kind is WorkKind.PRINCIPAL_WAY and not work.geometry.is_empty
+    ]
+    if not eligible or not existing_roads:
+        return (), ()
+
+    emitted: list[CityWork] = []
+    junctions: list[XY] = []
+    for work in eligible:
+        works_add, junc_add = _build_one_reserve_promenade(
+            work, reserves_wall, existing_roads, survey, settlement_id
+        )
+        emitted.extend(works_add)
+        existing_roads.extend(works_add)
+        junctions.extend(junc_add)
+
+    return tuple(emitted), tuple(junctions)
 
 
 __all__ = ["DEFAULT_BRIDGE_SPAN_M", "WaysOptions", "route_ways"]

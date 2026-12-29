@@ -171,7 +171,7 @@ pub fn mark_of(layer_id: &str) -> Option<&'static str> {
         "rivers" | "lakes" | "oceans" | "waterworks" => Some("water"),
         "roads" => Some("way"),
         "plots" => Some("plot"),
-        "structures" | "ruins" => Some("structure"),
+        "structures" | "ruins" | "buildings" => Some("structure"),
         "objects" => Some("object"),
         // Cave shapes mark the underground grid; an entrance marks the surface hex it opens in.
         "caves" | "caveEntrances" => Some("cave"),

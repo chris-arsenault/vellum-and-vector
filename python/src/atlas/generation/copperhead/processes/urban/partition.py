@@ -11,6 +11,7 @@ import numpy as np
 import shapely as geo
 from scipy import ndimage as ndi
 from shapely import LineString, Polygon
+from shapely.ops import nearest_points
 
 from atlas.generation.copperhead.arrays import (
     XY,
@@ -262,6 +263,7 @@ _WAY_LABEL_SUFFIXES: dict[str, str] = {
     "avenue": "Avenue",
     "collector": "Road",
     "principal way": "Way",
+    "promenade": "Promenade",
     "road": "Road",
     "way": "Way",
 }
@@ -274,7 +276,9 @@ _GENERIC_WORK_LABELS: dict[WorkKind, frozenset[str]] = {
     WorkKind.GATE: frozenset({"", "gate", "city gate"}),
     WorkKind.PRINCIPAL_WAY: frozenset({"", *_WAY_LABEL_SUFFIXES}),
     WorkKind.BRIDGE: frozenset({"", "bridge"}),
-    WorkKind.WALL: frozenset({"", "wall", "city wall", "outer wall", "inner wall"}),
+    WorkKind.WALL: frozenset(
+        {"", "wall", "city wall", "outer wall", "inner wall", "precinct wall"}
+    ),
 }
 _DEFAULT_WORK_SUFFIXES: dict[WorkKind, str] = {
     WorkKind.RESERVATION: "Precinct",
@@ -1145,7 +1149,12 @@ def _partition_buildable(
     owners = _run_global_contest(ground, body, planned, (subgrid, terrain, space), options)
     splitter = _FaceSplitter(subgrid, subgrid.owner_grid(owners), planned, space.hard_barrier)
     claims = splitter.split_all(space.buildable)
-    merged = merge_slivers(claims, ground.step_m, float(space.buildable.area))
+    merged = merge_slivers(
+        claims,
+        ground.step_m,
+        float(space.buildable.area),
+        barriers=(space.hard_barrier, space.avoid_geometry),
+    )
     return {planned[idx].id: area(union(parts)) for idx, parts in enumerate(merged) if parts}
 
 
@@ -1317,13 +1326,17 @@ def _plurality_owner(values: Indices) -> int:
 
 
 def merge_slivers(
-    claims: list[list[Polygon]], step_m: float, total_buildable_m2: float
+    claims: list[list[Polygon]],
+    step_m: float,
+    total_buildable_m2: float,
+    barriers: tuple[Geometry, Geometry] | None = None,
 ) -> list[list[Polygon]]:
     """Merge sub-threshold sliver components into their longest-bordering neighbor district."""
     sliver_limit = min(SLIVER_CELL_SHARE * step_m * step_m, SLIVER_BODY_SHARE * total_buildable_m2)
     district_unions: list[Geometry] = [
         area(union(parts)) if parts else Polygon() for parts in claims
     ]
+    barrier_union = _combined_sliver_barrier(barriers)
 
     for owner_idx in range(len(district_unions)):
         current = district_unions[owner_idx]
@@ -1331,12 +1344,21 @@ def merge_slivers(
         if len(comps) <= 1:
             continue
         largest_idx = max(range(len(comps)), key=lambda i: float(comps[i].area))
+        largest_comp = comps[largest_idx]
         kept: list[Polygon] = []
         for comp_idx, comp in enumerate(comps):
             if comp_idx == largest_idx or float(comp.area) >= sliver_limit:
                 kept.append(comp)
                 continue
             neighbor = _longest_border_neighbor(comp, owner_idx, district_unions)
+            if neighbor is None:
+                neighbor = _nearest_adjacent_neighbor(
+                    (comp, largest_comp),
+                    owner_idx,
+                    district_unions,
+                    max(step_m * 0.75, 20.0),
+                    barrier_union,
+                )
             if neighbor is None:
                 kept.append(comp)
             else:
@@ -1349,6 +1371,47 @@ def merge_slivers(
         else []
         for geom in district_unions
     ]
+
+
+def _combined_sliver_barrier(barriers: tuple[Geometry, Geometry] | None) -> Geometry:
+    if barriers is None:
+        return Polygon()
+    parts = [geom for geom in barriers if not geom.is_empty]
+    if not parts:
+        return Polygon()
+    merged = union(parts)
+    if not merged.is_empty:
+        geo.prepare(merged)
+    return merged
+
+
+def _nearest_adjacent_neighbor(
+    self_pair: tuple[Polygon, Polygon],
+    owner_idx: int,
+    district_unions: list[Geometry],
+    max_gap_m: float,
+    barrier_union: Geometry,
+) -> int | None:
+    """Fallback for road-separated slivers: fold into a strictly closer barrier-free district."""
+    comp, self_main = self_pair
+    self_dist = float(comp.distance(self_main))
+    best_idx: int | None = None
+    best_dist = min(self_dist, max_gap_m)
+    check_barrier = not barrier_union.is_empty
+    for idx, geom in enumerate(district_unions):
+        if idx == owner_idx or geom.is_empty:
+            continue
+        dist = float(comp.distance(geom))
+        if dist >= best_dist:
+            continue
+        if check_barrier:
+            p0, p1 = nearest_points(comp, geom)
+            bridge = LineString([(float(p0.x), float(p0.y)), (float(p1.x), float(p1.y))])
+            if float(bridge.length) > 0.0 and barrier_union.intersects(bridge):
+                continue
+        best_dist = dist
+        best_idx = idx
+    return best_idx
 
 
 def _longest_border_neighbor(

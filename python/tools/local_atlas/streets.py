@@ -1,6 +1,7 @@
 """The keys of town, street and city sheets: which symbol each kind of feature takes."""
 
 from dataclasses import dataclass
+from typing import override
 
 from .client import Feature
 from .picture import Canvas
@@ -62,7 +63,28 @@ FARMLAND = Symbol(Layer.FIELD, "#d4c9a5", Wash("#b3a682"))
 YARD = Symbol(Layer.PLOT, "#e7ddbf", LOT)
 GARDEN = Symbol(Layer.PLOT, "#beceaa", LOT)
 MARKET = Symbol(Layer.SQUARE, "#ece2c6", LOT)
+GRASS_SQUARE = Symbol(Layer.PARK, "#a9be8e", PLAIN)
+PAVED_SQUARE = Symbol(Layer.SQUARE, "#ece5cf", LOT)
+_SQUARE_BY_NAME = ByName(
+    "name",
+    {
+        "Common green": GRASS_SQUARE,
+        "Grove clearing": Symbol(Layer.PARK, "#8ead79", PLAIN),
+    },
+    PAVED_SQUARE,
+)
 BUILDINGS = {kind: Symbol(Layer.BUILDING, ink, ROOF) for kind, ink in ROOFS.items()}
+
+
+@dataclass(frozen=True)
+class _SquareEntry(Entry):
+    """Draw grassy public squares as green parks even under cultural proper names."""
+
+    @override
+    def symbol(self, f: Feature) -> Symbol:
+        if f.text("publicSurface") == "grass":
+            return GRASS_SQUARE
+        return _SQUARE_BY_NAME.symbol(f)
 
 
 def ground(ink: str) -> Symbol:
@@ -95,14 +117,7 @@ SHARED: Key = {
         BUILDINGS["house"],
     ),
     "park": Symbol(Layer.PARK, "#a8bd90", PLAIN),
-    "square": ByName(
-        "name",
-        {
-            "Common green": Symbol(Layer.PARK, "#a9be8e", PLAIN),
-            "Grove clearing": Symbol(Layer.PARK, "#8ead79", PLAIN),
-        },
-        Symbol(Layer.SQUARE, "#ece5cf", LOT),
-    ),
+    "square": _SquareEntry(),
     "cityWall": Symbol(Layer.WALL, "#3b2f28", Boundary(8, 2)),
     "cityGate": Symbol(Layer.MARK, "#584335", Landmark(3)),
     "majorWork": Symbol(Layer.MARK, "#1d1d1d", Landmark(14)),
@@ -136,7 +151,7 @@ PLAN: Key = {
         block("#c8c08a"),
     ),
     "district": Symbol(Layer.CITY_DISTRICT, "#334f64", Boundary(1, 1.2)),
-    "millrace": Symbol(Layer.RIVER, WATER, Course(2)),
+    **dict.fromkeys(("millrace", "mill-intake"), Symbol(Layer.RIVER, WATER, Course(2))),
     **dict.fromkeys(("river", "stream", "canal"), Symbol(Layer.RIVER, WATER, Emblem(8))),
     "street": ByText(
         "roadClass",
@@ -176,7 +191,9 @@ REAL_SCALE: Key = {
     ),
     "cityBlock": block("#ddd7be"),
     "district": Symbol(Layer.DISTRICT, "#627679", Boundary(1, 1.2)),
-    "millrace": Symbol(Layer.RIVER, WATER, Surveyed(Course(2), None)),
+    **dict.fromkeys(
+        ("millrace", "mill-intake"), Symbol(Layer.RIVER, WATER, Surveyed(Course(2), None))
+    ),
     **dict.fromkeys(
         ("river", "stream", "canal"), Symbol(Layer.RIVER, WATER, Surveyed(Course(8), None))
     ),
@@ -209,7 +226,9 @@ class Drawn:
 
     def regional(self) -> bool:
         f = self.feature
-        return f.kind in ("road", "trail") or (f.kind == "track" and "from" not in f.attributes)
+        if f.attributes.get("refinedApproach") is True:
+            return False
+        return f.kind == "road" or (f.kind in ("trail", "track") and "from" not in f.attributes)
 
     def draw(self, c: Canvas) -> None:
         self.style.pen.draw(c, self.feature, self.style.ink)

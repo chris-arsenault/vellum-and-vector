@@ -11,8 +11,9 @@ import atlas_native
 import numpy as np
 import shapely as geo
 
-from atlas.generation.copperhead.arrays import Mask
+from atlas.generation.copperhead.arrays import XY, Field, Mask
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
+from atlas.generation.copperhead.catalogues.ecosystems import EVERY
 from atlas.generation.copperhead.catalogues.glaciers import ERODIBILITY
 from atlas.generation.copperhead.catalogues.magic import greenwood, hallowed
 from atlas.generation.copperhead.catalogues.magic.pressure import Seabed
@@ -53,12 +54,23 @@ from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.resources import Resources
 from atlas.generation.copperhead.products.settlements import Settlements
+from atlas.generation.copperhead.products.street import (
+    AccessNetwork,
+    Holdings,
+    LocalWorks,
+    Premises,
+)
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
-from atlas.generation.copperhead.products.urban import CityLayout, CityProgram
+from atlas.generation.copperhead.products.urban import (
+    CityLayout,
+    CityProgram,
+    CityWonder,
+    WorkKind,
+)
 from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
 from atlas.generation.copperhead.scale import Bounds, Scale
-from atlas.generation.copperhead.spatial import union
+from atlas.generation.copperhead.spatial import Geometry, parts, union
 
 from . import (
     biogeography,
@@ -76,6 +88,7 @@ from . import (
     provinces,
     realms,
     settlements,
+    street,
     urban,
     water,
     wonders,
@@ -102,6 +115,18 @@ LEAST_DEMAND_M = 0.05
 BOLD = 0.9
 # Flow of a river that is halfway to feeding and carrying everyone beside it.
 GREAT_M3S = 800.0
+STREET_CONTEXT_MARGIN_M = 180.0
+_WOODLAND_BY_COVER: Field = np.array(
+    [
+        min(1.0, max(0.35, m.traits.shade))
+        if m.dominant == "trees"
+        else min(0.40, 0.40 * m.traits.shade)
+        if m.dominant == "shrubs"
+        else 0.0
+        for m in EVERY.members
+    ],
+    dtype=np.float64,
+)
 
 
 def lattice(scale: Scale) -> Grid:
@@ -169,6 +194,12 @@ def make_substrate(w: World, parent: World | None) -> World:
 
 
 def make_landforms(w: World, parent: World | None) -> World:
+    if (
+        w.is_real_scale
+        and parent is not None
+        and (prior_placed := parent.find(Landforms)) is not None
+    ):
+        return w.adding(prior_placed)
     run = w.run
     roll, pins, controls = run.edits.rolls[2], run.edits.formations, run.controls.landforms
     if parent is None:
@@ -511,6 +542,8 @@ def survey_life(w: World, parent: World | None) -> ecosystems.Inputs:
 
 def make_ecosystems(w: World, parent: World | None) -> World:
     known = parent.find(Ecosystems) if parent else None
+    if w.is_real_scale and known is not None:
+        return w.adding(known)
     return w.adding(ecosystems.develop(survey_life(w, parent), known))
 
 
@@ -536,6 +569,13 @@ def streams(w: World) -> tuple[biogeography.Stream, ...]:
 
 
 def make_biogeography(w: World, parent: World | None) -> World:
+    if (
+        w.is_real_scale
+        and parent is not None
+        and (prior_bio := parent.find(Biogeography)) is not None
+        and (prior_lived := parent.find(LivedIn)) is not None
+    ):
+        return w.adding(prior_bio, prior_lived)
     grid = w.terrain.grid
     x, y = grid.points()
     air, sea = w.snow_temperature(), w.ocean
@@ -574,6 +614,8 @@ def make_biogeography(w: World, parent: World | None) -> World:
 
 
 def make_resources(w: World, parent: World | None) -> World:
+    if w.is_real_scale and parent is not None and (prior := parent.find(Resources)) is not None:
+        return w.adding(prior)
     view = View(w.scale, w.domain, parent.water.period if parent else None)
     grid = w.terrain.grid
     x, y = grid.points()
@@ -650,6 +692,8 @@ def cultural_atlas(w: World) -> Atlas:
 
 
 def make_cultures(w: World, parent: World | None) -> World:
+    if w.is_real_scale and parent is not None and (prior := parent.find(Cultures)) is not None:
+        return w.adding(prior)
     view = View(w.scale, w.domain, parent.period if parent else None)
     if parent and (prior := parent.find(Cultures)):
         return w.adding(cultures.refine(view, prior, cultural_atlas(w), w.seed, w.run.cultures))
@@ -688,6 +732,8 @@ def civilization_survey(
 
 def make_civilization(w: World, parent: World | None) -> World:
     """The field over the towns, roads and realms this map finally has."""
+    if w.is_real_scale and parent is not None and (prior := parent.find(Civilization)) is not None:
+        return w.adding(prior)
     society = civilization.Society(
         w.read(Settlements), w.read(Ways), w.read(Realms), w.read(Cultures)
     )
@@ -699,6 +745,8 @@ def settlement_ground(w: World) -> SettlementGround:
 
 
 def make_settlements(w: World, parent: World | None) -> World:
+    if w.is_real_scale and parent is not None and (prior := parent.find(Settlements)) is not None:
+        return w.adding(prior)
     view = View(w.scale, w.domain, parent.period if parent else None)
     ground = settlement_ground(w)
     if parent and (prior := parent.find(Settlements)):
@@ -746,6 +794,14 @@ def realm_ground(w: World) -> RealmGround:
 
 def make_realms(w: World, parent: World | None) -> World:
     view = View(w.scale, w.domain, parent.period if parent else None)
+    if (
+        w.is_real_scale
+        and parent is not None
+        and (prior_ways := parent.find(Ways)) is not None
+        and (prior_realms := parent.find(Realms)) is not None
+    ):
+        ways_around, realms_around = realm_family.around(view, prior_ways, prior_realms)
+        return w.adding(ways_around, realms_around)
     ground = realm_ground(w)
     if parent and (prior_ways := parent.find(Ways)) and (prior_realms := parent.find(Realms)):
         # Roads are laid over the inherited field, before any of this map's own roads exist.
@@ -872,16 +928,28 @@ def _city_controls(w: World) -> urban.CityRunControls:
     )
 
 
+def _non_empty_city_program(program: CityProgram | None) -> CityProgram | None:
+    return program if program is not None and program.has_content() else None
+
+
+def _non_empty_city_layout(layout: CityLayout | None) -> CityLayout | None:
+    return layout if layout is not None and layout.has_content() else None
+
+
 def make_city_program(w: World, parent: World | None) -> World:
-    del parent
-    if w.run.local != "city":
+    if w.is_real_scale:
+        inherited = _non_empty_city_program(parent.find(CityProgram) if parent else None)
+        return w.adding(inherited if inherited is not None else CityProgram())
+    if not w.is_city:
         return w.adding(CityProgram())
     return w.adding(urban.run_city_program(w.scale.bounds, city_inputs(w), _city_controls(w)))
 
 
 def make_city_layout(w: World, parent: World | None) -> World:
-    del parent
-    if w.run.local != "city":
+    if w.is_real_scale:
+        inherited = _non_empty_city_layout(parent.find(CityLayout) if parent else None)
+        return w.adding(inherited if inherited is not None else CityLayout())
+    if not w.is_city:
         return w.adding(CityLayout())
     program = w.read(CityProgram)
     if not program.bodies:
@@ -889,6 +957,252 @@ def make_city_layout(w: World, parent: World | None) -> World:
     return w.adding(
         urban.run_city_layout(w.scale.bounds, program, city_inputs(w), _city_controls(w))
     )
+
+
+def _height_sampler(w: World) -> Callable[[XY], float]:
+    terrain = w.terrain
+    grid, heights = terrain.grid, terrain.heights
+
+    def sample(xy: XY) -> float:
+        x_arr = np.array([xy[0]], dtype=np.float64)
+        y_arr = np.array([xy[1]], dtype=np.float64)
+        return float(grid.linear(heights, x_arr, y_arr).item(0))
+
+    return sample
+
+
+def _woodland_sampler(w: World) -> Callable[[XY], float]:
+    eco = w.living
+    grid = eco.grid
+    cover = eco.cover
+    safe = np.clip(cover, 0, len(_WOODLAND_BY_COVER) - 1)
+    wood = np.where(cover >= 0, _WOODLAND_BY_COVER[safe], 0.0)
+
+    def sample(xy: XY) -> float:
+        x_arr = np.array([xy[0]], dtype=np.float64)
+        y_arr = np.array([xy[1]], dtype=np.float64)
+        return min(1.0, max(0.0, float(grid.linear(wood, x_arr, y_arr).item(0))))
+
+    return sample
+
+
+def street_wonders(
+    w: World,
+    layout: CityLayout | None = None,
+    selection_geom: Geometry | None = None,
+) -> tuple[CityWonder, ...]:
+    """Collect world-heritage Wonders intersecting the street window or its M5 monument works."""
+    monuments_product = w.find(Monuments)
+    if monuments_product is None:
+        return ()
+    sel = selection_geom if selection_geom is not None else w.selection_geometry
+    mapped_ids: set[UUID] = set()
+    mapped_settlement_ids: set[UUID] = set()
+    if layout is not None:
+        for work in layout.works_of_kind(WorkKind.MONUMENT):
+            if work.geometry.is_empty or not work.geometry.intersects(sel):
+                continue
+            mapped_ids.add(work.id)
+            if work.destination_id is not None:
+                mapped_ids.add(work.destination_id)
+            mapped_settlement_ids.add(work.settlement_id)
+    hits = list(monuments_product.within_bounds(w.scale.bounds, margin_m=STREET_CONTEXT_MARGIN_M))
+    seen: set[UUID] = {subj.domain.id for subj in hits}
+    for subj in monuments_product.places.resolved:
+        mon = subj.domain
+        if mon.id in seen:
+            continue
+        if mon.id in mapped_ids or (
+            mon.settlement_id is not None and mon.settlement_id in mapped_settlement_ids
+        ):
+            seen.add(mon.id)
+            hits.append(subj)
+    return tuple(
+        CityWonder(
+            id=subj.domain.id,
+            kind=subj.domain.kind,
+            name=subj.domain.name,
+            state=subj.domain.state,
+            point=(float(subj.centre.x), float(subj.centre.y)),
+            radius_m=subj.domain.radius_m,
+            craft=subj.domain.craft,
+            origin_culture=subj.domain.origin_culture,
+            causes=subj.domain.causes,
+        )
+        for subj in hits
+    )
+
+
+def _geometry_center(geom: Geometry) -> XY:
+    pt = geom.centroid
+    return (float(pt.x), float(pt.y))
+
+
+def _longest_line(geom: Geometry) -> geo.LineString | None:
+    if isinstance(geom, geo.LineString):
+        return geom
+    lines = [item for item in parts(geo.get_parts(geom)) if isinstance(item, geo.LineString)]
+    return max(lines, key=lambda item: float(item.length)) if lines else None
+
+
+def _street_river_reaches(
+    w: World, height_fn: Callable[[XY], float]
+) -> tuple[street.MillRiverReach, ...]:
+    west, south, east, north = w.scale.bounds
+    pad = STREET_CONTEXT_MARGIN_M
+    scope = geo.box(west - pad, south - pad, east + pad, north + pad)
+    water_net = w.water
+    reaches_out: list[street.MillRiverReach] = []
+    for subj in water_net.rivers.resolved:
+        line = _longest_line(subj.geometry)
+        if line is None or line.is_empty or not line.intersects(scope):
+            continue
+        river = subj.domain
+        width_m, _ = river.dimensions
+        survey = river.survey
+        if survey is not None and survey.level.size >= MIN_GRID_CELLS:
+            stages_m = (float(survey.level.item(0)), float(survey.level.item(-1)))
+        else:
+            start_pt = (float(line.coords[0][0]), float(line.coords[0][1]))
+            end_pt = (float(line.coords[-1][0]), float(line.coords[-1][1]))
+            stages_m = (height_fn(start_pt), height_fn(end_pt))
+        reaches_out.append(
+            street.MillRiverReach(
+                id=subj.id,
+                geometry=line,
+                discharge_m3s=river.discharge,
+                width_m=width_m,
+                stages_m=stages_m,
+                downstream_id=river.downstream,
+                perennial=river.regime == "perennial",
+                pinned=subj.pinned,
+            )
+        )
+    return tuple(reaches_out)
+
+
+def _apply_local_grades(
+    w: World, stage_name: str, grading: AccessNetwork | Premises | LocalWorks
+) -> World:
+    ops = grading.grade_operations()
+    if not ops.operations:
+        return w
+    terrain = w.terrain
+    graded = street.apply_feathered_grading(terrain.grid, terrain.heights, ops)
+    return w.settle(stage_name, Surface(terrain.grid, graded))
+
+
+def make_street_layout(w: World, parent: World | None) -> World:
+    if not w.is_real_scale:
+        return w.adding(AccessNetwork())
+    ci = city_inputs(w)
+    edits = w.run.edits
+    prog = _non_empty_city_program(w.find(CityProgram)) or _non_empty_city_program(
+        parent.find(CityProgram) if parent else None
+    )
+    layout = _non_empty_city_layout(w.find(CityLayout)) or _non_empty_city_layout(
+        parent.find(CityLayout) if parent else None
+    )
+    inputs = street.StreetInputs(
+        physical=ci.physical,
+        social=ci.resolved_social(),
+        magic=ci.magic,
+        selection_bounds=w.scale.bounds,
+        selection_geometry=edits.footprint,
+        city_program=prog,
+        city_layout=layout,
+        controls=w.run.street_layout,
+    )
+    network = street.run_street_layout(inputs, w.seed)
+    return _apply_local_grades(w.adding(network), "street-layout", network)
+
+
+def make_local_holdings(w: World, parent: World | None) -> World:
+    del parent
+    if not w.is_real_scale:
+        return w.adding(Holdings())
+    network = w.read(AccessNetwork)
+    holdings = street.run_local_holdings(
+        network,
+        w.run.local_holdings,
+        w.seed,
+        height_fn=_height_sampler(w),
+    )
+    return w.adding(holdings)
+
+
+def make_premises(w: World, parent: World | None) -> World:
+    if not w.is_real_scale:
+        return w.adding(Premises())
+    network = w.read(AccessNetwork)
+    holdings = w.read(Holdings)
+    prog = _non_empty_city_program(w.find(CityProgram)) or _non_empty_city_program(
+        parent.find(CityProgram) if parent else None
+    )
+    layout = _non_empty_city_layout(w.find(CityLayout)) or _non_empty_city_layout(
+        parent.find(CityLayout) if parent else None
+    )
+    selection_geom = w.selection_geometry
+    monument_works = (
+        tuple(
+            work
+            for work in (
+                *layout.works_of_kind(WorkKind.MONUMENT),
+                *layout.works_of_kind(WorkKind.RESERVATION),
+            )
+            if work.geometry.intersects(selection_geom)
+        )
+        if layout is not None
+        else ()
+    )
+    ctx = street.PremisesContext(
+        height_fn=_height_sampler(w),
+        woodland_fn=_woodland_sampler(w),
+        monument_works=monument_works,
+        wonders=street_wonders(w, layout, selection_geom),
+        major_destinations=prog.destinations if prog is not None else (),
+    )
+    premises_out = street.run_premises(network, holdings, w.run.premises, w.seed, context=ctx)
+    return _apply_local_grades(w.adding(premises_out), "premises", premises_out)
+
+
+def make_local_works(w: World, parent: World | None) -> World:
+    if not w.is_real_scale:
+        return w.adding(LocalWorks())
+    fabric = street.StreetFabric(
+        network=w.read(AccessNetwork),
+        holdings=w.read(Holdings),
+        premises=w.read(Premises),
+    )
+    prog = _non_empty_city_program(w.find(CityProgram)) or _non_empty_city_program(
+        parent.find(CityProgram) if parent else None
+    )
+    layout = _non_empty_city_layout(w.find(CityLayout)) or _non_empty_city_layout(
+        parent.find(CityLayout) if parent else None
+    )
+    height_fn = _height_sampler(w)
+    water_net = w.water
+    walls = tuple(work.geometry for work in layout.works_of_kind(WorkKind.WALL)) if layout else ()
+    gates = (
+        tuple(_geometry_center(work.geometry) for work in layout.works_of_kind(WorkKind.GATE))
+        if layout
+        else ()
+    )
+    parks = tuple(work.geometry for work in layout.works_of_kind(WorkKind.PARK)) if layout else ()
+    selection_geom = w.selection_geometry
+    ctx = street.LocalWorksContext(
+        springs=tuple((float(s.centre.x), float(s.centre.y)) for s in water_net.springs.resolved),
+        cascades=tuple((float(c.centre.x), float(c.centre.y)) for c in water_net.cascades.resolved),
+        river_reaches=_street_river_reaches(w, height_fn),
+        wall_geometries=walls,
+        gate_points=gates,
+        parent_destinations=prog.destinations if prog is not None else (),
+        wonders=street_wonders(w, layout, selection_geom),
+        park_geometries=parks,
+        height_fn=height_fn,
+    )
+    works_out = street.run_local_works(fabric, w.run.local_works, w.seed, context=ctx)
+    return _apply_local_grades(w.adding(works_out), "local-works", works_out)
 
 
 def make_wonders(w: World, parent: World | None) -> World:
@@ -942,6 +1256,10 @@ STAGES = (
     Stage("monuments", (Monuments,), make_monuments),
     Stage("city-program", (CityProgram,), make_city_program),
     Stage("city-layout", (CityLayout,), make_city_layout),
+    Stage("street-layout", (AccessNetwork,), make_street_layout),
+    Stage("local-holdings", (Holdings,), make_local_holdings),
+    Stage("premises", (Premises,), make_premises),
+    Stage("local-works", (LocalWorks,), make_local_works),
     # Keep the finder last so it sees the geography that will be published.
     Stage("natural-wonders", (NaturalWonders,), make_wonders),
 )
@@ -1015,4 +1333,17 @@ def city(
     """Refine a city sheet inside a parent map with urban composition enabled."""
     return generate(
         parent.run.within(bounds, local="city"), parent, through=through, timings=timings
+    )
+
+
+def street_map(
+    parent: World,
+    bounds: Bounds,
+    *,
+    through: str = NAMES[-1],
+    timings: dict[str, float] | None = None,
+) -> World:
+    """Refine a real-scale street sheet inside a parent city or region map."""
+    return generate(
+        parent.run.within(bounds, local="street"), parent, through=through, timings=timings
     )

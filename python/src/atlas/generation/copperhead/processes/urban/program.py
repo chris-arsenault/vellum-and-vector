@@ -128,6 +128,12 @@ APPROACH_HOTSPOT_BOOST = 1.15
 HIGH_GROUND_JITTER = 18.0
 DEFAULT_SITE_JITTER = 110.0
 
+# Authentic monumental precinct radius mapping: r_precinct = base + slope * wonder.radius_m.
+WONDER_PRECINCT_BASE_R_M = 65.0
+WONDER_PRECINCT_RADIUS_SLOPE = 0.24
+WONDER_MONUMENT_AREA_MIN_MULT = 0.55
+WONDER_MONUMENT_AREA_MAX_MULT = 1.15
+
 # Encounter-aware ward, park and destination siting weights.
 ENCOUNTER_SITE_REACH_RATIO = 0.65
 ENCOUNTER_MIN_PROX_WEIGHT = 0.05
@@ -1445,16 +1451,22 @@ def _build_wonder_destinations(
     body: CityBody,
     dev: float,
 ) -> tuple[CityDestination, ...]:
-    """Materialize inherited world-heritage wonders as district-scale city destinations."""
+    """Materialize inherited world-heritage wonders anchored to authentic monumental scale."""
     if not ground.wonders or body.area_m2 <= 0.0:
         return ()
     out: list[CityDestination] = []
     for wonder in ground.wonders:
         imp = wonder.impact
         share = imp.area_share_min + (imp.area_share_max - imp.area_share_min) * unit(dev)
-        target_area = body.area_m2 * share
-        world_area = pi * wonder.radius_m * wonder.radius_m
-        area_m2 = min(body.area_m2 * imp.area_share_max, max(target_area, world_area * 0.55))
+        raw_share_area = body.area_m2 * share
+        precinct_r = WONDER_PRECINCT_BASE_R_M + WONDER_PRECINCT_RADIUS_SLOPE * wonder.radius_m
+        monument_area = pi * precinct_r * precinct_r
+        blended = sqrt(raw_share_area * monument_area)
+        anchored = min(
+            monument_area * WONDER_MONUMENT_AREA_MAX_MULT,
+            max(monument_area * WONDER_MONUMENT_AREA_MIN_MULT, blended),
+        )
+        area_m2 = min(body.area_m2 * imp.area_share_max, anchored)
         out.append(
             CityDestination(
                 id=wonder.id,

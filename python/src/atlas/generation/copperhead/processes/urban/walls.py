@@ -244,6 +244,21 @@ GATE_OPPOSITE_COS_MAX = -0.25
 GATE_STRENGTH_DEFAULT = 0.82
 DECISION_DRAW_COUNT = 9
 
+# Organic Wonder precinct walls along landward rims.
+PRECINCT_WALL_CLEAR_PAD_M = 12.0
+PRECINCT_WALL_WIDTH_BASE_M = 2.6
+PRECINCT_WALL_WIDTH_CITADEL_M = 0.6
+PRECINCT_WALL_STRENGTH = 0.88
+PRECINCT_MAX_OUTWARD_DRIFT_M = 0.45
+PRECINCT_MIN_STRETCH_M = 10.0
+PRECINCT_MIN_STRETCH_SHARE = 0.10
+PRECINCT_MIN_GATE_SEP_M = 18.0
+PRECINCT_GATE_SEP_SHARE = 0.22
+PRECINCT_GAP_RADIUS_SHARE = 0.22
+PRECINCT_SIMPLIFY_MAX_M = 2.0
+PRECINCT_SIMPLIFY_STEP_SHARE = 0.10
+PRECINCT_CLEAR_TOL_M = 0.01
+
 _CITADEL_FOOTPRINTS: frozenset[CompoundFootprint] = frozenset(
     {CompoundFootprint.BASTION, CompoundFootprint.COURTYARD, CompoundFootprint.SANCTUM}
 )
@@ -922,18 +937,46 @@ def enclose_city(
     posture = charter.posture if charter is not None else OrderPosture()
     danger = ground.danger_at(_city_core(body, program))
     wall_chance = _wall_propensity(ground, posture, context, danger)
+    walled_wonders = _walled_wonder_works(ground, context)
 
     decisions = _settlement_draws(seed, settlement_id)
-    if float(decisions.item(0)) >= wall_chance:
+    city_walled = float(decisions.item(0)) < wall_chance
+    if not city_walled and not walled_wonders:
         return WallsResult(works=(), sheltered=())
 
     frame, obstacles, meta = _prepare_city_state(ground, body, context, posture, seed)
+    precinct_works = (
+        _enclose_wonder_precincts(ground, body, (frame, obstacles, meta), context, walled_wonders)
+        if walled_wonders
+        else ()
+    )
+    if not city_walled:
+        return WallsResult(works=precinct_works, sheltered=())
     if ground.glacier_regime() is GlacierRegime.SUBGLACIAL:
-        return _enclose_subglacial_portal(ground, body, (frame, obstacles, meta))
+        portal = _enclose_subglacial_portal(ground, body, (frame, obstacles, meta))
+        return WallsResult(works=(*portal.works, *precinct_works), sheltered=portal.sheltered)
 
+    city_works, all_sheltered = _enclose_city_banks(
+        ground, body, program, (frame, obstacles, meta), (context, decisions)
+    )
+    return WallsResult(
+        works=(*city_works, *precinct_works),
+        sheltered=_finalize_sheltered(all_sheltered, body),
+    )
+
+
+def _enclose_city_banks(
+    ground: CityGround,
+    body: CityBody,
+    program: CityProgram,
+    state: tuple[_TerrainFrame, _CityObstacles, _CityMeta],
+    ctx_draws: tuple[WallContext, Field],
+) -> tuple[list[CityWork], list[Polygon]]:
+    frame, obstacles, meta = state
+    context, decisions = ctx_draws
     banks = _resolve_dry_banks(body, obstacles.water_union)
     if not banks:
-        return WallsResult(works=(), sheltered=())
+        return [], []
 
     all_works: list[CityWork] = []
     all_sheltered: list[Polygon] = []
@@ -944,7 +987,7 @@ def enclose_city(
         candidate = frame.build_bank_field(bank_poly, obstacles.water_union, bank_idx=idx)
         if candidate is None:
             continue
-        outcome = _run_outer_era(ground, (frame, obstacles, meta), candidate, context, decisions)
+        outcome = _run_outer_era(ground, state, candidate, context, decisions)
         if outcome.works:
             primary_idx = idx
             primary = candidate
@@ -955,7 +998,7 @@ def enclose_city(
         all_works.extend(outer.works)
         all_sheltered.extend(outer.sheltered)
         if float(decisions.item(4)) < _inner_era_propensity(
-            body, program, posture, context, primary.bank_radius_m
+            body, program, meta.posture, context, primary.bank_radius_m
         ):
             outer_shelter = union(outer.sheltered) if outer.sheltered else None
             outer_walls = [w.geometry for w in outer.works if w.kind is WorkKind.WALL]
@@ -963,7 +1006,7 @@ def enclose_city(
             focal_xy = _citadel_focus_xy(program, primary, ground)
             inner = _run_inner_era(
                 ground,
-                (frame, obstacles, meta),
+                state,
                 primary,
                 (outer_shelter, outer_wall_geom, focal_xy),
                 (context, decisions, outer.effective_depth_m),
@@ -974,10 +1017,8 @@ def enclose_city(
     remaining_banks = [
         (idx, bank_poly) for idx, bank_poly in enumerate(banks) if idx != primary_idx
     ]
-    _enclose_secondary_banks(
-        ground, (frame, obstacles, meta), remaining_banks, context, (all_works, all_sheltered)
-    )
-    return WallsResult(works=tuple(all_works), sheltered=_finalize_sheltered(all_sheltered, body))
+    _enclose_secondary_banks(ground, state, remaining_banks, context, (all_works, all_sheltered))
+    return all_works, all_sheltered
 
 
 def _settlement_draws(seed: int, settlement_id: UUID) -> Field:
@@ -1125,7 +1166,9 @@ def _prepare_city_state(
     if not reserves.avoid_geometry.is_empty:
         reserve_parts.append(reserves.avoid_geometry)
     reserve_parts.extend(
-        work.geometry.convex_hull if work.kind is WorkKind.MONUMENT else work.geometry
+        work.geometry.buffer(PRECINCT_WALL_CLEAR_PAD_M)
+        if work.kind is WorkKind.MONUMENT
+        else work.geometry
         for work in reserves.works
         if work.kind in (WorkKind.PARK, WorkKind.RESERVATION, WorkKind.MONUMENT)
         and not work.geometry.is_empty
@@ -2543,6 +2586,274 @@ def _is_ring(pts: list[XY]) -> bool:
 
 def _dist_xy(a: XY, b: XY) -> float:
     return hypot(b[0] - a[0], b[1] - a[1])
+
+
+def _walled_wonder_works(
+    ground: CityGround,
+    context: WallContext,
+) -> tuple[CityWork, ...]:
+    """Return Monument reserve works whose Wonder spec requests a landward precinct wall."""
+    wonders_by_id = {wonder.id: wonder for wonder in ground.wonders}
+    wonders_by_name = {wonder.name: wonder for wonder in ground.wonders}
+
+    chosen: list[CityWork] = []
+    for work in context.reserves.works:
+        if work.kind is not WorkKind.MONUMENT or work.geometry.is_empty:
+            continue
+        wonder = (
+            wonders_by_id.get(work.destination_id) if work.destination_id is not None else None
+        ) or wonders_by_name.get(work.name)
+        if wonder is not None and wonder.impact.enclose_in_inner_wall:
+            chosen.append(work)
+    chosen.sort(key=lambda w: (-float(w.geometry.area), str(w.id)))
+    return tuple(chosen)
+
+
+def _clean_precinct_run(
+    run: LineString,
+    bounds: tuple[Polygon, Geometry, Geometry],
+    tol: float,
+) -> LineString | None:
+    """Simplify a precinct wall run while staying clear of Wonder interior, water and promenade."""
+    mon_poly, outer_envelope, water_union = bounds
+    if float(run.length) <= EPSILON:
+        return None
+    simp = run.simplify(tol, preserve_topology=True)
+    chosen: LineString = run
+    if isinstance(simp, LineString) and len(simp.coords) >= MIN_POLY_POINTS:
+        water_clear = (
+            water_union.is_empty
+            or float(simp.intersection(water_union).length) <= PRECINCT_CLEAR_TOL_M
+        )
+        if (
+            water_clear
+            and float(simp.intersection(mon_poly).length) <= PRECINCT_CLEAR_TOL_M
+            and outer_envelope.covers(simp)
+        ):
+            chosen = simp
+    return chosen if float(chosen.intersection(mon_poly).length) <= PRECINCT_CLEAR_TOL_M else None
+
+
+def _precinct_rim_segments(
+    ground: CityGround,
+    body: CityBody,
+    state: tuple[_TerrainFrame, _CityObstacles, _CityMeta],
+    context: WallContext,
+    work_spec: tuple[CityWork, Polygon, float],
+) -> list[LineString]:
+    """Extract dry, cliff-free landward rim segments around one Wonder polygon."""
+    frame, obstacles, _ = state
+    mon_work, mon_poly, half_w = work_spec
+    wall_offset = half_w
+    outer = mon_poly.buffer(wall_offset, join_style="round", quad_segs=10)
+    outer_polys = [poly for poly in polygons(outer) if not poly.is_empty and float(poly.area) > 0.0]
+    if not outer_polys:
+        return []
+    ring: Geometry = LineString(max(outer_polys, key=lambda p: float(p.area)).exterior.coords)
+    ring = ring.intersection(body.geometry.buffer(wall_offset + 1.0))
+    if ring.is_empty:
+        return []
+
+    blockers: list[Geometry] = [
+        geom
+        for geom in (
+            obstacles.water_union.buffer(half_w + WATER_CLIP_TOL_M + 1.0)
+            if not obstacles.water_union.is_empty
+            else Polygon(),
+            union(ground.hard_exclusions).buffer(half_w + 1.0)
+            if ground.hard_exclusions
+            else Polygon(),
+            *(
+                other.geometry.buffer(1.0)
+                for other in context.reserves.works
+                if other.id != mon_work.id and not other.geometry.is_empty
+            ),
+        )
+        if not geom.is_empty
+    ]
+    if blockers:
+        ring = ring.difference(union(blockers))
+
+    outer_envelope = mon_poly.buffer(wall_offset + PRECINCT_MAX_OUTWARD_DRIFT_M)
+    tol = min(PRECINCT_SIMPLIFY_MAX_M, frame.grid.step * PRECINCT_SIMPLIFY_STEP_SHARE)
+    is_subglacial = frame.glacier_regime is GlacierRegime.SUBGLACIAL
+    cleaned: list[LineString] = []
+    for seg in _merge_lines(_extract_linestrings(ring)):
+        dry_runs = [seg] if is_subglacial else _filter_cliff_segments(ground, frame, seg)
+        for run in dry_runs:
+            kept = _clean_precinct_run(run, (mon_poly, outer_envelope, obstacles.water_union), tol)
+            if kept is not None:
+                cleaned.append(kept)
+    return _merge_lines(cleaned)
+
+
+def _precinct_road_priority(road: CityWork, dest_id: UUID | None) -> tuple[int, float, float, str]:
+    is_own_gate = (
+        dest_id is not None
+        and road.destination_id == dest_id
+        and any("wonder processional" in c.lower() for c in road.causes)
+    )
+    if is_own_gate:
+        tier = 0
+    elif road.name == "Civic approach":
+        tier = 1
+    else:
+        tier = 2
+    return (tier, -road.width_m, -road.strength, str(road.id))
+
+
+def _find_precinct_gates(
+    wall_geom: Geometry,
+    roads: tuple[CityWork, ...],
+    ids: tuple[UUID, UUID | None],
+    wonder_radius: float,
+    min_stretch_m: float,
+) -> list[_GateSpec]:
+    precinct_id, dest_id = ids
+    min_sep_m = max(PRECINCT_MIN_GATE_SEP_M, wonder_radius * PRECINCT_GATE_SEP_SHARE)
+    max_gap = max(MIN_GATE_WIDTH_M, wonder_radius * PRECINCT_GAP_RADIUS_SHARE)
+    ordered_roads = sorted(roads, key=lambda r: _precinct_road_priority(r, dest_id))
+    gates: list[_GateSpec] = []
+    for road in ordered_roads:
+        if (
+            dest_id is not None
+            and road.destination_id == dest_id
+            and "Wonder perimeter promenade" in road.causes
+        ):
+            continue
+        if not wall_geom.intersects(road.geometry):
+            continue
+        pts = _intersection_points(wall_geom.intersection(road.geometry))
+        road_width = max(MIN_GATE_WIDTH_M, road.width_m)
+        gap_radius = min(max_gap, road_width * GATE_GAP_SCALE + GATE_GAP_MARGIN_M)
+        for cross_idx, pt in enumerate(pts):
+            if any(
+                float(existing.point.distance(pt))
+                < max(min_sep_m, gap_radius + existing.gap_radius_m + min_stretch_m * 0.5)
+                for existing in gates
+            ):
+                continue
+            gates.append(
+                _GateSpec(
+                    gate_id=identity(precinct_id, f"urban.precinct.gate.{road.id}.{cross_idx}"),
+                    point=pt,
+                    width_m=road_width,
+                    gap_radius_m=gap_radius,
+                )
+            )
+    return gates
+
+
+def _emit_precinct_wall_works(
+    mon_work: CityWork,
+    lines: list[LineString],
+    obstacles: _CityObstacles,
+    meta: _CityMeta,
+    dims: tuple[float, float],
+) -> tuple[CityWork, ...]:
+    wonder_radius, width_m = dims
+    min_stretch_m = max(PRECINCT_MIN_STRETCH_M, wonder_radius * PRECINCT_MIN_STRETCH_SHARE)
+    precinct_id = identity(mon_work.id, "urban.precinct.wall")
+    wall_geom: Geometry = lines[0] if len(lines) == 1 else MultiLineString(lines)
+    all_crossings = _find_precinct_gates(
+        wall_geom,
+        obstacles.roads,
+        (precinct_id, mon_work.destination_id),
+        wonder_radius,
+        min_stretch_m,
+    )
+
+    # Always keep every road-crossing opening cut out of the wall; never re-seal solid masonry
+    # over a processional entrance when an unflanked open-terminus gate marker is omitted.
+    gap_buffers = [gate.point.buffer(gate.gap_radius_m) for gate in all_crossings]
+    remaining = wall_geom.difference(union(gap_buffers)) if gap_buffers else wall_geom
+    stretches = [
+        seg
+        for seg in _merge_lines(_extract_linestrings(remaining))
+        if float(seg.length) >= min_stretch_m
+    ]
+    if not stretches:
+        return ()
+    stretch_ends = [
+        (
+            (float(arr.item(0, 0)), float(arr.item(0, 1))),
+            (float(arr.item(-1, 0)), float(arr.item(-1, 1))),
+        )
+        for arr in (coords(seg) for seg in stretches)
+    ]
+    standing_gates = [
+        gate for gate in all_crossings if _gate_flanked_both_sides(gate, stretch_ends)
+    ]
+
+    stretches.sort(
+        key=lambda seg: (
+            round(float(seg.coords[0][0]), 1),
+            round(float(seg.coords[0][1]), 1),
+            -float(seg.length),
+        )
+    )
+    works: list[CityWork] = [
+        CityWork(
+            id=identity(precinct_id, f"stretch.{idx}"),
+            settlement_id=meta.settlement_id,
+            kind=WorkKind.WALL,
+            name="Precinct wall",
+            geometry=stretch,
+            width_m=width_m,
+            strength=PRECINCT_WALL_STRENGTH,
+            destination_id=mon_work.destination_id,
+            causes=("Wonder precinct wall",),
+        )
+        for idx, stretch in enumerate(stretches)
+    ]
+    works.extend(
+        CityWork(
+            id=gate.gate_id,
+            settlement_id=meta.settlement_id,
+            kind=WorkKind.GATE,
+            name="Gate",
+            geometry=gate.point,
+            width_m=gate.width_m,
+            strength=GATE_STRENGTH_DEFAULT,
+            destination_id=mon_work.destination_id,
+            causes=("Wonder precinct gate crossing",),
+        )
+        for gate in standing_gates
+    )
+    return tuple(works)
+
+
+def _enclose_wonder_precincts(
+    ground: CityGround,
+    body: CityBody,
+    state: tuple[_TerrainFrame, _CityObstacles, _CityMeta],
+    context: WallContext,
+    walled_wonders: tuple[CityWork, ...],
+) -> tuple[CityWork, ...]:
+    """Trace organic landward precinct walls with flanked gates around qualifying Wonders."""
+    _, obstacles, meta = state
+    width_m = PRECINCT_WALL_WIDTH_BASE_M + PRECINCT_WALL_WIDTH_CITADEL_M * unit(
+        meta.posture.citadel_focus
+    )
+    half_w = 0.5 * width_m
+    emitted: list[CityWork] = []
+    for mon_work in walled_wonders:
+        polys = [
+            poly
+            for poly in polygons(mon_work.geometry)
+            if not poly.is_empty and float(poly.area) > 0.0
+        ]
+        if not polys:
+            continue
+        mon_poly = max(polys, key=lambda p: float(p.area))
+        wonder_radius = sqrt(float(mon_poly.area) / pi)
+        lines = _precinct_rim_segments(ground, body, state, context, (mon_work, mon_poly, half_w))
+        if not lines:
+            continue
+        emitted.extend(
+            _emit_precinct_wall_works(mon_work, lines, obstacles, meta, (wonder_radius, width_m))
+        )
+    return tuple(emitted)
 
 
 __all__ = ["INNER_ERA", "OUTER_ERA", "WallContext", "enclose_city"]

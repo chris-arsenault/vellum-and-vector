@@ -9,6 +9,7 @@ from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.settlements import Settlements
+from atlas.generation.copperhead.products.street import AccessNetwork
 from atlas.maps.features import Entity
 
 from .marks import Mark
@@ -30,6 +31,10 @@ def way_marks(w: World) -> Iterator[Mark]:
     ways = w.find(Ways)
     if ways is None:
         return
+    refined_ids: set[UUID] = set()
+    if w.is_real_scale and (network := w.find(AccessNetwork)) is not None:
+        refined_ids.update(link.id for link in network.links)
+        refined_ids.update(way_id for way_id, _ in network.approaches)
     settlements = w.find(Settlements)
     place_names = (
         {subj.id: subj.domain.name for subj in settlements.places.resolved}
@@ -37,6 +42,8 @@ def way_marks(w: World) -> Iterator[Mark]:
         else {}
     )
     for subj in addressable(ways.routes):
+        if subj.id in refined_ids:
+            continue
         way = subj.domain
         canonical_kind, road_class = WAY_KIND_MAP[way.kind]
         traffic = round(way.traffic, 2)

@@ -12,6 +12,7 @@ from shapely import LineString, Point, Polygon, box
 
 from atlas.generation.copperhead.arrays import XY, Field, Mask, identity
 from atlas.generation.copperhead.catalogues.cultures.land import Access, Ground, Land, Weather
+from atlas.generation.copperhead.catalogues.monuments import MonumentKind, MonumentState
 from atlas.generation.copperhead.catalogues.realms import PolityForm, WayKind
 from atlas.generation.copperhead.catalogues.settlements import (
     SettlementRole,
@@ -50,6 +51,7 @@ from atlas.generation.copperhead.processes.urban.partition import (
 )
 from atlas.generation.copperhead.processes.urban.program import generate_city_program
 from atlas.generation.copperhead.processes.urban.reserves import shape_reserves
+from atlas.generation.copperhead.processes.urban.walls import WallContext, enclose_city
 from atlas.generation.copperhead.processes.urban.ways import WaysOptions, route_ways
 from atlas.generation.copperhead.products.cultures.people import People
 from atlas.generation.copperhead.products.cultures.traits import (
@@ -93,6 +95,7 @@ from atlas.generation.copperhead.products.urban import (
     CityLayout,
     CityProgram,
     CityTerrain,
+    CityWonder,
     CityWork,
     Demand,
     DistrictProgram,
@@ -459,7 +462,7 @@ def _expected_buildable(
             continue
         if work.kind in (WorkKind.WALL, WorkKind.PRINCIPAL_WAY):
             exclusions.append(area(work.geometry.buffer(max(work.width_m, 1.0) * 0.5)))
-        elif work.kind in (WorkKind.PARK, WorkKind.RESERVATION):
+        elif work.kind in (WorkKind.PARK, WorkKind.RESERVATION, WorkKind.MONUMENT):
             exclusions.append(work.geometry)
     excluded = area(union(exclusions)) if exclusions else Polygon()
     return (
@@ -501,7 +504,7 @@ def _assert_layout_geometry_invariants(
 
     forbidden: list[Geometry] = [*ground.water_polygons]
     for work in layout.works:
-        if work.kind in (WorkKind.PARK, WorkKind.RESERVATION):
+        if work.kind in (WorkKind.PARK, WorkKind.RESERVATION, WorkKind.MONUMENT):
             forbidden.append(work.geometry)
         elif work.kind in (WorkKind.WALL, WorkKind.PRINCIPAL_WAY):
             forbidden.append(area(work.geometry.buffer(max(work.width_m, 1.0) * 0.5)))
@@ -1879,3 +1882,149 @@ def test_unwalled_peri_urban_fringe_diffuses_to_lower_density_and_greener_outski
     fringe_green = sum(t.demand.green for t in fringe_tracts) / len(fringe_tracts)
     assert fringe_density < core_density - 0.05
     assert fringe_green > core_green + 0.03
+
+
+def test_wonder_district_organic_perimeter_precinct_wall_and_zero_slivers_e2e() -> None:
+    """End-to-end layout terminates adjacent tracts cleanly on Wonder promenade/wall/water edges."""
+    settlement = _make_settlement("solis-acropolis", point=(1_000.0, 1_120.0), population=48_000)
+    river = box(0.0, 0.0, 2_000.0, 620.0)
+    approaches = (
+        _make_approach(settlement.id, "north", (1_000.0, 2_000.0), (1_000.0, 1_120.0)),
+        _make_approach(settlement.id, "west", (0.0, 1_120.0), (1_000.0, 1_120.0)),
+        _make_approach(settlement.id, "east", (2_000.0, 1_120.0), (1_000.0, 1_120.0)),
+    )
+    wonder = CityWonder(
+        id=identity(settlement.id, "wonder/basilica"),
+        kind=MonumentKind.GRAND_BASILICA,
+        name="Grand Basilica of Solis",
+        state=MonumentState.STANDING,
+        point=(1_000.0, 1_080.0),
+        radius_m=180.0,
+    )
+    base_ground = _make_ground(
+        settlement.id,
+        _SiteSpec(
+            tag="solis-acropolis",
+            water_polygons=(river,),
+            approaches=approaches,
+            sanctity=0.80,
+            sanctity_faith=True,
+            step_m=35.0,
+        ),
+    )
+    ground = CityGround(
+        settlement_id=base_ground.settlement_id,
+        terrain=base_ground.terrain,
+        environment=base_ground.environment,
+        civic=base_ground.civic,
+        approaches=base_ground.approaches,
+        water_polygons=base_ground.water_polygons,
+        selection_bounds=base_ground.selection_bounds,
+        wonders=(wonder,),
+    )
+    l_ctrl = CityLayoutControls(fortification=1.2, way_density=1.1)
+    p_ctrl = CityProgramControls(catchment_scale=1.2)
+    body = form_body(ground, settlement, l_ctrl, TEST_SEED)
+    society = _make_society(settlement.domain, sanctity_faith=True)
+    program = generate_city_program(ground, body, society, p_ctrl, TEST_SEED)
+    reserves = shape_reserves(ground, body, program, l_ctrl, TEST_SEED)
+    ways = route_ways(ground, body, program, reserves, WaysOptions(seed=TEST_SEED, controls=l_ctrl))
+    walls = enclose_city(
+        ground,
+        body,
+        program,
+        WallContext(
+            reserves=reserves,
+            ways=ways,
+            controls=l_ctrl,
+            conflict_intensity=0.55,
+            trade_openness=0.50,
+            war_fortification=0.55,
+            population=settlement.domain.population,
+        ),
+        TEST_SEED,
+    )
+    barriers = PartitionBarriers(reserves=reserves, ways=ways, walls=walls)
+    layout = compose_layout(
+        ground,
+        body,
+        program,
+        barriers,
+        PartitionOptions(
+            seed=TEST_SEED,
+            population=settlement.domain.population,
+            controls=l_ctrl,
+            naming=NamingSpec(voice_rows=(("marches", None, None, ()),)),
+        ),
+    )
+
+    _assert_layout_geometry_invariants(layout, ground, body, barriers, settlement.domain.population)
+
+    # WorkKind.MONUMENT metadata preserved verbatim on CityLayout.works.
+    mon_works = [w for w in layout.works if w.kind is WorkKind.MONUMENT]
+    assert len(mon_works) == 1
+    mon = mon_works[0]
+    assert mon.name == "Grand Basilica of Solis"
+    assert mon.destination_id == wonder.id
+    assert mon.causes
+
+    # All published work names (including promenades and precinct walls) are unique & non-empty.
+    work_names = [w.name for w in layout.works]
+    assert all(name.strip() for name in work_names)
+    assert len(set(work_names)) == len(work_names)
+
+    # Zero tract overlap with Wonder, zero trapped gap slivers between Wonder and promenade,
+    # and every bordering tract terminates cleanly on the outer edge of the perimeter promenade.
+    border_halo = mon.geometry.buffer(12.0)
+    border_tracts = [t for t in layout.tracts if t.geometry.intersects(border_halo)]
+    assert border_tracts
+    for tract in border_tracts:
+        assert float(tract.geometry.intersection(mon.geometry).area) < 1e-2
+        assert float(tract.geometry.distance(mon.geometry)) >= 6.5
+        assert tract.area_m2 >= 500.0
+    total_tract_area = sum(t.area_m2 for t in layout.tracts)
+    assert all(d.area_m2 >= 0.03 * total_tract_area for d in layout.districts)
+
+    # Promenade + precinct wall + gates exist and are culturally named.
+    assert any(
+        w.kind is WorkKind.PRINCIPAL_WAY
+        and w.destination_id == wonder.id
+        and "Wonder perimeter promenade" in w.causes
+        for w in layout.works
+    )
+    assert any(
+        w.kind is WorkKind.WALL
+        and w.destination_id == wonder.id
+        and "Wonder precinct wall" in w.causes
+        for w in layout.works
+    )
+    assert any(
+        w.kind is WorkKind.GATE
+        and w.destination_id == wonder.id
+        and "Wonder precinct gate crossing" in w.causes
+        for w in layout.works
+    )
+
+
+def test_merge_slivers_never_merges_across_canal_wall_or_reserve_barrier() -> None:
+    """Barrier-aware `merge_slivers` refuses to fold slivers across canals, walls, or reserves."""
+    d0_main = box(0.0, 0.0, 160.0, 200.0)
+    # Small sliver on the west bank, 30 m from d0_main, only 10 m across a canal from d1_main,
+    # and only 12 m across a reserve from d2_main.
+    sliver = box(190.0, 80.0, 198.0, 100.0)  # 160 m2 (< sliver_limit)
+    canal = box(198.0, 0.0, 208.0, 200.0)  # 10 m canal between sliver and d1_main
+    d1_main = box(208.0, 0.0, 420.0, 200.0)
+    reserve = box(180.0, 100.0, 205.0, 112.0)  # 12 m reserve between sliver and d2_main
+    d2_main = box(170.0, 112.0, 220.0, 260.0)
+    total_area = float(d0_main.area + sliver.area + d1_main.area + d2_main.area)
+
+    merged = merge_slivers(
+        [[d0_main, sliver], [d1_main], [d2_main]],
+        40.0,
+        total_area,
+        barriers=(canal, reserve),
+    )
+    # Neither d1_main (across canal) nor d2_main (across reserve) may absorb the sliver.
+    assert abs(sum(float(p.area) for p in merged[0]) - float(d0_main.area + sliver.area)) < 1e-6
+    assert abs(sum(float(p.area) for p in merged[1]) - float(d1_main.area)) < 1e-6
+    assert abs(sum(float(p.area) for p in merged[2]) - float(d2_main.area)) < 1e-6

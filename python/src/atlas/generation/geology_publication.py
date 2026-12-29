@@ -2,24 +2,26 @@
 
 import json
 from collections import defaultdict
+from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
 import atlas_native
 import shapely as geo
 
-from atlas.contracts import MapId, MapRef, Record, RevisionId
+from atlas.contracts import Contract, Identity, MapId, MapRef, Record, RevisionId
 from atlas.generation import checkpoint
-from atlas.generation.candidates import CopperDraft, Saved
+from atlas.generation.candidates import CopperDraft, Place, Saved
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.cultures.people import Cultures
 from atlas.generation.copperhead.products.realms import Realms
 from atlas.generation.copperhead.products.settlements import Settlements
-from atlas.generation.copperhead.spatial import Geometry
+from atlas.generation.copperhead.spatial import Geometry, area
 from atlas.generation.geology_features import clipped, projections
 from atlas.generation.packs import Bucket, Disk, manifest_key
 from atlas.generation.ports import PublishedMaps, Revision
 from atlas.generation.publication import SupersededError
 from atlas.maps.features import Entity, PackedBatch, PackedFeature, Relation
+from atlas.maps.geometry import Outline, Polygon
 from atlas.maps.layout import (
     SUBDIVISION,
     AssetRef,
@@ -33,6 +35,7 @@ from atlas.maps.layout import (
 )
 from atlas.maps.revisions import JobGuard
 from atlas.maps.vectors import (
+    HexSize,
     VectorKind,
     Vocabulary,
     catalog,
@@ -48,11 +51,35 @@ from .marks import Mark
 from .realm_layers import realm_entities
 from .resource_layers import ResourceMark
 from .settlement_layers import settlement_entities
+from .street_layers import street_entities
 from .urban_layers import urban_entities
 
 CATALOG_ATTRS = frozenset(
     {"settlementRole", "tier", "form", "system", "rule", "biome", "eventKind", "landmarkKind"}
 )
+DEFAULT_STREET_HEX_M = 30.0
+DEFAULT_GROUND_HEX_M = 3.0
+
+
+class _HexCell(Contract):
+    id: Identity
+    q: int
+    r: int
+    geometry: Polygon
+    marks: Record
+    fill: str | None
+
+
+class _HexCoverage(Contract):
+    footprints: list[Outline | None]
+    cells: list[_HexCell]
+
+
+@dataclass(frozen=True)
+class _ClippedMark:
+    mark: Mark
+    shape: Geometry
+    footprint: Geometry | None
 
 
 def _catalog_attrs(m: Mark) -> Record:
@@ -77,10 +104,12 @@ def _world_entities(w: World) -> list[Entity]:
             collected.setdefault(item.id, item)
     for item in urban_entities(w):
         collected.setdefault(item.id, item)
+    for item in street_entities(w):
+        collected.setdefault(item.id, item)
     return list(collected.values())
 
 
-def _configure_layers(vocab: Vocabulary) -> dict[str, VectorKind]:
+def _configure_layers(vocab: Vocabulary, *, real_scale: bool = False) -> dict[str, VectorKind]:
     layers = {layer.id: layer for layer in vocab.layers}
     for key, label in (("faults", "Tectonic systems"), ("provinces", "Geological provinces")):
         layers[key] = layers["geology"].model_copy(
@@ -100,27 +129,54 @@ def _configure_layers(vocab: Vocabulary) -> dict[str, VectorKind]:
         layers[key] = layers["wildlife"].model_copy(
             update={"id": key, "name": label, "style": hidden}
         )
-    for key in ("settlements", "roads"):
+    visible_keys: list[str] = ["settlements", "roads"]
+    if "structures" in layers:
+        visible_keys.extend(("plots", "structures"))
+    if real_scale:
+        visible_keys.extend(("buildings", "landmarks", "objects", "hexes"))
+    for key in visible_keys:
         if key in layers:
             layers[key] = layers[key].model_copy(
                 update={"style": layers[key].style.model_copy(update={"visible": True})}
             )
-    if "structures" in layers:
-        for key in ("plots", "structures"):
-            if key in layers:
-                layers[key] = layers[key].model_copy(
-                    update={"style": layers[key].style.model_copy(update={"visible": True})}
-                )
     return layers
 
 
+def _resolve_hex_size(vocab: Vocabulary, place: Place, local_kind: str) -> HexSize:
+    target = (
+        place.hex_size
+        if place.hex_size is not None
+        else (DEFAULT_GROUND_HEX_M if local_kind == "ground" else DEFAULT_STREET_HEX_M)
+    )
+    return min(vocab.hex_sizes, key=lambda item: abs(item.across_flats - target))
+
+
+def _clean_multipolygon(geom: Geometry) -> Geometry:
+    if isinstance(geom, geo.MultiPolygon):
+        return area(geo.union_all(list(geom.geoms), grid_size=1e-5))
+    return geom
+
+
+def _clip_marks(w: World) -> list[_ClippedMark]:
+    items: list[_ClippedMark] = []
+    for m in projections(w):
+        shape = _clean_multipolygon(clipped(w, m.geometry))
+        if shape.is_empty:
+            continue
+        fp = _clean_multipolygon(area(clipped(w, m.footprint))) if m.footprint is not None else None
+        if fp is not None and fp.is_empty:
+            fp = None
+        items.append(_ClippedMark(m, shape, fp))
+    return items
+
+
 def _pack_mark(
-    m: Mark,
-    shape: Geometry,
+    item: _ClippedMark,
     described: FeatureType,
     space_id: UUID,
     names: dict[UUID, str],
-) -> tuple[PackedFeature, Record]:
+) -> tuple[PackedFeature, Record, Record]:
+    m, shape, footprint = item.mark, item.shape, item.footprint
     attrs = m.attrs.copy()
     if m.layer == "magic":
         attrs.update(system=m.group.lower(), rule=m.kind)
@@ -135,7 +191,7 @@ def _pack_mark(
         kind=m.kind,
         type_id=described.id,
         geometry=shape.wkb,
-        footprint=None,
+        footprint=footprint.wkb if footprint is not None else None,
         attributes=attrs,
         relations=[
             Relation(kind=k, target_id=uid, target_name=names[uid])
@@ -145,9 +201,180 @@ def _pack_mark(
         causes=[str(c) for c in m.causes],
         catalog=values(m.title, described, attrs),
     )
-    data = feature.model_dump(mode="json", exclude={"geometry"})
+    data = feature.model_dump(mode="json", exclude={"geometry", "footprint"})
     data["geometry"] = json.loads(geo.to_geojson(shape))
-    return feature, geojson(data)
+    data["footprint"] = json.loads(geo.to_geojson(footprint)) if footprint is not None else None
+    return feature, data, geojson(data)
+
+
+@dataclass
+class _LayerAccumulator:
+    """Collects packed features, GeoJSON shapes and real-scale hexes per vector layer."""
+
+    layers: dict[str, VectorKind]
+    space: MapSpace
+    bounds: list[float]
+    names: dict[UUID, str]
+    types: dict[str, dict[str, FeatureType]] = field(
+        default_factory=lambda: defaultdict[str, dict[str, FeatureType]](dict)
+    )
+    rows: dict[str, list[PackedFeature]] = field(
+        default_factory=lambda: defaultdict[str, list[PackedFeature]](list)
+    )
+    shapes: dict[str, list[Record]] = field(
+        default_factory=lambda: defaultdict[str, list[Record]](list)
+    )
+    wire_records: list[tuple[str, int, Record]] = field(
+        default_factory=list[tuple[str, int, Record]]
+    )
+
+    def add_mark(self, item: _ClippedMark, t: FeatureType) -> None:
+        m, shape = item.mark, item.shape
+        updates: dict[str, object] = {}
+        path = m.type_path(t.path, self.layers[m.layer].name)
+        if path != t.path:
+            updates.update(label=m.label, path=path)
+        if isinstance(m, ResourceMark):
+            self.layers[m.layer].style.types[t.id] = m.style
+        if m.layer == "magic":
+            updates["magic_depiction"] = (
+                "area" if shape.area else "course" if shape.length else "site"
+            )
+        by_id = self.types[m.layer]
+        prior = by_id.get(t.id, t)
+        updates["geometries"] = sorted({*prior.geometries, shape.geom_type})
+        by_id[t.id] = described = t.model_copy(update=updates)
+        feature, wire_record, shape_record = _pack_mark(item, described, self.space.id, self.names)
+        layer_index = len(self.rows[m.layer])
+        self.rows[m.layer].append(feature)
+        self.shapes[m.layer].append(shape_record)
+        self.wire_records.append((m.layer, layer_index, wire_record))
+
+    def emit_hexes(self, ref: MapRef, chosen_hex: HexSize) -> None:
+        origin = [
+            (self.bounds[0] + self.bounds[2]) / 2.0,
+            (self.bounds[1] + self.bounds[3]) / 2.0,
+        ]
+        grid_spec = {
+            "owner": str(ref.map_id),
+            "bounds": self.bounds,
+            "precision": self.space.precision,
+            "origin": origin,
+            "acrossFlats": chosen_hex.across_flats,
+        }
+        coverage = _HexCoverage.model_validate_json(
+            atlas_native.hex_coverage(
+                json.dumps(grid_spec),
+                json.dumps([record for _, _, record in self.wire_records]),
+            )
+        )
+        for (layer_key, index, wire_record), widened in zip(
+            self.wire_records, coverage.footprints, strict=True
+        ):
+            existing = self.rows[layer_key][index]
+            if widened is not None and existing.footprint is None:
+                fp_json = widened.model_dump_json()
+                fp_geom = geo.from_geojson(fp_json)
+                self.rows[layer_key][index] = existing.model_copy(update={"footprint": fp_geom.wkb})
+                wire_record["footprint"] = json.loads(fp_json)
+                self.shapes[layer_key][index] = geojson(wire_record)
+        hex_layer = self.layers.get("hexes")
+        if hex_layer is None:
+            return
+        hex_type = next((item for item in hex_layer.types if item.kind == "hex"), None)
+        if hex_type is None:
+            return
+        hex_type = hex_type.model_copy(update={"geometries": ["Polygon"]})
+        self.types["hexes"][hex_type.id] = hex_type
+        for cell in coverage.cells:
+            cell_attrs: Record = {"q": cell.q, "r": cell.r, "marks": cell.marks}
+            if cell.fill:
+                cell_attrs["fill"] = cell.fill
+            cell_name = f"Hex {cell.q}, {cell.r}"
+            cell_geom_json = cell.geometry.model_dump_json()
+            cell_geom = geo.from_geojson(cell_geom_json)
+            feature = PackedFeature(
+                id=cell.id,
+                space_id=self.space.id,
+                entity_id=None,
+                layer_id="vector:hexes",
+                name=cell_name,
+                kind="hex",
+                type_id=hex_type.id,
+                geometry=cell_geom.wkb,
+                footprint=None,
+                attributes=cell_attrs,
+                relations=[],
+                causes=[],
+                catalog=values(cell_name, hex_type, {}),
+            )
+            data = feature.model_dump(mode="json", exclude={"geometry", "footprint"})
+            data["geometry"] = json.loads(cell_geom_json)
+            data["footprint"] = None
+            self.rows["hexes"].append(feature)
+            self.shapes["hexes"].append(geojson(data))
+
+    def finalize(
+        self, ref: MapRef, entities: list[Entity], writer: Revision
+    ) -> tuple[list[Layer], PackedBatch]:
+        batch = PackedBatch(
+            features=[f for group in self.rows.values() for f in group],
+            samples=[],
+            entities=entities,
+        )
+        batch = batch.model_copy(update={"columns": columns(batch.features)})
+        vector_layers: list[Layer] = []
+        for key, group in self.rows.items():
+            layer = self.layers[key]
+            asset, body = feature_collection(f"{ref.map_id}:vector:{key}", self.shapes[key])
+            writer.put(asset, body)
+            batch.assets.append(asset)
+            cat = catalog(layer, self.types[key], group)
+            cat = cat.model_copy(
+                update={
+                    "geometries": sorted(
+                        {shape_type for t in cat.feature_types for shape_type in t.geometries}
+                    )
+                }
+            )
+            vector_layers.append(
+                Layer(
+                    id="vector:" + key,
+                    name=layer.name,
+                    space_id=self.space.id,
+                    bounds=self.bounds,
+                    attribution=[],
+                    catalog=cat,
+                    source=Vector(
+                        kind="vector", data=AssetRef(asset_id=asset.id, media_type=asset.media_type)
+                    ),
+                )
+            )
+        if "oceans" in self.shapes:
+            asset, body = feature_collection(
+                f"{ref.map_id}:illustration:water", self.shapes["oceans"], illustration=True
+            )
+            writer.put(asset, body)
+            batch.assets.append(asset)
+        return vector_layers, batch
+
+
+def _build_real_scale(
+    bounds: list[float],
+    chosen_hex: HexSize,
+    vocab: Vocabulary,
+) -> Record:
+    return {
+        "kind": "ground",
+        "hexSize": chosen_hex.id,
+        "acrossFlats": chosen_hex.across_flats,
+        "feet": chosen_hex.feet,
+        "origin": [(bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0],
+        "trianglesPerEdge": 2,
+        "creatorLayers": [vocab.base],
+        "edits": 0,
+        "authoring": vocab.authoring,
+    }
 
 
 # Arconis: docs/architecture/subsystems.arconis#item=extraction
@@ -156,7 +383,9 @@ def vectors(
 ) -> tuple[PackedDescriptor, PackedBatch]:
     s, w = saved.place, saved.world
     bounds = list(w.scale.bounds)
-    profile = "local" if (s.local or w.run.local) else ("region" if s.level else "world")
+    local_kind = s.local or w.run.local
+    is_real_scale = local_kind in ("street", "ground")
+    profile = "local" if local_kind else ("region" if s.level else "world")
     space = MapSpace(
         id=s.space,
         parent_space_id=None,
@@ -166,79 +395,32 @@ def vectors(
         metres_per_unit=1,
         frame=Frame(origin=[0, 0, 0], rotation=0, floor=None),
     )
-    marks = [(m, clipped(w, m.geometry)) for m in projections(w)]
-    marks = [(m, shape) for m, shape in marks if not shape.is_empty]
+    clipped_marks = _clip_marks(w)
     vocab = Vocabulary.model_validate_json(
         atlas_native.vector_catalog(
             profile,
             "[]",
-            json.dumps([[m.layer, m.kind, _catalog_attrs(m)] for m, _ in marks]),
+            json.dumps(
+                [
+                    [item.mark.layer, item.mark.kind, _catalog_attrs(item.mark)]
+                    for item in clipped_marks
+                ]
+            ),
         )
     )
-    layers = _configure_layers(vocab)
+    layers = _configure_layers(vocab, real_scale=is_real_scale)
     entities = _world_entities(w)
     names = {entity.id: entity.name for entity in entities}
-    names.update({m.id: m.title for m, _ in marks})
-    types: dict[str, dict[str, FeatureType]] = defaultdict(dict)
-    rows: dict[str, list[PackedFeature]] = defaultdict(list)
-    shapes: dict[str, list[Record]] = defaultdict(list)
-    for (m, shape), t in zip(marks, vocab.described, strict=True):
-        updates: dict[str, object] = {}
-        path = m.type_path(t.path, layers[m.layer].name)
-        if path != t.path:
-            updates.update(label=m.label, path=path)
-        if isinstance(m, ResourceMark):
-            layers[m.layer].style.types[t.id] = m.style
-        if m.layer == "magic":
-            updates["magic_depiction"] = (
-                "area" if shape.area else "course" if shape.length else "site"
-            )
-        by_id = types[m.layer]
-        prior = by_id.get(t.id, t)
-        updates["geometries"] = sorted({*prior.geometries, shape.geom_type})
-        by_id[t.id] = described = t.model_copy(update=updates)
-        feature, shape_record = _pack_mark(m, shape, described, s.space, names)
-        rows[m.layer].append(feature)
-        shapes[m.layer].append(shape_record)
-    batch = PackedBatch(
-        features=[f for group in rows.values() for f in group],
-        samples=[],
-        entities=entities,
-    )
-    batch = batch.model_copy(update={"columns": columns(batch.features)})
-    vector_layers: list[Layer] = []
-    for key, group in rows.items():
-        layer = layers[key]
-        asset, body = feature_collection(f"{ref.map_id}:vector:{key}", shapes[key])
-        writer.put(asset, body)
-        batch.assets.append(asset)
-        cat = catalog(layer, types[key], group)
-        cat = cat.model_copy(
-            update={
-                "geometries": sorted(
-                    {shape_type for t in cat.feature_types for shape_type in t.geometries}
-                )
-            }
-        )
-        vector_layers.append(
-            Layer(
-                id="vector:" + key,
-                name=layer.name,
-                space_id=s.space,
-                bounds=bounds,
-                attribution=[],
-                catalog=cat,
-                source=Vector(
-                    kind="vector", data=AssetRef(asset_id=asset.id, media_type=asset.media_type)
-                ),
-            )
-        )
-    if "oceans" in shapes:
-        asset, body = feature_collection(
-            f"{ref.map_id}:illustration:water", shapes["oceans"], illustration=True
-        )
-        writer.put(asset, body)
-        batch.assets.append(asset)
+    names.update({item.mark.id: item.mark.title for item in clipped_marks})
+    acc = _LayerAccumulator(layers=layers, space=space, bounds=bounds, names=names)
+    for item, t in zip(clipped_marks, vocab.described, strict=True):
+        acc.add_mark(item, t)
+    real_scale: Record | None = None
+    if local_kind in ("street", "ground"):
+        chosen_hex = _resolve_hex_size(vocab, s, local_kind)
+        real_scale = _build_real_scale(bounds, chosen_hex, vocab)
+        acc.emit_hexes(ref, chosen_hex)
+    vector_layers, batch = acc.finalize(ref, entities, writer)
     header = PackedDescriptor(
         generator_version=3,
         reference=ref,
@@ -254,11 +436,12 @@ def vectors(
             next_area=w.domain.area / SUBDIVISION,
             subdivision=SUBDIVISION,
             minimum_width=space.precision,
-            enabled=True,
+            enabled=real_scale is None,
         ),
         parent=s.parent,
         state="incomplete",
         layers=vector_layers,
+        real_scale=real_scale,
     )
     return header, batch
 

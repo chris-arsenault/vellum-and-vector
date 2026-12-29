@@ -29,6 +29,12 @@ from atlas.generation.copperhead.catalogues.magic import (
 from atlas.generation.copperhead.catalogues.magic.hallowed import Diversion, Parting
 from atlas.generation.copperhead.catalogues.realms import RealmsControls
 from atlas.generation.copperhead.catalogues.settlements import SettlementControls
+from atlas.generation.copperhead.catalogues.street.controls import (
+    LocalHoldingsControls,
+    LocalWorksControls,
+    PremisesControls,
+    StreetLayoutControls,
+)
 from atlas.generation.copperhead.catalogues.urban.controls import (
     CityLayoutControls,
     CityProgramControls,
@@ -112,6 +118,16 @@ class Run:
     local: Literal["city", "street", "ground"] | None = None
     city_program: CityProgramControls = field(default_factory=CityProgramControls)
     city_layout: CityLayoutControls = field(default_factory=CityLayoutControls)
+    street_layout: StreetLayoutControls = field(default_factory=StreetLayoutControls)
+    local_holdings: LocalHoldingsControls = field(default_factory=LocalHoldingsControls)
+    premises: PremisesControls = field(default_factory=PremisesControls)
+    local_works: LocalWorksControls = field(default_factory=LocalWorksControls)
+
+    def selection_geometry(self, scale: Scale) -> Geometry:
+        """Return explicit author footprint or the bounding rectangle of `scale`."""
+        if self.edits.footprint is not None:
+            return self.edits.footprint
+        return scale.frame
 
     def within(
         self,
@@ -323,6 +339,16 @@ class World:
         return self.run.seed
 
     @property
+    def is_city(self) -> bool:
+        """True when this world composes city-scale urban bodies and districts."""
+        return self.run.local == "city"
+
+    @property
+    def is_real_scale(self) -> bool:
+        """True when this world resolves real-scale street or ground geography."""
+        return self.run.local is not None and not self.is_city
+
+    @property
     def scale(self) -> Scale:
         # Shore amendments change land bodies only. Asking for the map frame
         # must not rebuild the coast after each stage or checkpoint reload.
@@ -336,6 +362,11 @@ class World:
     @property
     def domain(self) -> Geometry:
         return self.read(Continents).domain
+
+    @property
+    def selection_geometry(self) -> Geometry:
+        """Explicit selection footprint or bounding rectangle of this map's scale."""
+        return self.run.selection_geometry(self.scale)
 
     @property
     def wraps(self) -> bool:

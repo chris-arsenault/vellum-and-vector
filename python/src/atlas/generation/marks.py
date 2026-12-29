@@ -43,6 +43,7 @@ class Mark:
     causes: tuple[UUID | str, ...] = ()
     links: tuple[tuple[str, UUID], ...] = ()
     name: str = ""
+    footprint: Geometry | None = None
 
     @property
     def title(self) -> str:

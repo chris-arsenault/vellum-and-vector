@@ -15,6 +15,7 @@ from atlas.generation.copperhead.families.resolution import addressable
 from atlas.generation.copperhead.processes.world import World
 from atlas.generation.copperhead.products.monuments import Monuments
 from atlas.generation.copperhead.products.settlements import Settlements
+from atlas.generation.copperhead.products.street import AccessNetwork
 from atlas.generation.copperhead.products.urban import (
     CityBody,
     CityCharter,
@@ -262,6 +263,7 @@ class _WorkSpec:
     kind: str
     group: str
     describe: _WorkExtra
+    replaced_by_streets: bool = False
 
     def build(self, work: CityWork, destinations: dict[UUID, CityDestination]) -> Mark:
         extra_attrs, extra_links = self.describe(work, destinations)
@@ -281,8 +283,12 @@ class _WorkSpec:
 
 
 _WORK_SPECS: dict[WorkKind, _WorkSpec] = {
-    WorkKind.PRINCIPAL_WAY: _WorkSpec("roads", "thoroughfare", "Streets", _thoroughfare_extra),
-    WorkKind.BRIDGE: _WorkSpec("roads", "bridge", "Crossings", _linear_extra),
+    WorkKind.PRINCIPAL_WAY: _WorkSpec(
+        "roads", "thoroughfare", "Streets", _thoroughfare_extra, replaced_by_streets=True
+    ),
+    WorkKind.BRIDGE: _WorkSpec(
+        "roads", "bridge", "Crossings", _linear_extra, replaced_by_streets=True
+    ),
     WorkKind.WALL: _WorkSpec("structures", "cityWall", "Fortifications", _wall_extra),
     WorkKind.GATE: _WorkSpec("structures", "cityGate", "Fortifications", _linear_extra),
     WorkKind.PARK: _WorkSpec("plots", "park", "Open spaces", _park_extra),
@@ -365,14 +371,21 @@ def _has_urban_content(program: CityProgram | None, layout: CityLayout | None) -
 
 
 def _layout_marks(
-    layout: CityLayout, destinations_by_id: dict[UUID, CityDestination]
+    layout: CityLayout,
+    destinations_by_id: dict[UUID, CityDestination],
+    *,
+    has_streets: bool,
 ) -> Iterator[Mark]:
     for district in layout.districts:
         yield _district_mark(district)
-    for tract in layout.tracts:
-        yield _tract_mark(tract)
+    if not has_streets:
+        for tract in layout.tracts:
+            yield _tract_mark(tract)
     for work in layout.works:
-        yield _WORK_SPECS[work.kind].build(work, destinations_by_id)
+        spec = _WORK_SPECS[work.kind]
+        if has_streets and spec.replaced_by_streets:
+            continue
+        yield spec.build(work, destinations_by_id)
 
 
 def _program_marks(program: CityProgram, materialized_dests: set[UUID]) -> Iterator[Mark]:
@@ -395,21 +408,26 @@ def urban_marks(w: World) -> Iterator[Mark]:
     destinations_by_id = (
         {dest.id: dest for dest in program.destinations} if program is not None else {}
     )
-    bodies = (
-        layout.bodies
-        if layout is not None and layout.bodies
-        else (program.bodies if program is not None else ())
+    network = w.find(AccessNetwork)
+    has_streets = (
+        w.is_real_scale and network is not None and bool(network.links or network.crossings)
     )
-    for body in bodies:
-        charter = program.charter_of(body.settlement_id) if program is not None else None
-        yield _body_mark(body, charter, names.get(body.settlement_id, ""))
+    if not has_streets:
+        bodies = (
+            layout.bodies
+            if layout is not None and layout.bodies
+            else (program.bodies if program is not None else ())
+        )
+        for body in bodies:
+            charter = program.charter_of(body.settlement_id) if program is not None else None
+            yield _body_mark(body, charter, names.get(body.settlement_id, ""))
 
     materialized_dests: set[UUID] = set()
     if layout is not None:
         materialized_dests = {
             work.destination_id for work in layout.works if work.destination_id is not None
         }
-        yield from _layout_marks(layout, destinations_by_id)
+        yield from _layout_marks(layout, destinations_by_id, has_streets=has_streets)
 
     if program is not None:
         yield from _program_marks(program, materialized_dests)

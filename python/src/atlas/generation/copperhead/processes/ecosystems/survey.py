@@ -125,7 +125,7 @@ def creep(height: Field, step: float, edges: tuple[Edge, Edge], roots: Field) ->
     bend = HILLSIDE_M * ndi.laplace(height, mode=edges) / step**2
     repose = REPOSE * (1 + ROOTED * roots)
     rests = np.clip(1 - (hillside(height, step, edges) / repose) ** 2, 0.0, 1.0)
-    return shared(rests * np.exp(bend / REPOSE), step, edges)
+    return shared(rests * np.exp(np.clip(bend / REPOSE, -20.0, 20.0)), step, edges)
 
 
 def pockets(hardened: Field, step: float, edges: tuple[Edge, Edge]) -> Field:

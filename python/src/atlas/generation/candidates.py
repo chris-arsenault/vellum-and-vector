@@ -18,7 +18,7 @@ from atlas.generation.packs import Store
 from atlas.generation.ports import PublishedMaps
 from atlas.generation.processes import Local
 from atlas.generation.publication import Inputs
-from atlas.generation.requests import Defaults, Ground, Progress, Source
+from atlas.generation.requests import Defaults, Detail, Ground, LocalScale, Progress, Source
 from atlas.generation.schedule import Schedule
 
 from .geology_editor import edit, preview, process_controls
@@ -33,6 +33,7 @@ class Place:
     level: int
     parent: MapRef | None
     local: Local | None = None
+    hex_size: float | None = None
 
 
 @dataclass(frozen=True)
@@ -163,6 +164,12 @@ class CopperDraft:
         raise ValueError("Unknown checkpoint")
 
 
+def _parse_hex_size(local_spec: LocalScale | None) -> float | None:
+    if isinstance(local_spec, Detail):
+        return float(local_spec.hex_size.removesuffix("m"))
+    return None
+
+
 def start(maps: PublishedMaps, store: Store, source: Source, *, independent: bool) -> CopperDraft:
     if source.map:
         Inputs(maps).reopen(source.map)
@@ -174,13 +181,20 @@ def start(maps: PublishedMaps, store: Store, source: Source, *, independent: boo
         return CopperDraft(saved.place, saved.world, parent, None if independent else source.map)
     scale, level, ref, shape = frame(maps, source)
     local = source.local.kind if source.local else None
+    hex_size = _parse_hex_size(source.local)
     edits = Instructions(footprint=shape)
     if ref:
         saved = restore(store, ref)
         above = saved.world
-        run = above.run.within(scale.bounds, sampling=scale, local=local)
+        inherited_local = saved.place.local
+        child_local = (
+            local
+            if local is not None
+            else ("street" if inherited_local == "city" else inherited_local)
+        )
+        run = above.run.within(scale.bounds, sampling=scale, local=child_local)
         run = replace(run, edits=edits, controls=source.controls or run.controls)
-        place = replace(saved.place, level=level, parent=ref, local=local)
+        place = replace(saved.place, level=level, parent=ref, local=child_local, hex_size=hex_size)
         return CopperDraft(place, World(run), above)
     if local is not None:
         raise ValueError("Choose a parent selection for local geology")

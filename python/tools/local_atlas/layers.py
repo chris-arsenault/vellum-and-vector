@@ -68,7 +68,8 @@ RIVERS = {
     "trunk": ((3.4, "#104578"), (2.5, "#4a6c85")),
 }
 REGIMES = {"dry": ("2 4.5", 0.85), "seasonal": ("7 4.5", 0.9)}
-FLOWING = ("river", "stream", "canal")
+FLOWING = ("river", "stream", "canal", "millrace", "mill-intake")
+FINE_FLOWING = ("stream", "millrace", "mill-intake")
 LAKES = {
     "major": Fill("#3b7ab5dd", "#1c4f7d", 1.3),
     "pond": Fill("#7bb0d9bb", "#4b7ea8", 0.55),
@@ -150,7 +151,7 @@ def rivers(c: Canvas, features: list[Feature], emphasis: float) -> None:
     tiers: dict[str, list[Feature]] = {}
     for f in features:
         if f.kind in FLOWING:
-            tier = f.text("hierarchy", "stream" if f.kind == "stream" else "minor")
+            tier = f.text("hierarchy", "stream" if f.kind in FINE_FLOWING else "minor")
             tiers.setdefault(tier, []).append(f)
     for tier, (wet, dry) in RIVERS.items():
         for f in tiers.get(tier, []):

@@ -1,6 +1,6 @@
 """Fast unit tests for M5 Phase 3: civic charters, district character and city-program synthesis."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import hypot, pi, sqrt
 from uuid import UUID
 
@@ -14,6 +14,11 @@ from atlas.generation.copperhead.catalogues.cultures.land import (
     Ground,
     Land,
     Weather,
+)
+from atlas.generation.copperhead.catalogues.monuments import (
+    MONUMENT_MAX_RADIUS_M,
+    MonumentKind,
+    MonumentState,
 )
 from atlas.generation.copperhead.catalogues.realms import PolityForm, WayKind
 from atlas.generation.copperhead.catalogues.settlements import (
@@ -96,6 +101,7 @@ from atlas.generation.copperhead.products.urban import (
     CityEnvironment,
     CityGround,
     CityTerrain,
+    CityWonder,
     SiteEncounter,
     WorkKind,
 )
@@ -1630,3 +1636,83 @@ def test_resource_waterfall_sanctuary_oasis_and_hazard_encounters_shift_program(
         assert not lair.covers(Point(d.center))
     for dest in sacred_prog.destinations:
         assert not lair.covers(Point(dest.point))
+
+
+def test_wonder_precinct_area_scales_sublinearly_anchored_to_world_area() -> None:
+    """Megacity wonders stay at authentic 2-15 ha monumental scale; small cities cap by share."""
+    controls = CityProgramControls()
+    people = _maritime_merchant_people()
+
+    # 1) Huge megacity (80 km^2) hosting a mid-large Wonder (r = 320 m -> ~6.3 ha monument_area)
+    #    and a max-radius Wonder (r = 460 m -> ~9.7 ha monument_area).
+    mega_id = _uid(911)
+    mega_half = sqrt(80_000_000.0) * 0.5
+    mega_poly = box(-mega_half, -mega_half, mega_half, mega_half)
+    mega_body = CityBody(
+        settlement_id=mega_id,
+        geometry=mega_poly,
+        area_m2=float(mega_poly.area),
+        characteristic_radius_m=sqrt(float(mega_poly.area) / pi),
+    )
+    mega_base_ground = _build_ground(mega_id, _GroundSpec(half_span=mega_half, step=400.0))
+    mega_society = CitySocietyContext(
+        settlement=_settlement(mega_id, population=800_000),
+        peoples_shares=((people, 1.0),),
+    )
+
+    mega_areas: list[float] = []
+    for radius_m in (320.0, MONUMENT_MAX_RADIUS_M):
+        wonder = CityWonder(
+            id=_uid(912 if radius_m < 400.0 else 913),
+            kind=MonumentKind.IMPERIAL_ACROPOLIS,
+            name="Grand Imperial Acropolis",
+            state=MonumentState.STANDING,
+            point=(0.0, 0.0),
+            radius_m=radius_m,
+        )
+        precinct_r = 65.0 + 0.24 * radius_m
+        monument_area = pi * precinct_r * precinct_r
+        mega_ground = replace(mega_base_ground, wonders=(wonder,))
+        mega_prog = generate_city_program(mega_ground, mega_body, mega_society, controls, seed=17)
+        wonder_dests = [d for d in mega_prog.destinations if d.kind is DestinationKind.WONDER]
+        assert len(wonder_dests) == 1
+        dest = wonder_dests[0]
+        assert 20_000.0 <= dest.area_m2 <= 150_000.0, (
+            f"Expected authentic 2-15 ha megacity wonder, got {dest.area_m2 / 10_000.0:.2f} ha"
+        )
+        assert monument_area * 0.55 <= dest.area_m2 <= monument_area * 1.15
+        assert dest.influence_m == wonder.influence_m
+        mega_areas.append(dest.area_m2)
+    assert mega_areas[1] > mega_areas[0]
+
+    # 2) Small city (0.45 km^2) hosting a large Wonder (r = 360 m) stays <= imp.area_share_max.
+    small_id = _uid(914)
+    small_half = sqrt(450_000.0) * 0.5
+    small_poly = box(-small_half, -small_half, small_half, small_half)
+    small_body = CityBody(
+        settlement_id=small_id,
+        geometry=small_poly,
+        area_m2=float(small_poly.area),
+        characteristic_radius_m=sqrt(float(small_poly.area) / pi),
+    )
+    small_wonder = CityWonder(
+        id=_uid(915),
+        kind=MonumentKind.IMPERIAL_ACROPOLIS,
+        name="Provincial Acropolis",
+        state=MonumentState.STANDING,
+        point=(0.0, 0.0),
+        radius_m=360.0,
+    )
+    small_ground = replace(
+        _build_ground(small_id, _GroundSpec(half_span=small_half, step=60.0)),
+        wonders=(small_wonder,),
+    )
+    small_society = CitySocietyContext(
+        settlement=_settlement(small_id, population=12_000),
+        peoples_shares=((people, 1.0),),
+    )
+    small_prog = generate_city_program(small_ground, small_body, small_society, controls, seed=17)
+    small_dests = [d for d in small_prog.destinations if d.kind is DestinationKind.WONDER]
+    assert len(small_dests) == 1
+    assert small_dests[0].area_m2 <= small_body.area_m2 * small_wonder.impact.area_share_max + 1e-6
+    assert small_dests[0].area_m2 > 0.0

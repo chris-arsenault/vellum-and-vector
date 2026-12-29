@@ -1,0 +1,1074 @@
+"""Unit tests for M6 street catalogues, immutable street products, and real-scale publication."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import FrozenInstanceError
+from typing import Literal
+from uuid import UUID
+
+import numpy as np
+import pytest
+import shapely as geo
+from pydantic import ValidationError
+from shapely import LineString, Point, Polygon, box
+
+from atlas.contracts import RECORD, MapId, MapRef, RevisionId
+from atlas.generation import geology_publication
+from atlas.generation.candidates import Place, Saved
+from atlas.generation.copperhead.arrays import identity
+from atlas.generation.copperhead.catalogues.cultures.land import Craft
+from atlas.generation.copperhead.catalogues.geography import Samples
+from atlas.generation.copperhead.catalogues.magic.fields import Aurora, Pressure
+from atlas.generation.copperhead.catalogues.monuments import MonumentShape
+from atlas.generation.copperhead.catalogues.street import (
+    COMPOUND_PRECINCT_PLANS,
+    HOLDING_USES,
+    MONUMENT_PRECINCT_PLANS,
+    PREMISES,
+    SERVICES,
+    STREET_STYLES,
+    STREET_TIERS,
+    TRADES,
+    BuildingFunction,
+    BuiltHabit,
+    GrainContext,
+    GrainProfile,
+    HoldingSite,
+    HoldingUse,
+    LocalHoldingsControls,
+    LocalWorksControls,
+    NuisanceProfile,
+    Occupation,
+    ParcelContext,
+    ParcelProfile,
+    PrecinctLayout,
+    PremisesControls,
+    PremisesKind,
+    PremisesSite,
+    RoofComposition,
+    RoofHabitat,
+    ServiceKind,
+    ServiceSite,
+    SignatureGround,
+    SiteSignals,
+    SquareForm,
+    StreetKind,
+    StreetLayoutControls,
+    StreetStyle,
+    StyleGround,
+    TradeSite,
+    TradeSpecialty,
+    allocate_holding_use,
+    carriageway_width,
+    compound_precinct_plan,
+    draw_signature_trades,
+    draw_trade_for_site,
+    evidenced_local_craft,
+    holding_use_for_land,
+    holding_use_spec,
+    monument_precinct_plan,
+    premises_spec,
+    resolve_roof_composition,
+    resolve_street_style,
+    select_premises,
+    service_catchment_m,
+    service_site_affinity,
+    service_spec,
+    street_style_spec,
+    street_tier_spec,
+    trade_spec,
+)
+from atlas.generation.copperhead.catalogues.urban.destinations import CompoundFootprint
+from atlas.generation.copperhead.catalogues.urban.districts import (
+    DistrictTrait,
+    EconomicRole,
+    SocialCharacter,
+)
+from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
+from atlas.generation.copperhead.catalogues.urban.orders import (
+    CivicOrder,
+    OrderPosture,
+    civic_order_spec,
+)
+from atlas.generation.copperhead.families.resolution import Family
+from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.processes import landforms
+from atlas.generation.copperhead.processes.coherence import Summits
+from atlas.generation.copperhead.processes.continents import Coast
+from atlas.generation.copperhead.processes.world import Run, World
+from atlas.generation.copperhead.products.biogeography import Biogeography
+from atlas.generation.copperhead.products.continents import Continents, Landmass
+from atlas.generation.copperhead.products.ecosystems import (
+    Downwind,
+    Earth,
+    Ecosystems,
+    Felt,
+    LivedIn,
+)
+from atlas.generation.copperhead.products.ice import Ice, Transport
+from atlas.generation.copperhead.products.landforms import Landforms, Raised
+from atlas.generation.copperhead.products.magic import (
+    Dislocation,
+    FireLayer,
+    GreenwoodLayer,
+    SaltLayer,
+    Sanctuaries,
+    VeilLayer,
+)
+from atlas.generation.copperhead.products.provinces import Structure, Substrate
+from atlas.generation.copperhead.products.resources import Resources
+from atlas.generation.copperhead.products.street import (
+    AccessNetwork,
+    Building,
+    ChannelGradeProfile,
+    Facility,
+    Foundation,
+    FoundationGradeProfile,
+    Grade,
+    Holding,
+    Holdings,
+    LocalGrading,
+    LocalWorks,
+    Millrace,
+    Neighborhood,
+    OpenSquare,
+    Premises,
+    RoadGrade,
+    RoadGradeProfile,
+    RoofPart,
+    StreetCrossing,
+    StreetLink,
+)
+from atlas.generation.copperhead.products.terrain import Elevation, Surface
+from atlas.generation.copperhead.products.urban import Demand
+from atlas.generation.copperhead.products.water import Drainage, Exchange, Water
+from atlas.generation.copperhead.products.wonders import NaturalWonders
+from atlas.generation.copperhead.scale import Bounds, Scale
+from atlas.generation.copperhead.transport import Arrivals
+from atlas.generation.geology_publication import vectors
+from atlas.generation.marks import Mark
+from atlas.maps.features import Asset, PackedBatch
+from atlas.maps.layout import Layer, PackedDescriptor
+from atlas.maps.revisions import JobGuard
+
+TEST_SEED = 202612
+
+
+class _MemoryWriter:
+    """In-memory publication writer capturing GeoJSON assets."""
+
+    def __init__(self) -> None:
+        self.assets: dict[str, tuple[Asset, bytes]] = {}
+
+    def begin(self, m: PackedDescriptor, expected: MapRef | None, *, progressive: bool) -> None:
+        del m, expected, progressive
+
+    def put(self, asset: Asset, body: bytes) -> None:
+        self.assets[asset.id] = (asset, body)
+
+    def append(self, r: MapRef, batch: PackedBatch) -> None:
+        del r, batch
+
+    def add_raster(self, r: MapRef, layer: Layer, asset: Asset, body: bytes) -> None:
+        del r, layer, asset, body
+
+    def finish(self, r: MapRef, guard: JobGuard | None = None) -> bool:
+        del r, guard
+        return True
+
+    def discard(self, r: MapRef) -> None:
+        del r
+
+
+def _attempt_mutate(target: object, attr: str, value: object) -> None:
+    setattr(target, attr, value)
+
+
+def _small_street_world(bounds: Bounds, *, local: Literal["city", "street", "ground"]) -> World:
+    scale = Scale(bounds=bounds, latitudes=None, cylindrical=False)
+    grid = Grid.cover(bounds, 40.0)
+    ny, nx = len(grid.y), len(grid.x)
+    zeros = np.zeros((ny, nx), dtype=np.float64)
+    dry = np.ones((ny, nx), dtype=bool)
+    heights = np.full((ny, nx), 30.0, dtype=np.float64)
+    surface = Surface(grid, heights)
+    land_poly = box(*bounds)
+    empty_forms = Landforms(TEST_SEED, scale, landforms.Controls(density=0.0), {})
+    empty_idx = np.zeros(0, dtype=np.int64)
+    empty_f = np.zeros(0, dtype=np.float64)
+    n = ny * nx
+    drainage = Drainage(
+        target=np.arange(n, dtype=np.int64),
+        area=np.zeros(n, dtype=np.float64),
+        discharge=np.zeros(n, dtype=np.float64),
+        depth=zeros,
+        basins=np.zeros(n, dtype=np.int64),
+        forming=np.zeros(n, dtype=np.float64),
+        groundwater=Exchange(
+            np.arange(n, dtype=np.int64),
+            np.zeros(n, dtype=np.float64),
+            np.zeros(n, dtype=np.float64),
+            np.zeros(n, dtype=np.float64),
+        ),
+    )
+    eco = Ecosystems(
+        grid=grid,
+        wraps=False,
+        cover=np.zeros((ny, nx), dtype=np.int64),
+        soil=np.zeros((ny, nx), dtype=np.int64),
+        earth=Earth(np.full((ny, nx), 0.7), zeros, zeros, zeros, np.full((ny, nx), 0.85)),
+        stand_years=np.full((ny, nx), 25.0),
+        downwind=Downwind(zeros, zeros, zeros),
+        felt=Felt(zeros, zeros, zeros, zeros, zeros, zeros),
+        presence=zeros,
+        places=Family(),
+        lands=Family(),
+        strangers=(),
+        strange=np.zeros((ny, nx), dtype=bool),
+    )
+    samples = Samples(
+        province=np.zeros(n, dtype=np.int64),
+        crust=np.zeros(n, dtype=np.int64),
+        rock=np.zeros(n, dtype=np.int64),
+        grain=np.zeros(n, dtype=np.float64),
+    )
+    aurora = Aurora(
+        grid=grid,
+        wraps=False,
+        incident=zeros,
+        exposure=zeros,
+        retained=zeros,
+        crystal=zeros,
+        axis=zeros,
+        rock=np.zeros((ny, nx), dtype=np.int64),
+    )
+    pressure = Pressure(
+        sources=(),
+        arrivals=Arrivals(grid=grid, wraps=False, rows=np.zeros((0, 7), dtype=np.float64)),
+        intensity=zeros,
+        flux_x=zeros,
+        flux_y=zeros,
+        opposition=zeros,
+        absorption=zeros,
+    )
+    run = Run(TEST_SEED, scale, local=local)
+    return World(run).adding(
+        Continents(TEST_SEED, scale, (Landmass(identity(TEST_SEED, "coast"), land_poly),)),
+        Coast(surface, np.full((ny, nx), 500.0), zeros),
+        Structure(TEST_SEED, scale, scale, Family(), Family()),
+        Substrate(surface, samples),
+        empty_forms,
+        Raised({}, {}),
+        Dislocation(empty_forms, None),
+        Summits(peaks=np.zeros((0, 4), dtype=np.float64), hosts={}),
+        FireLayer(Family(), {}, None, ()),
+        GreenwoodLayer(Family(), {}, None),
+        SaltLayer(Family(), {}, None),
+        Sanctuaries(Family(), {}, None, grid, dry, frozenset()),
+        VeilLayer(Family(), {}, None, ()),
+        aurora,
+        pressure,
+        Elevation(heights, surface),
+        Ice(
+            grid=grid,
+            wraps=False,
+            glaciers=Family(),
+            thickness=zeros,
+            sea=zeros,
+            marine=np.zeros((ny, nx), dtype=bool),
+            relict=zeros,
+            retained_snow_m=zeros,
+            deposits_m=zeros,
+            displacement=zeros,
+            charge=zeros,
+            ground_charge=zeros,
+            transport=Transport(empty_idx, empty_idx, empty_f, empty_f, empty_f, empty_f),
+            meltwater=(),
+            drowned=Polygon(),
+        ),
+        Water(grid=grid, wraps=False, drainage=drainage, rivers=Family(), lakes=Family()),
+        eco,
+        Biogeography(grid, Family(), Family(), Family()),
+        LivedIn(eco, np.zeros((ny, nx), dtype=bool)),
+        Resources((), {}, zeros),
+        NaturalWonders(0, 0, 0, Family(), 0, frozenset()),
+    )
+
+
+def test_street_tiers_catalogue_complete_and_enforces_limits() -> None:
+    assert len(STREET_TIERS) == 5
+    assert {spec.key for spec in STREET_TIERS} == set(StreetKind)
+    assert street_tier_spec(StreetKind.PRINCIPAL).road_class == "mainStreet"
+    assert street_tier_spec(StreetKind.PRINCIPAL).catalogue_kind == "thoroughfare"
+    assert street_tier_spec(StreetKind.TRACK).road_class == "track"
+    assert street_tier_spec(StreetKind.TRACK).catalogue_kind == "trail"
+    assert not street_tier_spec(StreetKind.TRACK).bridge_eligible
+    assert not street_tier_spec(StreetKind.TRACK).can_bridge(12.0)
+    assert street_tier_spec(StreetKind.TRACK).allows_segment(0.10, water_span_m=3.0)
+    assert not street_tier_spec(StreetKind.TRACK).allows_segment(0.10, water_span_m=12.0)
+    assert street_tier_spec(StreetKind.STREET).can_bridge(20.0)
+    assert not street_tier_spec(StreetKind.STREET).can_bridge(60.0)
+
+    alley = street_tier_spec(StreetKind.ALLEY)
+    lane = street_tier_spec(StreetKind.LANE)
+    assert alley.max_grade == pytest.approx(0.22)
+    assert not alley.bridge_eligible
+    assert not alley.can_bridge(12.0)
+    assert alley.needs_stairs(0.25)
+    assert not alley.needs_stairs(0.10)
+    assert alley.allows_grade(0.35)
+    assert lane.allows_grade(0.30)
+    assert lane.needs_stairs(0.30)
+    assert not street_tier_spec(StreetKind.PRINCIPAL).allows_grade(0.25)
+    assert carriageway_width(StreetKind.PRINCIPAL, 5.5) > carriageway_width(StreetKind.ALLEY, 5.5)
+
+
+def test_street_styles_and_continuous_grain_profile() -> None:
+    assert len(STREET_STYLES) == 8
+    assert {spec.key for spec in STREET_STYLES} == set(StreetStyle)
+    assert len(SquareForm) == 7
+
+    steep_ground = StyleGround(site=SiteSignals(mean_slope=0.22))
+    assert street_style_spec(StreetStyle.TERRACED_HILLSIDE).weight(
+        steep_ground
+    ) > street_style_spec(StreetStyle.FORMAL_ORTHOGONAL).weight(steep_ground)
+
+    water_ground = StyleGround(site=SiteSignals(water_frontage=0.60))
+    assert street_style_spec(StreetStyle.WATERFRONT_COMB).weight(water_ground) > street_style_spec(
+        StreetStyle.ORGANIC_WEB
+    ).weight(water_ground)
+
+    hallowed_ground = StyleGround(
+        civic_order=CivicOrder.THEOCRACY,
+        posture=civic_order_spec(CivicOrder.THEOCRACY).posture,
+        practised_crafts=(Craft.HALLOWED,),
+        traits=(DistrictTrait.HALLOWED_SANCTUARY,),
+        site=SiteSignals(hallowed_interior=True, encounter_sacred=0.9),
+    )
+    assert street_style_spec(StreetStyle.RADIAL_COMPASS).weight(
+        hallowed_ground
+    ) > street_style_spec(StreetStyle.ORGANIC_WEB).weight(hallowed_ground)
+
+    working_ground = StyleGround(is_working_land=True)
+    assert resolve_street_style(TEST_SEED, 42, working_ground) is StreetStyle.ORGANIC_WEB
+    first = resolve_street_style(TEST_SEED, 99, hallowed_ground)
+    assert first is resolve_street_style(TEST_SEED, 99, hallowed_ground)
+
+    controls = StreetLayoutControls()
+    dense_ctx = GrainContext(
+        style=StreetStyle.FORMAL_ORTHOGONAL,
+        posture=civic_order_spec(CivicOrder.AUTOCRACY).posture,
+        social=SocialCharacter.TENEMENTS,
+        density_demand=0.85,
+        is_district=True,
+        extent_radius_m=300.0,
+    )
+    village_ctx = GrainContext(
+        style=StreetStyle.ORGANIC_WEB,
+        posture=civic_order_spec(CivicOrder.FREEHOLD).posture,
+        social=None,
+        density_demand=0.25,
+        is_district=False,
+        extent_radius_m=180.0,
+    )
+    large_ctx = GrainContext(
+        style=StreetStyle.FORMAL_ORTHOGONAL,
+        posture=civic_order_spec(CivicOrder.AUTOCRACY).posture,
+        social=SocialCharacter.TENEMENTS,
+        density_demand=0.85,
+        is_district=True,
+        extent_radius_m=1200.0,
+    )
+    dense_grain = GrainProfile.resolve(dense_ctx, controls)
+    village_grain = GrainProfile.resolve(village_ctx, controls)
+    large_grain = GrainProfile.resolve(large_ctx, controls)
+
+    veil_grain = GrainProfile.resolve(
+        GrainContext(
+            style=StreetStyle.VEIL_FRACTURED,
+            posture=civic_order_spec(CivicOrder.COUNCIL_OF_ELDERS).posture,
+            social=SocialCharacter.NEWCOMERS,
+            density_demand=0.85,
+            is_district=True,
+            extent_radius_m=300.0,
+        ),
+        controls,
+    )
+    high_conn_grain = GrainProfile.resolve(dense_ctx, StreetLayoutControls(connectivity=0.95))
+
+    assert 0.0 <= dense_grain.dead_end_share <= 1.0
+    assert veil_grain.dead_end_share > dense_grain.dead_end_share
+    assert village_grain.dead_end_share > dense_grain.dead_end_share
+    assert high_conn_grain.dead_end_share < dense_grain.dead_end_share
+    assert dense_grain.alley_cut_depth_m is not None
+    assert village_grain.alley_cut_depth_m is None
+    assert village_grain.block_span_m > dense_grain.block_span_m
+    assert large_grain.square_radius_m > dense_grain.square_radius_m
+    assert dense_grain.loop_share > village_grain.loop_share
+
+
+def test_holdings_catalogue_square_penalty_and_parcel_profile() -> None:
+    assert len(HOLDING_USES) == 11
+    assert {spec.key for spec in HOLDING_USES} == set(HoldingUse)
+    assert holding_use_spec(HoldingUse.WORK_YARD).square_weight < 0.5
+    assert holding_use_for_land("pasture") is HoldingUse.PASTURE
+    assert holding_use_for_land("orchard") is HoldingUse.ORCHARD
+    assert holding_use_for_land("arable") is HoldingUse.FIELD
+
+    lane_site = HoldingSite(street_kind=StreetKind.LANE, square_facing=False, work_demand=0.8)
+    square_site = HoldingSite(street_kind=StreetKind.STREET, square_facing=True, work_demand=0.8)
+    wy = holding_use_spec(HoldingUse.WORK_YARD)
+    assert wy.weight(square_site) < wy.weight(lane_site)
+
+    controls = LocalHoldingsControls()
+    tenement_parcel = ParcelProfile.resolve(
+        ParcelContext(
+            style=StreetStyle.ORGANIC_WEB,
+            posture=OrderPosture(),
+            social=SocialCharacter.TENEMENTS,
+            density_demand=0.85,
+            built=BuiltHabit(walls="timber", floor_m2=45.0),
+        ),
+        controls,
+    )
+    estate_parcel = ParcelProfile.resolve(
+        ParcelContext(
+            style=StreetStyle.GROVE_WEAVING,
+            posture=OrderPosture(),
+            social=SocialCharacter.ESTATES,
+            density_demand=0.35,
+            built=BuiltHabit(walls="stone", grouping="compound", floor_m2=160.0),
+            encounter_grove=0.7,
+        ),
+        controls,
+    )
+    subglacial_parcel = ParcelProfile.resolve(
+        ParcelContext(
+            style=StreetStyle.FORMAL_ORTHOGONAL,
+            posture=OrderPosture(),
+            social=SocialCharacter.GUILD,
+            density_demand=0.70,
+            glacier_regime=GlacierRegime.SUBGLACIAL,
+        ),
+        controls,
+    )
+    assert estate_parcel.frontage_m > tenement_parcel.frontage_m
+    assert estate_parcel.max_gap_share > tenement_parcel.max_gap_share
+    assert subglacial_parcel.max_gap_share < estate_parcel.max_gap_share
+
+    assert (
+        allocate_holding_use(TEST_SEED, 1, HoldingSite(working_land_cover="orchard"))
+        is HoldingUse.ORCHARD
+    )
+    assert (
+        allocate_holding_use(
+            TEST_SEED,
+            2,
+            HoldingSite(interior_court=True, social=SocialCharacter.ESTATES),
+        )
+        is HoldingUse.GARDEN
+    )
+    assert (
+        allocate_holding_use(
+            TEST_SEED,
+            3,
+            HoldingSite(interior_court=True, social=SocialCharacter.TENEMENTS),
+        )
+        is HoldingUse.COURT
+    )
+    drawn = allocate_holding_use(TEST_SEED, 4, square_site)
+    assert drawn is allocate_holding_use(TEST_SEED, 4, square_site)
+
+
+def test_trades_22_specialties_directional_nuisance_and_compatible_fallback() -> None:
+    assert len(TRADES) == 22
+    assert {spec.key for spec in TRADES} == set(TradeSpecialty)
+    magic_crafts = {spec.craft for spec in TRADES if spec.craft is not None}
+    assert magic_crafts == set(Craft)
+
+    smith = trade_spec(TradeSpecialty.SMITH)
+    tanner = trade_spec(TradeSpecialty.TANNER)
+    assert smith.nuisance.smoke > 0.5
+    assert smith.nuisance.noise > 0.5
+    assert tanner.nuisance.foulness > 0.8
+    assert tanner.nuisance.stigma > 0.7
+    assert NuisanceProfile(smoke=1.0).total() > 0.2
+
+    downwind_site = TradeSite(
+        allowed=(Occupation.WORKSHOP,),
+        downwind=0.9,
+        standing=0.65,
+        standing_segregation=0.8,
+    )
+    upwind_site = TradeSite(
+        allowed=(Occupation.WORKSHOP,),
+        downwind=-0.9,
+        standing=0.65,
+        standing_segregation=0.8,
+    )
+    assert smith.site_weight(downwind_site) > smith.site_weight(upwind_site)
+
+    downstream_site = TradeSite(
+        allowed=(Occupation.WORKSHOP,),
+        downstream=0.9,
+        standing=0.65,
+        standing_segregation=0.8,
+    )
+    upstream_site = TradeSite(
+        allowed=(Occupation.WORKSHOP,),
+        downstream=-0.9,
+        standing=0.65,
+        standing_segregation=0.8,
+    )
+    assert tanner.site_weight(downstream_site) > tanner.site_weight(upstream_site)
+
+    no_magic_sigs = draw_signature_trades(TEST_SEED, 10, SignatureGround(), count=3)
+    assert len(no_magic_sigs) == 3
+    assert all(trade_spec(t).craft is None for t in no_magic_sigs)
+
+    fire_sigs = draw_signature_trades(
+        TEST_SEED,
+        11,
+        SignatureGround(practised_crafts=(Craft.FIRE,), style=StreetStyle.FOUNDRY_SPINES),
+        count=3,
+    )
+    assert TradeSpecialty.FIRE_FORGE in fire_sigs
+
+    for occ in (Occupation.WORKSHOP, Occupation.WAREHOUSE, Occupation.INN, Occupation.SHOP):
+        drawn = draw_trade_for_site(TEST_SEED, 77, TradeSite(allowed=(occ,)))
+        assert drawn is not None
+        assert trade_spec(drawn).occupation is occ
+    # Mundane institution-only site never falls back to a craft-gated magic trade.
+    assert draw_trade_for_site(TEST_SEED, 78, TradeSite(allowed=(Occupation.INSTITUTION,))) is None
+    hallowed_inst = draw_trade_for_site(
+        TEST_SEED,
+        79,
+        TradeSite(allowed=(Occupation.INSTITUTION,), practised_crafts=(Craft.HALLOWED,)),
+    )
+    assert hallowed_inst is TradeSpecialty.HALLOWED_SCRIPTORIUM
+
+
+def test_premises_multi_roof_lot_minimums_and_monument_precincts() -> None:
+    assert len(PREMISES) == 19
+    assert {spec.key for spec in PREMISES} == set(PremisesKind)
+    assert {occ.value for occ in Occupation} == {
+        "house",
+        "shop",
+        "workshop",
+        "warehouse",
+        "inn",
+        "institution",
+    }
+    assert {fn.value for fn in BuildingFunction} == {"residential", "economic", "civic"}
+    assert len(RoofComposition) == 10
+
+    cottage = premises_spec(PremisesKind.COTTAGE)
+    townhouse = premises_spec(PremisesKind.TOWNHOUSE)
+    assert cottage.min_frontage_m == pytest.approx(4.2)
+    assert townhouse.min_frontage_m == pytest.approx(4.2)
+    warehouse = premises_spec(PremisesKind.STOREHOUSE)
+    courtyard = premises_spec(PremisesKind.COURTYARD_HOUSE)
+
+    assert (
+        resolve_roof_composition(
+            cottage, BuiltHabit(round_plan=True), RoofHabitat(dense_urban=False)
+        )
+        is RoofComposition.ROUNDHOUSE
+    )
+    assert (
+        resolve_roof_composition(
+            cottage, BuiltHabit(grouping="longhouse"), RoofHabitat(dense_urban=False)
+        )
+        is RoofComposition.LONGHOUSE
+    )
+    assert (
+        resolve_roof_composition(
+            cottage,
+            BuiltHabit(grouping="compound"),
+            RoofHabitat(dense_urban=False, lot_frontage_m=12.0),
+        )
+        is RoofComposition.COMPOUND_3WING
+    )
+    assert (
+        resolve_roof_composition(
+            townhouse,
+            BuiltHabit(),
+            RoofHabitat(dense_urban=True, glacier_regime=GlacierRegime.SUBGLACIAL),
+        )
+        is RoofComposition.SUBGLACIAL_VAULT
+    )
+    assert (
+        resolve_roof_composition(warehouse, BuiltHabit(), RoofHabitat(water_edge=True))
+        is RoofComposition.WATER_EDGE
+    )
+    assert (
+        resolve_roof_composition(
+            courtyard,
+            BuiltHabit(),
+            RoofHabitat(dense_urban=True, lot_frontage_m=14.0, lot_depth_m=18.0),
+        )
+        is RoofComposition.COURTYARD_4WING
+    )
+    assert (
+        resolve_roof_composition(
+            townhouse, BuiltHabit(), RoofHabitat(dense_urban=True, corner=True, lot_depth_m=16.0)
+        )
+        is RoofComposition.L_WING
+    )
+    assert (
+        resolve_roof_composition(townhouse, BuiltHabit(), RoofHabitat(dense_urban=True))
+        is RoofComposition.ATTACHED_ROW
+    )
+
+    controls = PremisesControls()
+    cramped_estate = PremisesSite(
+        holding_use=HoldingUse.DWELLING,
+        frontage_m=6.0,
+        depth_m=8.0,
+        area_m2=48.0,
+        lot_standing=0.95,
+        local_standing=0.95,
+        social=SocialCharacter.ESTATES,
+        dense_urban=True,
+    )
+    choice = select_premises(TEST_SEED, 12, cramped_estate, controls)
+    assert choice is not None
+    assert choice.premises_kind is not PremisesKind.MANOR
+    assert premises_spec(choice.premises_kind).fits_lot(6.0, 48.0)
+    assert choice.building_function is BuildingFunction.RESIDENTIAL
+    assert choice.use_tag == "house"
+
+    grand_estate = PremisesSite(
+        holding_use=HoldingUse.DWELLING,
+        frontage_m=18.0,
+        depth_m=24.0,
+        area_m2=432.0,
+        lot_standing=0.90,
+        local_standing=0.85,
+        social=SocialCharacter.ESTATES,
+        dense_urban=True,
+    )
+    manor_choice = select_premises(TEST_SEED, 13, grand_estate, controls)
+    assert manor_choice is not None
+    assert manor_choice.premises_kind is PremisesKind.MANOR
+
+    assert (
+        select_premises(TEST_SEED, 14, PremisesSite(HoldingUse.GARDEN, 12.0, 14.0, 168.0), controls)
+        is None
+    )
+
+    # Narrow trading lot that fits SHOPFRONT (4.2m/24m2) but NOT TAVERN_INN (6.0m/50m2):
+    # never pairs SHOPFRONT with TAVERN, and forced INN returns None.
+    narrow_trading = PremisesSite(
+        holding_use=HoldingUse.TRADING,
+        frontage_m=4.6,
+        depth_m=8.0,
+        area_m2=36.8,
+        square_facing=True,
+        signatures=(TradeSpecialty.TAVERN,),
+    )
+    for idx in range(20):
+        narrow_choice = select_premises(TEST_SEED, 200 + idx, narrow_trading, controls)
+        assert narrow_choice is not None
+        assert narrow_choice.premises_kind is PremisesKind.SHOPFRONT
+        assert narrow_choice.trade is not TradeSpecialty.TAVERN
+    assert (
+        select_premises(TEST_SEED, 250, narrow_trading, controls, forced_occupation=Occupation.INN)
+        is None
+    )
+
+    assert set(MONUMENT_PRECINCT_PLANS) == set(MonumentShape)
+    assert set(COMPOUND_PRECINCT_PLANS) == set(CompoundFootprint)
+    for shape in MonumentShape:
+        plan = monument_precinct_plan(shape)
+        assert isinstance(plan.layout, PrecinctLayout)
+        assert plan.wing_count >= 2
+    for fp in CompoundFootprint:
+        plan = compound_precinct_plan(fp)
+        assert isinstance(plan.layout, PrecinctLayout)
+
+
+def test_services_catalogue_hamlet_restraint_and_craft_gating() -> None:
+    assert len(SERVICES) == 10
+    assert {spec.key for spec in SERVICES} == set(ServiceKind)
+    controls = LocalWorksControls()
+
+    for urban_service in (
+        ServiceKind.SCHOOL,
+        ServiceKind.MARKET,
+        ServiceKind.PUBLIC_WORKSHOP,
+        ServiceKind.SANITATION,
+        ServiceKind.WATCHHOUSE,
+    ):
+        assert not service_spec(urban_service).is_eligible(
+            population=25, density=0.10, wealth=0.20, has_evidenced_craft=False
+        )
+    assert service_spec(ServiceKind.WELL).is_eligible(
+        population=25, density=0.10, wealth=0.20, has_evidenced_craft=False
+    )
+    assert service_catchment_m(ServiceKind.SCHOOL, controls.walk_m) > service_catchment_m(
+        ServiceKind.WELL, controls.walk_m
+    )
+
+    ward = service_spec(ServiceKind.CRAFT_WARD)
+    assert ward.evidenced_craft_only
+    assert not ward.is_eligible(population=2000, density=0.7, wealth=0.6, has_evidenced_craft=False)
+    assert ward.is_eligible(population=2000, density=0.7, wealth=0.6, has_evidenced_craft=True)
+    assert evidenced_local_craft((), ()) is None
+    assert evidenced_local_craft((), (DistrictTrait.FIRE_HEARTH,)) is Craft.FIRE
+
+    market_sq = service_site_affinity(
+        ServiceKind.MARKET,
+        ServiceSite(holding_use=HoldingUse.TRADING, square_facing=True),
+        controls,
+    )
+    market_side = service_site_affinity(
+        ServiceKind.MARKET,
+        ServiceSite(holding_use=HoldingUse.TRADING, square_facing=False),
+        controls,
+    )
+    assert market_sq > market_side
+
+
+def test_street_controls_strict_frozen_and_zero_boolean_toggles() -> None:
+    for cls in (StreetLayoutControls, LocalHoldingsControls, PremisesControls, LocalWorksControls):
+        inst = cls()
+        for field_name, field_info in cls.model_fields.items():
+            assert field_info.annotation is not bool, f"Unexpected boolean toggle: {field_name}"
+        with pytest.raises(ValidationError):
+            cls.model_validate({"unknownToggle": True})
+        first_field = next(iter(cls.model_fields))
+        with pytest.raises(ValidationError):
+            _attempt_mutate(inst, first_field, 0.5)
+    assert (
+        StreetLayoutControls.model_validate({"widthM": 6.5, "frontageDepthM": 24.0}).width_m == 6.5
+    )
+
+
+def test_street_products_immutability_and_polymorphic_grading() -> None:
+    uid = identity(TEST_SEED, "prod/1")
+    poly = box(0.0, 0.0, 20.0, 20.0)
+    axis = LineString([(0.0, 10.0), (20.0, 10.0)])
+
+    hood = Neighborhood(
+        id=uid,
+        settlement_id=uid,
+        settlement_name="Oakhaven",
+        district_id=None,
+        district_name="",
+        tract_id=None,
+        geometry=poly,
+        is_standalone=True,
+        is_working_land=False,
+        demand=Demand(),
+        population=300,
+        wealth=0.45,
+        civic_order=CivicOrder.FREEHOLD,
+        posture=OrderPosture(),
+        role=EconomicRole.HOUSEHOLDS,
+        social=None,
+        traits=(DistrictTrait.SPRING,),
+        practised_crafts=(),
+        built=None,
+        voice_spec=None,
+        style=StreetStyle.ORGANIC_WEB,
+        glacier_regime=GlacierRegime.NONE,
+        hallowed_interior=False,
+        ley_axis_rad=None,
+        wind_angle_rad=0.0,
+        wind_strength=0.4,
+    )
+    with pytest.raises(FrozenInstanceError):
+        _attempt_mutate(hood, "population", 400)
+    assert hood.built_habit().walls == "timber"
+    assert hood.culture_name == ""
+    assert hood.exports == ()
+    assert hood.working_land_cover is None
+    assert evidenced_local_craft(hood.practised_crafts, hood.traits) is None
+
+    link = StreetLink(
+        id=uid,
+        from_point=(0.0, 10.0),
+        to_point=(20.0, 10.0),
+        path=((0.0, 10.0), (20.0, 10.0)),
+        from_node=uid,
+        to_node=uid,
+        width_m=5.5,
+        kind=StreetKind.STREET,
+    )
+    assert street_tier_spec(link.kind).road_class == "street"
+    assert street_tier_spec(link.kind).catalogue_kind == "street"
+    assert link.length_m() == pytest.approx(20.0)
+
+    road_grade = RoadGrade(cause=uid, support=poly, axis=axis, ends_m=(10.0, 20.0))
+    net = AccessNetwork(
+        links=(link,),
+        crossings=(StreetCrossing(uid, uid, uid, Point(10.0, 10.0), bridge=True),),
+        grades=(road_grade,),
+        squares=(
+            OpenSquare(
+                uid, uid, uid, None, poly, (10.0, 10.0), SquareForm.IRREGULAR_GREEN, "Green"
+            ),
+        ),
+        areas=(hood,),
+    )
+    found = Foundation(building_id=uid, support=box(5.0, 5.0, 15.0, 15.0), height_m=18.0)
+    building = Building(
+        id=uid,
+        lot_id=uid,
+        area_id=uid,
+        street_id=uid,
+        published_way_id=uid,
+        geometry=box(5.0, 5.0, 15.0, 15.0),
+        roof_parts=(RoofPart(geometry=box(5.0, 5.0, 15.0, 15.0), role="main", floors=2),),
+        entrance=(10.0, 5.0),
+        approach_route=LineString([(10.0, 0.0), (10.0, 5.0)]),
+        address="12 High Street",
+        address_number=12,
+        occupation=Occupation.HOUSE,
+        building_function=BuildingFunction.RESIDENTIAL,
+        use_tag="house",
+        floors=2,
+        capacity=8,
+        occupants=6,
+        households=(6,),
+        premises_kind=PremisesKind.TOWNHOUSE,
+        trade=None,
+        roof_composition=RoofComposition.ATTACHED_ROW,
+        standing=0.6,
+        condition=0.8,
+        culture_name="Solmar",
+    )
+    premises = Premises(buildings=(building,), foundations=(found,))
+    race = Millrace(
+        mill_id=uid,
+        reach_id=uid,
+        intake=(0.0, 10.0),
+        return_to=(20.0, 10.0),
+        wheel=(10.0, 10.0),
+        channel=axis,
+        support=box(0.0, 8.0, 20.0, 12.0),
+        bed=box(0.0, 8.0, 20.0, 12.0),
+        width_m=2.0,
+        flow_m3_s=0.8,
+        stages_m=(12.0, 10.0),
+    )
+    housed_fac = Facility(
+        id=uid,
+        service=ServiceKind.SHRINE,
+        lot_id=uid,
+        route_id=uid,
+        published_way_id=uid,
+        geometry=box(5.0, 5.0, 15.0, 15.0),
+        entry=(10.0, 5.0),
+        premises_id=uid,
+    )
+    assert housed_fac.published_geometry().geom_type == "Point"
+
+    works = LocalWorks(sites=(housed_fac,), millraces=(race,))
+    grading = net.grade_operations().merged(premises.grade_operations(), works.grade_operations())
+    assert grading.height_at((10.0, 10.0), 50.0) == pytest.approx(11.0 - 0.65)
+    assert grading.height_at((10.0, 6.0), 50.0) == pytest.approx(18.0)
+    assert grading.height_at((2.0, 2.0), 50.0) == pytest.approx(11.0)
+    assert grading.height_at((100.0, 100.0), 50.0) == pytest.approx(50.0)
+
+    assert RoadGradeProfile(axis=axis, ends_m=(1.0, 2.0)).is_valid()
+    zero_axis = LineString([(5.0, 5.0), (5.0, 5.0)])
+    assert RoadGradeProfile(axis=zero_axis, ends_m=(14.5, 19.0)).target_height((5.0, 5.0)) == (
+        pytest.approx(14.5)
+    )
+    assert FoundationGradeProfile(height_m=5.0).is_valid()
+    assert ChannelGradeProfile(axis=axis, bed_levels_m=(4.0, 3.0)).is_valid()
+    assert (
+        Holding(
+            id=uid,
+            area_id=uid,
+            settlement_id=uid,
+            district_id=None,
+            geometry=poly,
+            use_kind=HoldingUse.FIELD,
+            street_id=uid,
+            published_way_id=uid,
+            entry=(0.0, 10.0),
+            bearing=(1.0, 0.0),
+            inward=(0.0, 1.0),
+            frontage_m=20.0,
+            depth_m=20.0,
+            is_working_land=True,
+            worked_by_farmstead_id=uid,
+        ).worked_by_farmstead_id
+        == uid
+    )
+    assert Holdings(lots=()).by_area(uid) == ()
+    assert isinstance(Grade(uid, poly, FoundationGradeProfile(10.0)), Grade)
+    assert isinstance(LocalGrading(), LocalGrading)
+
+
+def test_mark_footprint_and_real_scale_publication_plumbing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bounds: Bounds = (0.0, 0.0, 180.0, 180.0)
+    space_id = identity(TEST_SEED, "space/1")
+    ref = MapRef(
+        map_id=MapId(identity(TEST_SEED, "map/street")),
+        revision=RevisionId(identity(TEST_SEED, "rev/street")),
+    )
+    road_line = LineString([(20.0, 80.0), (140.0, 80.0)])
+    road_tread = road_line.buffer(3.0)
+    road_id = identity(TEST_SEED, "mark/road")
+    house_id = identity(TEST_SEED, "mark/house")
+    custom_marks = (
+        Mark(
+            id=road_id,
+            layer="roads",
+            kind="street",
+            group="Streets",
+            geometry=road_line,
+            attrs={"widthM": 6.0, "roadClass": "street"},
+            name="Market Way",
+            footprint=road_tread,
+        ),
+        Mark(
+            id=house_id,
+            layer="buildings",
+            kind="house",
+            group="Buildings",
+            geometry=box(40.0, 90.0, 56.0, 104.0),
+            attrs={"buildingFunction": "residential", "floors": 2},
+            name="12 Market Way",
+        ),
+    )
+
+    street_world = _small_street_world(bounds, local="street")
+    street_place = Place(
+        identity(TEST_SEED, "world"),
+        space_id,
+        2,
+        None,
+        local="street",
+        hex_size=30.0,
+    )
+
+    def _fake_projections(_world: World) -> Iterator[Mark]:
+        return iter(custom_marks)
+
+    monkeypatch.setattr(geology_publication, "projections", _fake_projections)
+    writer = _MemoryWriter()
+    header, batch = vectors(Saved(street_place, street_world), ref, "Street district", writer)
+
+    assert header.profile == "local"
+    assert header.region_scale.enabled is False
+    assert header.real_scale is not None
+    assert header.real_scale["kind"] == "ground"
+    assert header.real_scale["hexSize"] == "30m"
+    assert header.real_scale["acrossFlats"] == 30.0
+    assert header.real_scale["feet"] == 100.0
+    assert isinstance(header.real_scale["creatorLayers"], list)
+    assert len(header.real_scale["creatorLayers"]) == 1
+
+    road_feat = next(f for f in batch.features if f.id == road_id)
+    assert road_feat.footprint is not None
+    assert geo.from_wkb(road_feat.footprint).area == pytest.approx(road_tread.area, rel=1e-4)
+
+    roads_asset = writer.assets[f"{ref.map_id}:vector:roads"][1]
+    roads_geojson = RECORD.validate_json(roads_asset)
+    features = roads_geojson["features"]
+    assert isinstance(features, list)
+    first_feature = features[0]
+    assert isinstance(first_feature, dict)
+    first_props = first_feature["properties"]
+    assert isinstance(first_props, dict)
+    assert first_props["footprint"] is not None
+
+    layers_by_id = {layer.id: layer for layer in header.layers}
+    assert "vector:hexes" in layers_by_id
+    assert "vector:buildings" in layers_by_id
+    assert layers_by_id["vector:buildings"].catalog.default_style is not None
+    assert layers_by_id["vector:buildings"].catalog.default_style.visible is True
+    assert layers_by_id["vector:hexes"].catalog.default_style is not None
+    assert layers_by_id["vector:hexes"].catalog.default_style.visible is True
+
+    hex_features = [f for f in batch.features if f.layer_id == "vector:hexes"]
+    assert len(hex_features) > 0
+    assert isinstance(UUID(str(street_place.world)), UUID)
+
+
+def test_city_publication_keeps_real_scale_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    bounds: Bounds = (0.0, 0.0, 180.0, 180.0)
+    space_id = identity(TEST_SEED, "space/city")
+    ref = MapRef(
+        map_id=MapId(identity(TEST_SEED, "map/city")),
+        revision=RevisionId(identity(TEST_SEED, "rev/city")),
+    )
+    city_world = _small_street_world(bounds, local="city")
+    city_place = Place(identity(TEST_SEED, "world"), space_id, 2, None, local="city")
+
+    def _no_marks(_world: World) -> Iterator[Mark]:
+        return iter(())
+
+    monkeypatch.setattr(geology_publication, "projections", _no_marks)
+    city_header, city_batch = vectors(
+        Saved(city_place, city_world), ref, "City map", _MemoryWriter()
+    )
+    assert city_header.real_scale is None
+    assert city_header.region_scale.enabled is True
+    assert not any(f.layer_id == "vector:hexes" for f in city_batch.features)
+
+
+def test_boundary_grazing_footprint_normalized_to_polygonal_area(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bounds: Bounds = (0.0, 0.0, 180.0, 180.0)
+    space_id = identity(TEST_SEED, "space/graze")
+    ref = MapRef(
+        map_id=MapId(identity(TEST_SEED, "map/graze")),
+        revision=RevisionId(identity(TEST_SEED, "rev/graze")),
+    )
+    grazing_id = identity(TEST_SEED, "mark/grazing")
+    crossing_id = identity(TEST_SEED, "mark/crossing")
+    marks = (
+        # Footprint lies entirely outside x > 180 except sharing the boundary segment x == 180.
+        Mark(
+            id=grazing_id,
+            layer="roads",
+            kind="street",
+            group="Streets",
+            geometry=LineString([(170.0, 40.0), (180.0, 40.0)]),
+            attrs={"widthM": 4.0, "roadClass": "street"},
+            name="Border Grazing Road",
+            footprint=box(180.0, 38.0, 186.0, 42.0),
+        ),
+        # Footprint crosses boundary: polygon inside plus a boundary edge graze elsewhere.
+        Mark(
+            id=crossing_id,
+            layer="roads",
+            kind="street",
+            group="Streets",
+            geometry=LineString([(160.0, 90.0), (180.0, 90.0)]),
+            attrs={"widthM": 6.0, "roadClass": "street"},
+            name="Border Crossing Road",
+            footprint=geo.union_all(
+                [box(170.0, 87.0, 184.0, 93.0), box(180.0, 100.0, 184.0, 104.0)]
+            ),
+        ),
+    )
+
+    def _grazing_marks(_world: World) -> Iterator[Mark]:
+        return iter(marks)
+
+    street_world = _small_street_world(bounds, local="street")
+    street_place = Place(
+        identity(TEST_SEED, "world"), space_id, 2, None, local="street", hex_size=30.0
+    )
+    monkeypatch.setattr(geology_publication, "projections", _grazing_marks)
+    _, batch = vectors(Saved(street_place, street_world), ref, "Boundary graze", _MemoryWriter())
+
+    grazing_feat = next(f for f in batch.features if f.id == grazing_id)
+    assert grazing_feat.footprint is None
+
+    crossing_feat = next(f for f in batch.features if f.id == crossing_id)
+    assert crossing_feat.footprint is not None
+    crossing_fp = geo.from_wkb(crossing_feat.footprint)
+    assert crossing_fp.geom_type in ("Polygon", "MultiPolygon")
+    assert crossing_fp.area == pytest.approx(60.0, rel=1e-4)

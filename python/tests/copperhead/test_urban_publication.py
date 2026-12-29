@@ -120,6 +120,12 @@ from atlas.generation.copperhead.products.provinces import Structure, Substrate
 from atlas.generation.copperhead.products.realms import Realm, Realms, TradeLedger, Way, Ways
 from atlas.generation.copperhead.products.resources import Resources
 from atlas.generation.copperhead.products.settlements import Settlement, Settlements, SiteCause
+from atlas.generation.copperhead.products.street import (
+    AccessNetwork,
+    Holdings,
+    LocalWorks,
+    Premises,
+)
 from atlas.generation.copperhead.products.terrain import Elevation, Surface
 from atlas.generation.copperhead.products.urban import CityLayout, CityProgram, CityWork, WorkKind
 from atlas.generation.copperhead.products.water import Drainage, Exchange, River, Water
@@ -700,7 +706,20 @@ def _synthetic_city_world(
     atmosphere, ocean, thermal, moisture = _make_climate(scale, partial.stations.grid)
     cultures, settlements, ways, realms, civ = _make_city_social(grid, ids)
     world = partial.adding(
-        atmosphere, ocean, thermal, moisture, cultures, settlements, ways, realms, civ, Monuments()
+        atmosphere,
+        ocean,
+        thermal,
+        moisture,
+        cultures,
+        settlements,
+        ways,
+        realms,
+        civ,
+        Monuments(),
+        AccessNetwork(),
+        Holdings(),
+        Premises(),
+        LocalWorks(),
     )
     return world, ids
 
@@ -1017,3 +1036,9 @@ def test_culturally_named_inner_walls_and_thoroughfare_classes_publish_canonical
         if m.kind == "thoroughfare":
             assert m.attrs["class"] in canonical
             assert m.title != m.attrs["class"]
+
+
+MemoryRevision = _MemoryRevision
+make_climate = _make_climate
+make_people = _make_people
+synthetic_city_world = _synthetic_city_world

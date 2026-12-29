@@ -12,8 +12,11 @@ from atlas.contracts import RECORD, Record, decode_cbor
 from atlas.maps.geometry import Polygon
 from tools.local_atlas.client import ENGINE, Atlas, Descriptor, Feature, write
 from tools.local_atlas.commands import parse, run, start
+from tools.local_atlas.layers import FLOWING
 from tools.local_atlas.picture import Canvas, Frame
 from tools.local_atlas.report import Report
+from tools.local_atlas.streets import PLAN, REAL_SCALE, Drawn, symbol
+from tools.local_atlas.symbols import Layer as SheetLayer
 
 REF: Record = {
     "mapId": "00000000-0000-0000-0000-000000000001",
@@ -201,3 +204,90 @@ def test_comparison_reads_every_page(tmp_path: Path, capsys: pytest.CaptureFixtu
         write(atlas.folder(name) / "map.json", MAP)
     run(atlas, parse(["compare", "A", "B"]))
     assert "street / house\t2\t1" in capsys.readouterr().out
+
+
+def test_real_scale_copperhead_keeps_local_trails_and_renders_streets(tmp_path: Path) -> None:
+    line: Record = {"type": "LineString", "coordinates": [[0.0, 0.0], [10.0, 0.0]]}
+    local_trail = Feature.model_validate(
+        {
+            "id": "local-trail",
+            "layerId": "vector:roads",
+            "kind": "trail",
+            "name": "Mill Track",
+            "geometry": line,
+            "attributes": {"from": "node-1", "refinedApproach": True},
+        }
+    )
+    local_sym = symbol(REAL_SCALE, local_trail)
+    assert local_sym is not None
+    assert Drawn(local_trail, local_sym).regional() is False
+
+    regional_trail = Feature.model_validate(
+        {
+            "id": "reg-trail",
+            "layerId": "vector:roads",
+            "kind": "trail",
+            "name": "Old Trail",
+            "geometry": line,
+            "attributes": {},
+        }
+    )
+    reg_sym = symbol(REAL_SCALE, regional_trail)
+    assert reg_sym is not None
+    assert Drawn(regional_trail, reg_sym).regional() is True
+
+    # Copperhead mill-intake millraces render on both PLAN and REAL_SCALE sheets and hydrology.
+    assert "mill-intake" in FLOWING
+    mill_intake = Feature.model_validate(
+        {
+            "id": "race-1",
+            "layerId": "vector:rivers",
+            "kind": "mill-intake",
+            "name": "Millrace",
+            "geometry": line,
+            "attributes": {"widthM": 2.4, "nameStatus": "label"},
+        }
+    )
+    real_race_sym = symbol(REAL_SCALE, mill_intake)
+    plan_race_sym = symbol(PLAN, mill_intake)
+    assert real_race_sym is not None
+    assert real_race_sym.layer is SheetLayer.RIVER
+    assert plan_race_sym is not None
+    assert plan_race_sym.layer is SheetLayer.RIVER
+
+    # Culturally named turf squares draw green on street sheets via publicSurface="grass".
+    turf_green = Feature.model_validate(
+        {
+            "id": "green-1",
+            "layerId": "vector:plots",
+            "kind": "square",
+            "name": "Alderford Green",
+            "geometry": SQUARE,
+            "attributes": {"publicSurface": "grass"},
+        }
+    )
+    green_sym = symbol(REAL_SCALE, turf_green)
+    assert green_sym is not None
+    assert green_sym.layer is SheetLayer.PARK
+    assert green_sym.ink == "#a9be8e"
+
+    # Real-scale Copperhead (generatorVersion=3) renders street symbols on map.png, not geology-only.
+    atlas = Replay(tmp_path, [{"kind": "position", "value": [4, 5]}])
+    report = Report(Descriptor.model_validate({**MAP, "generatorVersion": 3, "realScale": {}}))
+    report.record(
+        "surface",
+        Feature.model_validate(
+            {
+                "id": "h1",
+                "kind": "house",
+                "layerId": "vector:buildings",
+                "geometry": SQUARE,
+                "attributes": {"route": "lane", "entrance": [1, 2]},
+            }
+        ),
+    )
+    written = {p.name: p for p in report.pictures(atlas, tmp_path)}
+    assert "map.png" in written
+    with Image.open(written["map.png"]) as img:
+        assert img.getbbox() is not None
+        assert img.getpixel((img.width // 4, img.height // 4)) != (0, 0, 0, 0)

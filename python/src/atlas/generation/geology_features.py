@@ -25,6 +25,12 @@ from atlas.generation.copperhead.products.origins import Island
 from atlas.generation.copperhead.products.realms import Realms, Ways
 from atlas.generation.copperhead.products.resources import Resources
 from atlas.generation.copperhead.products.settlements import Settlements
+from atlas.generation.copperhead.products.street import (
+    AccessNetwork,
+    Holdings,
+    LocalWorks,
+    Premises,
+)
 from atlas.generation.copperhead.products.urban import CityLayout, CityProgram
 from atlas.generation.copperhead.products.water import River, Water
 from atlas.generation.copperhead.products.wonders import NaturalWonders
@@ -36,6 +42,7 @@ from .marks import GroupedMark, Mark, kind
 from .realm_layers import realm_marks, way_marks
 from .resource_layers import resource_marks
 from .settlement_layers import settlement_marks
+from .street_layers import street_marks
 from .urban_layers import monument_marks, urban_marks
 from .wildlife_layers import wildlife
 
@@ -53,6 +60,8 @@ def civilization(w: World) -> Iterator[Mark]:
         yield from monument_marks(w)
     if w.find(CityProgram) or w.find(CityLayout):
         yield from urban_marks(w)
+    if w.find(AccessNetwork) or w.find(Holdings) or w.find(Premises) or w.find(LocalWorks):
+        yield from street_marks(w)
 
 
 def projections(w: World) -> Iterator[Mark]:

@@ -889,6 +889,10 @@ class CityProgram:
     def destinations_of(self, settlement_id: UUID) -> tuple[CityDestination, ...]:
         return tuple(item for item in self.destinations if item.settlement_id == settlement_id)
 
+    def has_content(self) -> bool:
+        """True when this program carries any bodies, districts or destinations."""
+        return bool(self.bodies or self.districts or self.destinations)
+
     def summary_of(self, settlement_id: UUID) -> Record:
         """Inspectable summary of one settlement's urban program."""
         body = self.body_of(settlement_id)
@@ -1038,6 +1042,14 @@ class CityLayout:
     districts: tuple[District, ...] = ()
     tracts: tuple[CityTract, ...] = ()
     works: tuple[CityWork, ...] = ()
+
+    def has_content(self) -> bool:
+        """True when this layout carries any bodies, districts, tracts or works."""
+        return bool(self.bodies or self.districts or self.tracts or self.works)
+
+    def works_of_kind(self, kind: WorkKind) -> tuple[CityWork, ...]:
+        """Return all works matching `kind` across every settlement."""
+        return tuple(item for item in self.works if item.kind is kind)
 
     def body_of(self, settlement_id: UUID) -> CityBody | None:
         return next((item for item in self.bodies if item.settlement_id == settlement_id), None)

@@ -10,6 +10,7 @@ mod overlays;
 mod raster;
 mod regions;
 mod science;
+mod streets;
 mod surface;
 // The comparison generator. Nothing else depends on it, and it is neither linted nor tested.
 #[cfg(feature = "v2")]
@@ -133,6 +134,7 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(measure::describe_shore, m)?)?;
     dynamics::register(m)?;
     forms::register(m)?;
+    streets::register(m)?;
     m.add_function(wrap_pyfunction!(process_seeds, m)?)?;
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
