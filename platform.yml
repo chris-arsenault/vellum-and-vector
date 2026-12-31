@@ -7,7 +7,4 @@ typescript_dir: frontend
 migrations: db/migrations
 # Browser scenarios remain available locally; CI uses the shared Rust/TypeScript job.
 browser_tests: false
-truenas: true
-images:
-  - atlas
-  - database
+truenas: false
