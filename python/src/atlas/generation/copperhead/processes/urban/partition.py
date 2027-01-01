@@ -240,7 +240,7 @@ WATERFRONT_REACH_RADIUS_SHARE = 0.15
 
 _BUFFERED_BED_KINDS: frozenset[WorkKind] = frozenset({WorkKind.WALL, WorkKind.PRINCIPAL_WAY})
 _FOOTPRINT_EXCLUDE_KINDS: frozenset[WorkKind] = frozenset(
-    {WorkKind.PARK, WorkKind.RESERVATION, WorkKind.MONUMENT}
+    {WorkKind.PARK, WorkKind.CANAL, WorkKind.RESERVATION, WorkKind.MONUMENT}
 )
 _PRIMARY_SUBSTRATE_TRAITS: frozenset[DistrictTrait] = frozenset(
     {DistrictTrait.RUINS, DistrictTrait.OLD_WALL}
@@ -273,6 +273,7 @@ _GENERIC_WORK_LABELS: dict[WorkKind, frozenset[str]] = {
     ),
     WorkKind.MONUMENT: frozenset({"", "monument", "great work"}),
     WorkKind.PARK: frozenset({"", "park", "city common"}),
+    WorkKind.CANAL: frozenset({"", "canal", "grand canal"}),
     WorkKind.GATE: frozenset({"", "gate", "city gate"}),
     WorkKind.PRINCIPAL_WAY: frozenset({"", *_WAY_LABEL_SUFFIXES}),
     WorkKind.BRIDGE: frozenset({"", "bridge"}),
@@ -284,6 +285,7 @@ _DEFAULT_WORK_SUFFIXES: dict[WorkKind, str] = {
     WorkKind.RESERVATION: "Precinct",
     WorkKind.MONUMENT: "Monument",
     WorkKind.PARK: "Park",
+    WorkKind.CANAL: "Canal",
     WorkKind.GATE: "Gate",
     WorkKind.PRINCIPAL_WAY: "Way",
     WorkKind.BRIDGE: "Bridge",
@@ -1083,7 +1085,11 @@ def _build_space(
     step = ground.step_m
     exclusions: list[Geometry] = [*ground.water_polygons, *ground.neighbor_exclusions]
     way_bed_parts: list[Geometry] = []
-    way_ribbon_parts: list[Geometry] = []
+    way_ribbon_parts: list[Geometry] = [
+        work.geometry
+        for work in raw_works
+        if work.kind is WorkKind.CANAL and not work.geometry.is_empty
+    ]
     wall_line_parts: list[Geometry] = []
     gate_passages: list[Geometry] = []
     hard_parts: list[Geometry] = [g for g in ground.water_polygons if not g.is_empty]

@@ -104,6 +104,17 @@ class RoofBias(StrEnum):
     CANAL_HOUSE = "canal-house"
 
 
+class ParkForm(StrEnum):
+    """Morphology-aligned public park silhouette family for M5 reserves."""
+
+    GRID_SQUARE = "grid-square"
+    RADIAL_WEDGE = "radial-wedge"
+    CANAL_ESPLANADE = "canal-esplanade"
+    TERRACE_RIBBON = "terrace-ribbon"
+    COURTYARD_ORCHARD = "courtyard-orchard"
+    WOODLAND_COMMON = "woodland-common"
+
+
 class SquareForm(StrEnum):
     """Seven geometric silhouettes for open public squares and village greens."""
 
@@ -459,6 +470,25 @@ class MorphologyForm:
         return self.geometry is GeometryBasis.RADIAL_WHEEL
 
     @property
+    def is_axial_grid(self) -> bool:
+        return self.geometry is GeometryBasis.AXIAL_GRID
+
+    @property
+    def park_form(self) -> ParkForm:
+        if self.substrate is SubstrateRegime.CARVED_WATERWAYS:
+            return ParkForm.CANAL_ESPLANADE
+        by_geometry: dict[GeometryBasis, ParkForm] = {
+            GeometryBasis.RADIAL_WHEEL: ParkForm.RADIAL_WEDGE,
+            GeometryBasis.AXIAL_GRID: ParkForm.GRID_SQUARE,
+            GeometryBasis.TERRACED_CASCADE: ParkForm.TERRACE_RIBBON,
+        }
+        if self.geometry in by_geometry:
+            return by_geometry[self.geometry]
+        if self.roof_bias is RoofBias.COURTYARD_KASBAH:
+            return ParkForm.COURTYARD_ORCHARD
+        return ParkForm.WOODLAND_COMMON
+
+    @property
     def is_node_and_span(self) -> bool:
         return self.substrate is SubstrateRegime.NODE_AND_SPAN
 
@@ -706,6 +736,14 @@ class CityMorphologySpec:
     @property
     def is_radial_wheel(self) -> bool:
         return self.grammar.form.is_radial_wheel
+
+    @property
+    def is_axial_grid(self) -> bool:
+        return self.grammar.form.is_axial_grid
+
+    @property
+    def park_form(self) -> ParkForm:
+        return self.grammar.form.park_form
 
     @property
     def is_node_and_span(self) -> bool:
@@ -1097,6 +1135,7 @@ __all__ = [
     "MorphologySite",
     "OpenSpaceProfile",
     "OrganicWebSpec",
+    "ParkForm",
     "PlatformProfile",
     "RadialSanctumSpec",
     "RoofBias",

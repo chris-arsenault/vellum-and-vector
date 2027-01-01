@@ -58,6 +58,7 @@ def _body_mark(body: CityBody, charter: CityCharter | None, title: str) -> Mark:
     )
     if charter is not None:
         attrs["civicOrder"] = charter.civic_order.value
+        attrs["morphology"] = charter.morphology.value
         attrs["posture"] = charter.posture.facts()
         attrs["practisedCrafts"] = [craft.facts() for craft in charter.practised_crafts]
     return Mark(
@@ -73,7 +74,7 @@ def _body_mark(body: CityBody, charter: CityCharter | None, title: str) -> Mark:
     )
 
 
-def _district_mark(district: District) -> Mark:
+def _district_mark(district: District, morphology: str | None = None) -> Mark:
     demand = district.demand
     attrs: Record = {
         "entityId": str(district.id),
@@ -88,6 +89,8 @@ def _district_mark(district: District) -> Mark:
         "groundUse": demand.ground_use(),
         "secondaryUse": demand.secondary_use(),
     }
+    if morphology is not None:
+        attrs["morphology"] = morphology
     return Mark(
         district.id,
         "settlements",
@@ -101,17 +104,20 @@ def _district_mark(district: District) -> Mark:
     )
 
 
-def _tract_mark(tract: CityTract) -> Mark:
+def _tract_mark(tract: CityTract, morphology: str | None = None) -> Mark:
     attrs: Record = {
         "settlement": str(tract.settlement_id),
         "district": str(tract.district_id),
         "population": tract.population,
         "demand": tract.demand.facts(),
+        "density": round(tract.demand.density, 3),
         "groundUse": tract.ground_use,
         "secondaryUse": tract.secondary_use,
         "sheltered": tract.sheltered,
         "areaM2": round(tract.area_m2, 1),
     }
+    if morphology is not None:
+        attrs["morphology"] = morphology
     return Mark(
         tract.id,
         "plots",
@@ -292,6 +298,9 @@ _WORK_SPECS: dict[WorkKind, _WorkSpec] = {
     WorkKind.WALL: _WorkSpec("structures", "cityWall", "Fortifications", _wall_extra),
     WorkKind.GATE: _WorkSpec("structures", "cityGate", "Fortifications", _linear_extra),
     WorkKind.PARK: _WorkSpec("plots", "park", "Open spaces", _park_extra),
+    WorkKind.CANAL: _WorkSpec(
+        "waterworks", "canal", "Waterways", _linear_extra, replaced_by_streets=True
+    ),
     WorkKind.RESERVATION: _WorkSpec(
         "settlements", "cityPlace", "City quarters", _reservation_extra
     ),
@@ -373,14 +382,15 @@ def _has_urban_content(program: CityProgram | None, layout: CityLayout | None) -
 def _layout_marks(
     layout: CityLayout,
     destinations_by_id: dict[UUID, CityDestination],
+    morphology_by_city: dict[UUID, str],
     *,
     has_streets: bool,
 ) -> Iterator[Mark]:
     for district in layout.districts:
-        yield _district_mark(district)
+        yield _district_mark(district, morphology_by_city.get(district.settlement_id))
     if not has_streets:
         for tract in layout.tracts:
-            yield _tract_mark(tract)
+            yield _tract_mark(tract, morphology_by_city.get(tract.settlement_id))
     for work in layout.works:
         spec = _WORK_SPECS[work.kind]
         if has_streets and spec.replaced_by_streets:
@@ -422,12 +432,22 @@ def urban_marks(w: World) -> Iterator[Mark]:
             charter = program.charter_of(body.settlement_id) if program is not None else None
             yield _body_mark(body, charter, names.get(body.settlement_id, ""))
 
+    morphology_by_city: dict[UUID, str] = (
+        {charter.settlement_id: charter.morphology.value for charter in program.charters}
+        if program is not None
+        else {}
+    )
     materialized_dests: set[UUID] = set()
     if layout is not None:
         materialized_dests = {
             work.destination_id for work in layout.works if work.destination_id is not None
         }
-        yield from _layout_marks(layout, destinations_by_id, has_streets=has_streets)
+        yield from _layout_marks(
+            layout,
+            destinations_by_id,
+            morphology_by_city,
+            has_streets=has_streets,
+        )
 
     if program is not None:
         yield from _program_marks(program, materialized_dests)

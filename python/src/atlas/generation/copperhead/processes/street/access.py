@@ -3013,6 +3013,11 @@ def _carve_archipelago_waters(
             by_city.setdefault(plan.area.settlement_id, []).append(plan)
     for city_id, group in by_city.items():
         merged_geom = union([p.geometry for p in group])
+        if any(
+            cw.area_id == city_id and cw.geometry.intersects(merged_geom)
+            for cw in urban_ground.carved_waters
+        ):
+            continue
         city_area = replace(
             group[0].area,
             id=city_id,

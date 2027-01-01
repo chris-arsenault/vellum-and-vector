@@ -12,6 +12,7 @@ from shapely import LineString, MultiPolygon, Point, Polygon, box
 
 from atlas.generation.copperhead.arrays import XY, Mask, identity
 from atlas.generation.copperhead.catalogues.realms import WayKind
+from atlas.generation.copperhead.catalogues.street.morphology import CityMorphology
 from atlas.generation.copperhead.catalogues.urban.controls import CityLayoutControls
 from atlas.generation.copperhead.catalogues.urban.destinations import (
     CompoundFootprint,
@@ -153,11 +154,16 @@ def _make_destination(
     )
 
 
-def _make_charter(settlement_id: UUID, planned_order: float) -> CityCharter:
+def _make_charter(
+    settlement_id: UUID,
+    planned_order: float,
+    morphology: CityMorphology = CityMorphology.ORGANIC_WEB,
+) -> CityCharter:
     return CityCharter(
         settlement_id=settlement_id,
         civic_order=CivicOrder.COUNCIL_OF_ELDERS,
         posture=OrderPosture(planned_order=planned_order),
+        morphology=morphology,
     )
 
 
@@ -1257,3 +1263,110 @@ def test_ways_respond_to_preserved_groves_aurora_ley_and_glacier_regimes() -> No
     assert any("Subglacial ice-tunnel gallery" in w.causes for w in sub_ways)
     sub_union = union([w.geometry for w in sub_ways])
     assert float(sub_union.distance(Point(140.0, 500.0))) <= 45.0
+
+
+def test_morphology_skeleton_emits_radial_grid_and_grand_canal_works() -> None:
+    sid = identity(777, "city.morphology")
+    body_geom = box(160.0, 120.0, 1040.0, 880.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=420.0,
+    )
+    ground = _make_ground(_GroundSpec(settlement_id=sid, step_m=25.0))
+    districts = (
+        _make_district(sid, "w", (320.0, 500.0)),
+        _make_district(sid, "e", (880.0, 500.0)),
+        _make_district(sid, "n", (600.0, 720.0)),
+    )
+    empty_reserves = ReservePlan(works=(), avoid_geometry=Polygon())
+
+    radial_prog = CityProgram(
+        bodies=(body,),
+        charters=(_make_charter(sid, planned_order=0.8, morphology=CityMorphology.RADIAL_SANCTUM),),
+        districts=districts,
+    )
+    radial_res = route_ways(ground, body, radial_prog, empty_reserves, WaysOptions(seed=17))
+    assert any("radial ring avenue" in w.causes for w in radial_res.works)
+    assert any("radial spoke avenue" in w.causes for w in radial_res.works)
+
+    grid_prog = CityProgram(
+        bodies=(body,),
+        charters=(_make_charter(sid, planned_order=0.85, morphology=CityMorphology.IMPERIAL_GRID),),
+        districts=districts,
+    )
+    grid_res = route_ways(ground, body, grid_prog, empty_reserves, WaysOptions(seed=17))
+    assert any("imperial grid avenue" in w.causes for w in grid_res.works)
+
+    canal_prog = CityProgram(
+        bodies=(body,),
+        charters=(
+            _make_charter(sid, planned_order=0.5, morphology=CityMorphology.CANAL_ARCHIPELAGO),
+        ),
+        districts=districts,
+    )
+    canal_res = route_ways(ground, body, canal_prog, empty_reserves, WaysOptions(seed=17))
+    canals = [w for w in canal_res.works if w.kind is WorkKind.CANAL]
+    assert len(canals) == 1
+    assert float(canals[0].geometry.area) >= 2500.0
+
+
+def test_parks_align_to_city_morphology_and_use_forms_without_ovals() -> None:
+    sid = identity(778, "city.morph.parks")
+    body_geom = box(100.0, 100.0, 1100.0, 900.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=460.0,
+    )
+    ground = _make_ground(_GroundSpec(settlement_id=sid, step_m=25.0))
+    park_dest = _make_destination(sid, "Ward Green", (820.0, 500.0), 18_000.0, None)
+
+    grid_plan = shape_reserves(
+        ground,
+        body,
+        CityProgram(
+            bodies=(body,),
+            charters=(_make_charter(sid, 0.85, CityMorphology.IMPERIAL_GRID),),
+            destinations=(park_dest,),
+        ),
+        CityLayoutControls(),
+        seed=23,
+    )
+    wedge_plan = shape_reserves(
+        ground,
+        body,
+        CityProgram(
+            bodies=(body,),
+            charters=(_make_charter(sid, 0.80, CityMorphology.RADIAL_SANCTUM),),
+            destinations=(park_dest,),
+        ),
+        CityLayoutControls(),
+        seed=23,
+    )
+    common_plan = shape_reserves(
+        ground,
+        body,
+        CityProgram(
+            bodies=(body,),
+            charters=(_make_charter(sid, 0.35, CityMorphology.ORGANIC_WEB),),
+            destinations=(park_dest,),
+        ),
+        CityLayoutControls(),
+        seed=23,
+    )
+    g_poly = grid_plan.works[0].geometry
+    w_poly = wedge_plan.works[0].geometry
+    c_poly = common_plan.works[0].geometry
+    assert isinstance(g_poly, Polygon)
+    assert isinstance(w_poly, Polygon)
+    assert isinstance(c_poly, Polygon)
+    # Distinct morphology-aligned silhouettes: grid square has crisp polygonal corners (<= 17 pts),
+    # radial wedge curves around the hub (> 24 pts), woodland common uses forms.Batch (>= 32 pts).
+    assert len(list(g_poly.exterior.coords)) <= 17
+    assert len(list(w_poly.exterior.coords)) >= 24
+    assert len(list(c_poly.exterior.coords)) >= 32
+    assert float(g_poly.symmetric_difference(w_poly).area) > 2_000.0
+    assert float(c_poly.symmetric_difference(g_poly).area) > 2_000.0

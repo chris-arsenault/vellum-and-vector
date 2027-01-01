@@ -917,6 +917,7 @@ class WorkKind(StrEnum):
     WALL = "wall"
     GATE = "gate"
     PARK = "park"
+    CANAL = "canal"
     RESERVATION = "reservation"
     MONUMENT = "monument"
 
@@ -1037,6 +1038,24 @@ class CityTract:
         }
 
 
+def _geometry_primarily_within(
+    geom: Geometry,
+    shape: Geometry,
+    *,
+    border_share: float = 0.40,
+    area_share: float = 0.50,
+) -> bool:
+    """True when `geom` is mostly wrapped along its perimeter or covered in area by `shape`."""
+    if geom.is_empty or not geom.intersects(shape):
+        return False
+    perimeter = max(float(geom.length), 1.0)
+    total_area = max(float(geom.area), 1.0)
+    boundary = geom.boundary
+    shared_edge = float(boundary.intersection(shape).length)
+    shared_area = float(geom.intersection(shape).area)
+    return shared_edge / perimeter >= border_share or shared_area / total_area >= area_share
+
+
 @dataclass(frozen=True)
 class CityLayout:
     """Realized urban layout across all urban settlements: bodies, districts, tracts and works."""
@@ -1068,6 +1087,14 @@ class CityLayout:
             item
             for item in self.works
             if item.settlement_id == settlement_id and (kind is None or item.kind is kind)
+        )
+
+    def parks_enclosed_by(self, shape: Geometry) -> tuple[Geometry, ...]:
+        """Return whole park geometries that sit primarily within or wrapped by `shape`."""
+        return tuple(
+            work.geometry
+            for work in self.works
+            if work.kind is WorkKind.PARK and _geometry_primarily_within(work.geometry, shape)
         )
 
     def summary_of(self, settlement_id: UUID) -> Record:

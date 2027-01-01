@@ -1329,6 +1329,10 @@ class _SettlementDispatcher:
                 )
             )
 
+        inherited_waters, inherited_canals = self._inherit_parent_canals(subj, layout)
+        carved_waters.extend(inherited_waters)
+        canals.extend(inherited_canals)
+
         return _WonderDispatchResult(
             areas=tuple(areas),
             waters=tuple(carved_waters),
@@ -1336,6 +1340,41 @@ class _SettlementDispatcher:
             reserves=tuple(reserves),
             focals=tuple(focals),
         )
+
+    def _inherit_parent_canals(
+        self,
+        subj: Subject[Settlement],
+        layout: CityLayout,
+    ) -> tuple[list[WaterBody], list[CanalBasin]]:
+        waters: list[WaterBody] = []
+        canals: list[CanalBasin] = []
+        for work in layout.works_of(subj.id, WorkKind.CANAL):
+            if work.geometry.is_empty or not work.geometry.intersects(self.selection_geom):
+                continue
+            clipped_c = area(work.geometry.intersection(self.selection_geom))
+            if clipped_c.is_empty or float(clipped_c.area) < CORE_MIN_AREA_M2:
+                continue
+            c_width = max(8.0, work.width_m)
+            waters.append(
+                WaterBody(
+                    id=work.id,
+                    geometry=clipped_c,
+                    width_m=c_width,
+                    bridgeable=True,
+                    fordable=False,
+                    is_carved=False,
+                )
+            )
+            canals.append(
+                CanalBasin(
+                    id=work.id,
+                    area_id=subj.id,
+                    geometry=clipped_c,
+                    width_m=c_width,
+                    name=work.name or f"{subj.domain.name} Grand Canal",
+                )
+            )
+        return waters, canals
 
     def _dispatch_standalone_queue(
         self,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import hypot, pi, sqrt
+from math import pow as fpow
 
 import atlas_native
 import numpy as np
@@ -33,6 +34,11 @@ from atlas.generation.copperhead.spatial import Geometry, area, polygons, union
 from atlas.generation.copperhead.subjects import Subject
 
 SQ_METRES_PER_KM2 = 1_000_000.0
+URBAN_FLOOR_BASE_KM2 = 2200.0
+URBAN_FLOOR_SCALE_KM2 = 1450.0
+URBAN_FLOOR_EXPONENT = 0.34
+URBAN_FLOOR_MAX_KM2 = 12_000.0
+URBAN_FLOOR_REF_POP = 400.0
 MIN_FAVOR = 0.02
 MAX_FAVOR_MULT = 1.85
 WETNESS_DRAG = 3.2
@@ -206,10 +212,21 @@ def _site_openness_and_breath(
     return (open_share, breath)
 
 
+def _urban_density_floor(settlement: Settlement) -> float:
+    """Minimum realistic pre-industrial urban density (people/km2) for urban-capable cities."""
+    if not settlement.urban_capable:
+        return MIN_DENSITY_KM2
+    pop = max(1, settlement.population)
+    scaled = URBAN_FLOOR_BASE_KM2 + URBAN_FLOOR_SCALE_KM2 * fpow(
+        pop / URBAN_FLOOR_REF_POP, URBAN_FLOOR_EXPONENT
+    )
+    return min(URBAN_FLOOR_MAX_KM2, scaled)
+
+
 def _target_area_m2(settlement: Settlement, controls: CityLayoutControls) -> float:
     """Continuous built area budget derived from population, density, spread and character."""
     pop = max(1, settlement.population)
-    density = max(MIN_DENSITY_KM2, settlement.density_km2)
+    density = max(_urban_density_floor(settlement), settlement.density_km2)
     base_m2 = (pop / density) * SQ_METRES_PER_KM2
     return base_m2 * controls.body_spread * _character_spread_factor(settlement.built_character)
 

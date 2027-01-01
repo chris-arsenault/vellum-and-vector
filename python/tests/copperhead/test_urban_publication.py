@@ -1038,6 +1038,39 @@ def test_culturally_named_inner_walls_and_thoroughfare_classes_publish_canonical
             assert m.title != m.attrs["class"]
 
 
+def test_morphology_density_and_grand_canal_publish_to_city_overview_marks() -> None:
+    world, ids = _synthetic_city_world(local="city")
+    sid = ids["city"]
+    world = make_city_layout(make_city_program(world, None), None)
+    layout = world.read(CityLayout)
+    canal_work = CityWork(
+        id=identity(TEST_SEED, "test-grand-canal"),
+        settlement_id=sid,
+        kind=WorkKind.CANAL,
+        name="Solmar Canal",
+        geometry=box(3_800.0, 3_600.0, 3_830.0, 4_400.0),
+        width_m=30.0,
+        strength=0.9,
+        causes=("canal archipelago", "navigable grand canal"),
+    )
+    patched = world.adding(replace(layout, works=(*layout.works, canal_work)))
+    marks = list(urban_marks(patched))
+    ground_marks = [m for m in marks if m.kind == "urbanGround"]
+    district_marks = [m for m in marks if m.kind == "district"]
+    tract_marks = [m for m in marks if m.kind == "city-tract"]
+    canal_marks = [m for m in marks if m.kind == "canal"]
+
+    assert ground_marks
+    assert all("morphology" in m.attrs for m in ground_marks)
+    assert district_marks
+    assert all("morphology" in m.attrs for m in district_marks)
+    assert tract_marks
+    assert all("morphology" in m.attrs and "density" in m.attrs for m in tract_marks)
+    assert len(canal_marks) == 1
+    assert canal_marks[0].layer == "waterworks"
+    assert canal_marks[0].title == "Solmar Canal"
+
+
 MemoryRevision = _MemoryRevision
 make_climate = _make_climate
 make_people = _make_people

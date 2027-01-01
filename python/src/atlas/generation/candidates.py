@@ -12,8 +12,9 @@ from atlas.contracts import MapRef, Record
 from atlas.generation import checkpoint
 from atlas.generation.copperhead.processes.stages import NAMES, advance, complete, lattice, rewind
 from atlas.generation.copperhead.processes.world import Instructions, Run, World
+from atlas.generation.copperhead.products.urban import CityLayout
 from atlas.generation.copperhead.scale import Scale
-from atlas.generation.copperhead.spatial import Geometry
+from atlas.generation.copperhead.spatial import Geometry, polygons, union
 from atlas.generation.packs import Store
 from atlas.generation.ports import PublishedMaps
 from atlas.generation.processes import Local
@@ -57,6 +58,28 @@ def live(maps: PublishedMaps, ref: MapRef) -> MapRef:
     return MapRef(map_id=ref.map_id, revision=revision)
 
 
+DISTRICT_REFINEMENT_FUZZ_M = 30.0
+PARK_EDGE_PAD_M = 8.0
+
+
+def _fill_interior_holes(shape: Geometry) -> Geometry:
+    """Close interior park/road holes inside a refined district outline so parks stay whole."""
+    shells = [geo.Polygon(poly.exterior) for poly in polygons(shape) if not poly.is_empty]
+    return union(shells) if shells else shape
+
+
+def _absorb_ward_parks(shape: Geometry, parent: World) -> Geometry:
+    """Include whole M5 parks that sit primarily within/wrapped by a refined district."""
+    layout = parent.find(CityLayout)
+    if layout is None:
+        return shape
+    parks = layout.parks_enclosed_by(shape)
+    if not parks:
+        return shape
+    extra: list[Geometry] = [shape, *(park.buffer(PARK_EDGE_PAD_M) for park in parks)]
+    return union(extra).intersection(parent.scale.frame)
+
+
 def frame(maps: PublishedMaps, source: Ground) -> tuple[Scale, int, MapRef | None, Geometry | None]:
     if selection := source.selection:
         ref = live(maps, selection.parent)
@@ -74,6 +97,8 @@ def frame(maps: PublishedMaps, source: Ground) -> tuple[Scale, int, MapRef | Non
             shape = geo.box(cx - half, cy - half, cx + half, cy + half)
         elif source.framing == "sheet":
             shape = shape.envelope
+        elif source.local is not None and source.local.kind == "street" and selection.region_path:
+            shape = _fill_interior_holes(shape.buffer(DISTRICT_REFINEMENT_FUZZ_M))
         if not parent.periodic_width or parent.level:
             shape = shape.intersection(geo.from_wkb(parent.shape))
         if shape.area <= 0:
@@ -192,6 +217,15 @@ def start(maps: PublishedMaps, store: Store, source: Source, *, independent: boo
             if local is not None
             else ("street" if inherited_local == "city" else inherited_local)
         )
+        if (
+            child_local == "street"
+            and shape is not None
+            and source.selection is not None
+            and source.selection.region_path
+        ):
+            shape = _absorb_ward_parks(shape, above)
+            edits = Instructions(footprint=shape)
+            scale = scale.model_copy(update={"bounds": shape.bounds})
         run = above.run.within(scale.bounds, sampling=scale, local=child_local)
         run = replace(run, edits=edits, controls=source.controls or run.controls)
         place = replace(saved.place, level=level, parent=ref, local=child_local, hex_size=hex_size)

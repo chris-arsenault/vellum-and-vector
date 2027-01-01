@@ -108,16 +108,19 @@ PARK_ARID_BASE = 0.45
 PARK_ARID_SPAN = 0.55
 PARK_CORE_CLEAR_RATIO = 0.28
 PARK_RELAX_CLEAR_RATIO = 0.14
-PARK_SEPARATION_RATIO = 0.42
-PARK_RELAX_SEP_RATIO = 0.20
+PARK_SEPARATION_RATIO = 0.40
+PARK_RELAX_SEP_RATIO = 0.18
+PARK_SMALL_SEP_RATIO = 0.24
+PARK_SMALL_RELAX_SEP_RATIO = 0.12
 PARK_REF_WARDS = 2.5
 PARK_INFLUENCE_RATIO = 0.42
 PARK_WOODLAND_LABEL_MIN = 0.45
 PARK_HILLSIDE_SLOPE_MIN = 0.08
 PARK_WATER_LABEL_RATIO = 0.55
-PARK_COUNT_EXPONENT = 0.45
-PARK_MIN_BODY_SHARE = 0.004
-PARK_MAX_BODY_SHARE = 0.025
+PARK_RANK_EXPONENT = 1.35
+PARK_MAJOR_MIN_COUNT = 5
+PARK_MIN_BODY_SHARE = 0.00055
+PARK_MAX_BODY_SHARE = 0.0145
 HOTSPOT_SEPARATION_RATIO = 0.22
 HOTSPOT_RELAX_SEP_RATIO = 0.10
 HOTSPOT_DISTRICT_REACH_RATIO = 0.85
@@ -912,7 +915,7 @@ class _DestinationPlanner:
             PARK_NATURAL_RESERVE_COUNT_BONUS if self.survey.encounters.has_natural_reserves else 0.0
         )
         expected = (
-            (0.35 + 2.0 * mean_green + 0.65 * climate.mean_woodland) * climate_green * ward_scale
+            (0.95 + 3.2 * mean_green + 0.85 * climate.mean_woodland) * climate_green * ward_scale
             + reserve_bonus
         ) * self.controls.green_share
         count_u = float(
@@ -932,15 +935,27 @@ class _DestinationPlanner:
             1,
         )
         radius = max(self.body.characteristic_radius_m, 1.0)
-        strict_limits = (
+        major_strict = (
             PARK_CORE_CLEAR_RATIO * radius,
             PARK_SEPARATION_RATIO * self.reach,
             self.reach,
             radius,
         )
-        relax_limits = (
+        major_relax = (
             PARK_RELAX_CLEAR_RATIO * radius,
             PARK_RELAX_SEP_RATIO * self.reach,
+            self.reach,
+            radius,
+        )
+        small_strict = (
+            PARK_RELAX_CLEAR_RATIO * radius,
+            PARK_SMALL_SEP_RATIO * self.reach,
+            self.reach,
+            radius,
+        )
+        small_relax = (
+            0.08 * radius,
+            PARK_SMALL_RELAX_SEP_RATIO * self.reach,
             self.reach,
             radius,
         )
@@ -948,20 +963,27 @@ class _DestinationPlanner:
         parks: list[CityDestination] = []
 
         for slot in range(park_count):
+            is_major = slot == 0 or (slot == 1 and park_count >= PARK_MAJOR_MIN_COUNT)
             col = jitter[:, slot]
-            chosen = self.survey.pick_park(
-                tuple(all_placed), strict_limits, col
-            ) or self.survey.pick_park(tuple(all_placed), relax_limits, col)
+            s_lim = major_strict if is_major else small_strict
+            r_lim = major_relax if is_major else small_relax
+            chosen = self.survey.pick_park(tuple(all_placed), s_lim, col) or self.survey.pick_park(
+                tuple(all_placed), r_lim, col
+            )
             if chosen is None:
                 break
-            role_weight = 1.0 if park_count == 1 else (1.20 if slot == 0 else 0.65)
             u_area = float(area_draws.item(slot, 0))
+            # Rank-size Zipf hierarchy: 1-2 big signature city parks + many smaller ward greens.
+            rank_weight = (
+                1.0
+                if slot == 0
+                else (0.58 if is_major else 0.72 / fpow(slot + 1.0, PARK_RANK_EXPONENT))
+            )
             share = (
-                (0.0085 + 0.011 * mean_green + 0.005 * u_area)
+                (0.0055 + 0.0075 * mean_green + 0.0032 * u_area)
                 * climate_green
                 * self.controls.green_share
-                * role_weight
-                / fpow(float(park_count), PARK_COUNT_EXPONENT)
+                * rank_weight
             )
             clamped_share = min(PARK_MAX_BODY_SHARE, max(PARK_MIN_BODY_SHARE, share))
             label, cause = chosen.park_label_and_cause(self.reach, slot)
@@ -974,7 +996,7 @@ class _DestinationPlanner:
                 label=label,
                 point=chosen.xy,
                 area_m2=self.body.area_m2 * clamped_share,
-                influence_m=PARK_INFLUENCE_RATIO * self.reach,
+                influence_m=PARK_INFLUENCE_RATIO * self.reach * (1.0 if is_major else 0.55),
                 footprint=None,
                 completion=CompletionState.STANDING,
                 causes=(cause,),

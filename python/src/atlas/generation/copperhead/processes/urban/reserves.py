@@ -19,6 +19,7 @@ from atlas.generation.copperhead.arrays import XY, Field, Mask, buffer, identity
 from atlas.generation.copperhead.catalogues.monuments import MonumentShape, monument_spec
 from atlas.generation.copperhead.catalogues.realms import WayKind
 from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.street.morphology import ParkForm, city_morphology_spec
 from atlas.generation.copperhead.catalogues.urban.controls import CityLayoutControls
 from atlas.generation.copperhead.catalogues.urban.destinations import (
     CompoundFootprint,
@@ -27,6 +28,11 @@ from atlas.generation.copperhead.catalogues.urban.destinations import (
 )
 from atlas.generation.copperhead.chance import draws
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.processes.urban.morphology import city_hub_center
+from atlas.generation.copperhead.processes.urban.parks import (
+    ParkShapeRequest,
+    shape_morphology_park,
+)
 from atlas.generation.copperhead.products.realms import OVERLAND_WAY_KINDS
 from atlas.generation.copperhead.products.urban import (
     CityApproach,
@@ -79,12 +85,6 @@ PRECINCT_SPECTRUM = (64, 3, 0.55)
 
 SANCTUM_POINTS = 8
 SANCTUM_INNER_RATIO = 0.78
-
-PARK_ASPECT_MIN = 1.20
-PARK_ASPECT_SPAN = 0.45
-PARK_ROUGHNESS_MIN = 0.20
-PARK_ROUGHNESS_SPAN = 0.08
-PARK_SPECTRUM = (72, 4, 0.62)
 
 CRAMPED_ACCEPT_SHARE = 0.45
 MIN_VIABLE_SHARE = 0.18
@@ -411,6 +411,8 @@ class _PlacementSpace:
     buildable: Geometry
     water_union: Geometry
     preserved_groves: tuple[Geometry, ...] = ()
+    park_form: ParkForm = ParkForm.WOODLAND_COMMON
+    hub_center: XY = (0.0, 0.0)
 
 
 def site_orientation(
@@ -457,7 +459,13 @@ def shape_reserves(
     if not destinations or body.geometry.is_empty:
         return ReservePlan(works=(), avoid_geometry=Polygon())
 
-    space = _build_space(ground, body)
+    charter = program.charter_of(settlement_id)
+    park_form = (
+        city_morphology_spec(charter.morphology).park_form
+        if charter is not None
+        else ParkForm.WOODLAND_COMMON
+    )
+    space = _build_space(ground, body, park_form=park_form)
     if space.buildable.is_empty:
         return ReservePlan(works=(), avoid_geometry=Polygon())
 
@@ -493,7 +501,12 @@ def _ordered_reserves(destinations: tuple[CityDestination, ...]) -> list[CityDes
     )
 
 
-def _build_space(ground: CityGround, body: CityBody) -> _PlacementSpace:
+def _build_space(
+    ground: CityGround,
+    body: CityBody,
+    *,
+    park_form: ParkForm = ParkForm.WOODLAND_COMMON,
+) -> _PlacementSpace:
     water_union = area(union(ground.water_polygons)) if ground.water_polygons else Polygon()
     exclusions = list(ground.water_polygons)
     exclusions.extend(ground.neighbor_exclusions)
@@ -511,6 +524,8 @@ def _build_space(ground: CityGround, body: CityBody) -> _PlacementSpace:
         buildable=buildable,
         water_union=water_union,
         preserved_groves=groves,
+        park_form=park_form,
+        hub_center=city_hub_center(ground, body),
     )
 
 
@@ -683,7 +698,16 @@ def _place_destination(
     dest_seed = key(dest.id, "urban.reserve.shape") ^ seed
 
     if is_park:
-        raw = _shape_organic_park(center, target_area, orient, dest_seed)
+        park_req = ParkShapeRequest(
+            settlement_id=space.body.settlement_id,
+            center=center,
+            target_area=target_area,
+            orient=orient,
+            draw_seed=dest_seed,
+            city_seed=seed,
+            hub_center=space.hub_center,
+        )
+        raw = shape_morphology_park(space.park_form, park_req)
         raw = _blend_park_with_groves(raw, available, space.preserved_groves, center, target_area)
     elif dest.kind is DestinationKind.WONDER:
         m_shape = dest.monument_shape or MonumentShape.ACROPOLIS_COURT
@@ -871,17 +895,6 @@ def _shape_sanctum(center: XY, target_area: float, orient: float, _draw_seed: in
         rad = 1.0 if idx % 2 == 0 else SANCTUM_INNER_RATIO
         local_pts.append((rad * cos(angle), rad * sin(angle)))
     return _place_local_polygon(local_pts, center, target_area, orient)
-
-
-def _shape_organic_park(center: XY, target_area: float, orient: float, draw_seed: int) -> Geometry:
-    vals = draws(draw_seed, "urban.park.shape", 1, 2)
-    aspect = PARK_ASPECT_MIN + PARK_ASPECT_SPAN * float(vals.item(0, 0))
-    roughness = PARK_ROUGHNESS_MIN + PARK_ROUGHNESS_SPAN * float(vals.item(0, 1))
-    radius = sqrt(target_area / pi)
-    radii = (radius * sqrt(aspect), radius / sqrt(aspect))
-    lobe = Lobe(centre=center, radii=radii, angle=orient, roughness=roughness)
-    ring = lobes("urban.park", [(draw_seed % 2**64, lobe)], PARK_SPECTRUM)[0]
-    return _normalize_rough_oval(Polygon(ring), center, target_area)
 
 
 def _extract_wonder_local_grid(

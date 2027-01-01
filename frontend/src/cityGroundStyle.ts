@@ -3,6 +3,7 @@ import { asArray } from "ol/color.js";
 import type { RenderFeature } from "./renderFeature";
 import { arterialWidth, surveyedRoadWidth } from "./roadStyles";
 import { isCityGround } from "./cityPresentation";
+import { cityGroundPattern } from "./cityTexture";
 
 const palette: Record<string, [string, string]> = {
   "Crowded housing": ["#aa7557", "#aaa597"],
@@ -90,6 +91,13 @@ function cityLandmarkStyle(kind: string, text: Text | undefined, ink: boolean) {
     });
   if (kind === "park")
     return new Style({ text, fill: new Fill({ color: ink ? "#cbd1bf" : "#99b285" }) });
+  if (kind === "canal")
+    return new Style({
+      text,
+      fill: new Fill({ color: ink ? "#b8c7ce" : "#6ca2c8" }),
+      stroke: new Stroke({ color: ink ? "#556872" : "#447aa0", width: 1.1 }),
+      zIndex: 4,
+    });
   if (kind === "district")
     return new Style({
       text,
@@ -111,10 +119,14 @@ export function cityGroundStyle(
   const landmark = cityLandmarkStyle(feature.kind, text, ink);
   if (landmark) return landmark;
   if (!isCityGround(feature.kind)) return undefined;
-  const colour = streetTract(tractColor(feature, ink), streetResolution);
+  const base = tractColor(feature, ink);
+  const fill =
+    streetResolution !== undefined
+      ? streetTract(base, streetResolution)
+      : cityGroundPattern(base, feature.attributes.morphology, feature.attributes.density, ink);
   return new Style({
     text,
-    fill: new Fill({ color: colour }),
+    fill: new Fill({ color: fill }),
     zIndex: feature.kind === "city-tract" ? 1 : 0,
   });
 }

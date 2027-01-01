@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from math import exp, inf, isfinite, log1p
+from math import pow as fpow
 from uuid import UUID
 
 from atlas.generation.copperhead.catalogues.settlements import (
@@ -310,7 +311,7 @@ def round_population(raw: float) -> int:
 
 def density_for(population: int) -> float:
     """People per km2 inside the place. Larger ones build closer."""
-    return 900.0 + 380.0 * ((population / 400.0) ** 0.35)
+    return 2200.0 + 1700.0 * fpow(population / 400.0, 0.36)
 
 
 def _cap_glacier_population(pop: int) -> int:

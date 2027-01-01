@@ -106,6 +106,7 @@ _URBAN_WORK_PREVIEW: dict[WorkKind, str] = {
     WorkKind.PRINCIPAL_WAY: "thoroughfare",
     WorkKind.WALL: "cityWall",
     WorkKind.PARK: "park",
+    WorkKind.CANAL: "canal",
     WorkKind.RESERVATION: "cityPlace",
     WorkKind.MONUMENT: "great-work",
 }

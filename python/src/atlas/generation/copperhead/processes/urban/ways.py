@@ -42,6 +42,8 @@ from atlas.generation.copperhead.products.urban import (
 )
 from atlas.generation.copperhead.spatial import Geometry, area, parts, polygons, union
 
+from .morphology import build_morphology_skeleton
+
 type _Edge = tuple[int, int]
 type _Chain = tuple[int, ...]
 
@@ -552,8 +554,11 @@ def route_ways(
     promenade_works, prom_junctions = _synthesize_reserve_promenades(
         survey, (reserves, wall_outer_by_dest), base_works, settlement_id
     )
-    all_junctions = (*junctions, *prom_junctions)
-    return WaysResult(works=(*base_works, *promenade_works), junctions=all_junctions)
+    morph_works, morph_junctions = build_morphology_skeleton(
+        ground, body, charter, reserves, options.seed
+    )
+    all_junctions = (*junctions, *prom_junctions, *morph_junctions)
+    return WaysResult(works=(*base_works, *promenade_works, *morph_works), junctions=all_junctions)
 
 
 def _wonder_wall_outer_map(
