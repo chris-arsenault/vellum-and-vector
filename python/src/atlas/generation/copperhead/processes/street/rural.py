@@ -38,7 +38,7 @@ from atlas.generation.copperhead.catalogues.street.holdings import (
     HoldingUse,
     holding_use_for_land,
 )
-from atlas.generation.copperhead.catalogues.street.styles import SquareForm
+from atlas.generation.copperhead.catalogues.street.morphology import SquareForm
 from atlas.generation.copperhead.catalogues.street.tiers import (
     BRIDGE_MAX_SPAN_M,
     DEFAULT_BASE_WIDTH_M,

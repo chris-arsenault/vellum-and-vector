@@ -206,6 +206,8 @@ class DistrictHistory:
     """Economic roles already chosen by earlier districts of the same city."""
     earlier_socials: tuple[SocialCharacter, ...] = ()
     """Social characters already chosen by earlier districts of the same city."""
+    earlier_traits: tuple[DistrictTrait, ...] = ()
+    """Non-ordinary district traits already claimed by earlier districts of the same city."""
     diversity: float = 0.65
     """Strength of the pull away from repeating earlier choices [0, 1]."""
 
@@ -216,6 +218,11 @@ class DistrictHistory:
     def social_repeat_divisor(self, social: SocialCharacter) -> float:
         count = sum(1 for item in self.earlier_socials if item is social)
         return 1.0 + count * (REPEAT_PULL_BASE + REPEAT_PULL_DIVERSITY * unit(self.diversity))
+
+    def trait_repeat_divisor(self, trait: DistrictTrait) -> float:
+        """Strongly dampen cloning the same special trait across every ward in a city."""
+        count = sum(1 for item in self.earlier_traits if item is trait)
+        return 1.0 + count * (1.85 + 2.40 * unit(self.diversity))
 
 
 @dataclass(frozen=True)
@@ -240,9 +247,11 @@ class DistrictGround:
         pairs = tuple((spec.key, spec.weight(self)) for spec in ECONOMIC_ROLES)
         return tuple(sorted(pairs, key=lambda item: (-item[1], item[0].value)))
 
-    def social_scores(self) -> tuple[tuple[SocialCharacter, float], ...]:
+    def social_scores(
+        self, role: EconomicRole | None = None
+    ) -> tuple[tuple[SocialCharacter, float], ...]:
         """Rank all social characters from highest to lowest weight."""
-        pairs = tuple((spec.key, spec.weight(self)) for spec in SOCIAL_CHARACTERS)
+        pairs = tuple((spec.key, spec.weight(self, role)) for spec in SOCIAL_CHARACTERS)
         return tuple(sorted(pairs, key=lambda item: (-item[1], item[0].value)))
 
     def trait_scores(self) -> tuple[tuple[DistrictTrait, float], ...]:
@@ -466,9 +475,11 @@ class SocialCharacterSpec:
     """Posture response to mixed-use frontage habits."""
     citadel_weight: float = 0.0
     """Posture response to ruling citadel focus."""
+    role_affinities: tuple[tuple[EconomicRole, float], ...] = ()
+    """Coherence multipliers coupling this social character with a district's economic role."""
 
-    def weight(self, ground: DistrictGround) -> float:
-        """Evaluate continuous site, economy and governance-posture weight for this character."""
+    def weight(self, ground: DistrictGround, role: EconomicRole | None = None) -> float:
+        """Evaluate continuous site, economy, governance and optional role-coherence weight."""
         site = ground.site
         econ = ground.economy
         posture = ground.posture
@@ -495,7 +506,12 @@ class SocialCharacterSpec:
             + self.citadel_weight * (posture.citadel_focus - 0.50),
         )
         order_mult = PREFERRED_ORDER_MULT if ground.civic_order in self.preferred_orders else 1.0
-        combined = max(SOCIAL_CHARACTER_FLOOR, site_draw * posture_factor * order_mult)
+        role_mult = (
+            next((m for candidate, m in self.role_affinities if candidate is role), 1.0)
+            if role is not None
+            else 1.0
+        )
+        combined = max(SOCIAL_CHARACTER_FLOOR, site_draw * posture_factor * order_mult * role_mult)
         return combined / ground.history.social_repeat_divisor(self.key)
 
 
@@ -515,6 +531,13 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
         hazard_weight=0.65,
         segregation_weight=0.80,
         wealth_spread_weight=-0.95,
+        role_affinities=(
+            (EconomicRole.HOUSEHOLDS, 1.15),
+            (EconomicRole.FREIGHT, 1.25),
+            (EconomicRole.WORKSHOPS, 1.20),
+            (EconomicRole.MARKET, 1.05),
+            (EconomicRole.LEARNED, 0.45),
+        ),
     ),
     SocialCharacterSpec(
         key=SocialCharacter.ESTATES,
@@ -536,6 +559,14 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
         segregation_weight=1.05,
         wealth_spread_weight=-0.70,
         citadel_weight=0.65,
+        role_affinities=(
+            (EconomicRole.HOUSEHOLDS, 1.45),
+            (EconomicRole.LEARNED, 1.40),
+            (EconomicRole.PROVISION, 1.05),
+            (EconomicRole.MARKET, 0.35),
+            (EconomicRole.WORKSHOPS, 0.10),
+            (EconomicRole.FREIGHT, 0.08),
+        ),
     ),
     SocialCharacterSpec(
         key=SocialCharacter.GUILD,
@@ -554,6 +585,12 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
         industrial_weight=1.05,
         wealth_weight=0.95,
         use_mixing_weight=0.65,
+        role_affinities=(
+            (EconomicRole.WORKSHOPS, 1.35),
+            (EconomicRole.MARKET, 1.25),
+            (EconomicRole.LEARNED, 1.15),
+            (EconomicRole.HOUSEHOLDS, 1.05),
+        ),
     ),
     SocialCharacterSpec(
         key=SocialCharacter.NEWCOMERS,
@@ -590,6 +627,25 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
 )
 
 
+@dataclass(frozen=True)
+class TraitPhysical:
+    """Declarative street-level physical signature emitted by a `DistrictTrait`."""
+
+    feature_cause: str = ""
+    """Cause tag for a trait-owned open plaza, court, or clearing when non-empty."""
+    surface: str = "paving"
+    """Public surface kind (`paving`, `green`, `ruins`, `basin`, `sanctuary`)."""
+    radius_scale: float = 0.0
+    """Relative radius multiplier on the district's base square radius (`0` = none)."""
+    carves_conduit: bool = False
+    """True when this trait carves a visible stone canal/spring channel across the ward."""
+    leaves_wall_scar: bool = False
+    """True when this trait leaves an outgrown interior wall scar with a density step."""
+
+
+NO_TRAIT_PHYSICAL = TraitPhysical()
+
+
 @dataclass(frozen=True, kw_only=True)
 class DistrictTraitSpec:
     """One authored distinguishing district trait with demand delta and continuous eligibility."""
@@ -602,6 +658,8 @@ class DistrictTraitSpec:
     """What distinguishes a district bearing this trait."""
     delta: DemandDelta
     """Additive demand shift contributed by this trait."""
+    physical: TraitPhysical = NO_TRAIT_PHYSICAL
+    """Declarative physical street-scale feature signature for this trait."""
     craft: Craft | None = None
     """Magical craft medium expressed by this trait, if any."""
     base_weight: float = 0.0
@@ -676,6 +734,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Fire hearthworks",
         about="Geothermal flues, blast-kilns and heat-vented galleries tapping volcanic Fire veins.",
         delta=DemandDelta(work=0.32, density=0.10),
+        physical=TraitPhysical("fire-hearthworks", "paving", 0.72),
         craft=Craft.FIRE,
     ),
     DistrictTraitSpec(
@@ -683,6 +742,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Aurora sanctum",
         about="Crystal-roofed observatories and light-retaining courts attuned to incident Aurora.",
         delta=DemandDelta(civic=0.28, green=0.10),
+        physical=TraitPhysical("aurora-sanctum", "sanctuary", 0.85),
         craft=Craft.AURORA,
     ),
     DistrictTraitSpec(
@@ -690,6 +750,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Pressure wharf",
         about="Baffled wind-locks, pneumatic lifts and heavy docks harnessing ambient Pressure fronts.",
         delta=DemandDelta(work=0.20, access=0.24),
+        physical=TraitPhysical("pressure-wharf", "paving", 0.78, carves_conduit=True),
         craft=Craft.PRESSURE,
     ),
     DistrictTraitSpec(
@@ -697,6 +758,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Salt ossuary",
         about="Preserved brine vaults, whitewashed reliquaries and curing yards shaped by Salt magic.",
         delta=DemandDelta(work=0.24, civic=0.24, green=-0.16, density=0.08),
+        physical=TraitPhysical("salt-ossuary", "paving", 0.74),
         craft=Craft.SALT,
     ),
     DistrictTraitSpec(
@@ -704,6 +766,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Greenwood encroachment",
         about="Living root-arches and trained boughs woven directly into streets and timber frames.",
         delta=DemandDelta(housing=0.14, green=0.36, density=-0.18, permeability=-0.12),
+        physical=TraitPhysical("greenwood-encroachment", "green", 0.96),
         craft=Craft.GREENWOOD,
     ),
     DistrictTraitSpec(
@@ -711,6 +774,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Veil discontinuity",
         about="Warded threshold courts and customs yards flanking a localized Veil opening.",
         delta=DemandDelta(permeability=-0.18, civic=0.18, trade=0.15),
+        physical=TraitPhysical("veil-discontinuity", "sanctuary", 0.78),
         craft=Craft.VEIL,
     ),
     DistrictTraitSpec(
@@ -718,6 +782,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Hallowed sanctuary",
         about="Still pilgrim precinct, votive cloisters and relic shrines raised over Hallowed ground.",
         delta=DemandDelta(civic=0.44, green=0.20, work=-0.10, permeability=0.10),
+        physical=TraitPhysical("hallowed-sanctuary", "sanctuary", 0.92),
         craft=Craft.HALLOWED,
         sanctity_weight=SANCTITY_TRAIT_SCALE,
     ),
@@ -726,6 +791,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Flood exposure",
         about="Low-lying embankments, stilt foundations and seasonal sluice-meadows beside high water.",
         delta=DemandDelta(green=0.24, permeability=-0.12, density=-0.10),
+        physical=TraitPhysical("flood-exposure", "green", 0.70, carves_conduit=True),
         wetness_weight=2.10,
         min_wetness=FLOOD_TRAIT_THRESHOLD,
     ),
@@ -734,6 +800,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Reliable spring",
         about="Public fountain courts, bathhouses and shaded conduits fed by an unfailing aquifer.",
         delta=DemandDelta(green=0.16, civic=0.20),
+        physical=TraitPhysical("reliable-spring", "basin", 0.75, carves_conduit=True),
         fertility_weight=0.55,
         aridity_weight=0.45,
     ),
@@ -742,6 +809,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Ancient ruins",
         about="Weathered foundations, reused ashlar terraces and half-buried vaults from older eras.",
         delta=DemandDelta(permeability=-0.18, civic=0.14),
+        physical=TraitPhysical("ancient-ruins", "ruins", 0.92),
         wealth_weight=0.30,
         hazard_weight=0.55,
     ),
@@ -750,6 +818,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Outgrown wall",
         about="An earlier defensive curtain absorbed into the city fabric as elevated walkways and gates.",
         delta=DemandDelta(permeability=-0.15, green=0.15, density=0.08),
+        physical=TraitPhysical("outgrown-wall", "paving", 0.65, leaves_wall_scar=True),
         fortification_weight=0.75,
     ),
     DistrictTraitSpec(
@@ -757,6 +826,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Notable resident",
         about="Patron workshops, salons and landmark houses drawn around a celebrated family or order.",
         delta=DemandDelta(trade=0.20, access=0.12, civic=0.12),
+        physical=TraitPhysical("notable-resident", "paving", 0.62),
         wealth_weight=0.55,
         contact_weight=0.45,
     ),
@@ -765,6 +835,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Creature rookery",
         about="High eaves, cliff ledges or sheltered groves shared with urban-adapted wild beasts.",
         delta=DemandDelta(green=0.22, permeability=-0.12),
+        physical=TraitPhysical("creature-rookery", "green", 0.80),
         woodland_weight=0.65,
         hazard_weight=0.75,
     ),
@@ -773,6 +844,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Oasis canal",
         about="Qanat channels, shaded palm walks and terraced cisterns cooling arid-climate wards.",
         delta=DemandDelta(green=0.30, civic=0.16, access=0.14),
+        physical=TraitPhysical("oasis-canal", "basin", 0.84, carves_conduit=True),
         aridity_weight=2.40,
         min_aridity=ARID_OASIS_THRESHOLD,
     ),
@@ -781,6 +853,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Fungal canopy",
         about="Giant mushroom cap-shelter, carved stipe galleries and suspended mycelium footbridges.",
         delta=DemandDelta(green=0.22, work=0.16, permeability=0.12),
+        physical=TraitPhysical("fungal-canopy", "green", 0.96),
         fungal_weight=2.60,
         min_fungal=FUNGAL_CANOPY_THRESHOLD,
     ),

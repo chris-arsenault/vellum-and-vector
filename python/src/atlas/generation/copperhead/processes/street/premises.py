@@ -22,6 +22,10 @@ from atlas.generation.copperhead.catalogues.monuments import MonumentShape
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.street.controls import PremisesControls
 from atlas.generation.copperhead.catalogues.street.holdings import HoldingUse
+from atlas.generation.copperhead.catalogues.street.morphology import (
+    RoofBias,
+    city_morphology_spec,
+)
 from atlas.generation.copperhead.catalogues.street.premises import (
     Occupation,
     PremisesKind,
@@ -73,7 +77,7 @@ from .siting import (
 )
 
 # Siting, outbuilding, naming, and household calibration constants.
-DENSE_URBAN_MIN_DENSITY = 0.42
+DENSE_URBAN_MIN_DENSITY = 0.25
 DENSE_FULL_OCCUPANCY_THRESHOLD = 0.80
 PRECOMPUTED_RURAL_FULL_DENSITY = 0.70
 RUINED_MEGALITH_OCCUPANCY_SHARE = 0.42
@@ -218,7 +222,8 @@ def _build_area_states(network: AccessNetwork, seed: int) -> dict[UUID, _AreaSta
             practised_crafts=area_ctx.practised_crafts,
             traits=area_ctx.traits,
             economies=area_ctx.exports,
-            style=area_ctx.style,
+            morphology=area_ctx.morphology,
+            fields=area_ctx.fields,
             social=area_ctx.social,
         )
         signatures = draw_signature_trades(
@@ -227,7 +232,9 @@ def _build_area_states(network: AccessNetwork, seed: int) -> dict[UUID, _AreaSta
             sig_ground,
             count=SIGNATURE_TRADE_COUNT,
         )
-        is_precomputed_rural = area_ctx.id in network.precomputed_area_ids
+        is_precomputed_rural = (
+            area_ctx.is_standalone and area_ctx.id in network.precomputed_area_ids
+        )
         budget = (
             None
             if is_precomputed_rural
@@ -325,6 +332,14 @@ def _site_one_holding(
     exposure = compute_directional_exposure(
         lot.entry, state.center, area_ctx, env.water_index, env.context.height_fn
     )
+    base_habit = area_ctx.built_habit()
+    roof_bias = city_morphology_spec(area_ctx.morphology).roof_bias
+    if roof_bias is RoofBias.PLATFORM_PAVILION:
+        habit = replace(base_habit, round_plan=False)
+    elif roof_bias is RoofBias.COURTYARD_KASBAH:
+        habit = replace(base_habit, grouping="compound")
+    else:
+        habit = base_habit
     site = PremisesSite(
         holding_use=lot.use_kind,
         frontage_m=lot.frontage_m,
@@ -347,7 +362,7 @@ def _site_one_holding(
         dense_urban=state.dense_urban,
         water_edge=_is_water_edge(lot, env.water_index),
         glacier_regime=area_ctx.glacier_regime,
-        built=area_ctx.built_habit(),
+        built=habit,
         downwind=exposure.downwind,
         downstream=exposure.downstream,
     )

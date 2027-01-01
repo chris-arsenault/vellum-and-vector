@@ -32,7 +32,11 @@ from atlas.generation.copperhead.catalogues.realms import PolityForm
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.settlements import SettlementRole, SiteSupports
 from atlas.generation.copperhead.catalogues.street.controls import StreetLayoutControls
-from atlas.generation.copperhead.catalogues.street.styles import StreetStyle
+from atlas.generation.copperhead.catalogues.street.morphology import (
+    CityMorphology,
+    DistrictFieldInputs,
+    UrbanFieldPoint,
+)
 from atlas.generation.copperhead.catalogues.street.tiers import (
     BRIDGE_MAX_SPAN_M,
     DISTRICT_COLLAR_M,
@@ -341,9 +345,9 @@ class _CenterpieceSpec:
 
 @dataclass(frozen=True)
 class _WonderDistrictProfile:
-    """Declarative district character, street style, and centerpiece spec per `MonumentShape`."""
+    """Declarative district character, morphology, and centerpiece spec per `MonumentShape`."""
 
-    style: StreetStyle
+    morphology: CityMorphology
     role: EconomicRole
     social: SocialCharacter
     demand: Demand
@@ -374,14 +378,14 @@ def _wonder_demand(
 _WONDER_SHAPE_PROFILES: MappingProxyType[MonumentShape, _WonderDistrictProfile] = MappingProxyType(
     {
         MonumentShape.ACROPOLIS_COURT: _WonderDistrictProfile(
-            StreetStyle.FORMAL_ORTHOGONAL,
+            CityMorphology.IMPERIAL_GRID,
             EconomicRole.LEARNED,
             SocialCharacter.ESTATES,
             _wonder_demand((0.45, 0.22, 0.38), (0.74, 0.32, 0.62)),
             _CenterpieceSpec((26.0, 56.0), 0.58, 90_000.0, 1.22, 0),
         ),
         MonumentShape.STEPPED_PYRAMID: _WonderDistrictProfile(
-            StreetStyle.FORMAL_ORTHOGONAL,
+            CityMorphology.IMPERIAL_GRID,
             EconomicRole.LEARNED,
             SocialCharacter.ESTATES,
             _wonder_demand((0.42, 0.28, 0.34), (0.76, 0.28, 0.58)),
@@ -389,7 +393,7 @@ _WONDER_SHAPE_PROFILES: MappingProxyType[MonumentShape, _WonderDistrictProfile] 
             pop_area_m2=105.0,
         ),
         MonumentShape.RING_ARENA: _WonderDistrictProfile(
-            StreetStyle.RADIAL_COMPASS,
+            CityMorphology.RADIAL_SANCTUM,
             EconomicRole.MARKET,
             SocialCharacter.GUILD,
             _wonder_demand((0.48, 0.28, 0.68), (0.60, 0.22, 0.68)),
@@ -397,7 +401,7 @@ _WONDER_SHAPE_PROFILES: MappingProxyType[MonumentShape, _WonderDistrictProfile] 
             pop_area_m2=85.0,
         ),
         MonumentShape.SPIRE_STAR: _WonderDistrictProfile(
-            StreetStyle.RADIAL_COMPASS,
+            CityMorphology.RADIAL_SANCTUM,
             EconomicRole.LEARNED,
             SocialCharacter.ESTATES,
             _wonder_demand((0.44, 0.32, 0.38), (0.74, 0.28, 0.60)),
@@ -405,7 +409,7 @@ _WONDER_SHAPE_PROFILES: MappingProxyType[MonumentShape, _WonderDistrictProfile] 
             pop_area_m2=100.0,
         ),
         MonumentShape.BASIN_COMPLEX: _WonderDistrictProfile(
-            StreetStyle.WATERFRONT_COMB,
+            CityMorphology.CANAL_ARCHIPELAGO,
             EconomicRole.FREIGHT,
             SocialCharacter.GUILD,
             _wonder_demand((0.34, 0.60, 0.76), (0.42, 0.16, 0.66)),
@@ -414,7 +418,7 @@ _WONDER_SHAPE_PROFILES: MappingProxyType[MonumentShape, _WonderDistrictProfile] 
             carve_canal_basin=True,
         ),
         MonumentShape.GARDEN_TERRACES: _WonderDistrictProfile(
-            StreetStyle.FORMAL_ORTHOGONAL,
+            CityMorphology.IMPERIAL_GRID,
             EconomicRole.PROVISION,
             SocialCharacter.ESTATES,
             _wonder_demand((0.34, 0.16, 0.22), (0.48, 0.88, 0.40)),
@@ -425,7 +429,7 @@ _WONDER_SHAPE_PROFILES: MappingProxyType[MonumentShape, _WonderDistrictProfile] 
             pop_area_m2=180.0,
         ),
         MonumentShape.BRIDGE_FORTRESS: _WonderDistrictProfile(
-            StreetStyle.ORGANIC_WEB,
+            CityMorphology.ORGANIC_WEB,
             EconomicRole.MARKET,
             SocialCharacter.GUILD,
             _wonder_demand((0.46, 0.46, 0.54), (0.52, 0.20, 0.58)),
@@ -433,7 +437,7 @@ _WONDER_SHAPE_PROFILES: MappingProxyType[MonumentShape, _WonderDistrictProfile] 
             pop_area_m2=105.0,
         ),
         MonumentShape.RUINED_MEGALITH: _WonderDistrictProfile(
-            StreetStyle.ORGANIC_WEB,
+            CityMorphology.SYLVAN_GROVE,
             EconomicRole.LEARNED,
             SocialCharacter.FREE_COMMONS,
             _wonder_demand((0.24, 0.14, 0.16), (0.34, 0.80, 0.22)),
@@ -714,6 +718,7 @@ class _CityProfile:
     culture_name: str
     exports: tuple[str, ...]
     wealth: float
+    morphology: CityMorphology = CityMorphology.ORGANIC_WEB
 
 
 @dataclass(frozen=True)
@@ -828,7 +833,14 @@ class _SettlementDispatcher:
         wealth = unit(
             DEFAULT_WEALTH + 0.35 * unit(subj.domain.population / (4.0 * WEALTH_POP_HALF))
         )
-        return _CityProfile(order, posture, crafts, built, voice, culture_name, exports, wealth)
+        morphology = (
+            charter.morphology
+            if charter is not None and hasattr(charter, "morphology")
+            else CityMorphology.ORGANIC_WEB
+        )
+        return _CityProfile(
+            order, posture, crafts, built, voice, culture_name, exports, wealth, morphology
+        )
 
     def build_city_neighborhoods(
         self,
@@ -844,6 +856,16 @@ class _SettlementDispatcher:
         wonder_union = union(wonder_geoms) if wonder_geoms else Polygon()
         has_wonders = not wonder_union.is_empty
 
+        city_pt = subj.geometry.centroid
+        body = layout.body_of(subj.id)
+        city_radius = max(180.0, body.characteristic_radius_m if body is not None else 450.0)
+        water_union = union([w.geometry for w in self.waters]) if self.waters else Polygon()
+        if not water_union.is_empty and bool(water_union.contains(city_pt)) and body is not None:
+            dry_body = area(body.geometry.difference(water_union))
+            if not dry_body.is_empty:
+                city_pt = dry_body.representative_point()
+        city_center = (float(city_pt.x), float(city_pt.y))
+
         areas: list[Neighborhood] = []
         for district in layout.districts_of(subj.id):
             if not district.geometry.intersects(self.selection_geom):
@@ -855,6 +877,22 @@ class _SettlementDispatcher:
                 continue
             rep = clipped.representative_point()
             center = (float(rep.x), float(rep.y))
+            core_prox = unit(
+                1.0 - hypot(center[0] - city_center[0], center[1] - city_center[1]) / city_radius
+            )
+            water_d = float(water_union.distance(rep)) if not water_union.is_empty else 9999.0
+            shore_prox = unit(1.0 - water_d / 180.0)
+            fields = UrbanFieldPoint.from_district(
+                DistrictFieldInputs(
+                    role=district.role,
+                    social=district.social,
+                    posture=prof.posture,
+                    wealth=prof.wealth,
+                    density_demand=district.demand.density,
+                    core_proximity=core_prox,
+                    shore_proximity=shore_prox,
+                )
+            )
             areas.append(
                 Neighborhood(
                     id=district.id,
@@ -877,7 +915,7 @@ class _SettlementDispatcher:
                     practised_crafts=prof.crafts,
                     built=prof.built,
                     voice_spec=prof.voice,
-                    style=StreetStyle.ORGANIC_WEB,
+                    morphology=prof.morphology,
                     glacier_regime=regime,
                     hallowed_interior=_is_hallowed_interior(clipped, self.hallowed_zones),
                     ley_axis_rad=_area_ley_axis(self.terrain.grid, self.ley_axis_rad, center),
@@ -887,6 +925,8 @@ class _SettlementDispatcher:
                     wind_strength=_sample_point(
                         self.terrain.grid, self.terrain.wind_strength, center
                     ),
+                    fields=fields,
+                    settlement_center=city_center,
                     culture_name=prof.culture_name,
                     exports=prof.exports,
                 )
@@ -953,7 +993,7 @@ class _SettlementDispatcher:
                 practised_crafts=prof.crafts,
                 built=prof.built,
                 voice_spec=prof.voice,
-                style=StreetStyle.ORGANIC_WEB,
+                morphology=CityMorphology.ORGANIC_WEB,
                 glacier_regime=entry.regime,
                 hallowed_interior=_is_hallowed_interior(poly, self.hallowed_zones),
                 ley_axis_rad=ley_axis,
@@ -986,7 +1026,7 @@ class _SettlementDispatcher:
             practised_crafts=prof.crafts,
             built=prof.built,
             voice_spec=prof.voice,
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
             glacier_regime=entry.regime,
             hallowed_interior=False,
             ley_axis_rad=ley_axis,
@@ -1099,7 +1139,7 @@ class _SettlementDispatcher:
             practised_crafts=crafts,
             built=built,
             voice_spec=voice,
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
             glacier_regime=regime,
             hallowed_interior=_is_hallowed_interior(core_geom, self.hallowed_zones),
             ley_axis_rad=_area_ley_axis(self.terrain.grid, self.ley_axis_rad, sample_xy),
@@ -1246,7 +1286,7 @@ class _SettlementDispatcher:
                     practised_crafts=profile.crafts,
                     built=profile.built,
                     voice_spec=profile.voice,
-                    style=shape_profile.style,
+                    morphology=shape_profile.morphology,
                     glacier_regime=regime,
                     hallowed_interior=_is_hallowed_interior(clipped, self.hallowed_zones),
                     ley_axis_rad=ley_axis,
@@ -1255,6 +1295,17 @@ class _SettlementDispatcher:
                     ),
                     wind_strength=_sample_point(
                         self.terrain.grid, self.terrain.wind_strength, center
+                    ),
+                    fields=UrbanFieldPoint.from_district(
+                        DistrictFieldInputs(
+                            role=role,
+                            social=shape_profile.social,
+                            posture=profile.posture,
+                            wealth=unit(profile.wealth + 0.12),
+                            density_demand=demand.density,
+                            core_proximity=0.88,
+                            shore_proximity=0.85 if shape_profile.carve_canal_basin else 0.15,
+                        )
                     ),
                     culture_name=profile.culture_name,
                     exports=profile.exports,
@@ -2304,28 +2355,6 @@ def _poly_primary_axis(poly: Polygon) -> XY:
     return (0.0, 1.0)
 
 
-def _local_box(
-    origin: XY,
-    right: XY,
-    forward: XY,
-    x_span: tuple[float, float],
-    y_span: tuple[float, float],
-) -> Polygon:
-    ox, oy = origin
-    rx, ry = right
-    fx, fy = forward
-    x0, x1 = x_span
-    y0, y1 = y_span
-    return Polygon(
-        [
-            (ox + x0 * rx + y0 * fx, oy + x0 * ry + y0 * fy),
-            (ox + x1 * rx + y0 * fx, oy + x1 * ry + y0 * fy),
-            (ox + x1 * rx + y1 * fx, oy + x1 * ry + y1 * fy),
-            (ox + x0 * rx + y1 * fx, oy + x0 * ry + y1 * fy),
-        ]
-    )
-
-
 def _project_poly_extents(
     poly: Polygon, origin: XY, right: XY, forward: XY
 ) -> tuple[float, float, float, float]:
@@ -2417,73 +2446,6 @@ def _basin_main_span(
     return mouth_x, y_inland, y_end
 
 
-def _append_basin_cross_arms(
-    basin_parts: list[Geometry],
-    safe_clip: Geometry,
-    frame: tuple[XY, XY, XY],
-    bounds_info: tuple[float, float, float, float, float, float],
-    widths: tuple[float, float, float],
-) -> Geometry:
-    """Optionally add perpendicular turning basins to reach the target canal water share."""
-    origin, right, forward = frame
-    x0, x1, y_inland, y_top, span_y, poly_area = bounds_info
-    main_w, max_canal_w, quay_pad = widths
-    span_x = max(1.0, x1 - x0)
-    candidate = area(union(basin_parts).intersection(safe_clip))
-    share = float(candidate.area) / poly_area
-    if (
-        share < WONDER_BASIN_TARGET_MIN_SHARE
-        and span_x > 2.0 * quay_pad + main_w
-        and y_top > y_inland
-    ):
-        cross_x = (x0 + quay_pad, x1 - quay_pad)
-        cross_y_mid = y_inland + 0.40 * (y_top - y_inland)
-        cross_w = min(max_canal_w, max(WONDER_BASIN_MIN_WIDTH_M, 0.22 * (y_top - y_inland)))
-        cross_arm = _local_box(
-            origin,
-            right,
-            forward,
-            cross_x,
-            (cross_y_mid - 0.5 * cross_w, cross_y_mid + 0.5 * cross_w),
-        )
-        merged = area(union([*basin_parts, cross_arm]).intersection(safe_clip))
-        merged_share = float(merged.area) / poly_area
-        if merged_share > WONDER_BASIN_TARGET_MAX_SHARE:
-            shrink = max(
-                0.35, (WONDER_BASIN_TARGET_MAX_SHARE - share) / max(merged_share - share, 1e-4)
-            )
-            narrow_w = max(WONDER_BASIN_MIN_WIDTH_M * 0.85, cross_w * shrink)
-            cross_arm = _local_box(
-                origin,
-                right,
-                forward,
-                cross_x,
-                (cross_y_mid - 0.5 * narrow_w, cross_y_mid + 0.5 * narrow_w),
-            )
-        basin_parts.append(cross_arm)
-        candidate = area(union(basin_parts).intersection(safe_clip))
-        share = float(candidate.area) / poly_area
-    if (
-        share < WONDER_BASIN_TARGET_MIN_SHARE
-        and span_y > 2.8 * quay_pad + 2.0 * max_canal_w
-        and y_top > y_inland
-    ):
-        upper_y_mid = y_inland + 0.72 * (y_top - y_inland)
-        upper_w = min(max_canal_w * 0.85, max(WONDER_BASIN_MIN_WIDTH_M, 0.16 * (y_top - y_inland)))
-        upper_arm = _local_box(
-            origin,
-            right,
-            forward,
-            (x0 + quay_pad * 1.1, x1 - quay_pad * 1.1),
-            (upper_y_mid - 0.5 * upper_w, upper_y_mid + 0.5 * upper_w),
-        )
-        test_merged = area(union([*basin_parts, upper_arm]).intersection(safe_clip))
-        if float(test_merged.area) / poly_area <= WONDER_BASIN_TARGET_MAX_SHARE + 0.03:
-            basin_parts.append(upper_arm)
-            candidate = test_merged
-    return candidate
-
-
 def _carve_basin_complex_water(
     work_poly: Polygon,
     existing_waters: Sequence[WaterBody],
@@ -2513,17 +2475,43 @@ def _carve_basin_complex_water(
     if safe_clip.is_empty:
         return None
 
-    main_arm = _local_box(
-        origin, right, forward, (mouth_x - 0.5 * main_w, mouth_x + 0.5 * main_w), (y_inland, y_end)
-    )
-    y_top = min(y1 - quay_pad, y_end)
-    candidate = _append_basin_cross_arms(
-        [main_arm],
-        safe_clip,
-        (origin, right, forward),
-        (x0, x1, y_inland, y_top, span_y, poly_area),
-        (main_w, max_canal_w, quay_pad),
-    )
+    # Carve a graceful curved canal & oval turning basin (no rigid geometric Swiss cross).
+    def _to_world(lx: float, ly: float) -> XY:
+        return (
+            origin[0] + right[0] * lx + forward[0] * ly,
+            origin[1] + right[1] * lx + forward[1] * ly,
+        )
+
+    y_mid = 0.5 * (y_inland + y_end)
+    bend_x = min(0.16 * span_x, 26.0) * (1.0 if mouth_x <= 0.0 else -1.0)
+    p0 = _to_world(mouth_x, y_inland)
+    p1 = _to_world(mouth_x + bend_x, y_mid)
+    p2 = _to_world(mouth_x - 0.35 * bend_x, y_end)
+    curve_pts: list[XY] = []
+    for step_i in range(17):
+        t = step_i / 16.0
+        u = 1.0 - t
+        curve_pts.append(
+            (
+                u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0],
+                u * u * p0[1] + 2.0 * u * t * p1[1] + t * t * p2[1],
+            )
+        )
+    curved_arm = LineString(curve_pts).buffer(0.46 * main_w, cap_style="round", join_style="round")
+    turning_basin = Point(p1[0], p1[1]).buffer(1.38 * main_w, quad_segs=10)
+    # Add two gentle curved side harbor slips so the waterwork fills 22-34% organically while
+    # keeping each canal arm cleanly within `BRIDGE_MAX_SPAN_M` for real architectural bridges.
+    slip_w = 0.44 * main_w
+    slip_parts: list[Geometry] = [curved_arm, turning_basin]
+    for sign, y_off in ((-1.0, 0.08), (1.0, -0.10)):
+        sx = mouth_x + sign * 0.44 * span_x
+        s_pts = [
+            p1,
+            _to_world(0.5 * (mouth_x + sx), y_mid + y_off * span_y),
+            _to_world(sx, y_mid + (y_off + 0.04 * sign) * span_y),
+        ]
+        slip_parts.append(LineString(s_pts).buffer(slip_w, cap_style="round", join_style="round"))
+    candidate = union(slip_parts).intersection(safe_clip)
     basin_poly = _pick_mouth_connected_basin(candidate, mouth_pt)
     if basin_poly is None:
         return None

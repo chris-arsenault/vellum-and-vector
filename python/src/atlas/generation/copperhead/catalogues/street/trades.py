@@ -20,12 +20,13 @@ from atlas.generation.copperhead.catalogues.urban.districts import (
 )
 from atlas.generation.copperhead.chance import ranked
 
-from .styles import StreetStyle
+from .morphology import DEFAULT_URBAN_FIELD, CityMorphology, UrbanFieldPoint
 
 # Trade weighing calibration constants.
 GENTEEL_STANDING = 0.30
 SIGNATURE_CRAFT_WEIGHT = 3.2
 SIGNATURE_PLAIN_WEIGHT = 0.25
+CRAFT_NUISANCE_THRESHOLD = 0.25
 SIGNATURE_ECONOMY_ADD = 1.65
 SIGNATURE_GENTEEL_ADD = 1.25
 TRADE_BASE_WEIGHT = 0.35
@@ -165,7 +166,8 @@ class SignatureGround:
     practised_crafts: tuple[Craft, ...] = ()
     traits: tuple[DistrictTrait, ...] = ()
     economies: tuple[str, ...] = ()
-    style: StreetStyle = StreetStyle.ORGANIC_WEB
+    morphology: CityMorphology = CityMorphology.ORGANIC_WEB
+    fields: UrbanFieldPoint = DEFAULT_URBAN_FIELD
     social: SocialCharacter | None = SocialCharacter.GUILD
 
 
@@ -206,7 +208,7 @@ class TradeSpec:
     cluster_pull: float = 1.0
     craft: Craft | None = None
     economies: tuple[str, ...] = ()
-    styles: tuple[tuple[StreetStyle, float], ...] = ()
+    morphologies: tuple[tuple[CityMorphology, float], ...] = ()
     traits: tuple[tuple[DistrictTrait, float], ...] = ()
     square_or_corner_mult: float = 1.0
     elsewhere_mult: float = 1.0
@@ -235,7 +237,14 @@ class TradeSpec:
         w = SIGNATURE_CRAFT_WEIGHT if self.craft is not None else SIGNATURE_PLAIN_WEIGHT
         if any(e in self.economies for e in ground.economies):
             w += SIGNATURE_ECONOMY_ADD
-        w += next((val for s, val in self.styles if s is ground.style), 0.0)
+        w += next((val for m, val in self.morphologies if m is ground.morphology), 0.0)
+        if any(e in ("fish", "salt", "shipping", "timber") for e in self.economies):
+            w += 1.50 * ground.fields.freight_pull
+        if (
+            self.nuisance.smoke > CRAFT_NUISANCE_THRESHOLD
+            or self.nuisance.foulness > CRAFT_NUISANCE_THRESHOLD
+        ):
+            w += 1.40 * ground.fields.craft_pull
         if (
             ground.social in (SocialCharacter.ESTATES, SocialCharacter.GUILD)
             and self.standing_pref >= GENTEEL_STANDING
@@ -275,8 +284,8 @@ class TradeSpec:
         return max(TRADE_LEAST_WEIGHT, w)
 
 
-_QUAYSIDE: tuple[tuple[StreetStyle, float], ...] = ((StreetStyle.WATERFRONT_COMB, 1.8),)
-_YARDSIDE: tuple[tuple[StreetStyle, float], ...] = ((StreetStyle.FOUNDRY_SPINES, 1.7),)
+_QUAYSIDE: tuple[tuple[CityMorphology, float], ...] = ((CityMorphology.CANAL_ARCHIPELAGO, 1.8),)
+_YARDSIDE: tuple[tuple[CityMorphology, float], ...] = ()
 _HALLOWED: tuple[tuple[DistrictTrait, float], ...] = ((DistrictTrait.HALLOWED_SANCTUARY, 1.6),)
 
 # Compact table of all 22 trade specialties (15 mundane + 7 magic crafts).
@@ -290,7 +299,7 @@ _TRADE_ROWS: tuple[
         tuple[float, float, float, float, float],
         Craft | None,
         tuple[str, ...],
-        tuple[tuple[StreetStyle, float], ...],
+        tuple[tuple[CityMorphology, float], ...],
         tuple[tuple[DistrictTrait, float], ...],
         tuple[float, float],
     ],
@@ -598,7 +607,7 @@ TRADES: tuple[TradeSpec, ...] = tuple(
         cluster_pull=row[5][4],
         craft=row[6],
         economies=row[7],
-        styles=row[8],
+        morphologies=row[8],
         traits=row[9],
         square_or_corner_mult=row[10][0],
         elsewhere_mult=row[10][1],

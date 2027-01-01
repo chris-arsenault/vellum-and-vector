@@ -23,14 +23,12 @@ from atlas.generation.copperhead.catalogues.monuments import MonumentShape, monu
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.street.controls import StreetLayoutControls
 from atlas.generation.copperhead.catalogues.street.holdings import DEFAULT_BUILT_HABIT
-from atlas.generation.copperhead.catalogues.street.styles import (
+from atlas.generation.copperhead.catalogues.street.morphology import (
+    CityMorphology,
     GrainContext,
     GrainProfile,
     SquareForm,
-    StreetStyle,
-    StyleGround,
-    resolve_street_style,
-    street_style_spec,
+    city_morphology_spec,
 )
 from atlas.generation.copperhead.catalogues.street.tiers import (
     BRIDGE_MAX_SPAN_M,
@@ -45,13 +43,17 @@ from atlas.generation.copperhead.catalogues.street.tiers import (
     carriageway_width,
     street_tier_spec,
 )
-from atlas.generation.copperhead.catalogues.urban.districts import DistrictTrait
+from atlas.generation.copperhead.catalogues.urban.districts import (
+    DistrictTrait,
+    district_trait_spec,
+)
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.products.cultures.traits import LanguageProfile
 from atlas.generation.copperhead.products.street import (
     AccessNetwork,
+    CanalBasin,
     Holding,
     Neighborhood,
     OpenSquare,
@@ -72,6 +74,7 @@ from .ground import (
 from .network import (
     FlowTerminals,
     FormedSquare,
+    LocalTensorPulls,
     SquareCandidate,
     StreetField,
     TensorContext,
@@ -89,6 +92,12 @@ from .rural import (
     RuralSettlementInputs,
     plan_rural_settlement,
 )
+from .substrates import (
+    build_node_and_span_area,
+    build_wall_scar_corridors,
+    carve_archipelago_canals,
+    carve_trait_conduits,
+)
 
 # Native kernel mask & flag constants (must match `python/native/src/streets.rs`).
 MASK_BLOCKED = 0
@@ -97,13 +106,10 @@ MASK_WATER_BRIDGEABLE = 2
 MASK_WATER_FORDABLE = 3
 MASK_COLLAR_DRY = 4
 
-FLAG_FIXED = 1 << 0
 FLAG_STAIRS = 1 << 1
 FLAG_BRIDGE = 1 << 2
 FLAG_FORD = 1 << 3
 FLAG_NEEDS_GRADING = 1 << 4
-FLAG_BACK_LANE = 1 << 5
-FLAG_IN_COLLAR = 1 << 6
 
 # Street growth seeding & budget constants.
 COLLAR_INTENSITY_SHARE = 0.55
@@ -128,12 +134,18 @@ STANDALONE_ANCHOR_MAX_DIST_M = 1e5
 RURAL_VILLAGE_POP_SCALE = 8_000.0
 HALLOWED_GATE_CORRIDOR_M = 34.0
 MIN_LINKS_BUDGET = 40
-MAX_LINKS_BUDGET = 420
 STANDALONE_MIN_LINKS_BUDGET = 16
 STANDALONE_MAX_LINKS_BUDGET = 60
 WORKING_MIN_LINKS_BUDGET = 12
-DEFAULT_MAX_DEPTH = 14
+DEFAULT_MAX_DEPTH = 24
+INTERIOR_SEED_MAX_SPACING_M = 195.0
+TRAIT_ANCHOR_PRIORITY = 0.50
+TRAIT_ANCHOR_AREA_PER_SITE_HA = 38.0
+TRAIT_ANCHOR_MAX_PER_TRAIT = 6
+TRAIT_RADIUS_BOOST = 1.25
 WORKING_MAX_DEPTH = 6
+QUAY_FREIGHT_SQUARE_MIN = 0.65
+QUAY_FREIGHT_SEED_MIN = 0.55
 WATER_ROCK_PROBE_RADIUS_M = 14.0
 WATER_ROCK_PROBES = 8
 NODE_SNAP_M = 0.1
@@ -625,7 +637,8 @@ def _resolve_area_plans(
     controls: StreetLayoutControls,
     seed: int,
 ) -> tuple[_AreaPlan, ...]:
-    """Resolve `StreetStyle` and `GrainProfile` for every neighborhood on `ground`."""
+    """Resolve continuous `GrainProfile` and local site signals for every neighborhood."""
+    _ = seed
     plans: list[_AreaPlan] = []
     for area_item in ground.areas:
         site = field.site_signals(
@@ -633,38 +646,19 @@ def _resolve_area_plans(
             ground.encounters,
             hallowed_interior=area_item.hallowed_interior,
         )
-        rural_share = (
-            unit(1.0 - area_item.population / RURAL_VILLAGE_POP_SCALE)
-            if area_item.is_standalone and not area_item.is_working_land
-            else 0.0
+        updated = (
+            replace(area_item, morphology=CityMorphology.ORGANIC_WEB)
+            if area_item.is_working_land
+            else area_item
         )
-        style_ground = StyleGround(
-            civic_order=area_item.civic_order,
-            posture=area_item.posture,
-            social=area_item.social,
-            practised_crafts=area_item.practised_crafts,
-            traits=area_item.traits,
-            work_demand=area_item.demand.work,
-            green_demand=area_item.demand.green,
-            civic_demand=area_item.demand.civic,
-            site=site,
-            order_control=controls.order,
-            is_working_land=area_item.is_working_land,
-            glacier_regime=area_item.glacier_regime,
-            rural_share=rural_share,
-        )
-        resolved_style = (
-            area_item.style
-            if area_item.is_wonder_precinct
-            else resolve_street_style(seed, key(area_item.id, "street.style"), style_ground)
-        )
-        updated = replace(area_item, style=resolved_style)
-
+        spec = city_morphology_spec(updated.morphology)
         equiv_r = sqrt(max(1.0, float(updated.geometry.area)) / pi)
         grain_ctx = GrainContext(
-            style=resolved_style,
+            morphology=updated.morphology,
             posture=updated.posture,
+            fields=updated.fields,
             social=updated.social,
+            role=updated.role,
             traits=updated.traits,
             density_demand=updated.demand.density,
             permeability_demand=updated.demand.permeability,
@@ -678,7 +672,7 @@ def _resolve_area_plans(
             hallowed_interior=updated.hallowed_interior,
             glacier_regime=updated.glacier_regime,
         )
-        grain = GrainProfile.resolve(grain_ctx, controls)
+        grain = spec.resolve_grain(grain_ctx, controls)
         if updated.is_wonder_precinct and updated.centerpiece_geometry is not None:
             rep = updated.centerpiece_geometry.centroid
         else:
@@ -755,7 +749,12 @@ def _radial_compass_candidate(
     a = plan.area
     dry_geom = area(plan.geometry.difference(blocked)) if not blocked.is_empty else plan.geometry
     interior_geom = dry_geom if not dry_geom.is_empty else plan.geometry
-    raw_hub, _ = _inscribed_center_and_radius(interior_geom, plan.center)
+    raw_hub = (
+        a.settlement_center
+        if a.settlement_center is not None
+        and bool(interior_geom.covers(Point(a.settlement_center[0], a.settlement_center[1])))
+        else _inscribed_center_and_radius(interior_geom, plan.center)[0]
+    )
     hub_xy = _nearest_dry_in_geom(interior_geom, field, raw_hub)
     return SquareCandidate(
         id=identity(a.id, "square.compass"),
@@ -905,12 +904,8 @@ def _standalone_square_candidate(
     green_xy, green_ang = find_village_green_site(
         plan.center, plan.grain.square_radius_m, corridors, field, blocked
     )
-    if a.style is StreetStyle.WATERFRONT_COMB:
-        form = SquareForm.QUAY_APRON
-    elif a.style is StreetStyle.FORMAL_ORTHOGONAL:
-        form = SquareForm.FORMAL_RECT
-    else:
-        form = SquareForm.IRREGULAR_GREEN
+    spec = city_morphology_spec(a.morphology)
+    form = spec.square_form_for(a.fields, is_standalone=True)
     return SquareCandidate(
         id=identity(a.id, "square.green"),
         area_id=a.id,
@@ -1102,6 +1097,108 @@ def _wonder_square_candidates(
     ]
 
 
+def _trait_anchor_form(surface: str, *, carves_conduit: bool) -> SquareForm:
+    if carves_conduit:
+        return SquareForm.QUAY_APRON
+    if surface == "green":
+        return SquareForm.GROVE_CLEARING
+    if surface == "ruins":
+        return SquareForm.IRREGULAR_GREEN
+    return SquareForm.FORMAL_RECT
+
+
+def _trait_anchor_points(
+    plan: _AreaPlan,
+    trait: DistrictTrait,
+    gate_points: Sequence[XY],
+    count: int,
+    seed: int,
+) -> list[XY]:
+    """Select well-spaced dry interior anchor sites for a district trait."""
+    phys = district_trait_spec(trait).physical
+    if phys.leaves_wall_scar and gate_points:
+        return list(gate_points[:TRAIT_ANCHOR_MAX_PER_TRAIT])
+    a = plan.area
+    minx, miny, maxx, maxy = a.geometry.bounds
+    span_x = max(40.0, maxx - minx)
+    span_y = max(40.0, maxy - miny)
+    attempts = max(12, count * 6)
+    draws = keyed(
+        seed,
+        "street.trait.anchor",
+        [key(a.id, f"{trait.value}/{slot}") for slot in range(attempts)],
+        2,
+    )
+    min_sep = max(135.0, plan.grain.square_radius_m * 5.0)
+    focal_clear = max(135.0, plan.grain.square_radius_m * 5.0)
+    chosen: list[XY] = []
+    geo.prepare(a.geometry)
+    for attempt in range(attempts):
+        if len(chosen) >= count:
+            break
+        px = minx + (0.12 + 0.76 * float(draws.item(attempt, 0))) * span_x
+        py = miny + (0.12 + 0.76 * float(draws.item(attempt, 1))) * span_y
+        if not bool(a.geometry.contains(Point(px, py))):
+            continue
+        if hypot(px - plan.center[0], py - plan.center[1]) < focal_clear:
+            continue
+        if any(hypot(px - ox, py - oy) < min_sep for ox, oy in chosen):
+            continue
+        chosen.append((px, py))
+    if not chosen and bool(a.geometry.contains(Point(plan.center[0], plan.center[1]))):
+        chosen.append(plan.center)
+    return chosen
+
+
+def _trait_physical_squares(
+    plan: _AreaPlan,
+    field: StreetField,
+    blocked: Geometry,
+    seed: int,
+    gate_points: Sequence[XY] = (),
+) -> list[SquareCandidate]:
+    """Emit scaled physical courts, ruin yards, sanctuaries, basins & clearings for traits."""
+    a = plan.area
+    out: list[SquareCandidate] = []
+    traits = [t for t in a.traits if t is not DistrictTrait.ORDINARY]
+    if not traits:
+        return out
+    area_ha = max(1.0, float(a.geometry.area) / 1e4)
+    per_trait = max(
+        1,
+        min(TRAIT_ANCHOR_MAX_PER_TRAIT, round(sqrt(area_ha / TRAIT_ANCHOR_AREA_PER_SITE_HA))),
+    )
+    for trait in traits[:2]:
+        spec = district_trait_spec(trait)
+        phys = spec.physical
+        if phys.radius_scale <= 0.0 or not phys.feature_cause:
+            continue
+        form = _trait_anchor_form(phys.surface, carves_conduit=phys.carves_conduit)
+        radius_m = max(14.0, plan.grain.square_radius_m * phys.radius_scale * TRAIT_RADIUS_BOOST)
+        sites = _trait_anchor_points(plan, trait, gate_points, per_trait, seed)
+        for s_idx, cand in enumerate(sites):
+            if not blocked.is_empty and bool(blocked.contains(Point(cand[0], cand[1]))):
+                continue
+            out.append(
+                SquareCandidate(
+                    id=identity(a.id, f"square.trait/{trait.value}/{s_idx}"),
+                    area_id=a.id,
+                    settlement_id=a.settlement_id,
+                    district_id=a.district_id,
+                    center=cand,
+                    radius_m=radius_m,
+                    bearing=_square_bearing(form, cand, plan.base_angle, field),
+                    form=form,
+                    priority=TRAIT_ANCHOR_PRIORITY,
+                    label=spec.name,
+                    cause=phys.feature_cause,
+                    area_clip=a.geometry,
+                    surface_override=None if form is SquareForm.GROVE_CLEARING else phys.surface,
+                )
+            )
+    return out
+
+
 def _style_specific_squares(
     plan: _AreaPlan,
     ground: StreetContext,
@@ -1112,11 +1209,18 @@ def _style_specific_squares(
     a = plan.area
     if a.is_wonder_precinct:
         return _wonder_square_candidates(plan, ground, field, blocked)
-    if a.style is StreetStyle.RADIAL_COMPASS:
-        return [_radial_compass_candidate(plan, field, blocked)]
-    if a.style is StreetStyle.GROVE_WEAVING:
+    spec = city_morphology_spec(a.morphology)
+    if spec.is_radial_wheel:
+        city_center = a.settlement_center
+        return (
+            [_radial_compass_candidate(plan, field, blocked)]
+            if city_center is None
+            or bool(plan.geometry.covers(Point(city_center[0], city_center[1])))
+            else None
+        )
+    if spec.preserves_groves:
         return _grove_clearing_candidates(plan, field, blocked, seed)
-    if a.style is StreetStyle.WATERFRONT_COMB:
+    if spec.prefers_quay_apron or a.fields.freight_pull >= QUAY_FREIGHT_SQUARE_MIN:
         quay = _waterfront_quay_candidate(plan, field, blocked)
         if quay is not None:
             return [quay]
@@ -1127,18 +1231,21 @@ def _district_square_candidates(
     plan: _AreaPlan,
     ground: StreetContext,
     field: StreetField,
-    blocked: Geometry,
+    blocked_and_gates: tuple[Geometry, Sequence[XY]],
     seed: int,
 ) -> list[SquareCandidate]:
-    """Emit style-specific open-space candidates for one city district."""
+    """Emit morphology- and trait-driven open-space candidates for one city district."""
+    blocked, gate_points = blocked_and_gates
+    trait_cands = _trait_physical_squares(plan, field, blocked, seed, gate_points)
     special = _style_specific_squares(plan, ground, field, blocked, seed)
     if special is not None:
-        return special
+        return [*special, *trait_cands]
 
     a = plan.area
-    style_space = street_style_spec(a.style).open_space
+    spec = city_morphology_spec(a.morphology)
+    style_space = spec.open_space
     if style_space.square_propensity < SQUARE_PROPENSITY_THRESHOLD:
-        return []
+        return trait_cands
     local_focals = [
         f
         for f in ground.hotspots
@@ -1155,7 +1262,8 @@ def _district_square_candidates(
                 prominence=style_space.square_propensity,
             )
         ]
-    return [
+    sq_form = spec.square_form_for(a.fields)
+    base_cands = [
         SquareCandidate(
             id=identity(focal.id, f"square/{a.id}"),
             area_id=a.id,
@@ -1163,14 +1271,15 @@ def _district_square_candidates(
             district_id=a.district_id,
             center=focal.center,
             radius_m=plan.grain.square_radius_m,
-            bearing=_square_bearing(style_space.square_form, focal.center, plan.base_angle, field),
-            form=style_space.square_form,
+            bearing=_square_bearing(sq_form, focal.center, plan.base_angle, field),
+            form=sq_form,
             priority=focal.prominence * style_space.square_propensity,
             label=focal.label,
             cause="district-convergence",
         )
         for focal in local_focals[:2]
     ]
+    return [*base_cands, *trait_cands]
 
 
 def _square_candidates_for_plans(
@@ -1178,11 +1287,13 @@ def _square_candidates_for_plans(
     ground: StreetContext,
     field: StreetField,
     seed: int,
+    wall_scar_gates: dict[UUID, list[XY]] | None = None,
 ) -> list[SquareCandidate]:
     """Assemble style-specific squares, village greens and hallowed-sanctuary plazas."""
     candidates: list[SquareCandidate] = []
     blocked_geoms: list[Geometry] = [*ground.reserved, *(w.geometry for w in ground.waters)]
     blocked = union(blocked_geoms) if blocked_geoms else Polygon()
+    gate_map = wall_scar_gates or {}
 
     for plan in plans:
         a = plan.area
@@ -1193,14 +1304,18 @@ def _square_candidates_for_plans(
             if green is not None:
                 candidates.append(green)
             continue
-        candidates.extend(_district_square_candidates(plan, ground, field, blocked, seed))
+        candidates.extend(
+            _district_square_candidates(
+                plan, ground, field, (blocked, gate_map.get(plan.area_id, ())), seed
+            )
+        )
 
     for idx, zone in enumerate(ground.hallowed_zones):
         rep = zone.geometry.representative_point()
         owner = next((p for p in plans if bool(p.geometry.covers(rep))), None)
         if owner is None or owner.area.is_standalone or owner.area.is_working_land:
             continue
-        if owner.area.style is StreetStyle.RADIAL_COMPASS:
+        if city_morphology_spec(owner.area.morphology).is_radial_wheel:
             continue
         area_obj = owner.area
         candidates.append(
@@ -1837,7 +1952,9 @@ def _waterfront_seeds(
     field: StreetField,
     base_tier: float,
 ) -> list[SeedRow]:
-    if plan.area.style is not StreetStyle.WATERFRONT_COMB:
+    spec = city_morphology_spec(plan.area.morphology)
+    area_obj = plan.area
+    if not (spec.prefers_quay_apron or area_obj.fields.freight_pull >= QUAY_FREIGHT_SEED_MIN):
         return []
     seeds: list[SeedRow] = []
     near_zone = plan.geometry.buffer(WATERFRONT_SEED_SPACING_M)
@@ -1888,7 +2005,7 @@ def _selected_ring_vertices(ring: Sequence[XY], max_exits: int) -> list[XY]:
 
 def _square_exit_count(plan: _AreaPlan, formed: FormedSquare) -> int:
     if (
-        plan.area.style is StreetStyle.RADIAL_COMPASS
+        city_morphology_spec(plan.area.morphology).is_radial_wheel
         or formed.square.form is SquareForm.RADIAL_CIRCLE
     ):
         return RADIAL_SQUARE_EXITS
@@ -1914,7 +2031,7 @@ def _corridor_and_square_seeds(
         _RANK_BY_KIND[StreetKind.TRACK if plan.area.is_working_land else StreetKind.STREET]
     )
     lane_tier = float(_RANK_BY_KIND[StreetKind.LANE])
-    is_radial = plan.area.style is StreetStyle.RADIAL_COMPASS
+    is_radial = city_morphology_spec(plan.area.morphology).is_radial_wheel
 
     for formed in local_squares:
         cx, cy = formed.square.center
@@ -2057,39 +2174,28 @@ def _radial_hub_seeds(
     return seeds
 
 
-def _collect_seeds_for_area(
+def _hotspot_and_center_seeds(
     plan: _AreaPlan,
-    hub_and_squares: tuple[XY, Sequence[FormedSquare]],
+    focal: XY,
     ground: StreetContext,
-    field: StreetField,
-    fixed_angle_mask: tuple[
-        Sequence[_FixedRecord],
-        Field,
-        np.ndarray[tuple[int, int], np.dtype[np.uint8]],
-    ],
-) -> tuple[SeedRow, ...]:
-    """Build growth seeds: square corners, T-junctions, waterfront combs, radial spokes & focals."""
-    focal, local_squares = hub_and_squares
-    fixed_records, major_angle, allowed_mask = fixed_angle_mask
-    grid = field.grid
+    grid_mask_angle: tuple[Grid, np.ndarray[tuple[int, int], np.dtype[np.uint8]], Field],
+    tiers: tuple[float, float],
+) -> list[SeedRow]:
+    grid, allowed_mask, major_angle = grid_mask_angle
+    base_tier, lane_tier = tiers
     a = plan.area
-    base_tier = float(_RANK_BY_KIND[StreetKind.TRACK if a.is_working_land else StreetKind.STREET])
-    lane_tier = float(_RANK_BY_KIND[StreetKind.LANE])
-
-    seeds = _corridor_and_square_seeds(plan, field, major_angle, local_squares, fixed_records)
-    if a.style is StreetStyle.RADIAL_COMPASS:
-        seeds.extend(_radial_hub_seeds(plan, focal, local_squares, grid, allowed_mask))
-    seeds.extend(_waterfront_seeds(plan, ground, field, base_tier))
-
-    reach = plan.geometry.buffer(DISTRICT_COLLAR_M)
+    is_radial = city_morphology_spec(a.morphology).is_radial_wheel
     is_rural_village = a.is_standalone and not a.is_working_land and not plan.is_coastal_fringe
+    reach = plan.geometry.buffer(DISTRICT_COLLAR_M)
+    seeds: list[SeedRow] = []
+
     for spot in ground.hotspots:
         if not bool(reach.covers(Point(spot.center[0], spot.center[1]))):
             continue
         if is_rural_village and not (spot.is_wonder or spot.is_portal):
             continue
         if (
-            a.style is StreetStyle.RADIAL_COMPASS
+            is_radial
             and hypot(spot.center[0] - focal[0], spot.center[1] - focal[1])
             < 1.5 * plan.grain.block_span_m
         ):
@@ -2103,9 +2209,8 @@ def _collect_seeds_for_area(
             for sign, axis in ((0.0, 0.0), (0.5 * pi, 1.0), (pi, 0.0), (-0.5 * pi, 1.0))
         )
 
-    if a.style is StreetStyle.RADIAL_COMPASS:
-        return tuple(seeds)
-
+    if is_radial:
+        return seeds
     anchor = _nearest_dry_seed(grid, allowed_mask, plan.center)
     if anchor is not None and (not is_rural_village or not seeds):
         center_ang = _sample_angle(grid.x, grid.y, grid.step, major_angle, anchor)
@@ -2125,7 +2230,87 @@ def _collect_seeds_for_area(
                     (anchor[0], anchor[1], center_ang - 0.5 * pi, 1.0, lane_tier, -1.0),
                 )
             )
+    return seeds
+
+
+def _collect_seeds_for_area(
+    plan: _AreaPlan,
+    hub_and_squares: tuple[XY, Sequence[FormedSquare]],
+    ground: StreetContext,
+    field: StreetField,
+    fixed_angle_mask: tuple[
+        Sequence[_FixedRecord],
+        Field,
+        np.ndarray[tuple[int, int], np.dtype[np.uint8]],
+    ],
+) -> tuple[SeedRow, ...]:
+    """Build growth seeds: square corners, T-junctions, waterfront combs, radial spokes & focals."""
+    focal, local_squares = hub_and_squares
+    fixed_records, major_angle, allowed_mask = fixed_angle_mask
+    grid = field.grid
+    a = plan.area
+    base_tier = float(_RANK_BY_KIND[StreetKind.TRACK if a.is_working_land else StreetKind.STREET])
+    lane_tier = float(_RANK_BY_KIND[StreetKind.LANE])
+
+    is_radial = city_morphology_spec(a.morphology).is_radial_wheel
+    seeds: list[SeedRow] = []
+    if is_radial and bool(
+        plan.geometry.buffer(plan.grain.block_span_m).covers(Point(focal[0], focal[1]))
+    ):
+        seeds.extend(_radial_hub_seeds(plan, focal, local_squares, grid, allowed_mask))
+    if not a.is_standalone and not a.is_working_land:
+        seeds.extend(
+            _interior_coverage_seeds(plan, (grid, allowed_mask, major_angle), seeds, base_tier)
+        )
+    seeds.extend(_corridor_and_square_seeds(plan, field, major_angle, local_squares, fixed_records))
+    seeds.extend(_waterfront_seeds(plan, ground, field, base_tier))
+    seeds.extend(
+        _hotspot_and_center_seeds(
+            plan, focal, ground, (grid, allowed_mask, major_angle), (base_tier, lane_tier)
+        )
+    )
     return tuple(seeds)
+
+
+def _interior_coverage_seeds(
+    plan: _AreaPlan,
+    grid_mask_angle: tuple[Grid, np.ndarray[tuple[int, int], np.dtype[np.uint8]], Field],
+    existing: Sequence[SeedRow],
+    base_tier: float,
+) -> list[SeedRow]:
+    """Place evenly spaced collector seeds across dry interior ward ground lacking nearby seeds."""
+    grid, allowed_mask, major_angle = grid_mask_angle
+    spacing = max(95.0, min(INTERIOR_SEED_MAX_SPACING_M, plan.grain.collector_span_m * 1.70))
+    minx, miny, maxx, maxy = plan.geometry.bounds
+    geo.prepare(plan.geometry)
+    known: list[XY] = [(row[0], row[1]) for row in existing]
+    extra: list[SeedRow] = []
+    nx = max(1, int((maxx - minx) / spacing))
+    ny = max(1, int((maxy - miny) / spacing))
+    for iy in range(ny):
+        for ix in range(nx):
+            cx = minx + (ix + 0.5) * (maxx - minx) / nx
+            cy = miny + (iy + 0.5) * (maxy - miny) / ny
+            if not bool(plan.geometry.contains(Point(cx, cy))):
+                continue
+            if any(hypot(cx - kx, cy - ky) < 0.88 * spacing for kx, ky in known):
+                continue
+            pt = _nearest_dry_seed(grid, allowed_mask, (cx, cy))
+            if pt is None:
+                continue
+            if any(hypot(pt[0] - kx, pt[1] - ky) < 0.72 * spacing for kx, ky in known):
+                continue
+            ang = _sample_angle(grid.x, grid.y, grid.step, major_angle, pt)
+            extra.extend(
+                (
+                    (pt[0], pt[1], ang, 0.0, base_tier, 1.0),
+                    (pt[0], pt[1], ang + pi, 0.0, base_tier, -1.0),
+                    (pt[0], pt[1], ang + 0.5 * pi, 1.0, base_tier, 1.0),
+                    (pt[0], pt[1], ang - 0.5 * pi, 1.0, base_tier, -1.0),
+                )
+            )
+            known.append(pt)
+    return extra
 
 
 def _pack_tier_rules(controls: StreetLayoutControls, collector_mult: float) -> Field:
@@ -2155,8 +2340,10 @@ def _growth_budget_and_depth(plan: _AreaPlan) -> tuple[int, int]:
         raw_budget = int(0.95 * area_m2 * (0.35 + 0.85 * grain.intensity) / span_area)
         budget = min(STANDALONE_MAX_LINKS_BUDGET, max(STANDALONE_MIN_LINKS_BUDGET, raw_budget))
         return budget, max(3, round(3.0 + 5.0 * grain.intensity))
-    budget = min(MAX_LINKS_BUDGET, max(MIN_LINKS_BUDGET, int(2.8 * area_m2 / span_area)))
-    return budget, DEFAULT_MAX_DEPTH
+    extent_r = sqrt(area_m2 / pi)
+    depth = max(DEFAULT_MAX_DEPTH, int(2.6 * extent_r / max(24.0, grain.block_span_m)))
+    budget = max(MIN_LINKS_BUDGET, int(3.6 * area_m2 / span_area))
+    return budget, depth
 
 
 def _run_native_growth(
@@ -2169,7 +2356,7 @@ def _run_native_growth(
     """Invoke `atlas_native.grow_street_network` in ONE batch and decode its packed outputs."""
     grid = ground.terrain.grid
     shape = (len(grid.y), len(grid.x))
-    style_kin = street_style_spec(plan.area.style).kinematics
+    style_kin = city_morphology_spec(plan.area.morphology).kinematics
     grain = plan.grain
     alley_depth = grain.alley_cut_depth_m if grain.alley_cut_depth_m is not None else 0.0
     collar_reach = DISTRICT_COLLAR_M if plan.uses_collar else 0.0
@@ -2634,12 +2821,11 @@ def _plan_rural_settlements(
 
 
 def _area_focal_hub(plan: _AreaPlan, local_squares: Sequence[FormedSquare]) -> XY:
-    """Prefer Wonder centerpiece for radial wonders, else radial/primary square center."""
-    if (
-        plan.area.is_wonder_precinct
-        and plan.area.centerpiece_geometry is not None
-        and plan.area.style is StreetStyle.RADIAL_COMPASS
-    ):
+    """Use shared city center for city-wide radial wheels, else Wonder/square/area center."""
+    is_radial = city_morphology_spec(plan.area.morphology).is_radial_wheel
+    if is_radial and not plan.area.is_wonder_precinct and plan.area.settlement_center is not None:
+        return plan.area.settlement_center
+    if plan.area.is_wonder_precinct and plan.area.centerpiece_geometry is not None and is_radial:
         return plan.center
     for formed in local_squares:
         if formed.square.form is SquareForm.RADIAL_CIRCLE:
@@ -2812,65 +2998,167 @@ def _prune_barrier_piercing_links(
     acc.graded_link_ids.difference_update(drop)
 
 
-def _run_urban_access_network(
-    ground: StreetContext,
-    urban_areas: tuple[Neighborhood, ...],
+def _carve_archipelago_waters(
+    plans: Sequence[_AreaPlan],
+    urban_ground: StreetContext,
+    field: StreetField,
+    seed: int,
+) -> tuple[StreetContext, StreetField, tuple[CanalBasin, ...]]:
+    extra_canals: list[CanalBasin] = []
+    extra_water_bodies: list[WaterBody] = []
+    by_city: dict[UUID, list[_AreaPlan]] = {}
+    for plan in plans:
+        spec = city_morphology_spec(plan.area.morphology)
+        if spec.carves_waterways and not plan.area.is_wonder_precinct:
+            by_city.setdefault(plan.area.settlement_id, []).append(plan)
+    for city_id, group in by_city.items():
+        merged_geom = union([p.geometry for p in group])
+        city_area = replace(
+            group[0].area,
+            id=city_id,
+            geometry=merged_geom,
+            district_name=group[0].area.settlement_name,
+        )
+        for basin in carve_archipelago_canals(city_area, urban_ground, field, seed):
+            extra_canals.append(basin)
+            extra_water_bodies.append(
+                WaterBody(
+                    id=basin.id,
+                    geometry=basin.geometry,
+                    width_m=basin.width_m,
+                    bridgeable=True,
+                    fordable=False,
+                    is_carved=False,
+                )
+            )
+    for plan in plans:
+        if plan.area.settlement_id in by_city:
+            continue
+        for basin in carve_trait_conduits(plan.area, urban_ground, field, seed):
+            extra_canals.append(basin)
+            extra_water_bodies.append(
+                WaterBody(
+                    id=basin.id,
+                    geometry=basin.geometry,
+                    width_m=basin.width_m,
+                    bridgeable=True,
+                    fordable=False,
+                    is_carved=False,
+                )
+            )
+    if not extra_water_bodies:
+        return urban_ground, field, ()
+    gx, gy = field.grid.points()
+    canal_union = union([wb.geometry for wb in extra_water_bodies])
+    geo.prepare(canal_union)
+    new_dry = urban_ground.terrain.dry_mask & ~np.asarray(
+        geo.contains_xy(canal_union, gx, gy), dtype=bool
+    )
+    updated_terrain = replace(urban_ground.terrain, dry_mask=new_dry)
+    updated = replace(
+        urban_ground,
+        terrain=updated_terrain,
+        waters=(*urban_ground.waters, *extra_water_bodies),
+        carved_waters=(*urban_ground.carved_waters, *extra_canals),
+    )
+    return updated, StreetField.build(updated, seed), tuple(extra_canals)
+
+
+def _inject_trait_wall_scars(
+    plans: Sequence[_AreaPlan],
+    urban_ground: StreetContext,
+    controls: StreetLayoutControls,
+    seed: int,
+) -> tuple[StreetContext, dict[UUID, list[XY]]]:
+    """Inject curved `outgrown-wall` boulevard corridors and collect their gatehouse plaza sites."""
+    extra_corridors: list[StreetCorridor] = []
+    gates_by_area: dict[UUID, list[XY]] = {}
+    for plan in plans:
+        corridors, gates = build_wall_scar_corridors(plan.area, urban_ground, controls, seed)
+        if corridors:
+            extra_corridors.extend(corridors)
+        if gates:
+            gates_by_area[plan.area_id] = gates
+    if not extra_corridors:
+        return urban_ground, gates_by_area
+    updated = replace(
+        urban_ground, fixed_corridors=(*urban_ground.fixed_corridors, *extra_corridors)
+    )
+    return updated, gates_by_area
+
+
+def _realize_span_areas(
+    span_plans: Sequence[_AreaPlan],
+    urban_ground: StreetContext,
     controls: StreetLayoutControls,
     seed: int,
 ) -> tuple[
-    tuple[StreetLink, ...],
-    tuple[StreetCrossing, ...],
-    tuple[RoadGrade, ...],
-    tuple[OpenSquare, ...],
-    tuple[tuple[UUID, UUID], ...],
-    dict[UUID, Neighborhood],
+    list[StreetLink],
+    list[StreetCrossing],
+    list[OpenSquare],
+    list[Geometry],
+    list[Holding],
+    frozenset[UUID],
 ]:
-    if not urban_areas:
-        return (), ground.inherited_crossings, (), (), (), {}
-    rural_scopes = tuple(
-        spec.selection_geometry
-        for spec in ground.rural_specs
-        if not spec.selection_geometry.is_empty
-    )
-    rural_union = union(rural_scopes) if rural_scopes else Polygon()
-    urban_selection = (
-        area(ground.selection_geometry.difference(rural_union))
-        if not rural_union.is_empty
-        else ground.selection_geometry
-    )
-    if urban_selection.is_empty:
-        return (), ground.inherited_crossings, (), (), (), {}
-    urban_ground = replace(ground, areas=urban_areas, selection_geometry=urban_selection)
-    field = StreetField.build(urban_ground, seed)
-    plans = _resolve_area_plans(urban_ground, field, controls, seed)
-    resolved_urban = tuple(plan.area for plan in plans)
+    links: list[StreetLink] = []
+    crossings: list[StreetCrossing] = []
+    squares: list[OpenSquare] = []
+    platforms: list[Geometry] = []
+    holdings: list[Holding] = []
+    area_ids: list[UUID] = []
+    for plan in span_plans:
+        res = build_node_and_span_area(plan.area, urban_ground, controls, seed)
+        links.extend(res.links)
+        crossings.extend(res.crossings)
+        squares.extend(res.squares)
+        platforms.extend(res.platforms)
+        holdings.extend(res.holdings)
+        if res.holdings:
+            area_ids.append(plan.area_id)
+    return links, crossings, squares, platforms, holdings, frozenset(area_ids)
 
-    sq_candidates = _square_candidates_for_plans(plans, urban_ground, field, seed)
-    formed_squares = build_convergence_squares(urban_ground, field, sq_candidates, seed)
+
+def _grow_ground_areas(
+    ground_plans: Sequence[_AreaPlan],
+    urban_ground: StreetContext,
+    field: StreetField,
+    controls_and_seed: tuple[StreetLayoutControls, int],
+    squares_and_rural: tuple[Sequence[FormedSquare], tuple[Geometry, ...]],
+) -> _NetworkAccumulator:
+    controls, seed = controls_and_seed
+    formed_squares, rural_scopes = squares_and_rural
     squares_by_area: dict[UUID, list[FormedSquare]] = {}
     for formed in formed_squares:
         squares_by_area.setdefault(formed.square.area_id, []).append(formed)
-
     acc = _NetworkAccumulator(urban_ground, field, seed)
     shared_blockers = _raster_blocker_mask(urban_ground, formed_squares, urban_ground.terrain.grid)
-    for plan in plans:
+    for plan in ground_plans:
+        spec = city_morphology_spec(plan.area.morphology)
         local_squares = tuple(squares_by_area.get(plan.area_id, ()))
         focal = _area_focal_hub(plan, local_squares)
         other_walled = tuple(
             other.geometry
-            for other in plans
+            for other in ground_plans
             if other.has_boundary_wall and other.area_id != plan.area_id
         )
-        blocked_outer = (*other_walled, *rural_scopes)
         allowed_mask = _build_allowed_mask(
-            plan, urban_ground, formed_squares, blocked_outer, shared_blockers
+            plan, urban_ground, formed_squares, (*other_walled, *rural_scopes), shared_blockers
+        )
+        site_sig = field.site_signals(
+            plan.geometry, urban_ground.encounters, hallowed_interior=plan.area.hallowed_interior
         )
         tensor_ctx = TensorContext(
-            style=plan.area.style,
+            morphology=plan.area.morphology,
             focal=focal,
             base_angle=plan.base_angle,
             effective_order=plan.grain.effective_order,
             area_key=key(seed, f"tensor/{plan.area_id}"),
+            fields=plan.area.fields,
+            pulls=LocalTensorPulls(
+                shore=site_sig.water_frontage,
+                slope=unit((site_sig.mean_slope - 0.06) / 0.16),
+                veil=1.0 if DistrictTrait.VEIL in plan.area.traits else 0.0,
+            ),
             ley_axis_rad=plan.area.ley_axis_rad,
             hallowed_interior=plan.area.hallowed_interior,
         )
@@ -2886,7 +3174,6 @@ def _run_urban_access_network(
             field,
             (fixed_records, major_angle, allowed_mask),
         )
-        radial_focal = focal if plan.area.style is StreetStyle.RADIAL_COMPASS else None
         batch = _BatchInput(
             allowed_mask,
             major_angle,
@@ -2894,13 +3181,70 @@ def _run_urban_access_network(
             intensity,
             fixed_records,
             seeds,
-            radial_focal=radial_focal,
+            radial_focal=focal if spec.is_radial_wheel else None,
         )
-        decoded_edges = _run_native_growth(plan, urban_ground, batch, controls, seed)
-        acc.ingest_area_edges(plan.area_id, fixed_records, decoded_edges)
+        acc.ingest_area_edges(
+            plan.area_id,
+            fixed_records,
+            _run_native_growth(plan, urban_ground, batch, controls, seed),
+        )
+    return acc
 
+
+def _run_urban_access_network(
+    ground: StreetContext,
+    urban_areas: tuple[Neighborhood, ...],
+    controls: StreetLayoutControls,
+    seed: int,
+) -> tuple[
+    tuple[StreetLink, ...],
+    tuple[StreetCrossing, ...],
+    tuple[RoadGrade, ...],
+    tuple[OpenSquare, ...],
+    tuple[tuple[UUID, UUID], ...],
+    dict[UUID, Neighborhood],
+    tuple[CanalBasin, ...],
+    tuple[Geometry, ...],
+    tuple[Holding, ...],
+    frozenset[UUID],
+]:
+    if not urban_areas:
+        return (), ground.inherited_crossings, (), (), (), {}, (), (), (), frozenset()
+    rural_scopes = tuple(
+        spec.selection_geometry
+        for spec in ground.rural_specs
+        if not spec.selection_geometry.is_empty
+    )
+    rural_union = union(rural_scopes) if rural_scopes else Polygon()
+    urban_selection = (
+        area(ground.selection_geometry.difference(rural_union))
+        if not rural_union.is_empty
+        else ground.selection_geometry
+    )
+    if urban_selection.is_empty:
+        return (), ground.inherited_crossings, (), (), (), {}, (), (), (), frozenset()
+
+    urban_ground = replace(ground, areas=urban_areas, selection_geometry=urban_selection)
+    field = StreetField.build(urban_ground, seed)
+    plans = _resolve_area_plans(urban_ground, field, controls, seed)
+    urban_ground, field, extra_canals = _carve_archipelago_waters(plans, urban_ground, field, seed)
+    urban_ground, wall_scar_gates = _inject_trait_wall_scars(plans, urban_ground, controls, seed)
+
+    ground_plans = tuple(
+        p for p in plans if not city_morphology_spec(p.area.morphology).is_node_and_span
+    )
+    span_plans = tuple(p for p in plans if city_morphology_spec(p.area.morphology).is_node_and_span)
+    formed_squares = build_convergence_squares(
+        urban_ground,
+        field,
+        _square_candidates_for_plans(ground_plans, urban_ground, field, seed, wall_scar_gates),
+        seed,
+    )
+    acc = _grow_ground_areas(
+        ground_plans, urban_ground, field, (controls, seed), (formed_squares, rural_scopes)
+    )
     _prune_water_dead_ends(acc, urban_ground)
-    _prune_barrier_piercing_links(acc, plans, urban_ground, formed_squares, rural_union)
+    _prune_barrier_piercing_links(acc, ground_plans, urban_ground, formed_squares, rural_union)
 
     terminal_points: list[XY] = [
         *(pt for formed in formed_squares for pt in formed.ring_points),
@@ -2909,21 +3253,26 @@ def _run_urban_access_network(
     ]
     sized_links = size_network_hierarchy(
         acc.links,
-        resolved_urban,
+        tuple(plan.area for plan in plans),
         urban_ground,
         controls,
         FlowTerminals(node_ids=acc.terminals, points=terminal_points),
     )
     grades = _build_road_grades(sized_links, acc.graded_link_ids, ground.terrain)
-    raw_squares = tuple(f.square for f in formed_squares)
-    resolved_by_id = {plan.area_id: plan.area for plan in plans}
+    span_links, span_crossings, span_squares, span_platforms, span_holdings, span_area_ids = (
+        _realize_span_areas(span_plans, urban_ground, controls, seed)
+    )
     return (
-        sized_links,
-        tuple(acc.crossings),
+        (*sized_links, *span_links),
+        (*acc.crossings, *span_crossings),
         grades,
-        raw_squares,
+        (*(f.square for f in formed_squares), *span_squares),
         tuple(acc.approaches),
-        resolved_by_id,
+        {plan.area_id: plan.area for plan in plans},
+        extra_canals,
+        tuple(span_platforms),
+        tuple(span_holdings),
+        span_area_ids,
     )
 
 
@@ -2942,6 +3291,10 @@ def generate_access_network(
         urban_squares,
         urban_approaches,
         resolved_by_id,
+        extra_canals,
+        span_platforms,
+        span_holdings,
+        span_area_ids,
     ) = _run_urban_access_network(ground, urban_areas, controls, seed)
 
     seen_link_ids = {link.id for link in urban_links}
@@ -2973,9 +3326,10 @@ def generate_access_network(
         squares=named_squares,
         areas=resolved_areas,
         reserved=ground.reserved,
-        water=tuple(w.geometry for w in ground.waters),
+        water=(*(w.geometry for w in ground.waters), *(c.geometry for c in extra_canals)),
         approaches=(*urban_approaches, *rural.approaches),
-        carved_waters=ground.carved_waters,
-        precomputed_holdings=rural.holdings,
-        precomputed_area_ids=rural.area_ids,
+        carved_waters=(*ground.carved_waters, *extra_canals),
+        platforms=span_platforms,
+        precomputed_holdings=(*span_holdings, *rural.holdings),
+        precomputed_area_ids=span_area_ids | rural.area_ids,
     )

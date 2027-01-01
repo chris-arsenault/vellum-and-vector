@@ -30,6 +30,7 @@ from atlas.generation.copperhead.catalogues.settlements import (
 )
 from atlas.generation.copperhead.catalogues.street.controls import PremisesControls
 from atlas.generation.copperhead.catalogues.street.holdings import HoldingUse
+from atlas.generation.copperhead.catalogues.street.morphology import CityMorphology, SquareForm
 from atlas.generation.copperhead.catalogues.street.premises import (
     BuildingFunction,
     Occupation,
@@ -38,7 +39,6 @@ from atlas.generation.copperhead.catalogues.street.premises import (
     RoofComposition,
 )
 from atlas.generation.copperhead.catalogues.street.services import ServiceKind
-from atlas.generation.copperhead.catalogues.street.styles import SquareForm, StreetStyle
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
 from atlas.generation.copperhead.catalogues.urban.orders import CivicOrder, civic_order_spec
 from atlas.generation.copperhead.catalogues.water import MEANDERING as RIVER_MEANDERING
@@ -1026,7 +1026,7 @@ def test_roundhouse_organic_asymmetry_and_rural_detached_deep_setbacks() -> None
         practised_crafts=(),
         built=round_built,
         voice_spec=None,
-        style=StreetStyle.ORGANIC_WEB,
+        morphology=CityMorphology.ORGANIC_WEB,
         glacier_regime=GlacierRegime.NONE,
         hallowed_interior=False,
         ley_axis_rad=None,
@@ -1104,7 +1104,7 @@ def test_roundhouse_organic_asymmetry_and_rural_detached_deep_setbacks() -> None
         practised_crafts=(),
         built=None,
         voice_spec=None,
-        style=StreetStyle.ORGANIC_WEB,
+        morphology=CityMorphology.ORGANIC_WEB,
         glacier_regime=GlacierRegime.NONE,
         hallowed_interior=False,
         ley_axis_rad=None,

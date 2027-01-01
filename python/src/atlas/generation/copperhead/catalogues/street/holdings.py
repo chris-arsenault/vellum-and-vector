@@ -26,7 +26,12 @@ from atlas.generation.copperhead.catalogues.urban.orders import OrderPosture
 from atlas.generation.copperhead.chance import ranked
 
 from .controls import LocalHoldingsControls
-from .styles import StreetStyle, street_style_spec
+from .morphology import (
+    DEFAULT_URBAN_FIELD,
+    CityMorphology,
+    UrbanFieldPoint,
+    city_morphology_spec,
+)
 from .tiers import StreetKind, street_tier_spec
 
 # Physical parcel thresholds shared across holding subdivision.
@@ -39,6 +44,7 @@ TRADE_INTENSITY_BASE = 0.32
 TRADE_INTENSITY_PER = 0.90
 TRADE_INTENSITY_MOST = 1.15
 GREENWOOD_GARDEN_GAP = 0.22
+GROVE_GARDEN_GAP_MIN = 0.28
 REF_FLOOR_M2 = 64.0
 
 STANDALONE_PARCELS = SocialParcels(
@@ -97,9 +103,9 @@ class BuiltHabit:
 
     walls: str = "timber"
     round_plan: bool = False
+    portable_walls: bool = False
     grouping: str = "nuclear"
     floor_m2: float = REF_FLOOR_M2
-    guard: str = "none"
 
     @property
     def footprint_scale(self) -> float:
@@ -122,10 +128,11 @@ DEFAULT_BUILT_HABIT = BuiltHabit()
 
 @dataclass(frozen=True)
 class ParcelContext:
-    """Neighborhood, built-culture and encounter inputs for continuous `ParcelProfile`."""
+    """Neighborhood, urban-field, built-culture and encounter inputs for `ParcelProfile`."""
 
-    style: StreetStyle
+    morphology: CityMorphology
     posture: OrderPosture
+    fields: UrbanFieldPoint = DEFAULT_URBAN_FIELD
     social: SocialCharacter | None = None
     traits: tuple[DistrictTrait, ...] = ()
     density_demand: float = 0.5
@@ -160,28 +167,32 @@ class ParcelProfile:
     @classmethod
     def resolve(cls, ctx: ParcelContext, controls: LocalHoldingsControls) -> ParcelProfile:
         """Resolve lot frontage, depth, standing and green-gap targets continuously."""
-        style = street_style_spec(ctx.style).open_space
+        open_space = city_morphology_spec(ctx.morphology).open_space
+        fields = ctx.fields
         social = (
             social_character_spec(ctx.social).parcels
             if ctx.social is not None
             else STANDALONE_PARCELS
         )
         intensity = (
-            unit(ctx.density_demand * 0.92 + 0.08)
+            unit(0.55 * fields.crowding + 0.40 * ctx.density_demand + 0.05)
             if ctx.is_district
             else unit(ctx.density_demand * 0.85)
         )
         glacier_compact = 0.85 if ctx.glacier_regime is GlacierRegime.SUBGLACIAL else 1.0
         built_width = 0.72 + 0.28 * ctx.built.footprint_scale
-        compound_depth = 1.15 if ctx.built.is_compound else 1.0
-        density_narrow = 1.42 - 0.68 * intensity
+        compound_depth = 1.18 if (ctx.built.is_compound or fields.is_estate_regime()) else 1.0
+        density_narrow = 1.38 - 0.64 * intensity
+        estate_front_lift = 1.35 if fields.is_estate_regime() else 1.0
+        freight_depth_lift = 1.0 + 0.45 * fields.economic.freight
 
         frontage_m = max(
             4.2,
             controls.grain_m
             * density_narrow
             * social.frontage
-            * style.frontage_mult
+            * estate_front_lift
+            * open_space.frontage_mult
             * built_width
             * glacier_compact,
         )
@@ -191,20 +202,19 @@ class ParcelProfile:
             * (1.16 - 0.34 * intensity)
             * social.depth
             * compound_depth
+            * freight_depth_lift
             * glacier_compact,
         )
         min_area_m2 = max(MIN_SLIVER_AREA_M2, frontage_m * depth_m * 0.22)
-        diversity_mult = social.diversity if social.diversity != 1.0 else style.diversity_mult
-        diversity = unit(
-            controls.diversity * (1.0 - 0.45 * ctx.posture.planned_order) * diversity_mult
-        )
+        diversity_mult = social.diversity if social.diversity != 1.0 else open_space.diversity_mult
+        diversity = unit(controls.diversity * (1.0 - 0.45 * fields.civic_reach) * diversity_mult)
         greenwood = GREENWOOD_GARDEN_GAP if DistrictTrait.GREENWOOD in ctx.traits else 0.0
-        grove_gap = max(style.garden_gap, greenwood, 0.28 * unit(ctx.encounter_grove))
+        grove_gap = max(open_space.garden_gap, greenwood, 0.28 * unit(ctx.encounter_grove))
         max_gap_share = unit(social.gap + grove_gap) * (
             0.35 if ctx.glacier_regime is GlacierRegime.SUBGLACIAL else 1.0
         )
-        standing = unit(0.55 * social.standing + 0.45 * unit(ctx.wealth))
-        court_bonus = 0.14 if ctx.built.is_compound else 0.0
+        standing = unit(0.50 * fields.standing + 0.30 * social.standing + 0.20 * unit(ctx.wealth))
+        court_bonus = 0.16 if ctx.built.is_compound else 0.0
         court_propensity = unit((social.court + court_bonus) * (0.45 + 0.75 * intensity))
         return cls(
             frontage_m=frontage_m,
@@ -243,7 +253,7 @@ class HoldingSite:
     social: SocialCharacter | None = SocialCharacter.GUILD
     practised_crafts: tuple[Craft, ...] = ()
     traits: tuple[DistrictTrait, ...] = ()
-    style: StreetStyle = StreetStyle.ORGANIC_WEB
+    morphology: CityMorphology = CityMorphology.ORGANIC_WEB
     use_mixing: float = 0.65
     housing_demand: float = 0.45
     work_demand: float = 0.30
@@ -334,7 +344,7 @@ class HoldingUseSpec:
     socials: tuple[tuple[SocialCharacter, float], ...] = ()
     unsocial: float = 1.0
     lifts: tuple[UseLift, ...] = ()
-    styles: tuple[tuple[StreetStyle, float], ...] = ()
+    morphologies: tuple[tuple[CityMorphology, float], ...] = ()
 
     def _frontage_multiplier(self, site: HoldingSite) -> float:
         is_main_corner = site.corner and street_tier_spec(site.street_kind).is_collector
@@ -382,8 +392,8 @@ class HoldingUseSpec:
         for lift in self.lifts:
             if lift.applies(site.practised_crafts, site.traits):
                 lift_mult *= lift.factor
-        style_mult = next((v for k, v in self.styles if k is site.style), 1.0)
-        return social_mult * lift_mult * style_mult
+        morph_mult = next((v for k, v in self.morphologies if k is site.morphology), 1.0)
+        return social_mult * lift_mult * morph_mult
 
     def weight(self, site: HoldingSite) -> float:
         """Evaluate urban holding-use selection weight on `site`."""
@@ -473,7 +483,7 @@ HOLDING_USES: tuple[HoldingUseSpec, ...] = (
                 factor=1.45,
             ),
         ),
-        styles=((StreetStyle.FOUNDRY_SPINES, 1.30),),
+        morphologies=((CityMorphology.CANAL_ARCHIPELAGO, 1.25),),
     ),
     HoldingUseSpec(
         key=HoldingUse.TRADING,
@@ -628,7 +638,7 @@ def allocate_holding_use(seed: int, lot_key: int, site: HoldingSite) -> HoldingU
     if site.interior_court:
         if (
             site.social is SocialCharacter.ESTATES
-            or street_style_spec(site.style).open_space.garden_gap > 0.0
+            or city_morphology_spec(site.morphology).open_space.garden_gap >= GROVE_GARDEN_GAP_MIN
         ):
             return HoldingUse.GARDEN
         return HoldingUse.COURT

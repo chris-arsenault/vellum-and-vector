@@ -1,0 +1,1113 @@
+"""Declarative City Morphology paradigms, continuous urban fields, and street grain profiles.
+
+Replaces rigid per-ward `StreetStyle` switches with two orthogonal layers:
+1. `CityMorphology`: city-scale organizing paradigms combining `SubstrateRegime`
+   (continuous ground, carved waterways, or node-and-span platforms), `GeometryBasis`
+   (radial wheel, axial grid, organic web, terraced cascade, quay comb, hub-and-span),
+   `paradigm_dominance`, and architectural `RoofBias`.
+2. `UrbanFieldPoint`: continuous barrier-aware spatial fields (`standing`, `crowding`,
+   `era`, `civic_reach`, and `EconomicPulls`) driving intra-city district contrast.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from math import pow as fpow
+from types import MappingProxyType
+from typing import override
+
+from atlas.generation.copperhead.arrays import key
+from atlas.generation.copperhead.catalogues.cultures.land import Craft
+from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.urban.districts import (
+    DistrictTrait,
+    EconomicRole,
+    SocialCharacter,
+    SocialGrain,
+    social_character_spec,
+)
+from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
+from atlas.generation.copperhead.catalogues.urban.orders import (
+    CivicOrder,
+    OrderPosture,
+)
+from atlas.generation.copperhead.chance import ranked
+
+from .controls import StreetLayoutControls
+
+# Calibration constants shared by paradigm selection and continuous grain resolution.
+MORPHOLOGY_SHARPNESS = 2.2
+MORPHOLOGY_FLOOR = 0.02
+STANDALONE_GRAIN = SocialGrain(density=0.0, span=1.0, alley=1.0, dead_end=0.0)
+ALLEY_INFILL_THRESHOLD = 0.42
+REF_EXTENT_RADIUS_M = 280.0
+LOCAL_OVERRIDE_POWER = 2.0
+ANISO_OVERRIDE_THRESHOLD = 0.45
+ESTATE_STANDING_MIN = 0.68
+ESTATE_CROWDING_MAX = 0.56
+HIGH_DOMINANCE_MIN = 0.75
+LOCAL_SHORE_SQUARE_MIN = 0.45
+LOCAL_FREIGHT_SQUARE_MIN = 0.65
+LOCAL_SLOPE_SQUARE_MIN = 0.45
+FORMAL_REACH_MIN = 0.68
+FORMAL_CIVIC_MIN = 0.55
+RADIAL_STEEP_SLOPE_MAX = 0.18
+GRID_STEEP_SLOPE_MAX = 0.15
+CANAL_WATER_MIN = 0.12
+CANAL_ARID_MIN = 0.55
+CANAL_ARID_WET_MIN = 0.15
+CANAL_SLOPE_MAX = 0.14
+SYLVAN_CANOPY_MIN = 0.30
+CANOPY_SPAN_MIN = 0.48
+ISLET_SHARE_MIN = 0.12
+WATERFALL_PULL_MIN = 0.20
+COURTYARD_ARIDITY_MIN = 0.38
+
+DEFAULT_ORDER_POSTURE = OrderPosture(
+    planned_order=0.45,
+    standing_segregation=0.45,
+    wealth_spread=0.55,
+    use_mixing=0.60,
+    fortification=0.40,
+    citadel_focus=0.35,
+)
+
+
+class SubstrateRegime(StrEnum):
+    """Physical support surface on which streets, holdings, and premises sit."""
+
+    CONTINUOUS_GROUND = "continuous-ground"
+    CARVED_WATERWAYS = "carved-waterways"
+    NODE_AND_SPAN = "node-and-span"
+
+
+class GeometryBasis(StrEnum):
+    """Global organizing coordinate geometry of a city's street skeleton."""
+
+    RADIAL_WHEEL = "radial-wheel"
+    AXIAL_GRID = "axial-grid"
+    ORGANIC_WEB = "organic-web"
+    TERRACED_CASCADE = "terraced-cascade"
+    QUAY_COMB = "quay-comb"
+    HUB_AND_SPAN = "hub-and-span"
+
+
+class RoofBias(StrEnum):
+    """City-level architectural massing tendency carried into premises siting."""
+
+    MASONRY_ROW = "masonry-row"
+    COURTYARD_KASBAH = "courtyard-kasbah"
+    TIMBER_HALL = "timber-hall"
+    PLATFORM_PAVILION = "platform-pavilion"
+    STONE_KEEP = "stone-keep"
+    CANAL_HOUSE = "canal-house"
+
+
+class SquareForm(StrEnum):
+    """Seven geometric silhouettes for open public squares and village greens."""
+
+    FORMAL_RECT = "formal-rect"
+    RADIAL_CIRCLE = "radial-circle"
+    IRREGULAR_GREEN = "irregular-green"
+    GROVE_CLEARING = "grove-clearing"
+    QUAY_APRON = "quay-apron"
+    TERRACE_PLAZA = "terrace-plaza"
+    WIDENED_CROSSROADS = "widened-crossroads"
+
+
+class CityMorphology(StrEnum):
+    """Nine declarative city-scale organizing paradigms."""
+
+    RADIAL_SANCTUM = "radial-sanctum"
+    IMPERIAL_GRID = "imperial-grid"
+    ORGANIC_WEB = "organic-web"
+    TERRACED_CASCADE = "terraced-cascade"
+    CANAL_ARCHIPELAGO = "canal-archipelago"
+    SYLVAN_GROVE = "sylvan-grove"
+    CANOPY_SPANS = "canopy-spans"
+    CITADEL_ISLETS = "citadel-islets"
+    COURTYARD_WARREN = "courtyard-warren"
+
+
+@dataclass(frozen=True)
+class TensorWeights:
+    """Direction-field weights feeding the 2-fold / 4-fold planar street orientation tensor."""
+
+    axial: float
+    radial: float
+    compass: float
+    contour: float
+    water: float
+    wind: float
+    curl: float
+    phase_jump_rad: float
+    anisotropic: bool
+
+    def with_local_overrides(
+        self,
+        dominance: float,
+        civic_reach: float,
+        *,
+        shore_pull: float = 0.0,
+        slope_pull: float = 0.0,
+        veil_pull: float = 0.0,
+    ) -> TensorWeights:
+        """Blend global paradigm weights with sharp local geography overrides."""
+        keep = unit(dominance * (0.45 + 0.55 * unit(civic_reach)))
+        relax = 1.0 - keep
+        shore_gain = fpow(unit(shore_pull), LOCAL_OVERRIDE_POWER) * (0.35 + 1.35 * relax)
+        slope_gain = fpow(unit(slope_pull), LOCAL_OVERRIDE_POWER) * (0.40 + 1.40 * relax)
+        organic_drift = 0.30 * relax * (1.0 - unit(civic_reach))
+        return TensorWeights(
+            axial=self.axial * (0.45 + 0.55 * keep),
+            radial=self.radial * (0.40 + 0.60 * keep),
+            compass=self.compass * (0.40 + 0.60 * keep),
+            contour=self.contour + slope_gain * 1.45,
+            water=self.water + shore_gain * 1.55,
+            wind=self.wind,
+            curl=self.curl + organic_drift,
+            phase_jump_rad=max(self.phase_jump_rad, 0.24 * unit(veil_pull)),
+            anisotropic=(
+                self.anisotropic
+                or shore_gain >= ANISO_OVERRIDE_THRESHOLD
+                or slope_gain >= ANISO_OVERRIDE_THRESHOLD
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class GrowthKinematics:
+    """Collector/infill branching, block aspect ratio, stagger and curvature kinematics."""
+
+    order_bias: float
+    step_mult: float
+    cross_ratio: float
+    branch_jitter_rad: float
+    stagger_share: float
+    meander_mult: float
+    cul_de_sac_pull: float
+    collector_width_mult: float
+
+
+@dataclass(frozen=True)
+class OpenSpaceProfile:
+    """Square silhouette, open-space propensity and baseline frontage character."""
+
+    square_form: SquareForm
+    square_propensity: float
+    frontage_mult: float
+    diversity_mult: float
+    garden_gap: float
+
+
+@dataclass(frozen=True)
+class PlatformProfile:
+    """Discrete platform sizing and span geometry for `NODE_AND_SPAN` morphologies."""
+
+    min_radius_m: float
+    max_radius_m: float
+    hub_radius_m: float
+    span_width_m: float
+    cluster_spacing_m: float
+    surface_label: str
+
+
+DEFAULT_PLATFORM = PlatformProfile(
+    min_radius_m=14.0,
+    max_radius_m=34.0,
+    hub_radius_m=48.0,
+    span_width_m=4.2,
+    cluster_spacing_m=56.0,
+    surface_label="platform",
+)
+
+
+@dataclass(frozen=True)
+class EconomicPulls:
+    """Continuous intra-city economic pull intensities [0, 1] at a site or district."""
+
+    market: float = 0.25
+    craft: float = 0.20
+    freight: float = 0.15
+    civic_sacred: float = 0.20
+
+    def strongest(self) -> tuple[str, float]:
+        """Return the strongest named economic pull and its intensity."""
+        pairs = (
+            ("market", self.market),
+            ("craft", self.craft),
+            ("freight", self.freight),
+            ("civic-sacred", self.civic_sacred),
+        )
+        return max(pairs, key=lambda item: item[1])
+
+    def commercial_intensity(self) -> float:
+        """Combined market + freight frontage pressure [0, 1]."""
+        return unit(0.65 * self.market + 0.45 * self.freight)
+
+
+@dataclass(frozen=True)
+class DistrictFieldInputs:
+    """Cohesive district attributes projected onto a continuous `UrbanFieldPoint`."""
+
+    role: EconomicRole | None
+    social: SocialCharacter | None
+    posture: OrderPosture
+    wealth: float
+    density_demand: float
+    core_proximity: float = 0.5
+    shore_proximity: float = 0.0
+
+
+@dataclass(frozen=True)
+class UrbanFieldPoint:
+    """Continuous barrier-aware social, historical, and economic urban fields at a location."""
+
+    standing: float = 0.50
+    crowding: float = 0.55
+    era: float = 0.50
+    civic_reach: float = 0.50
+    economic: EconomicPulls = EconomicPulls()
+
+    @property
+    def market_pull(self) -> float:
+        """Local market & trade pull [0, 1]."""
+        return self.economic.market
+
+    @property
+    def craft_pull(self) -> float:
+        """Local craft & workshop pull [0, 1]."""
+        return self.economic.craft
+
+    @property
+    def freight_pull(self) -> float:
+        """Local waterfront freight & dock pull [0, 1]."""
+        return self.economic.freight
+
+    @property
+    def civic_sacred_pull(self) -> float:
+        """Local civic, learned, and sacred pull [0, 1]."""
+        return self.economic.civic_sacred
+
+    @classmethod
+    def from_district(cls, info: DistrictFieldInputs) -> UrbanFieldPoint:
+        """Derive a baseline continuous `UrbanFieldPoint` from district attributes and position."""
+        spec_p = social_character_spec(info.social).parcels if info.social is not None else None
+        base_standing = spec_p.standing if spec_p is not None else 0.46
+        seg = info.posture.standing_segregation
+        standing = unit(
+            base_standing * (0.65 + 0.35 * seg)
+            + unit(info.wealth) * (0.28 - 0.10 * seg)
+            + 0.12 * (info.core_proximity - 0.5)
+        )
+        social_crowd = (
+            0.22
+            if info.social is SocialCharacter.TENEMENTS
+            else (-0.28 if info.social is SocialCharacter.ESTATES else 0.0)
+        )
+        crowding = unit(
+            0.55 * unit(info.density_demand) + 0.25 * info.core_proximity + 0.20 + social_crowd
+        )
+        era = unit(0.65 * info.core_proximity + 0.25 * crowding + 0.10)
+        civic_reach = unit(
+            0.55 * info.posture.planned_order
+            + 0.25 * info.posture.citadel_focus
+            + 0.35 * info.core_proximity
+            - 0.15 * (1.0 - standing)
+        )
+        market = 0.78 if info.role is EconomicRole.MARKET else (0.32 + 0.25 * info.core_proximity)
+        craft = 0.80 if info.role is EconomicRole.WORKSHOPS else (0.18 + 0.20 * (1.0 - standing))
+        freight = (
+            max(0.76, info.shore_proximity)
+            if info.role is EconomicRole.FREIGHT
+            else 0.65 * fpow(unit(info.shore_proximity), 1.6)
+        )
+        civic_sacred = (
+            0.82
+            if info.role is EconomicRole.LEARNED
+            else (0.20 + 0.30 * info.core_proximity * info.posture.citadel_focus)
+        )
+        if info.role is EconomicRole.HOUSEHOLDS:
+            market = min(market, 0.32)
+            craft = min(craft, 0.22)
+        return cls(
+            standing=standing,
+            crowding=crowding,
+            era=era,
+            civic_reach=civic_reach,
+            economic=EconomicPulls(
+                market=unit(market),
+                craft=unit(craft),
+                freight=unit(freight),
+                civic_sacred=unit(civic_sacred),
+            ),
+        )
+
+    def is_estate_regime(self) -> bool:
+        """True when high standing and low crowding create walled estate compounds."""
+        return self.standing >= ESTATE_STANDING_MIN and self.crowding <= ESTATE_CROWDING_MAX
+
+    def block_scale_mult(self) -> float:
+        """Continuous collector-block spacing multiplier across tenements, residential and estates."""
+        if self.is_estate_regime():
+            estate_t = unit((self.standing - 0.62) / 0.38)
+            return 1.38 + 0.55 * estate_t
+        return 0.74 + 0.62 * (1.0 - self.crowding) + 0.22 * self.standing
+
+    def alley_infill_drive(self) -> float:
+        """Continuous drive [0, 1] to subdivide macro-blocks with back-lanes, alleys and courts."""
+        if self.is_estate_regime():
+            return 0.0
+        return unit(0.68 * self.crowding + 0.32 * self.era - 0.28 * self.standing)
+
+    def yard_share(self) -> float:
+        """Target private garden/yard fraction [0.06, 0.72] inside urban residential parcels."""
+        raw = 0.10 + 0.42 * (1.0 - self.crowding) + 0.28 * self.standing - 0.14 * self.era
+        return max(0.06, min(0.72, raw))
+
+
+DEFAULT_URBAN_FIELD = UrbanFieldPoint()
+
+
+@dataclass(frozen=True)
+class SiteBiophysics:
+    """Biophysical substrate, biome, slope, and water cues for city paradigm selection."""
+
+    woodland: float = 0.15
+    fungal: float = 0.0
+    aridity: float = 0.20
+    wetness: float = 0.10
+    shore_share: float = 0.0
+    slope: float = 0.04
+    islet_share: float = 0.0
+    waterfall_pull: float = 0.0
+
+
+@dataclass(frozen=True)
+class SiteCivics:
+    """Governance, sanctity, and magical cues for city paradigm selection."""
+
+    civic_order: CivicOrder = CivicOrder.COUNCIL_OF_ELDERS
+    posture: OrderPosture = DEFAULT_ORDER_POSTURE
+    sanctity: float = 0.0
+    practised_crafts: tuple[Craft, ...] = ()
+    hallowed_interior: bool = False
+    glacier_regime: GlacierRegime = GlacierRegime.NONE
+    has_veil: bool = False
+
+
+@dataclass(frozen=True)
+class MorphologySite:
+    """Composed biophysical and civic site context for resolving a city's `CityMorphology`."""
+
+    biophysics: SiteBiophysics = SiteBiophysics()
+    civics: SiteCivics = SiteCivics()
+
+
+@dataclass(frozen=True)
+class GrainContext:
+    """Neighborhood, urban-field, and physical-extent inputs for continuous `GrainProfile`."""
+
+    morphology: CityMorphology
+    posture: OrderPosture
+    fields: UrbanFieldPoint = DEFAULT_URBAN_FIELD
+    social: SocialCharacter | None = None
+    role: EconomicRole | None = None
+    traits: tuple[DistrictTrait, ...] = ()
+    density_demand: float = 0.5
+    permeability_demand: float = 0.5
+    trade_demand: float = 0.35
+    civic_demand: float = 0.35
+    is_district: bool = True
+    is_working_land: bool = False
+    extent_radius_m: float = REF_EXTENT_RADIUS_M
+    encounter_grove: float = 0.0
+    encounter_sacred: float = 0.0
+    hallowed_interior: bool = False
+    glacier_regime: GlacierRegime = GlacierRegime.NONE
+
+
+@dataclass(frozen=True)
+class GrainProfile:
+    """Continuous street-grain metrics derived without magic clamps or dead fields."""
+
+    block_span_m: float
+    cross_span_m: float
+    alley_cut_depth_m: float | None
+    cramped_min_m: float
+    effective_order: float
+    loop_share: float
+    dead_end_share: float
+    stagger_share: float
+    square_radius_m: float
+    intensity: float
+    collector_span_m: float = 75.0
+
+
+@dataclass(frozen=True)
+class MorphologyForm:
+    """Physical substrate, global coordinate geometry, roof bias, and platform sizing."""
+
+    substrate: SubstrateRegime
+    geometry: GeometryBasis
+    roof_bias: RoofBias
+    platform: PlatformProfile = DEFAULT_PLATFORM
+
+    @property
+    def is_radial_wheel(self) -> bool:
+        return self.geometry is GeometryBasis.RADIAL_WHEEL
+
+    @property
+    def is_node_and_span(self) -> bool:
+        return self.substrate is SubstrateRegime.NODE_AND_SPAN
+
+    @property
+    def carves_waterways(self) -> bool:
+        return self.substrate is SubstrateRegime.CARVED_WATERWAYS
+
+    @property
+    def prefers_quay_apron(self) -> bool:
+        return (
+            self.geometry is GeometryBasis.QUAY_COMB
+            or self.substrate is SubstrateRegime.CARVED_WATERWAYS
+        )
+
+    @classmethod
+    def ground(
+        cls,
+        geometry: GeometryBasis,
+        *,
+        roof_bias: RoofBias = RoofBias.MASONRY_ROW,
+    ) -> MorphologyForm:
+        """Construct a continuous-ground morphology form."""
+        return cls(SubstrateRegime.CONTINUOUS_GROUND, geometry, roof_bias)
+
+    @classmethod
+    def waterway(cls) -> MorphologyForm:
+        """Construct a carved-waterways morphology form."""
+        return cls(SubstrateRegime.CARVED_WATERWAYS, GeometryBasis.QUAY_COMB, RoofBias.CANAL_HOUSE)
+
+    @classmethod
+    def node_span(
+        cls,
+        *,
+        roof_bias: RoofBias,
+        platform: PlatformProfile,
+    ) -> MorphologyForm:
+        """Construct a discrete `NODE_AND_SPAN` morphology form."""
+        return cls(SubstrateRegime.NODE_AND_SPAN, GeometryBasis.HUB_AND_SPAN, roof_bias, platform)
+
+
+@dataclass(frozen=True)
+class MorphologyGrammar:
+    """Cohesive physical organizing law of a `CityMorphology` (form, dominance, tensor, grain)."""
+
+    form: MorphologyForm
+    paradigm_dominance: float
+    tensor: TensorWeights
+    kinematics: GrowthKinematics
+    open_space: OpenSpaceProfile
+
+    @property
+    def preserves_groves(self) -> bool:
+        return self.open_space.square_form is SquareForm.GROVE_CLEARING
+
+    def local_tensor(
+        self,
+        fields: UrbanFieldPoint,
+        *,
+        shore_pull: float = 0.0,
+        slope_pull: float = 0.0,
+        veil_pull: float = 0.0,
+    ) -> TensorWeights:
+        """Compose local street tensor weights from paradigm dominance, civic reach, and site."""
+        return self.tensor.with_local_overrides(
+            self.paradigm_dominance,
+            fields.civic_reach,
+            shore_pull=shore_pull,
+            slope_pull=slope_pull,
+            veil_pull=veil_pull,
+        )
+
+    def square_form_for(
+        self,
+        fields: UrbanFieldPoint,
+        *,
+        shore_pull: float = 0.0,
+        slope_pull: float = 0.0,
+        is_standalone: bool = False,
+    ) -> SquareForm:
+        """Resolve local public square silhouette without hard enum switches in processes."""
+        form = self.open_space.square_form
+        if is_standalone:
+            form = SquareForm.WIDENED_CROSSROADS
+        elif self.paradigm_dominance < HIGH_DOMINANCE_MIN:
+            if (
+                shore_pull >= LOCAL_SHORE_SQUARE_MIN
+                or fields.freight_pull >= LOCAL_FREIGHT_SQUARE_MIN
+            ):
+                form = SquareForm.QUAY_APRON
+            elif slope_pull >= LOCAL_SLOPE_SQUARE_MIN:
+                form = SquareForm.TERRACE_PLAZA
+            elif (
+                fields.civic_reach >= FORMAL_REACH_MIN
+                and fields.civic_sacred_pull >= FORMAL_CIVIC_MIN
+            ):
+                form = SquareForm.FORMAL_RECT
+        return form
+
+    def resolve_grain(self, ctx: GrainContext, controls: StreetLayoutControls) -> GrainProfile:
+        """Resolve continuous street-grain and collector spacing from grammar and fields."""
+        kin = self.kinematics
+        fields = ctx.fields
+        social = (
+            social_character_spec(ctx.social).grain if ctx.social is not None else STANDALONE_GRAIN
+        )
+        trait_density = -0.06 if DistrictTrait.GREENWOOD in ctx.traits else 0.0
+        if ctx.glacier_regime is GlacierRegime.SUBGLACIAL:
+            trait_density += 0.08
+
+        raw_intensity = (
+            0.48 * fields.crowding
+            + 0.35 * ctx.density_demand * (0.45 + controls.density)
+            + social.density
+            + trait_density
+            - 0.08 * unit(ctx.encounter_grove)
+        )
+        intensity = unit(
+            max(0.38, raw_intensity)
+            if ctx.is_district and not ctx.is_working_land
+            else raw_intensity
+        )
+        hallowed_order = 0.18 if ctx.hallowed_interior else 0.0
+        effective_order = unit(
+            0.40 * controls.order
+            + 0.28 * fields.civic_reach
+            + 0.32 * kin.order_bias * (0.45 + 0.55 * self.paradigm_dominance)
+            + hallowed_order
+            + 0.08 * unit(ctx.encounter_sacred)
+        )
+        lot_depth = controls.frontage_depth_m
+        extent_ratio = max(ctx.extent_radius_m, lot_depth) / REF_EXTENT_RADIUS_M
+        extent_adj = fpow(extent_ratio, 0.10)
+        perm_adj = 1.10 - 0.22 * unit(ctx.permeability_demand)
+        grove_adj = 1.0 + 0.20 * unit(ctx.encounter_grove)
+
+        if ctx.is_working_land:
+            base_mult = 5.4
+        elif ctx.is_district:
+            base_mult = (1.65 + 1.35 * (1.0 - fields.crowding)) * fields.block_scale_mult()
+        else:
+            base_mult = 2.45 + 2.25 * (1.0 - intensity)
+
+        block_span_m = max(
+            controls.width_m * 3.2,
+            lot_depth * base_mult * perm_adj * kin.step_mult * grove_adj * extent_adj,
+        )
+        cross_span_m = max(controls.width_m * 2.6, block_span_m * kin.cross_ratio)
+        collector_span_m = max(block_span_m * 1.15, min(145.0, block_span_m * 1.45))
+
+        infill_drive = fields.alley_infill_drive()
+        alley_cut_depth_m: float | None
+        if ctx.is_working_land or not ctx.is_district or infill_drive < ALLEY_INFILL_THRESHOLD:
+            alley_cut_depth_m = None
+        else:
+            alley_cut_depth_m = max(
+                controls.width_m * 2.4,
+                lot_depth * (1.05 + 0.65 * (1.0 - infill_drive)) * social.alley,
+            )
+
+        cramped_min_m = (
+            controls.width_m * 5.2
+            if ctx.is_working_land
+            else controls.width_m * (1.80 + 1.45 * (1.0 - intensity))
+        )
+        loop_base = (
+            0.14
+            if ctx.is_working_land
+            else (0.48 + 0.44 * intensity if ctx.is_district else 0.10 + 0.60 * intensity)
+        )
+        loop_share = unit(
+            loop_base * (0.55 + 0.72 * controls.connectivity)
+            + 0.12 * unit(ctx.permeability_demand)
+            - 0.22 * (kin.cul_de_sac_pull + max(0.0, social.dead_end))
+        )
+        dead_end_share = unit(
+            (kin.cul_de_sac_pull + max(0.0, social.dead_end) + 0.42 * (1.0 - intensity))
+            * (1.10 - 0.55 * controls.connectivity)
+        )
+        stagger_share = unit(0.62 * kin.stagger_share + 0.38 * (1.0 - effective_order))
+
+        openness = (1.0 - 0.45 * ctx.posture.fortification) * (0.55 + 0.45 * ctx.posture.use_mixing)
+        civic_pull = unit(
+            0.45 * fields.market_pull + 0.35 * fields.civic_sacred_pull + 0.20 * ctx.civic_demand
+        )
+        square_radius_m = (
+            lot_depth * (0.60 + 0.55 * openness + 0.48 * civic_pull) * fpow(extent_ratio, 0.15)
+        )
+        return GrainProfile(
+            block_span_m=block_span_m,
+            cross_span_m=cross_span_m,
+            alley_cut_depth_m=alley_cut_depth_m,
+            cramped_min_m=cramped_min_m,
+            effective_order=effective_order,
+            loop_share=loop_share,
+            dead_end_share=dead_end_share,
+            stagger_share=stagger_share,
+            square_radius_m=square_radius_m,
+            intensity=intensity,
+            collector_span_m=collector_span_m,
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class CityMorphologySpec:
+    """Polymorphic specification of one city-scale organizing paradigm."""
+
+    key: CityMorphology
+    name: str
+    about: str
+    grammar: MorphologyGrammar
+    base_pull: float = MORPHOLOGY_FLOOR
+
+    @property
+    def substrate(self) -> SubstrateRegime:
+        return self.grammar.form.substrate
+
+    @property
+    def geometry(self) -> GeometryBasis:
+        return self.grammar.form.geometry
+
+    @property
+    def paradigm_dominance(self) -> float:
+        return self.grammar.paradigm_dominance
+
+    @property
+    def roof_bias(self) -> RoofBias:
+        return self.grammar.form.roof_bias
+
+    @property
+    def tensor(self) -> TensorWeights:
+        return self.grammar.tensor
+
+    @property
+    def kinematics(self) -> GrowthKinematics:
+        return self.grammar.kinematics
+
+    @property
+    def open_space(self) -> OpenSpaceProfile:
+        return self.grammar.open_space
+
+    @property
+    def platform(self) -> PlatformProfile:
+        return self.grammar.form.platform
+
+    @property
+    def is_radial_wheel(self) -> bool:
+        return self.grammar.form.is_radial_wheel
+
+    @property
+    def is_node_and_span(self) -> bool:
+        return self.grammar.form.is_node_and_span
+
+    @property
+    def carves_waterways(self) -> bool:
+        return self.grammar.form.carves_waterways
+
+    @property
+    def preserves_groves(self) -> bool:
+        return self.grammar.preserves_groves
+
+    @property
+    def prefers_quay_apron(self) -> bool:
+        return self.grammar.form.prefers_quay_apron
+
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        """Evaluate city-founding eligibility weight from site biophysics and civics."""
+        _ = site
+        return self.base_pull
+
+    def local_tensor(
+        self,
+        fields: UrbanFieldPoint,
+        *,
+        shore_pull: float = 0.0,
+        slope_pull: float = 0.0,
+        veil_pull: float = 0.0,
+    ) -> TensorWeights:
+        return self.grammar.local_tensor(
+            fields, shore_pull=shore_pull, slope_pull=slope_pull, veil_pull=veil_pull
+        )
+
+    def square_form_for(
+        self,
+        fields: UrbanFieldPoint,
+        *,
+        shore_pull: float = 0.0,
+        slope_pull: float = 0.0,
+        is_standalone: bool = False,
+    ) -> SquareForm:
+        return self.grammar.square_form_for(
+            fields, shore_pull=shore_pull, slope_pull=slope_pull, is_standalone=is_standalone
+        )
+
+    def resolve_grain(self, ctx: GrainContext, controls: StreetLayoutControls) -> GrainProfile:
+        return self.grammar.resolve_grain(ctx, controls)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RadialSanctumSpec(CityMorphologySpec):
+    """Purely radial concentric wheel radiating from a central sanctuary or citadel."""
+
+    @override
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        bio, civ = site.biophysics, site.civics
+        w = self.base_pull + 1.85 * civ.sanctity + 1.25 * civ.posture.citadel_focus
+        if civ.hallowed_interior or Craft.HALLOWED in civ.practised_crafts:
+            w += 1.65
+        if Craft.AURORA in civ.practised_crafts:
+            w += 0.75
+        if civ.civic_order in (CivicOrder.PRINCELY_SEAT, CivicOrder.AUTOCRACY):
+            w += 0.85
+        if bio.slope > RADIAL_STEEP_SLOPE_MAX:
+            w *= 0.45
+        return max(MORPHOLOGY_FLOOR, w)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ImperialGridSpec(CityMorphologySpec):
+    """Surveyed cardinal axial grid imposed by planned civic or mercantile authority."""
+
+    @override
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        bio, civ = site.biophysics, site.civics
+        w = self.base_pull + 1.95 * civ.posture.planned_order
+        if civ.civic_order in (
+            CivicOrder.AUTOCRACY,
+            CivicOrder.PRINCELY_SEAT,
+            CivicOrder.MERCHANT_COUNCIL,
+            CivicOrder.SLAVE_HOLDING,
+        ):
+            w += 0.90
+        if bio.slope > GRID_STEEP_SLOPE_MAX:
+            w *= 0.35
+        return max(MORPHOLOGY_FLOOR, w)
+
+
+@dataclass(frozen=True, kw_only=True)
+class OrganicWebSpec(CityMorphologySpec):
+    """Historic multi-nuclei curved web where local geography freely shapes each ward."""
+
+    @override
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        civ = site.civics
+        w = (
+            self.base_pull
+            + 1.35 * (1.0 - civ.posture.planned_order)
+            + 0.55 * civ.posture.use_mixing
+        )
+        if civ.civic_order in (
+            CivicOrder.FREEHOLD,
+            CivicOrder.DEMOCRACY,
+            CivicOrder.COUNCIL_OF_ELDERS,
+        ):
+            w += 0.80
+        return max(MORPHOLOGY_FLOOR, w)
+
+
+@dataclass(frozen=True, kw_only=True)
+class TerracedCascadeSpec(CityMorphologySpec):
+    """Mountain, canyon, and escarpment benches linked by contour roads and stone stairs."""
+
+    @override
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        bio, civ = site.biophysics, site.civics
+        slope_excess = max(0.0, bio.slope - 0.08)
+        w = self.base_pull + 14.0 * slope_excess + 0.85 * bio.waterfall_pull
+        if civ.glacier_regime is GlacierRegime.SUBGLACIAL:
+            w += 0.90
+        return max(MORPHOLOGY_FLOOR, w)
+
+
+@dataclass(frozen=True, kw_only=True)
+class CanalArchipelagoSpec(CityMorphologySpec):
+    """Navigable canals carving the city into quay-lined islands linked by arch bridges."""
+
+    @override
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        bio, civ = site.biophysics, site.civics
+        water_signal = max(bio.shore_share, bio.wetness)
+        if water_signal < CANAL_WATER_MIN and Craft.PRESSURE not in civ.practised_crafts:
+            return MORPHOLOGY_FLOOR
+        w = self.base_pull + 2.40 * bio.shore_share + 2.10 * bio.wetness
+        if Craft.PRESSURE in civ.practised_crafts:
+            w += 1.45
+        if bio.aridity > CANAL_ARID_MIN and bio.wetness > CANAL_ARID_WET_MIN:
+            w += 1.10
+        if bio.slope > CANAL_SLOPE_MAX:
+            w *= 0.25
+        return max(MORPHOLOGY_FLOOR, w)
+
+
+@dataclass(frozen=True, kw_only=True)
+class SylvanGroveSpec(CityMorphologySpec):
+    """Wooded and fungal clearing-weaving streets curving around ancient trunks and caps."""
+
+    @override
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        bio, civ = site.biophysics, site.civics
+        canopy = max(bio.woodland, bio.fungal)
+        if canopy < SYLVAN_CANOPY_MIN and Craft.GREENWOOD not in civ.practised_crafts:
+            return MORPHOLOGY_FLOOR
+        w = self.base_pull + 2.85 * bio.woodland + 2.60 * bio.fungal
+        if Craft.GREENWOOD in civ.practised_crafts:
+            w += 1.60
+        return max(MORPHOLOGY_FLOOR, w)
+
+
+@dataclass(frozen=True, kw_only=True)
+class CanopySpansSpec(CityMorphologySpec):
+    """Treehouse and giant-fungal-cap node-and-span city of elevated platforms and bridges."""
+
+    @override
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        bio, civ = site.biophysics, site.civics
+        canopy = max(bio.woodland, bio.fungal)
+        if canopy < CANOPY_SPAN_MIN and Craft.GREENWOOD not in civ.practised_crafts:
+            return 0.0
+        w = (
+            self.base_pull
+            + 1.35 * max(0.0, bio.woodland - 0.35)
+            + 1.95 * max(0.0, bio.fungal - 0.28)
+        )
+        if Craft.GREENWOOD in civ.practised_crafts:
+            w += 1.35
+        return max(MORPHOLOGY_FLOOR, w)
+
+
+@dataclass(frozen=True, kw_only=True)
+class CitadelIsletsSpec(CityMorphologySpec):
+    """Waterfall-island, gorge, and crag-pillar fortress city linked by stone viaduct bridges."""
+
+    @override
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        bio, civ = site.biophysics, site.civics
+        if bio.islet_share < ISLET_SHARE_MIN and bio.waterfall_pull < WATERFALL_PULL_MIN:
+            return 0.0
+        w = (
+            self.base_pull
+            + 2.60 * bio.islet_share
+            + 3.20 * bio.waterfall_pull
+            + 0.90 * civ.posture.fortification
+        )
+        return max(MORPHOLOGY_FLOOR, w)
+
+
+@dataclass(frozen=True, kw_only=True)
+class CourtyardWarrenSpec(CityMorphologySpec):
+    """Arid and warm-climate inward-courtyard compound web with shaded narrow alleys."""
+
+    @override
+    def eligibility_weight(self, site: MorphologySite) -> float:
+        bio = site.biophysics
+        if bio.aridity < COURTYARD_ARIDITY_MIN:
+            return MORPHOLOGY_FLOOR
+        return max(MORPHOLOGY_FLOOR, self.base_pull + 3.10 * max(0.0, bio.aridity - 0.30))
+
+
+CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
+    RadialSanctumSpec(
+        key=CityMorphology.RADIAL_SANCTUM,
+        name="Radial sanctum wheel",
+        about="Pure concentric ring avenues and radial spokes orbiting a dominant sacred or royal focus.",
+        base_pull=0.24,
+        grammar=MorphologyGrammar(
+            MorphologyForm.ground(GeometryBasis.RADIAL_WHEEL),
+            0.88,
+            TensorWeights(0.05, 1.85, 0.65, 0.12, 0.06, 0.02, 0.05, 0.0, anisotropic=True),
+            GrowthKinematics(0.84, 1.00, 0.88, 0.04, 0.14, 0.10, 0.05, 1.18),
+            OpenSpaceProfile(SquareForm.RADIAL_CIRCLE, 0.84, 1.02, 0.72, 0.14),
+        ),
+    ),
+    ImperialGridSpec(
+        key=CityMorphology.IMPERIAL_GRID,
+        name="Imperial cardinal grid",
+        about="Surveyed orthogonal avenues and rectilinear insulae imposed across the city.",
+        base_pull=0.30,
+        grammar=MorphologyGrammar(
+            MorphologyForm.ground(GeometryBasis.AXIAL_GRID),
+            0.82,
+            TensorWeights(1.80, 0.04, 0.15, 0.14, 0.08, 0.03, 0.04, 0.0, anisotropic=False),
+            GrowthKinematics(0.90, 1.04, 0.94, 0.03, 0.10, 0.06, 0.04, 1.15),
+            OpenSpaceProfile(SquareForm.FORMAL_RECT, 0.74, 1.06, 0.65, 0.12),
+        ),
+    ),
+    OrganicWebSpec(
+        key=CityMorphology.ORGANIC_WEB,
+        name="Organic multi-nuclei web",
+        about="Historic curved lanes and irregular blocks where local shore, hill, and ward character shine.",
+        base_pull=0.85,
+        grammar=MorphologyGrammar(
+            MorphologyForm.ground(GeometryBasis.ORGANIC_WEB),
+            0.40,
+            TensorWeights(0.28, 0.16, 0.0, 0.42, 0.28, 0.10, 0.95, 0.0, anisotropic=False),
+            GrowthKinematics(0.28, 0.96, 0.92, 0.24, 0.56, 0.72, 0.26, 0.98),
+            OpenSpaceProfile(SquareForm.IRREGULAR_GREEN, 0.58, 0.96, 1.18, 0.18),
+        ),
+    ),
+    TerracedCascadeSpec(
+        key=CityMorphology.TERRACED_CASCADE,
+        name="Terraced hillside cascade",
+        about="Contour-hugging switchback benches linked by steep pedestrian stone stairs.",
+        base_pull=0.06,
+        grammar=MorphologyGrammar(
+            MorphologyForm.ground(GeometryBasis.TERRACED_CASCADE, roof_bias=RoofBias.STONE_KEEP),
+            0.78,
+            TensorWeights(0.08, 0.05, 0.0, 1.85, 0.16, 0.08, 0.18, 0.0, anisotropic=True),
+            GrowthKinematics(0.50, 1.02, 0.68, 0.12, 0.44, 0.28, 0.16, 0.95),
+            OpenSpaceProfile(SquareForm.TERRACE_PLAZA, 0.62, 0.94, 1.08, 0.14),
+        ),
+    ),
+    CanalArchipelagoSpec(
+        key=CityMorphology.CANAL_ARCHIPELAGO,
+        name="Canal archipelago",
+        about="Navigable waterways carving urban land into quay-lined islands linked by arch bridges.",
+        base_pull=0.15,
+        grammar=MorphologyGrammar(
+            MorphologyForm.waterway(),
+            0.82,
+            TensorWeights(0.24, 0.04, 0.0, 0.16, 1.85, 0.04, 0.18, 0.0, anisotropic=True),
+            GrowthKinematics(0.62, 0.96, 0.72, 0.10, 0.34, 0.22, 0.10, 1.06),
+            OpenSpaceProfile(SquareForm.QUAY_APRON, 0.72, 0.92, 0.95, 0.10),
+        ),
+    ),
+    SylvanGroveSpec(
+        key=CityMorphology.SYLVAN_GROVE,
+        name="Sylvan grove-weaving",
+        about="Curving lanes and living clearings weaving around ancient trunks or giant fungal groves.",
+        base_pull=0.20,
+        grammar=MorphologyGrammar(
+            MorphologyForm.ground(GeometryBasis.ORGANIC_WEB, roof_bias=RoofBias.TIMBER_HALL),
+            0.72,
+            TensorWeights(0.06, 0.18, 0.0, 0.26, 0.14, 0.18, 1.25, 0.0, anisotropic=False),
+            GrowthKinematics(0.20, 1.08, 0.95, 0.32, 0.62, 0.92, 0.36, 0.94),
+            OpenSpaceProfile(SquareForm.GROVE_CLEARING, 0.80, 1.18, 1.28, 0.32),
+        ),
+    ),
+    CanopySpansSpec(
+        key=CityMorphology.CANOPY_SPANS,
+        name="Canopy & fungal spans",
+        about="Elevated tree-crown or giant fungal-cap platforms linked by suspended bridges and hub plazas.",
+        base_pull=0.05,
+        grammar=MorphologyGrammar(
+            MorphologyForm.node_span(
+                roof_bias=RoofBias.PLATFORM_PAVILION,
+                platform=PlatformProfile(15.0, 38.0, 52.0, 4.0, 58.0, "canopy-bough"),
+            ),
+            0.90,
+            TensorWeights(0.05, 0.35, 0.0, 0.10, 0.05, 0.10, 0.85, 0.0, anisotropic=False),
+            GrowthKinematics(0.32, 1.15, 1.00, 0.26, 0.50, 0.45, 0.20, 0.90),
+            OpenSpaceProfile(SquareForm.GROVE_CLEARING, 0.88, 1.15, 1.25, 0.34),
+        ),
+    ),
+    CitadelIsletsSpec(
+        key=CityMorphology.CITADEL_ISLETS,
+        name="Citadel islets & viaducts",
+        about="Fortified rock islands, waterfall crags, and stone arches spanning sheer drops and rapids.",
+        base_pull=0.05,
+        grammar=MorphologyGrammar(
+            MorphologyForm.node_span(
+                roof_bias=RoofBias.STONE_KEEP,
+                platform=PlatformProfile(18.0, 46.0, 62.0, 5.2, 72.0, "rock-islet"),
+            ),
+            0.88,
+            TensorWeights(0.20, 0.25, 0.0, 1.10, 0.45, 0.05, 0.25, 0.0, anisotropic=True),
+            GrowthKinematics(0.64, 1.05, 0.82, 0.14, 0.36, 0.20, 0.12, 1.12),
+            OpenSpaceProfile(SquareForm.TERRACE_PLAZA, 0.72, 0.98, 1.05, 0.12),
+        ),
+    ),
+    CourtyardWarrenSpec(
+        key=CityMorphology.COURTYARD_WARREN,
+        name="Inward-courtyard warren",
+        about="Shaded narrow alleys and blind residential courts wrapping inward-facing walled compounds.",
+        base_pull=0.20,
+        grammar=MorphologyGrammar(
+            MorphologyForm.ground(GeometryBasis.ORGANIC_WEB, roof_bias=RoofBias.COURTYARD_KASBAH),
+            0.74,
+            TensorWeights(0.32, 0.10, 0.0, 0.28, 0.12, 0.45, 0.85, 0.0, anisotropic=False),
+            GrowthKinematics(0.34, 0.90, 0.88, 0.26, 0.68, 0.64, 0.44, 0.92),
+            OpenSpaceProfile(SquareForm.IRREGULAR_GREEN, 0.58, 0.90, 1.16, 0.08),
+        ),
+    ),
+)
+
+CITY_MORPHOLOGY_BY_KEY: MappingProxyType[CityMorphology, CityMorphologySpec] = MappingProxyType(
+    {spec.key: spec for spec in CITY_MORPHOLOGIES}
+)
+
+
+def city_morphology_spec(morphology: CityMorphology) -> CityMorphologySpec:
+    """Return the authoritative `CityMorphologySpec` for `morphology`."""
+    return CITY_MORPHOLOGY_BY_KEY[morphology]
+
+
+def resolve_city_morphology(
+    seed: int,
+    city_key: int,
+    site: MorphologySite,
+) -> CityMorphology:
+    """Draw a deterministic `CityMorphology` weighted continuously by site biophysics and civics."""
+    options = {
+        key(0, spec.key.value): (
+            spec.key,
+            fpow(max(0.0, spec.eligibility_weight(site)), MORPHOLOGY_SHARPNESS),
+        )
+        for spec in CITY_MORPHOLOGIES
+        if spec.eligibility_weight(site) > 0.0
+    }
+    if not options:
+        return CityMorphology.ORGANIC_WEB
+    ordered = ranked(seed, "urban.city_morphology", [(city_key, options)])
+    return ordered[0][0] if ordered and ordered[0] else CityMorphology.ORGANIC_WEB
+
+
+__all__ = [
+    "ALLEY_INFILL_THRESHOLD",
+    "CITY_MORPHOLOGIES",
+    "CITY_MORPHOLOGY_BY_KEY",
+    "DEFAULT_ORDER_POSTURE",
+    "DEFAULT_PLATFORM",
+    "DEFAULT_URBAN_FIELD",
+    "STANDALONE_GRAIN",
+    "CanalArchipelagoSpec",
+    "CanopySpansSpec",
+    "CitadelIsletsSpec",
+    "CityMorphology",
+    "CityMorphologySpec",
+    "CourtyardWarrenSpec",
+    "DistrictFieldInputs",
+    "EconomicPulls",
+    "GeometryBasis",
+    "GrainContext",
+    "GrainProfile",
+    "GrowthKinematics",
+    "ImperialGridSpec",
+    "MorphologyGrammar",
+    "MorphologySite",
+    "OpenSpaceProfile",
+    "OrganicWebSpec",
+    "PlatformProfile",
+    "RadialSanctumSpec",
+    "RoofBias",
+    "SiteBiophysics",
+    "SiteCivics",
+    "SquareForm",
+    "SubstrateRegime",
+    "SylvanGroveSpec",
+    "TensorWeights",
+    "TerracedCascadeSpec",
+    "UrbanFieldPoint",
+    "city_morphology_spec",
+    "resolve_city_morphology",
+]

@@ -1524,12 +1524,14 @@ def generate_city_program(
     districts: list[DistrictProgram] = []
     earlier_roles: list[EconomicRole] = []
     earlier_socials: list[SocialCharacter] = []
+    earlier_traits: list[DistrictTrait] = []
     used_names: set[str] = set()
 
     for slot, center in enumerate(ward_centers):
         history = DistrictHistory(
             earlier_roles=tuple(earlier_roles),
             earlier_socials=tuple(earlier_socials),
+            earlier_traits=tuple(earlier_traits),
             diversity=controls.diversity,
         )
         role, social, traits, demand, causes = characterize_district(
@@ -1537,6 +1539,7 @@ def generate_city_program(
         )
         earlier_roles.append(role)
         earlier_socials.append(social)
+        earlier_traits.extend(t for t in traits if t is not DistrictTrait.ORDINARY)
         ward_name = _ward_name(center, survey.core, role, traits, used_names)
         districts.append(
             DistrictProgram(

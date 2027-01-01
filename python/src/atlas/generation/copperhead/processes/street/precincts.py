@@ -94,15 +94,10 @@ PRECINCT_ADJACENCY_M = 120.0
 SOLID_CLEARANCE_TOL_M = 1.0
 SINGLE_PART_COUNT = 1
 
-# Monumental architectural masonry & span proportions (7-16 m wings, 14-32 m halls/towers).
+# Monumental architectural masonry & span proportions.
 GALLERY_MIN_W_M = 5.5
 GALLERY_MAX_W_M = 15.0
 WING_MIN_LEN_M = 12.0
-WING_MAX_LEN_M = 140.0
-SPLIT_FLANK_SPAN_M = 220.0
-FLANK_GAP_MIN_M = 2.5
-FLANK_GAP_MAX_M = 6.0
-
 TOWER_MIN_SIDE_M = 7.0
 TOWER_MAX_SIDE_M = 18.0
 GATE_MIN_DEPTH_M = 4.5
@@ -111,71 +106,9 @@ GATE_MIN_PIER_W_M = 4.5
 GATE_MAX_PIER_W_M = 22.0
 GATE_MIN_GAP_HW_M = 2.5
 GATE_MAX_GAP_HW_M = 12.0
-
-COURT_HALL_MIN_D_M = 10.0
-COURT_HALL_MAX_D_M = 30.0
-COURT_HALL_MIN_HW_M = 12.0
-COURT_HALL_MAX_HW_M = 64.0
-COURT_TRANSEPT_MAX_HW_M = 20.0
-COURT_TRANSEPT_MAX_PROJ_M = 22.0
-COURT_PORTICO_MAX_D_M = 10.0
-COURT_CROWN_MAX_HW_M = 14.0
-FORECOURT_MIN_SPAN_M = 70.0
-FORECOURT_PAV_MAX_W_M = 20.0
-FORECOURT_PAV_MAX_D_M = 28.0
-
-SANCTUM_MIN_R_M = 6.5
 SANCTUM_MAX_R_M = 30.0
-ARENA_SPINA_MAX_R_M = 18.0
-RING_RADIUS_SHARE = 0.39
-RING_EIGHT_MIN_SPAN_M = 80.0
-RING_PAV_MIN_LEN_M = 9.0
-RING_PAV_MAX_LEN_M = 68.0
-STAR_RADIAL_MIN_LEN_M = 10.0
-STAR_RADIAL_MAX_LEN_M = 58.0
-STAR_RADIAL_W_MAX_M = 15.0
-RING_LARGE_COUNT = 8
-RING_SMALL_COUNT = 6
-
-ZIGGURAT_MIN_HALF_M = 12.0
 ZIGGURAT_MAX_HALF_M = 44.0
-STAIR_MIN_W_M = 6.0
-STAIR_MAX_W_M = 18.0
-STAIR_MIN_LEN_M = 7.0
-STAIR_MAX_LEN_M = 28.0
-REAR_PAVILION_MIN_SPAN_M = 110.0
-TERRACE_GATE_MIN_SPAN_M = 100.0
 
-SPINE_CANAL_HALF_SHARE = 0.20
-HEADHOUSE_MIN_D_M = 9.0
-HEADHOUSE_MAX_D_M = 26.0
-HEADHOUSE_MIN_HW_M = 12.0
-HEADHOUSE_MAX_HW_M = 46.0
-PHAROS_MIN_R_M = 4.5
-PHAROS_MAX_R_M = 13.0
-LOCK_PAV_MIN_SPAN_M = 68.0
-LOCK_PAV_MAX_W_M = 16.0
-LOCK_PAV_MAX_D_M = 28.0
-WATCH_TOWER_MIN_SPAN_M = 130.0
-
-_RING_OCTANT_LABELS: tuple[str, ...] = (
-    "East-Northeast",
-    "North-Northeast",
-    "North-Northwest",
-    "West-Northwest",
-    "West-Southwest",
-    "South-Southwest",
-    "South-Southeast",
-    "East-Southeast",
-)
-_RING_HEXANT_LABELS: tuple[str, ...] = (
-    "Northeast",
-    "North",
-    "Northwest",
-    "Southwest",
-    "South",
-    "Southeast",
-)
 _ZIGGURAT_TIERS: tuple[tuple[float, str, int], ...] = (
     (1.00, "terrace_outer", 1),
     (0.72, "terrace_mid", 2),
@@ -293,8 +226,6 @@ class _PrecinctContext:
         shape = self.resolved.shape
         if self.is_wonder_centerpiece and shape is not None and shape in _CENTERPIECE_BUILDERS:
             return _CENTERPIECE_BUILDERS[shape]
-        if shape is not None and shape in _SHAPE_BUILDERS:
-            return _SHAPE_BUILDERS[shape]
         return _LAYOUT_BUILDERS[self.resolved.plan.layout]
 
 
@@ -661,137 +592,39 @@ def _solid_main_sanctum(
     return _make_mass(frame, meta, _octagon_tier_parts(anchor_xy, outer_r, plan.stories))
 
 
-def _paired_flank_ranges(
-    frame: _PrecinctFrame,
-    y_bounds: tuple[float, float],
-    wing_w: float,
-    floors: int,
-    labels: tuple[str, str, str],
-) -> list[_PrecinctMass]:
-    """Emit West & East perimeter gallery ranges, splitting cleanly around mid-pavilions if huge."""
-    y0, y1 = y_bounds
-    span = y1 - y0
-    if span < WING_MIN_LEN_M:
-        return []
-    slug_prefix, noun, mid_noun = labels
-    ax = frame.axes
-    west_x = (frame.x_min, frame.x_min + wing_w)
-    east_x = (frame.x_max - wing_w, frame.x_max)
-
-    if span < SPLIT_FLANK_SPAN_M:
-        out = [
-            _make_mass(
-                frame,
-                _MassMeta(slug=f"{slug_prefix}-west", label=f"West {noun}"),
-                [(ax.rect(west_x, (y0, y1)), "wing", floors)],
-                _WingPrecinctMass,
-            ),
-            _make_mass(
-                frame,
-                _MassMeta(slug=f"{slug_prefix}-east", label=f"East {noun}"),
-                [(ax.rect(east_x, (y0, y1)), "wing", floors)],
-                _WingPrecinctMass,
-            ),
-        ]
-        return [m for m in out if m is not None]
-
-    mid_y = HALF_UNIT * (y0 + y1)
-    pav_h = min(22.0, max(12.0, span * 0.08))
-    pav_w = min(TOWER_MAX_SIDE_M, wing_w * 1.25)
-    gap = FLANK_GAP_MAX_M
-    seg_len = min(WING_MAX_LEN_M, max(WING_MIN_LEN_M, (span - pav_h - 2.0 * gap) * HALF_UNIT))
-    s_span = (mid_y - pav_h * HALF_UNIT - gap - seg_len, mid_y - pav_h * HALF_UNIT - gap)
-    n_span = (mid_y + pav_h * HALF_UNIT + gap, mid_y + pav_h * HALF_UNIT + gap + seg_len)
-    pav_y = (mid_y - pav_h * HALF_UNIT, mid_y + pav_h * HALF_UNIT)
-    out = [
-        _make_mass(
-            frame,
-            _MassMeta(slug=f"{slug_prefix}-west", label=f"West {noun}"),
-            [(ax.rect(west_x, s_span), "wing", floors)],
-            _WingPrecinctMass,
-        ),
-        _make_mass(
-            frame,
-            _MassMeta(slug=f"{slug_prefix}-east", label=f"East {noun}"),
-            [(ax.rect(east_x, s_span), "wing", floors)],
-            _WingPrecinctMass,
-        ),
-        _make_mass(
-            frame,
-            _MassMeta(slug=f"{slug_prefix}-west-north", label=f"North-West {noun}"),
-            [(ax.rect(west_x, n_span), "wing", floors)],
-            _WingPrecinctMass,
-        ),
-        _make_mass(
-            frame,
-            _MassMeta(slug=f"{slug_prefix}-east-north", label=f"North-East {noun}"),
-            [(ax.rect(east_x, n_span), "wing", floors)],
-            _WingPrecinctMass,
-        ),
-        _make_mass(
-            frame,
-            _MassMeta(slug=f"{slug_prefix}-mid-west", label=f"West {mid_noun}"),
-            _tower_parts(ax, (frame.x_min, frame.x_min + pav_w), pav_y, floors + 1),
-        ),
-        _make_mass(
-            frame,
-            _MassMeta(slug=f"{slug_prefix}-mid-east", label=f"East {mid_noun}"),
-            _tower_parts(ax, (frame.x_max - pav_w, frame.x_max), pav_y, floors + 1),
-        ),
-    ]
-    return [m for m in out if m is not None]
-
-
 def _gatehouse_mass(
     frame: _PrecinctFrame,
     plan: MonumentPrecinctPlan,
     *,
     label: str = "Gatehouse",
     at_north: bool = False,
-    gap_half_w: float | None = None,
 ) -> _PrecinctMass | None:
-    """Place a grand twin-towered gatehouse / barbican framing the ceremonial approach."""
+    """Place a twin-towered gatehouse framing the ceremonial approach."""
     sx, sy = frame.span_x, frame.span_y
     cx = frame.mid_x
     gate_d = min(GATE_MAX_DEPTH_M, max(GATE_MIN_DEPTH_M, sy * 0.085))
     pier_w = min(GATE_MAX_PIER_W_M, max(GATE_MIN_PIER_W_M, sx * 0.12))
-    gap_hw = (
-        gap_half_w
-        if gap_half_w is not None
-        else min(GATE_MAX_GAP_HW_M, max(GATE_MIN_GAP_HW_M, sx * 0.065))
-    )
+    gap_hw = min(GATE_MAX_GAP_HW_M, max(GATE_MIN_GAP_HW_M, sx * 0.065))
     floors = max(1, min(3, plan.stories - 1))
     ax = frame.axes
-
     for step_share in (0.0, 0.07, 0.14):
         y_span = (
             (frame.y_max - sy * step_share - gate_d, frame.y_max - sy * step_share)
             if at_north
             else (frame.y_min + sy * step_share, frame.y_min + sy * step_share + gate_d)
         )
-        w_span = (cx - gap_hw - pier_w, cx - gap_hw)
-        e_span = (cx + gap_hw, cx + gap_hw + pier_w)
         twin = _make_mass(
             frame,
             _MassMeta(slug="gatehouse", label=label),
-            [*_tower_parts(ax, w_span, y_span, floors), *_tower_parts(ax, e_span, y_span, floors)],
+            [
+                *_tower_parts(ax, (cx - gap_hw - pier_w, cx - gap_hw), y_span, floors),
+                *_tower_parts(ax, (cx + gap_hw, cx + gap_hw + pier_w), y_span, floors),
+            ],
             _GatehousePrecinctMass,
         )
         if twin is not None:
             return twin
-
-    barb_hw = min(GATE_MAX_PIER_W_M * HALF_UNIT, max(3.0, sx * 0.10))
-    y_span = (
-        (frame.y_max - sy * 0.10 - gate_d, frame.y_max - sy * 0.10)
-        if at_north
-        else (frame.y_min + sy * 0.10, frame.y_min + sy * 0.10 + gate_d)
-    )
-    return _make_mass(
-        frame,
-        _MassMeta(slug="gatehouse", label=label),
-        [(ax.rect((cx - barb_hw, cx + barb_hw), y_span), "gatehouse", floors)],
-        _GatehousePrecinctMass,
-    )
+    return None
 
 
 class _PrecinctBuilder:
@@ -804,646 +637,137 @@ class _PrecinctBuilder:
         raise NotImplementedError
 
 
-class _CourtPrecinctBuilder(_PrecinctBuilder):
-    """Cruciform Grand Hall, perimeter galleries, 4 corner bastions, gatehouse & forecourt wings."""
+class _CompoundLayoutBuilder(_PrecinctBuilder):
+    """Template-method compound builder for non-Wonder MajorWorks & unrefined reserves."""
 
-    @override
-    def lay_out(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> tuple[_PrecinctMass, ...]:
-        tower_s = min(TOWER_MAX_SIDE_M, max(TOWER_MIN_SIDE_M, frame.min_span * 0.085))
-        wing_w = min(GALLERY_MAX_W_M, max(GALLERY_MIN_W_M, frame.min_span * 0.075))
-        gap = min(FLANK_GAP_MAX_M, max(FLANK_GAP_MIN_M, frame.min_span * 0.025))
-        wing_f = max(1, plan.stories - 1)
+    wing_noun: str = "Gallery"
+    gate_label: str = "Gatehouse"
+    octagonal_core: bool = False
+    wing_inset_share: float = 0.0
 
-        masses: list[_PrecinctMass] = []
-        main = self._cruciform_palace(frame, plan)
-        if main is not None:
-            masses.append(main)
-        masses.extend(
-            _paired_flank_ranges(
-                frame,
-                (frame.y_min + tower_s + gap, frame.y_max - tower_s - gap),
-                wing_w,
-                wing_f,
-                ("wing", "Gallery", "Gate Pavilion"),
-            )
-        )
-        masses.extend(self._corner_bastions(frame, plan, tower_s))
-        masses.extend(self._forecourt_pavilions(frame, wing_f))
-        if plan.has_gatehouse:
-            gate = _gatehouse_mass(frame, plan, label="Barbican Gatehouse")
-            if gate is not None:
-                masses.append(gate)
-        return tuple(masses)
-
-    def _cruciform_palace(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> _PrecinctMass | None:
-        sx, sy = frame.span_x, frame.span_y
-        cx = frame.mid_x
-        hall_d = min(COURT_HALL_MAX_D_M, max(COURT_HALL_MIN_D_M, sy * 0.16), sy * 0.28)
-        hall_hw = min(COURT_HALL_MAX_HW_M, max(COURT_HALL_MIN_HW_M, sx * 0.29), sx * 0.34)
-        hall_y0 = frame.y_max - hall_d
-        trans_hw = min(COURT_TRANSEPT_MAX_HW_M, hall_hw * 0.36)
-        trans_proj = min(COURT_TRANSEPT_MAX_PROJ_M, max(5.0, sy * 0.10))
-        port_hw = trans_hw * 0.78
-        port_d = min(COURT_PORTICO_MAX_D_M, max(3.5, sy * 0.045))
-        crown_hw = min(COURT_CROWN_MAX_HW_M, trans_hw * 0.72)
-        crown_hd = hall_d * 0.34
-        hall_cy = HALF_UNIT * (hall_y0 + frame.y_max)
+    def _main_mass(self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan) -> _PrecinctMass | None:
+        if self.octagonal_core:
+            return _solid_main_sanctum(frame, plan)
         ax = frame.axes
-
+        hall_d = min(28.0, max(10.0, frame.span_y * 0.18))
+        hall_hw = min(56.0, max(12.0, frame.span_x * 0.30))
+        y_span = (frame.y_max - hall_d, frame.y_max)
         return _make_mass(
             frame,
             _MassMeta(slug="main", label=""),
             [
                 (
-                    ax.rect((cx - hall_hw, cx + hall_hw), (hall_y0, frame.y_max)),
+                    ax.rect((frame.mid_x - hall_hw, frame.mid_x + hall_hw), y_span),
                     "main",
                     plan.stories,
-                ),
-                (
-                    ax.rect((cx - trans_hw, cx + trans_hw), (hall_y0 - trans_proj, hall_y0)),
-                    "transept",
-                    plan.stories,
-                ),
-                (
-                    ax.rect(
-                        (cx - port_hw, cx + port_hw),
-                        (hall_y0 - trans_proj - port_d, hall_y0 - trans_proj),
-                    ),
-                    "portico",
-                    max(1, plan.stories - 1),
-                ),
-                (
-                    ax.rect(
-                        (cx - crown_hw, cx + crown_hw), (hall_cy - crown_hd, hall_cy + crown_hd)
-                    ),
-                    "crown",
-                    plan.stories + 1,
-                ),
+                )
             ],
         )
 
-    def _corner_bastions(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan, tower_s: float
-    ) -> list[_PrecinctMass]:
+    @override
+    def lay_out(
+        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
+    ) -> tuple[_PrecinctMass, ...]:
+        wing_w = min(GALLERY_MAX_W_M, max(GALLERY_MIN_W_M, frame.min_span * 0.085))
+        tower_s = min(TOWER_MAX_SIDE_M, max(TOWER_MIN_SIDE_M, frame.min_span * 0.09))
+        wing_f = max(1, plan.stories - 1)
         ax = frame.axes
-        west_x = (frame.x_min, frame.x_min + tower_s)
-        east_x = (frame.x_max - tower_s, frame.x_max)
-        south_y = (frame.y_min, frame.y_min + tower_s)
-        north_y = (frame.y_max - tower_s, frame.y_max)
-        corners = (
-            ("bastion-nw", "Northwest Bastion", west_x, north_y),
-            ("bastion-ne", "Northeast Bastion", east_x, north_y),
-            ("bastion-sw", "Southwest Bastion", west_x, south_y),
-            ("bastion-se", "Southeast Bastion", east_x, south_y),
-        )
-        out = [
-            _make_mass(
-                frame,
-                _MassMeta(slug=slug, label=label),
-                _tower_parts(ax, x_span, y_span, plan.stories),
-            )
-            for slug, label, x_span, y_span in corners
-        ]
-        return [m for m in out if m is not None]
-
-    def _forecourt_pavilions(self, frame: _PrecinctFrame, floors: int) -> list[_PrecinctMass]:
-        if frame.min_span < FORECOURT_MIN_SPAN_M:
-            return []
-        sx, sy = frame.span_x, frame.span_y
-        cx = frame.mid_x
-        pav_w = min(FORECOURT_PAV_MAX_W_M, max(8.0, sx * 0.105))
-        pav_d = min(FORECOURT_PAV_MAX_D_M, max(10.0, sy * 0.135))
-        x_off = sx * 0.27
-        y0 = frame.y_min + sy * 0.25
-        y_span = (y0, y0 + pav_d)
-        ax = frame.axes
-        specs = (
-            (
-                "forecourt-west",
-                "Treasury Pavilion",
-                (cx - x_off - pav_w * HALF_UNIT, cx - x_off + pav_w * HALF_UNIT),
-            ),
-            (
-                "forecourt-east",
-                "Archive Pavilion",
-                (cx + x_off - pav_w * HALF_UNIT, cx + x_off + pav_w * HALF_UNIT),
-            ),
-        )
-        out = [
-            _make_mass(
-                frame,
-                _MassMeta(slug=slug, label=label),
-                [(ax.rect(x_span, y_span), "pavilion", floors)],
-                _WingPrecinctMass,
-            )
-            for slug, label, x_span in specs
-        ]
-        return [m for m in out if m is not None]
-
-
-class _CloisterPrecinctBuilder(_PrecinctBuilder):
-    """Stepped octagonal sanctum orbited by a circular/octagonal ring of tangential cloisters."""
-
-    @override
-    def lay_out(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> tuple[_PrecinctMass, ...]:
+        inset_x = frame.span_x * self.wing_inset_share
+        y_pad = tower_s + 3.0
+        y0, y1 = frame.y_min + y_pad, frame.y_max - y_pad
         masses: list[_PrecinctMass] = []
-        main = self._central_sanctum(frame, plan, radius_scale=0.16, max_r=SANCTUM_MAX_R_M)
+        main = self._main_mass(frame, plan)
         if main is not None:
             masses.append(main)
-        masses.extend(
-            self._tangential_ring(
-                frame,
-                plan,
-                seg_arc_ratio=0.54,
-                noun="Cloister",
-                tiered=False,
-            )
-        )
-        if plan.has_gatehouse:
-            gate = _gatehouse_mass(frame, plan, label="Entry Pylons")
-            if gate is not None:
-                masses.append(gate)
-        return tuple(masses)
-
-    def _central_sanctum(
-        self,
-        frame: _PrecinctFrame,
-        plan: MonumentPrecinctPlan,
-        *,
-        radius_scale: float,
-        max_r: float,
-    ) -> _PrecinctMass | None:
-        target_r = min(max_r, max(SANCTUM_MIN_R_M, frame.min_span * radius_scale))
-        center_xy, safe_r = _solid_anchor_center(frame, target_r)
-        return _make_mass(
-            frame,
-            _MassMeta(
-                slug="main",
-                label="",
-                premises_kind=PremisesKind.SHRINE_HALL,
-                roof_composition=RoofComposition.COURTYARD_4WING,
-            ),
-            _octagon_tier_parts(center_xy, safe_r, plan.stories, angle_offset=pi / OCTAGON_SIDES),
-        )
-
-    def _tangential_ring(
-        self,
-        frame: _PrecinctFrame,
-        plan: MonumentPrecinctPlan,
-        *,
-        seg_arc_ratio: float,
-        noun: str,
-        tiered: bool,
-    ) -> list[_PrecinctMass]:
-        sx, sy = frame.span_x, frame.span_y
-        count = RING_LARGE_COUNT if frame.min_span >= RING_EIGHT_MIN_SPAN_M else RING_SMALL_COUNT
-        labels = _RING_OCTANT_LABELS if count == RING_LARGE_COUNT else _RING_HEXANT_LABELS
-        rx = sx * RING_RADIUS_SHARE
-        ry = sy * RING_RADIUS_SHARE
-        seg_len = min(RING_PAV_MAX_LEN_M, max(RING_PAV_MIN_LEN_M, min(rx, ry) * seg_arc_ratio))
-        seg_thick = min(GALLERY_MAX_W_M, max(GALLERY_MIN_W_M, frame.min_span * 0.075))
-        wing_f = max(1, plan.stories - 1)
-        out: list[_PrecinctMass] = []
-
-        for idx in range(count):
-            theta = (2.0 * pi * float(idx) + pi) / float(count)
-            ct, st = cos(theta), sin(theta)
-            px = frame.mid_x + rx * ct
-            py = frame.mid_y + ry * st
-            p_axes = _radial_axes(frame, (px, py), (ct / max(rx, 1.0), st / max(ry, 1.0)))
-            half_l = seg_len * HALF_UNIT
-            half_t = seg_thick * HALF_UNIT
-            if tiered:
-                raw_parts = [
-                    (p_axes.rect((-half_l, half_l), (0.0, half_t)), "arcade_outer", plan.stories),
-                    (p_axes.rect((-half_l, half_l), (-half_t, 0.0)), "arcade_tier", wing_f),
-                ]
-            else:
-                raw_parts = [(p_axes.rect((-half_l, half_l), (-half_t, half_t)), "wing", wing_f)]
-            mass = _make_mass(
-                frame,
-                _MassMeta(
-                    slug=f"ring-{idx}",
-                    label=f"{labels[idx]} {noun}",
-                    premises_kind=PremisesKind.SHRINE_HALL,
-                ),
-                raw_parts,
-                _WingPrecinctMass,
-            )
-            if mass is not None:
-                out.append(mass)
-        return out
-
-
-class _RingArenaBuilder(_CloisterPrecinctBuilder):
-    """Tiered elliptical amphitheatre ring around an open central arena & triumphal spina."""
-
-    @override
-    def lay_out(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> tuple[_PrecinctMass, ...]:
-        masses: list[_PrecinctMass] = []
-        main = self._central_sanctum(frame, plan, radius_scale=0.11, max_r=ARENA_SPINA_MAX_R_M)
-        if main is not None:
-            masses.append(main)
-        masses.extend(
-            self._tangential_ring(
-                frame,
-                plan,
-                seg_arc_ratio=0.66,
-                noun="Arcade",
-                tiered=True,
-            )
-        )
-        if plan.has_gatehouse:
-            south_gate = _gatehouse_mass(frame, plan, label="Triumphal Gate")
-            if south_gate is not None:
-                masses.append(south_gate)
-        return tuple(masses)
-
-
-class _SpireStarBuilder(_CloisterPrecinctBuilder):
-    """Towering central octagonal nexus spire with 4 radial star-bastions & outer cloister ring."""
-
-    @override
-    def lay_out(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> tuple[_PrecinctMass, ...]:
-        masses: list[_PrecinctMass] = []
-        main = self._central_sanctum(frame, plan, radius_scale=0.16, max_r=SANCTUM_MAX_R_M)
-        if main is not None:
-            masses.append(main)
-        masses.extend(self._radial_bastion_wings(frame, plan))
-        masses.extend(self._cardinal_cloister_pavilions(frame, plan))
-        if plan.has_gatehouse:
-            gate = _gatehouse_mass(frame, plan, label="Meridian Pylons")
-            if gate is not None:
-                masses.append(gate)
-        return tuple(masses)
-
-    def _radial_bastion_wings(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> list[_PrecinctMass]:
-        min_s = frame.min_span
-        inner_r = min(SANCTUM_MAX_R_M, max(SANCTUM_MIN_R_M, min_s * 0.16)) + max(4.0, min_s * 0.04)
-        outer_r = min_s * 0.45
-        wing_len = min(STAR_RADIAL_MAX_LEN_M, max(STAR_RADIAL_MIN_LEN_M, outer_r - inner_r))
-        wing_w = min(STAR_RADIAL_W_MAX_M, max(GALLERY_MIN_W_M, min_s * 0.07))
-        wing_f = max(1, plan.stories - 1)
-        diagonals = (
-            ("star-ne", "Northeast Star Gallery", 0.25 * pi),
-            ("star-nw", "Northwest Star Gallery", 0.75 * pi),
-            ("star-sw", "Southwest Star Gallery", 1.25 * pi),
-            ("star-se", "Southeast Star Gallery", 1.75 * pi),
-        )
-        out: list[_PrecinctMass] = []
-        for slug, label, theta in diagonals:
-            ct, st = cos(theta), sin(theta)
-            mid_r = inner_r + wing_len * HALF_UNIT
-            p_axes = _radial_axes(
-                frame, (frame.mid_x + mid_r * ct, frame.mid_y + mid_r * st), (ct, st)
-            )
-            mass = _make_mass(
-                frame,
-                _MassMeta(slug=slug, label=label, premises_kind=PremisesKind.SHRINE_HALL),
-                [
-                    (
-                        p_axes.rect(
-                            (-wing_w * HALF_UNIT, wing_w * HALF_UNIT),
-                            (-wing_len * HALF_UNIT, wing_len * HALF_UNIT),
-                        ),
-                        "wing",
-                        wing_f,
-                    )
-                ],
-                _WingPrecinctMass,
-            )
-            if mass is not None:
-                out.append(mass)
-        return out
-
-    def _cardinal_cloister_pavilions(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> list[_PrecinctMass]:
-        rx = frame.span_x * RING_RADIUS_SHARE
-        ry = frame.span_y * RING_RADIUS_SHARE
-        seg_len = min(RING_PAV_MAX_LEN_M * 0.72, max(RING_PAV_MIN_LEN_M, min(rx, ry) * 0.42))
-        seg_thick = min(GALLERY_MAX_W_M, max(GALLERY_MIN_W_M, frame.min_span * 0.07))
-        wing_f = max(1, plan.stories - 1)
-        cardinals = (
-            ("cardinal-east", "East Cloister Pavilion", 0.0),
-            ("cardinal-north", "North Sanctuary Cloister", 0.5 * pi),
-            ("cardinal-west", "West Cloister Pavilion", pi),
-        )
-        out: list[_PrecinctMass] = []
-        for slug, label, theta in cardinals:
-            ct, st = cos(theta), sin(theta)
-            p_axes = _radial_axes(
-                frame,
-                (frame.mid_x + rx * ct, frame.mid_y + ry * st),
-                (ct, st),
-            )
-            mass = _make_mass(
-                frame,
-                _MassMeta(slug=slug, label=label, premises_kind=PremisesKind.SHRINE_HALL),
-                [
-                    (
-                        p_axes.rect(
-                            (-seg_len * HALF_UNIT, seg_len * HALF_UNIT),
-                            (-seg_thick * HALF_UNIT, seg_thick * HALF_UNIT),
-                        ),
-                        "wing",
-                        wing_f,
-                    )
-                ],
-                _WingPrecinctMass,
-            )
-            if mass is not None:
-                out.append(mass)
-        return out
-
-
-class _TerracePrecinctBuilder(_PrecinctBuilder):
-    """Concentric 4-tier stepped ziggurat with 4 axial stair-ramps, colonnades & pylon gate."""
-
-    octagonal_ziggurat: bool = True
-
-    @override
-    def lay_out(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> tuple[_PrecinctMass, ...]:
-        z_half = min(ZIGGURAT_MAX_HALF_M, max(ZIGGURAT_MIN_HALF_M, frame.min_span * 0.25))
-        wing_w = min(GALLERY_MAX_W_M, max(GALLERY_MIN_W_M, frame.min_span * 0.07))
-        wing_f = max(1, plan.stories - 1)
-
-        masses: list[_PrecinctMass] = []
-        main = self._ziggurat_main(frame, plan, z_half)
-        if main is not None:
-            masses.append(main)
-        masses.extend(self._axial_stair_ramps(frame, z_half))
-        masses.extend(
-            _paired_flank_ranges(
-                frame,
-                (frame.y_min + frame.span_y * 0.14, frame.y_max - frame.span_y * 0.14),
-                wing_w,
-                wing_f,
-                ("terrace", "Colonnade", "Terrace Pavilion"),
-            )
-        )
-        masses.extend(self._rear_corner_pavilions(frame, plan))
-        if plan.has_gatehouse or frame.min_span >= TERRACE_GATE_MIN_SPAN_M:
-            gate = _gatehouse_mass(frame, plan, label="Pylon Gatehouse")
-            if gate is not None:
-                masses.append(gate)
-        return tuple(masses)
-
-    def _ziggurat_main(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan, z_half: float
-    ) -> _PrecinctMass | None:
-        center_xy, safe_r = _solid_anchor_center(frame, z_half)
-        base_shift = max(0, plan.stories - 4)
-        ax = frame.axes
-        if self.octagonal_ziggurat:
-            raw_parts = [
+        if y1 - y0 >= WING_MIN_LEN_M:
+            for slug, label, x_span in (
                 (
-                    regular_polygon(
-                        center_xy, safe_r * ratio, OCTAGON_SIDES, angle_offset=pi / OCTAGON_SIDES
-                    ),
-                    role,
-                    floors + base_shift,
+                    "wing-west",
+                    f"West {self.wing_noun}",
+                    (frame.x_min + inset_x, frame.x_min + inset_x + wing_w),
+                ),
+                (
+                    "wing-east",
+                    f"East {self.wing_noun}",
+                    (frame.x_max - inset_x - wing_w, frame.x_max - inset_x),
+                ),
+            ):
+                wing = _make_mass(
+                    frame,
+                    _MassMeta(slug=slug, label=label),
+                    [(ax.rect(x_span, (y0, y1)), "wing", wing_f)],
+                    _WingPrecinctMass,
                 )
-                for ratio, role, floors in _ZIGGURAT_TIERS
-            ]
-        else:
-            dx = center_xy[0] - ax.origin[0]
-            dy = center_xy[1] - ax.origin[1]
-            lx = dx * ax.right[0] + dy * ax.right[1]
-            ly = dx * ax.forward[0] + dy * ax.forward[1]
-            raw_parts = [
-                (
-                    ax.rect(
-                        (lx - safe_r * ratio, lx + safe_r * ratio),
-                        (ly - safe_r * ratio, ly + safe_r * ratio),
-                    ),
-                    role,
-                    floors + base_shift,
-                )
-                for ratio, role, floors in _ZIGGURAT_TIERS
-            ]
-        return _make_mass(frame, _MassMeta(slug="main", label=""), raw_parts)
-
-    def _axial_stair_ramps(self, frame: _PrecinctFrame, z_half: float) -> list[_PrecinctMass]:
-        ramp_w = min(STAIR_MAX_W_M, max(STAIR_MIN_W_M, z_half * 0.36))
-        ramp_len = min(STAIR_MAX_LEN_M, max(STAIR_MIN_LEN_M, frame.min_span * 0.12))
-        gap = max(2.0, frame.min_span * 0.015)
-        start_r = z_half + gap
-        directions = (
-            ("stair-north", "North Ceremonial Stair", (0.0, 1.0)),
-            ("stair-south", "South Ceremonial Stair", (0.0, -1.0)),
-            ("stair-east", "East Ceremonial Stair", (1.0, 0.0)),
-            ("stair-west", "West Ceremonial Stair", (-1.0, 0.0)),
-        )
-        out: list[_PrecinctMass] = []
-        for slug, label, (ux, uy) in directions:
-            mid_r = start_r + ramp_len * HALF_UNIT
-            p_axes = _radial_axes(
-                frame, (frame.mid_x + mid_r * ux, frame.mid_y + mid_r * uy), (ux, uy)
+                if wing is not None:
+                    masses.append(wing)
+        for slug, label, x_span, y_span in (
+            (
+                "corner-nw",
+                "Northwest Pavilion",
+                (frame.x_min, frame.x_min + tower_s),
+                (frame.y_max - tower_s, frame.y_max),
+            ),
+            (
+                "corner-ne",
+                "Northeast Pavilion",
+                (frame.x_max - tower_s, frame.x_max),
+                (frame.y_max - tower_s, frame.y_max),
+            ),
+            (
+                "corner-sw",
+                "Southwest Bastion",
+                (frame.x_min, frame.x_min + tower_s),
+                (frame.y_min, frame.y_min + tower_s),
+            ),
+            (
+                "corner-se",
+                "Southeast Bastion",
+                (frame.x_max - tower_s, frame.x_max),
+                (frame.y_min, frame.y_min + tower_s),
+            ),
+        ):
+            pav = _make_mass(
+                frame, _MassMeta(slug=slug, label=label), _tower_parts(ax, x_span, y_span, wing_f)
             )
-            hw = ramp_w * HALF_UNIT
-            hl = ramp_len * HALF_UNIT
-            mass = _make_mass(
-                frame,
-                _MassMeta(slug=slug, label=label),
-                [
-                    (p_axes.rect((-hw, hw), (-hl, 0.0)), "stair_upper", 2),
-                    (p_axes.rect((-hw * 1.12, hw * 1.12), (0.0, hl)), "stair_lower", 1),
-                ],
-                _WingPrecinctMass,
-            )
-            if mass is not None:
-                out.append(mass)
-        return out
-
-    def _rear_corner_pavilions(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> list[_PrecinctMass]:
-        if frame.min_span < REAR_PAVILION_MIN_SPAN_M:
-            return []
-        side = min(TOWER_MAX_SIDE_M, max(8.0, frame.min_span * 0.09))
-        floors = max(1, plan.stories - 1)
-        ax = frame.axes
-        y_span = (frame.y_max - side, frame.y_max)
-        specs = (
-            ("terrace-nw", "Northwest Terrace Pavilion", (frame.x_min, frame.x_min + side)),
-            ("terrace-ne", "Northeast Terrace Pavilion", (frame.x_max - side, frame.x_max)),
-        )
-        out = [
-            _make_mass(
-                frame, _MassMeta(slug=slug, label=label), _tower_parts(ax, x_span, y_span, floors)
-            )
-            for slug, label, x_span in specs
-        ]
-        return [m for m in out if m is not None]
-
-
-class _SteppedPyramidBuilder(_TerracePrecinctBuilder):
-    """Crisp rectangular 4-tier stepped ziggurat pyramid with cardinal ceremonial stair-ramps."""
-
-    octagonal_ziggurat: bool = False
-
-
-class _SpinePrecinctBuilder(_PrecinctBuilder):
-    """Twin parallel dockside/customs arcades flanking a 40% open canal spine & Pharos headhouse."""
-
-    @override
-    def lay_out(
-        self, frame: _PrecinctFrame, plan: MonumentPrecinctPlan
-    ) -> tuple[_PrecinctMass, ...]:
-        sy = frame.span_y
-        head_d = min(HEADHOUSE_MAX_D_M, max(HEADHOUSE_MIN_D_M, sy * 0.15))
-        focal_north = self._focal_is_north(frame, head_d)
-        arcade_w = min(GALLERY_MAX_W_M, max(GALLERY_MIN_W_M, frame.span_x * 0.095))
-        gate_d = min(GATE_MAX_DEPTH_M, max(GATE_MIN_DEPTH_M, sy * 0.085))
-        gap = min(FLANK_GAP_MAX_M, max(FLANK_GAP_MIN_M, frame.min_span * 0.025))
-        wing_f = max(1, plan.stories - 1)
-
-        y_bounds = (
-            (frame.y_min + gate_d + gap, frame.y_max - head_d - gap)
-            if focal_north
-            else (frame.y_min + head_d + gap, frame.y_max - gate_d - gap)
-        )
-        masses: list[_PrecinctMass] = []
-        main = self._headhouse_and_pharos(frame, plan, head_d, focal_north=focal_north)
-        if main is not None:
-            masses.append(main)
-        masses.extend(
-            _paired_flank_ranges(
-                frame, y_bounds, arcade_w, wing_f, ("spine", "Customs Arcade", "Quay Pavilion")
-            )
-        )
-        masses.extend(self._lock_pavilions(frame, wing_f, y_bounds))
-        masses.extend(self._signal_towers(frame, plan, head_d, focal_north=focal_north))
-        pier_gate = _gatehouse_mass(
-            frame,
-            plan,
-            label="Pier Gatehouses",
-            at_north=not focal_north,
-            gap_half_w=frame.span_x * SPINE_CANAL_HALF_SHARE,
-        )
-        if pier_gate is not None:
-            masses.append(pier_gate)
+            if pav is not None:
+                masses.append(pav)
+        if plan.has_gatehouse:
+            gate = _gatehouse_mass(frame, plan, label=self.gate_label)
+            if gate is not None:
+                masses.append(gate)
         return tuple(masses)
 
-    def _focal_is_north(self, frame: _PrecinctFrame, head_d: float) -> bool:
-        n_xy = frame.axes.to_world(frame.mid_x, frame.y_max - head_d * HALF_UNIT)
-        s_xy = frame.axes.to_world(frame.mid_x, frame.y_min + head_d * HALF_UNIT)
-        n_clear = _boundary_clearance(frame.inner_reserve, Point(n_xy[0], n_xy[1]))
-        s_clear = _boundary_clearance(frame.inner_reserve, Point(s_xy[0], s_xy[1]))
-        return n_clear >= s_clear - SOLID_CLEARANCE_TOL_M
 
-    def _headhouse_and_pharos(
-        self,
-        frame: _PrecinctFrame,
-        plan: MonumentPrecinctPlan,
-        head_d: float,
-        *,
-        focal_north: bool,
-    ) -> _PrecinctMass | None:
-        cx = frame.mid_x
-        head_hw = min(HEADHOUSE_MAX_HW_M, max(HEADHOUSE_MIN_HW_M, frame.span_x * 0.30))
-        y_span = (
-            (frame.y_max - head_d, frame.y_max)
-            if focal_north
-            else (frame.y_min, frame.y_min + head_d)
-        )
-        pharos_y = HALF_UNIT * (y_span[0] + y_span[1])
-        pharos_xy = frame.axes.to_world(cx, pharos_y)
-        pharos_r = min(PHAROS_MAX_R_M, max(PHAROS_MIN_R_M, head_d * 0.46))
-        ax = frame.axes
+class _CourtPrecinctBuilder(_CompoundLayoutBuilder):
+    """Formal axial hall, flanking galleries, corner pavilions and barbican gatehouse."""
 
-        return _make_mass(
-            frame,
-            _MassMeta(slug="main", label=""),
-            [
-                (ax.rect((cx - head_hw, cx + head_hw), y_span), "headhouse", plan.stories),
-                (
-                    regular_polygon(pharos_xy, pharos_r, OCTAGON_SIDES),
-                    "pharos",
-                    plan.stories + 1,
-                ),
-                (
-                    regular_polygon(pharos_xy, pharos_r * 0.56, OCTAGON_SIDES),
-                    "crown",
-                    plan.stories + 2,
-                ),
-            ],
-        )
+    wing_noun = "Gallery"
+    gate_label = "Barbican Gatehouse"
 
-    def _lock_pavilions(
-        self,
-        frame: _PrecinctFrame,
-        floors: int,
-        y_bounds: tuple[float, float],
-    ) -> list[_PrecinctMass]:
-        if frame.min_span < LOCK_PAV_MIN_SPAN_M:
-            return []
-        sx = frame.span_x
-        cx = frame.mid_x
-        canal_hw = sx * SPINE_CANAL_HALF_SHARE
-        pav_w = min(LOCK_PAV_MAX_W_M, max(6.0, sx * 0.085))
-        pav_d = min(LOCK_PAV_MAX_D_M, max(10.0, (y_bounds[1] - y_bounds[0]) * 0.24))
-        mid_y = HALF_UNIT * (y_bounds[0] + y_bounds[1])
-        y_span = (mid_y - pav_d * HALF_UNIT, mid_y + pav_d * HALF_UNIT)
-        ax = frame.axes
-        specs = (
-            ("lock-west", "West Lock Pavilion", (cx - canal_hw - pav_w, cx - canal_hw)),
-            ("lock-east", "East Lock Pavilion", (cx + canal_hw, cx + canal_hw + pav_w)),
-        )
-        out = [
-            _make_mass(
-                frame,
-                _MassMeta(slug=slug, label=label),
-                [(ax.rect(x_span, y_span), "pavilion", floors)],
-                _WingPrecinctMass,
-            )
-            for slug, label, x_span in specs
-        ]
-        return [m for m in out if m is not None]
 
-    def _signal_towers(
-        self,
-        frame: _PrecinctFrame,
-        plan: MonumentPrecinctPlan,
-        head_d: float,
-        *,
-        focal_north: bool,
-    ) -> list[_PrecinctMass]:
-        if frame.span_x < WATCH_TOWER_MIN_SPAN_M:
-            return []
-        side = min(TOWER_MAX_SIDE_M, max(8.0, head_d * 0.68))
-        y_span = (
-            (frame.y_max - side, frame.y_max) if focal_north else (frame.y_min, frame.y_min + side)
-        )
-        ax = frame.axes
-        specs = (
-            ("watch-west", "West Signal Tower", (frame.x_min, frame.x_min + side)),
-            ("watch-east", "East Signal Tower", (frame.x_max - side, frame.x_max)),
-        )
-        out = [
-            _make_mass(
-                frame,
-                _MassMeta(slug=slug, label=label),
-                _tower_parts(ax, x_span, y_span, plan.stories),
-            )
-            for slug, label, x_span in specs
-        ]
-        return [m for m in out if m is not None]
+class _CloisterPrecinctBuilder(_CompoundLayoutBuilder):
+    """Octagonal central sanctum framed by cloister wings and pavilions."""
+
+    wing_noun = "Cloister"
+    gate_label = "Sanctuary Gate"
+    octagonal_core = True
+
+
+class _TerracePrecinctBuilder(_CompoundLayoutBuilder):
+    """Stepped octagonal terrace hall with flanking shrines and approach pylons."""
+
+    wing_noun = "Terrace Colonnade"
+    gate_label = "Approach Pylons"
+    octagonal_core = True
+    wing_inset_share = 0.04
+
+
+class _SpinePrecinctBuilder(_CompoundLayoutBuilder):
+    """Twin dockside/arcade ranges flanking a central axial spine."""
+
+    wing_noun = "Arcade"
+    gate_label = "Harbor Gate"
+    wing_inset_share = 0.06
 
 
 _LAYOUT_BUILDERS: MappingProxyType[PrecinctLayout, _PrecinctBuilder] = MappingProxyType(
@@ -1452,14 +776,6 @@ _LAYOUT_BUILDERS: MappingProxyType[PrecinctLayout, _PrecinctBuilder] = MappingPr
         PrecinctLayout.CLOISTER: _CloisterPrecinctBuilder(),
         PrecinctLayout.SPINE: _SpinePrecinctBuilder(),
         PrecinctLayout.TERRACE: _TerracePrecinctBuilder(),
-    }
-)
-
-_SHAPE_BUILDERS: MappingProxyType[MonumentShape, _PrecinctBuilder] = MappingProxyType(
-    {
-        MonumentShape.RING_ARENA: _RingArenaBuilder(),
-        MonumentShape.SPIRE_STAR: _SpireStarBuilder(),
-        MonumentShape.STEPPED_PYRAMID: _SteppedPyramidBuilder(),
     }
 )
 

@@ -42,7 +42,6 @@ from atlas.generation.copperhead.catalogues.street.holdings import (
     holding_use_spec,
 )
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind, street_tier_spec
-from atlas.generation.copperhead.catalogues.urban.districts import SocialCharacter
 from atlas.generation.copperhead.chance import fields as sample_noise_fields
 from atlas.generation.copperhead.chance import keyed as keyed_draws
 from atlas.generation.copperhead.products.street import (
@@ -736,8 +735,9 @@ class AreaParcelContext:
     ) -> AreaParcelContext:
         """Resolve `ParcelProfile` and construct deterministic samplers for `area`."""
         parcel_ctx = ParcelContext(
-            style=area.style,
+            morphology=area.morphology,
             posture=area.posture,
+            fields=area.fields,
             social=area.social,
             traits=area.traits,
             density_demand=area.demand.density,
@@ -818,7 +818,7 @@ class AreaParcelContext:
             social=self.area.social,
             practised_crafts=self.area.practised_crafts,
             traits=self.area.traits,
-            style=self.area.style,
+            morphology=self.area.morphology,
             use_mixing=self.area.posture.use_mixing,
             housing_demand=demand.housing,
             work_demand=demand.work,
@@ -1230,7 +1230,10 @@ def partition_inhabited_face(
     center = _representative_xy(face)
     center_arr = np.asarray([[center[0], center[1]]], dtype=np.float64)
     mean_gap = float(ctx.gap_share_at_points(center_arr).item(0))
-    if mean_gap < DENSE_GAP_THRESHOLD:
+    # Urban city districts ALWAYS partition closed blocks continuously (tight tenement rows,
+    # human-scale garden-backed houses, or spacious walled estate compounds) rather than falling
+    # into rural spaced-box scattering that leaves empty grey voids inside urban blocks.
+    if ctx.area.district_id is not None or mean_gap < DENSE_GAP_THRESHOLD:
         plan = _FacePlan(
             face=face,
             face_idx=face_idx,
@@ -1572,17 +1575,7 @@ class _SpacedPlacer:
         self._face = plan.face
         self._face_boundary = plan.face.boundary
         self._face_idx = plan.face_idx
-        self._is_standalone = ctx.area.district_id is None
-        self._inscribed_r = (
-            float(geo.maximum_inscribed_circle(plan.face, tolerance=2.0).length)
-            if self._is_standalone
-            else 0.0
-        )
-        self._depth_cap = (
-            ESTATE_DEPTH_CAP_M
-            if ctx.area.social is SocialCharacter.ESTATES
-            else VILLAGE_DEPTH_CAP_M
-        )
+        self._inscribed_r = float(geo.maximum_inscribed_circle(plan.face, tolerance=2.0).length)
         self._cluster_run = 0
         self._deep_meadow_count = 0
         self._blockers: list[Geometry] = []
@@ -1594,7 +1587,7 @@ class _SpacedPlacer:
         run: tuple[FrontageSample, ...],
         fields: tuple[Field, Field, Field, Field],
     ) -> None:
-        """Walk one frontage run placing noise-clustered detached homesteads with side yards."""
+        """Walk one standalone frontage run placing noise-clustered detached homesteads."""
         if not run:
             return
         intensities, gaps, widths, clusters = fields
@@ -1607,6 +1600,7 @@ class _SpacedPlacer:
         )
         cursor = start_arc
         self._cluster_run = 0
+        width_cap = MAX_HOMESTEAD_W_M * STANDALONE_MAX_WIDTH_MULT
         for step in range(max_steps):
             if cursor >= end_arc - MIN_RUN_CURSOR_STEP_M:
                 break
@@ -1614,28 +1608,23 @@ class _SpacedPlacer:
             loc_int = float(intensities.item(s_idx))
             loc_gap = float(gaps.item(s_idx))
             width_j = 1.0 + profile.diversity * 0.52 * float(widths.item(s_idx))
-            width_scale = STANDALONE_WIDTH_MULT if self._is_standalone else 1.0
-            width_cap = MAX_HOMESTEAD_W_M * (
-                STANDALONE_MAX_WIDTH_MULT if self._is_standalone else 1.0
+            lot_w = _clamp(
+                profile.frontage_m * width_j * STANDALONE_WIDTH_MULT, MIN_HOMESTEAD_W_M, width_cap
             )
-            lot_w = _clamp(profile.frontage_m * width_j * width_scale, MIN_HOMESTEAD_W_M, width_cap)
             cluster_wave = 0.5 + 0.5 * _clamp(float(clusters.item(s_idx)) * 2.2, -1.0, 1.0)
             draw_roll = self._ctx.roll_unit(
                 "street.spaced_gap", f"{self._face_idx}/{cursor:.1f}/{step}"
             )
             if 0.55 * draw_roll + 0.45 * cluster_wave < loc_gap:
                 self._cluster_run = 0
-                skip_mult = (
-                    (1.10 + 1.40 * loc_gap) if self._is_standalone else (0.75 + 1.05 * loc_gap)
-                )
-                cursor += lot_w * skip_mult
+                cursor += lot_w * (1.10 + 1.40 * loc_gap)
                 continue
             mid = run[_sample_index_at_arc(run, min(cursor + lot_w * 0.5, end_arc))]
             if self._try_place(mid, (lot_w, loc_int, loc_gap)):
                 cursor += self._advance_after_place(lot_w, loc_gap, cluster_wave, step)
             else:
                 self._cluster_run = 0
-                cursor += lot_w * (0.85 if self._is_standalone else 0.75)
+                cursor += lot_w * 0.85
 
     def _advance_after_place(
         self,
@@ -1644,8 +1633,6 @@ class _SpacedPlacer:
         cluster_wave: float,
         step: int,
     ) -> float:
-        if not self._is_standalone:
-            return lot_w + lot_w * (0.36 + 1.05 * loc_gap)
         gap_roll = self._ctx.roll_unit(
             "street.spaced_open", f"{self._face_idx}/{step}/{len(self._specs)}"
         )
@@ -1659,14 +1646,7 @@ class _SpacedPlacer:
         spread = 0.45 * loc_gap + 0.55 * gap_roll
         return lot_w + lot_w * (STANDALONE_OPEN_GAP_MIN + STANDALONE_OPEN_GAP_SPAN * spread)
 
-    def _lot_depth(self, loc_int: float, depth_draw: float) -> tuple[float, bool]:
-        if not self._is_standalone:
-            depth = _clamp(
-                self._ctx.profile.depth_m * (0.62 + 0.38 * loc_int) * (0.84 + 0.30 * depth_draw),
-                MIN_HOMESTEAD_D_M,
-                self._depth_cap,
-            )
-            return (depth, False)
+    def _lot_depth(self, depth_draw: float) -> tuple[float, bool]:
         is_deep_meadow = (
             self._inscribed_r > STANDALONE_DEEP_FACE_RADIUS_M
             and self._deep_meadow_count < STANDALONE_DEEP_LOT_LIMIT
@@ -1698,12 +1678,12 @@ class _SpacedPlacer:
         mid: FrontageSample,
         params: tuple[float, float, float],
     ) -> bool:
-        lot_w, loc_int, loc_gap = params
+        lot_w, _loc_int, loc_gap = params
         lot_idx = len(self._specs)
         depth_draw = self._ctx.roll_unit(
             "street.spaced_depth", f"{self._face_idx}/{mid.arc_m:.1f}/{lot_idx}"
         )
-        lot_d, is_deep_meadow = self._lot_depth(loc_int, depth_draw)
+        lot_d, is_deep_meadow = self._lot_depth(depth_draw)
         proposal = oriented_rectangle(
             mid.point,
             mid.tangent,
@@ -1721,14 +1701,10 @@ class _SpacedPlacer:
             return False
         if is_deep_meadow:
             self._deep_meadow_count += 1
-        green_pad = (
-            _clamp(
-                lot_w * (0.26 + 0.24 * loc_gap),
-                STANDALONE_GREEN_PAD_MIN_M,
-                STANDALONE_GREEN_PAD_MAX_M,
-            )
-            if self._is_standalone
-            else _clamp(lot_w * 0.24 * loc_gap, MIN_GREEN_PAD_M, MAX_GREEN_PAD_M)
+        green_pad = _clamp(
+            lot_w * (0.26 + 0.24 * loc_gap),
+            STANDALONE_GREEN_PAD_MIN_M,
+            STANDALONE_GREEN_PAD_MAX_M,
         )
         blocker = remaining.buffer(green_pad, quad_segs=4)
         self._blockers.append(blocker)

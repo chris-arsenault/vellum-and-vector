@@ -701,6 +701,9 @@ def resolve_floors(
     return spec.min_floors + round(span * unit(urban_push))
 
 
+NOMADIC_ROUND_MAX_TIER = 2
+
+
 def _habitat_roof_override(
     spec: PremisesSpec,
     built: BuiltHabit,
@@ -714,8 +717,11 @@ def _habitat_roof_override(
         Occupation.SHOP,
     ):
         return RoofComposition.WATER_EDGE
-    if built.round_plan and (not habitat.dense_urban or not spec.row_capable):
-        return RoofComposition.ROUNDHOUSE
+    if built.round_plan and not habitat.dense_urban:
+        if built.portable_walls and spec.tier <= NOMADIC_ROUND_MAX_TIER:
+            return RoofComposition.ROUNDHOUSE
+        if spec.occupation is Occupation.HOUSE and spec.tier <= 1:
+            return RoofComposition.ROUNDHOUSE
     return None
 
 

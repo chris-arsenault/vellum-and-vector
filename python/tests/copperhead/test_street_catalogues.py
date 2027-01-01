@@ -22,22 +22,23 @@ from atlas.generation.copperhead.catalogues.geography import Samples
 from atlas.generation.copperhead.catalogues.magic.fields import Aurora, Pressure
 from atlas.generation.copperhead.catalogues.monuments import MonumentShape
 from atlas.generation.copperhead.catalogues.street import (
+    CITY_MORPHOLOGIES,
     COMPOUND_PRECINCT_PLANS,
     HOLDING_USES,
     MONUMENT_PRECINCT_PLANS,
     PREMISES,
     SERVICES,
-    STREET_STYLES,
     STREET_TIERS,
     TRADES,
     BuildingFunction,
     BuiltHabit,
+    CityMorphology,
     GrainContext,
-    GrainProfile,
     HoldingSite,
     HoldingUse,
     LocalHoldingsControls,
     LocalWorksControls,
+    MorphologySite,
     NuisanceProfile,
     Occupation,
     ParcelContext,
@@ -51,16 +52,18 @@ from atlas.generation.copperhead.catalogues.street import (
     ServiceKind,
     ServiceSite,
     SignatureGround,
-    SiteSignals,
+    SiteBiophysics,
+    SiteCivics,
     SquareForm,
     StreetKind,
     StreetLayoutControls,
-    StreetStyle,
-    StyleGround,
+    SubstrateRegime,
     TradeSite,
     TradeSpecialty,
+    UrbanFieldPoint,
     allocate_holding_use,
     carriageway_width,
+    city_morphology_spec,
     compound_precinct_plan,
     draw_signature_trades,
     draw_trade_for_site,
@@ -69,13 +72,12 @@ from atlas.generation.copperhead.catalogues.street import (
     holding_use_spec,
     monument_precinct_plan,
     premises_spec,
+    resolve_city_morphology,
     resolve_roof_composition,
-    resolve_street_style,
     select_premises,
     service_catchment_m,
     service_site_affinity,
     service_spec,
-    street_style_spec,
     street_tier_spec,
     trade_spec,
 )
@@ -324,48 +326,70 @@ def test_street_tiers_catalogue_complete_and_enforces_limits() -> None:
     assert carriageway_width(StreetKind.PRINCIPAL, 5.5) > carriageway_width(StreetKind.ALLEY, 5.5)
 
 
-def test_street_styles_and_continuous_grain_profile() -> None:
-    assert len(STREET_STYLES) == 8
-    assert {spec.key for spec in STREET_STYLES} == set(StreetStyle)
+def test_city_morphologies_and_continuous_grain_profile() -> None:
+    assert len(CITY_MORPHOLOGIES) == 9
+    assert {spec.key for spec in CITY_MORPHOLOGIES} == set(CityMorphology)
     assert len(SquareForm) == 7
 
-    steep_ground = StyleGround(site=SiteSignals(mean_slope=0.22))
-    assert street_style_spec(StreetStyle.TERRACED_HILLSIDE).weight(
-        steep_ground
-    ) > street_style_spec(StreetStyle.FORMAL_ORTHOGONAL).weight(steep_ground)
+    steep_site = MorphologySite(biophysics=SiteBiophysics(slope=0.22))
+    assert city_morphology_spec(CityMorphology.TERRACED_CASCADE).eligibility_weight(
+        steep_site
+    ) > city_morphology_spec(CityMorphology.IMPERIAL_GRID).eligibility_weight(steep_site)
 
-    water_ground = StyleGround(site=SiteSignals(water_frontage=0.60))
-    assert street_style_spec(StreetStyle.WATERFRONT_COMB).weight(water_ground) > street_style_spec(
-        StreetStyle.ORGANIC_WEB
-    ).weight(water_ground)
+    water_site = MorphologySite(biophysics=SiteBiophysics(shore_share=0.65, wetness=0.55))
+    assert city_morphology_spec(CityMorphology.CANAL_ARCHIPELAGO).eligibility_weight(
+        water_site
+    ) > city_morphology_spec(CityMorphology.ORGANIC_WEB).eligibility_weight(water_site)
 
-    hallowed_ground = StyleGround(
-        civic_order=CivicOrder.THEOCRACY,
-        posture=civic_order_spec(CivicOrder.THEOCRACY).posture,
-        practised_crafts=(Craft.HALLOWED,),
-        traits=(DistrictTrait.HALLOWED_SANCTUARY,),
-        site=SiteSignals(hallowed_interior=True, encounter_sacred=0.9),
+    hallowed_site = MorphologySite(
+        civics=SiteCivics(
+            civic_order=CivicOrder.THEOCRACY,
+            posture=civic_order_spec(CivicOrder.THEOCRACY).posture,
+            sanctity=0.85,
+            practised_crafts=(Craft.HALLOWED,),
+            hallowed_interior=True,
+        )
     )
-    assert street_style_spec(StreetStyle.RADIAL_COMPASS).weight(
-        hallowed_ground
-    ) > street_style_spec(StreetStyle.ORGANIC_WEB).weight(hallowed_ground)
+    assert city_morphology_spec(CityMorphology.RADIAL_SANCTUM).eligibility_weight(
+        hallowed_site
+    ) > city_morphology_spec(CityMorphology.ORGANIC_WEB).eligibility_weight(hallowed_site)
 
-    working_ground = StyleGround(is_working_land=True)
-    assert resolve_street_style(TEST_SEED, 42, working_ground) is StreetStyle.ORGANIC_WEB
-    first = resolve_street_style(TEST_SEED, 99, hallowed_ground)
-    assert first is resolve_street_style(TEST_SEED, 99, hallowed_ground)
+    forest_site = MorphologySite(biophysics=SiteBiophysics(woodland=0.88))
+    assert city_morphology_spec(CityMorphology.SYLVAN_GROVE).eligibility_weight(forest_site) > 2.0
+    assert city_morphology_spec(CityMorphology.CANOPY_SPANS).eligibility_weight(forest_site) > 0.5
+    assert (
+        city_morphology_spec(CityMorphology.CANOPY_SPANS).substrate is SubstrateRegime.NODE_AND_SPAN
+    )
+
+    islet_site = MorphologySite(biophysics=SiteBiophysics(islet_share=0.70, waterfall_pull=0.85))
+    assert city_morphology_spec(CityMorphology.CITADEL_ISLETS).eligibility_weight(
+        islet_site
+    ) > city_morphology_spec(CityMorphology.ORGANIC_WEB).eligibility_weight(islet_site)
+
+    first = resolve_city_morphology(TEST_SEED, 99, hallowed_site)
+    assert first is resolve_city_morphology(TEST_SEED, 99, hallowed_site)
 
     controls = StreetLayoutControls()
     dense_ctx = GrainContext(
-        style=StreetStyle.FORMAL_ORTHOGONAL,
+        morphology=CityMorphology.IMPERIAL_GRID,
         posture=civic_order_spec(CivicOrder.AUTOCRACY).posture,
+        fields=UrbanFieldPoint(standing=0.25, crowding=0.88, era=0.80, civic_reach=0.82),
         social=SocialCharacter.TENEMENTS,
         density_demand=0.85,
         is_district=True,
         extent_radius_m=300.0,
     )
+    estate_ctx = GrainContext(
+        morphology=CityMorphology.IMPERIAL_GRID,
+        posture=civic_order_spec(CivicOrder.AUTOCRACY).posture,
+        fields=UrbanFieldPoint(standing=0.86, crowding=0.35, era=0.50, civic_reach=0.82),
+        social=SocialCharacter.ESTATES,
+        density_demand=0.35,
+        is_district=True,
+        extent_radius_m=300.0,
+    )
     village_ctx = GrainContext(
-        style=StreetStyle.ORGANIC_WEB,
+        morphology=CityMorphology.ORGANIC_WEB,
         posture=civic_order_spec(CivicOrder.FREEHOLD).posture,
         social=None,
         density_demand=0.25,
@@ -373,20 +397,24 @@ def test_street_styles_and_continuous_grain_profile() -> None:
         extent_radius_m=180.0,
     )
     large_ctx = GrainContext(
-        style=StreetStyle.FORMAL_ORTHOGONAL,
+        morphology=CityMorphology.IMPERIAL_GRID,
         posture=civic_order_spec(CivicOrder.AUTOCRACY).posture,
+        fields=UrbanFieldPoint(standing=0.25, crowding=0.88, era=0.80, civic_reach=0.82),
         social=SocialCharacter.TENEMENTS,
         density_demand=0.85,
         is_district=True,
         extent_radius_m=1200.0,
     )
-    dense_grain = GrainProfile.resolve(dense_ctx, controls)
-    village_grain = GrainProfile.resolve(village_ctx, controls)
-    large_grain = GrainProfile.resolve(large_ctx, controls)
+    dense_grain = city_morphology_spec(dense_ctx.morphology).resolve_grain(dense_ctx, controls)
+    estate_grain = city_morphology_spec(estate_ctx.morphology).resolve_grain(estate_ctx, controls)
+    village_grain = city_morphology_spec(village_ctx.morphology).resolve_grain(
+        village_ctx, controls
+    )
+    large_grain = city_morphology_spec(large_ctx.morphology).resolve_grain(large_ctx, controls)
 
-    veil_grain = GrainProfile.resolve(
+    warren_grain = city_morphology_spec(CityMorphology.COURTYARD_WARREN).resolve_grain(
         GrainContext(
-            style=StreetStyle.VEIL_FRACTURED,
+            morphology=CityMorphology.COURTYARD_WARREN,
             posture=civic_order_spec(CivicOrder.COUNCIL_OF_ELDERS).posture,
             social=SocialCharacter.NEWCOMERS,
             density_demand=0.85,
@@ -395,13 +423,17 @@ def test_street_styles_and_continuous_grain_profile() -> None:
         ),
         controls,
     )
-    high_conn_grain = GrainProfile.resolve(dense_ctx, StreetLayoutControls(connectivity=0.95))
+    high_conn_grain = city_morphology_spec(dense_ctx.morphology).resolve_grain(
+        dense_ctx, StreetLayoutControls(connectivity=0.95)
+    )
 
     assert 0.0 <= dense_grain.dead_end_share <= 1.0
-    assert veil_grain.dead_end_share > dense_grain.dead_end_share
+    assert warren_grain.dead_end_share > dense_grain.dead_end_share
     assert village_grain.dead_end_share > dense_grain.dead_end_share
     assert high_conn_grain.dead_end_share < dense_grain.dead_end_share
     assert dense_grain.alley_cut_depth_m is not None
+    assert estate_grain.alley_cut_depth_m is None
+    assert estate_grain.block_span_m > dense_grain.block_span_m * 1.4
     assert village_grain.alley_cut_depth_m is None
     assert village_grain.block_span_m > dense_grain.block_span_m
     assert large_grain.square_radius_m > dense_grain.square_radius_m
@@ -424,7 +456,7 @@ def test_holdings_catalogue_square_penalty_and_parcel_profile() -> None:
     controls = LocalHoldingsControls()
     tenement_parcel = ParcelProfile.resolve(
         ParcelContext(
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
             posture=OrderPosture(),
             social=SocialCharacter.TENEMENTS,
             density_demand=0.85,
@@ -434,7 +466,7 @@ def test_holdings_catalogue_square_penalty_and_parcel_profile() -> None:
     )
     estate_parcel = ParcelProfile.resolve(
         ParcelContext(
-            style=StreetStyle.GROVE_WEAVING,
+            morphology=CityMorphology.SYLVAN_GROVE,
             posture=OrderPosture(),
             social=SocialCharacter.ESTATES,
             density_demand=0.35,
@@ -445,7 +477,7 @@ def test_holdings_catalogue_square_penalty_and_parcel_profile() -> None:
     )
     subglacial_parcel = ParcelProfile.resolve(
         ParcelContext(
-            style=StreetStyle.FORMAL_ORTHOGONAL,
+            morphology=CityMorphology.IMPERIAL_GRID,
             posture=OrderPosture(),
             social=SocialCharacter.GUILD,
             density_demand=0.70,
@@ -530,7 +562,7 @@ def test_trades_22_specialties_directional_nuisance_and_compatible_fallback() ->
     fire_sigs = draw_signature_trades(
         TEST_SEED,
         11,
-        SignatureGround(practised_crafts=(Craft.FIRE,), style=StreetStyle.FOUNDRY_SPINES),
+        SignatureGround(practised_crafts=(Craft.FIRE,), morphology=CityMorphology.ORGANIC_WEB),
         count=3,
     )
     assert TradeSpecialty.FIRE_FORGE in fire_sigs
@@ -772,7 +804,7 @@ def test_street_products_immutability_and_polymorphic_grading() -> None:
         practised_crafts=(),
         built=None,
         voice_spec=None,
-        style=StreetStyle.ORGANIC_WEB,
+        morphology=CityMorphology.ORGANIC_WEB,
         glacier_regime=GlacierRegime.NONE,
         hallowed_interior=False,
         ley_axis_rad=None,

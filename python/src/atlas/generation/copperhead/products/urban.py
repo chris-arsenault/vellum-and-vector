@@ -21,6 +21,7 @@ from atlas.generation.copperhead.catalogues.monuments import (
 )
 from atlas.generation.copperhead.catalogues.realms import WayKind
 from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.street.morphology import CityMorphology
 from atlas.generation.copperhead.catalogues.urban.controls import CityProgramControls
 from atlas.generation.copperhead.catalogues.urban.destinations import (
     CompletionState,
@@ -120,13 +121,14 @@ class CityCraft:
 
 @dataclass(frozen=True)
 class CityCharter:
-    """Orthogonal city-wide civic governance order, posture and practised magical crafts."""
+    """Orthogonal city-wide civic governance order, posture, morphology and practised crafts."""
 
     settlement_id: UUID
     civic_order: CivicOrder
     posture: OrderPosture
     practised_crafts: tuple[CityCraft, ...] = ()
     causes: tuple[str, ...] = ()
+    morphology: CityMorphology = CityMorphology.ORGANIC_WEB
 
     def has_craft(self) -> bool:
         """True when the city institutionalizes at least one magical craft."""
@@ -141,6 +143,7 @@ class CityCharter:
         return {
             "settlementId": str(self.settlement_id),
             "civicOrder": self.civic_order.value,
+            "morphology": self.morphology.value,
             "posture": self.posture.facts(),
             "practisedCrafts": [item.facts() for item in self.practised_crafts],
             "causes": list(self.causes[:6]),

@@ -375,6 +375,11 @@ class HouseWalls(StrEnum):
     FELT = "felt"
     HIDE = "hide"
 
+    @property
+    def is_portable(self) -> bool:
+        """True for nomadic tensile wall traditions (felt yurts, hide tents)."""
+        return self in (HouseWalls.FELT, HouseWalls.HIDE)
+
 
 class HouseGroup(StrEnum):
     NUCLEAR = "nuclear"

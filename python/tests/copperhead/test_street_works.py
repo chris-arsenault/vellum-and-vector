@@ -14,6 +14,7 @@ from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.monuments import MonumentKind, MonumentState
 from atlas.generation.copperhead.catalogues.street.controls import LocalWorksControls
 from atlas.generation.copperhead.catalogues.street.holdings import HoldingUse
+from atlas.generation.copperhead.catalogues.street.morphology import CityMorphology, SquareForm
 from atlas.generation.copperhead.catalogues.street.premises import (
     Occupation,
     PremisesKind,
@@ -21,7 +22,6 @@ from atlas.generation.copperhead.catalogues.street.premises import (
     occupation_function,
 )
 from atlas.generation.copperhead.catalogues.street.services import ServiceKind
-from atlas.generation.copperhead.catalogues.street.styles import SquareForm, StreetStyle
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind
 from atlas.generation.copperhead.catalogues.urban.destinations import (
     DestinationKind,
@@ -115,7 +115,7 @@ def _make_neighborhood(spec: _DistrictSpec = DEFAULT_DISTRICT) -> Neighborhood:
         practised_crafts=spec.practised_crafts,
         built=None,
         voice_spec=VOICE,
-        style=StreetStyle.ORGANIC_WEB,
+        morphology=CityMorphology.ORGANIC_WEB,
         glacier_regime=GlacierRegime.NONE,
         hallowed_interior=False,
         ley_axis_rad=None,

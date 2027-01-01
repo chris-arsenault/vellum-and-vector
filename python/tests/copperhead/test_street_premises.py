@@ -23,6 +23,7 @@ from atlas.generation.copperhead.catalogues.street.controls import (
     StreetLayoutControls,
 )
 from atlas.generation.copperhead.catalogues.street.holdings import HoldingUse
+from atlas.generation.copperhead.catalogues.street.morphology import CityMorphology, SquareForm
 from atlas.generation.copperhead.catalogues.street.premises import (
     BuildingFunction,
     Occupation,
@@ -31,7 +32,6 @@ from atlas.generation.copperhead.catalogues.street.premises import (
     RoofComposition,
     premises_spec,
 )
-from atlas.generation.copperhead.catalogues.street.styles import SquareForm, StreetStyle
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind
 from atlas.generation.copperhead.catalogues.street.trades import (
     TradeSite,
@@ -164,7 +164,7 @@ def _base_area(
         practised_crafts=(),
         built=None,
         voice_spec=None,
-        style=StreetStyle.ORGANIC_WEB,
+        morphology=CityMorphology.ORGANIC_WEB,
         glacier_regime=GlacierRegime.NONE,
         hallowed_interior=False,
         ley_axis_rad=None,
@@ -1670,11 +1670,11 @@ def test_flush_multipart_builders_stay_single_connected_polygon_without_cracks_o
 
 def _wonder_shape_setup(
     shape: MonumentShape,
-) -> tuple[Geometry, StreetStyle, EconomicRole, SocialCharacter, Demand]:
+) -> tuple[Geometry, CityMorphology, EconomicRole, SocialCharacter, Demand]:
     if shape is MonumentShape.BASIN_COMPLEX:
         return (
             box(180.0, 92.0, 240.0, 132.0),
-            StreetStyle.WATERFRONT_COMB,
+            CityMorphology.CANAL_ARCHIPELAGO,
             EconomicRole.FREIGHT,
             SocialCharacter.GUILD,
             Demand(housing=0.36, work=0.60, trade=0.76, civic=0.42, green=0.16, density=0.66),
@@ -1682,7 +1682,7 @@ def _wonder_shape_setup(
     if shape is MonumentShape.RING_ARENA:
         return (
             Point(215.0, 215.0).buffer(42.0, quad_segs=16),
-            StreetStyle.RADIAL_COMPASS,
+            CityMorphology.RADIAL_SANCTUM,
             EconomicRole.MARKET,
             SocialCharacter.GUILD,
             Demand(housing=0.48, work=0.28, trade=0.68, civic=0.60, green=0.22, density=0.68),
@@ -1690,7 +1690,7 @@ def _wonder_shape_setup(
     if shape is MonumentShape.GARDEN_TERRACES:
         return (
             Point(215.0, 215.0).buffer(30.0, quad_segs=8),
-            StreetStyle.FORMAL_ORTHOGONAL,
+            CityMorphology.IMPERIAL_GRID,
             EconomicRole.PROVISION,
             SocialCharacter.ESTATES,
             Demand(housing=0.34, work=0.16, trade=0.22, civic=0.48, green=0.88, density=0.40),
@@ -1698,14 +1698,14 @@ def _wonder_shape_setup(
     if shape is MonumentShape.RUINED_MEGALITH:
         return (
             Point(215.0, 215.0).buffer(32.0, quad_segs=12),
-            StreetStyle.ORGANIC_WEB,
+            CityMorphology.SYLVAN_GROVE,
             EconomicRole.LEARNED,
             SocialCharacter.FREE_COMMONS,
             Demand(housing=0.24, work=0.14, trade=0.16, civic=0.34, green=0.80, density=0.22),
         )
     return (
         box(175.0, 182.0, 255.0, 248.0),
-        StreetStyle.FORMAL_ORTHOGONAL,
+        CityMorphology.IMPERIAL_GRID,
         EconomicRole.LEARNED,
         SocialCharacter.ESTATES,
         Demand(housing=0.45, work=0.22, trade=0.38, civic=0.74, green=0.32, density=0.62),
@@ -1767,7 +1767,7 @@ def _make_wonder_context(
         demand=demand,
         role=role,
         social=social,
-        style=style,
+        morphology=style,
         is_wonder_precinct=True,
         monument_id=wid,
         monument_kind=kind,

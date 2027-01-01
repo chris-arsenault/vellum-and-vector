@@ -30,11 +30,13 @@ from shapely.ops import nearest_points
 
 from atlas.generation.copperhead.arrays import XY, Field, Mask, key, unpack
 from atlas.generation.copperhead.catalogues.street.controls import StreetLayoutControls
-from atlas.generation.copperhead.catalogues.street.styles import (
-    SiteSignals,
+from atlas.generation.copperhead.catalogues.street.morphology import (
+    DEFAULT_URBAN_FIELD,
+    CityMorphology,
     SquareForm,
-    StreetStyle,
-    street_style_spec,
+    TensorWeights,
+    UrbanFieldPoint,
+    city_morphology_spec,
 )
 from atlas.generation.copperhead.catalogues.street.tiers import (
     BRIDGE_MAX_SPAN_M,
@@ -448,16 +450,52 @@ class StreetField:
 
 
 @dataclass(frozen=True)
-class TensorContext:
-    """Style, focal center, base bearing and magic alignment for one neighborhood tensor."""
+class SiteSignals:
+    """Measured local terrain, shore, wind and encounter pulls inside one neighborhood."""
 
-    style: StreetStyle
+    mean_slope: float = 0.0
+    water_frontage: float = 0.0
+    wind_strength: float = 0.0
+    encounter_sacred: float = 0.0
+    encounter_grove: float = 0.0
+    encounter_working: float = 0.0
+    hallowed_interior: bool = False
+
+
+@dataclass(frozen=True)
+class LocalTensorPulls:
+    """Measured local shore, slope, and veil pulls modulating the city's morphology tensor."""
+
+    shore: float = 0.0
+    slope: float = 0.0
+    veil: float = 0.0
+
+
+DEFAULT_TENSOR_PULLS = LocalTensorPulls()
+
+
+@dataclass(frozen=True)
+class TensorContext:
+    """Morphology, continuous urban fields, focal center and magic alignment for one tensor."""
+
+    morphology: CityMorphology
     focal: XY
     base_angle: float
     effective_order: float
     area_key: int
+    fields: UrbanFieldPoint = DEFAULT_URBAN_FIELD
+    pulls: LocalTensorPulls = DEFAULT_TENSOR_PULLS
     ley_axis_rad: float | None = None
     hallowed_interior: bool = False
+
+    def resolved_tensor(self) -> TensorWeights:
+        """Resolve local tensor weights from paradigm dominance, civic reach and site pulls."""
+        return city_morphology_spec(self.morphology).local_tensor(
+            self.fields,
+            shore_pull=self.pulls.shore,
+            slope_pull=self.pulls.slope,
+            veil_pull=self.pulls.veil,
+        )
 
 
 def _add_fold(
@@ -477,7 +515,7 @@ def _compute_raw_tensor(
     curl_drift: Field,
 ) -> Field:
     """Evaluate 2-fold anisotropic or 4-fold isotropic tensor major angle across `field.grid`."""
-    tensor = street_style_spec(ctx.style).tensor
+    tensor = ctx.resolved_tensor()
     x, y = field.grid.points()
     contour = np.arctan2(field.grad_y, field.grad_x) + _HALF_PI
     anchor_w = np.clip(1.0 - field.anchor_dist / ANCHOR_REACH_M, 0.0, 1.0)
@@ -630,7 +668,7 @@ def compute_tensor_grid(
     major = _compute_raw_tensor(field, ctx, curl_drift)
     major = _apply_magic_tensor_mods(major, field, magic, hallowed_zones, ctx)
 
-    style_jump = street_style_spec(ctx.style).tensor.phase_jump_rad
+    style_jump = ctx.resolved_tensor().phase_jump_rad
     has_veil_tear = (
         magic.veil_tear is not None and float(np.max(magic.veil_tear)) >= VEIL_TEAR_TRIGGER
     )
@@ -665,6 +703,7 @@ class SquareCandidate:
     label: str
     cause: str
     area_clip: Geometry | None = None
+    surface_override: str | None = None
 
     def is_clear(
         self,
@@ -787,7 +826,7 @@ class SquareCandidate:
                 center=self.center,
                 form=self.form,
                 name=self.label or spec.default_label,
-                public_surface=spec.surface,
+                public_surface=self.surface_override or spec.surface,
                 cause=self.cause,
             ),
             ring_points=ring,
@@ -1361,7 +1400,7 @@ def size_network_hierarchy(
         rule = _LinkSizingRule(link, owner, flows[idx], (high_flow, med_flow), deg_pair)
         kind = rule.classify(controls)
         col_mult = (
-            street_style_spec(owner.style).kinematics.collector_width_mult
+            city_morphology_spec(owner.morphology).kinematics.collector_width_mult
             if owner is not None
             else 1.0
         )

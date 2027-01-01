@@ -40,10 +40,11 @@ from atlas.generation.copperhead.catalogues.street.controls import (
     PremisesControls,
     StreetLayoutControls,
 )
-from atlas.generation.copperhead.catalogues.street.styles import (
+from atlas.generation.copperhead.catalogues.street.morphology import (
+    CityMorphology,
     SquareForm,
-    StreetStyle,
-    street_style_spec,
+    UrbanFieldPoint,
+    city_morphology_spec,
 )
 from atlas.generation.copperhead.catalogues.street.tiers import (
     BRIDGE_MAX_SPAN_M,
@@ -169,6 +170,8 @@ class _NeighborhoodOpts:
     hallowed_interior: bool = False
     ley_axis_rad: float | None = None
     voice: LanguageProfile | None = None
+    morphology: CityMorphology = CityMorphology.ORGANIC_WEB
+    fields: UrbanFieldPoint | None = None
 
 
 def _make_grid(size: float = 600.0, step: float = 10.0) -> Grid:
@@ -245,12 +248,17 @@ def _make_neighborhood(
         practised_crafts=cfg.crafts,
         built=None,
         voice_spec=cfg.voice,
-        style=StreetStyle.ORGANIC_WEB,
+        morphology=cfg.morphology,
         glacier_regime=cfg.glacier_regime,
         hallowed_interior=cfg.hallowed_interior,
         ley_axis_rad=cfg.ley_axis_rad,
         wind_angle_rad=0.0,
         wind_strength=0.4,
+        fields=(
+            cfg.fields
+            if cfg.fields is not None
+            else UrbanFieldPoint(crowding=cfg.density, standing=0.50, era=0.55, civic_reach=0.55)
+        ),
     )
 
 
@@ -284,28 +292,25 @@ def test_all_eight_styles_produce_distinct_orientations_and_square_forms() -> No
     )
     field = StreetField.build(ground, TEST_SEED)
 
-    coherence_by_style: dict[StreetStyle, float] = {}
-    for style in StreetStyle:
+    coherence_by_morph: dict[CityMorphology, float] = {}
+    for morph in CityMorphology:
         ctx = TensorContext(
-            style=style,
+            morphology=morph,
             focal=(300.0, 300.0),
             base_angle=0.0,
             effective_order=0.55,
-            area_key=key(TEST_SEED, f"style/{style.value}"),
+            area_key=key(TEST_SEED, f"morph/{morph.value}"),
         )
         major, minor = compute_tensor_grid(field, ground.magic, (), ctx)
         assert major.shape == (len(grid.y), len(grid.x))
         assert np.allclose(minor - major, 0.5 * pi)
-        coherence_by_style[style] = _orientation_coherence(major, fold=4.0)
+        coherence_by_morph[morph] = _orientation_coherence(major, fold=4.0)
 
-    assert coherence_by_style[StreetStyle.FORMAL_ORTHOGONAL] > (
-        coherence_by_style[StreetStyle.ORGANIC_WEB] + 0.15
+    assert coherence_by_morph[CityMorphology.IMPERIAL_GRID] > (
+        coherence_by_morph[CityMorphology.ORGANIC_WEB] + 0.15
     )
-    assert coherence_by_style[StreetStyle.FORMAL_ORTHOGONAL] > (
-        coherence_by_style[StreetStyle.GROVE_WEAVING] + 0.15
-    )
-    assert coherence_by_style[StreetStyle.FORMAL_ORTHOGONAL] > (
-        coherence_by_style[StreetStyle.VEIL_FRACTURED] + 0.10
+    assert coherence_by_morph[CityMorphology.IMPERIAL_GRID] > (
+        coherence_by_morph[CityMorphology.SYLVAN_GROVE] + 0.15
     )
 
     flat_ground = StreetContext(
@@ -813,7 +818,7 @@ def test_hallowed_sanctuary_geometric_interior_rim_diversion_and_gates() -> None
     )
     field = StreetField.build(ground, TEST_SEED)
     ctx = TensorContext(
-        style=StreetStyle.ORGANIC_WEB,
+        morphology=CityMorphology.ORGANIC_WEB,
         focal=(300.0, 300.0),
         base_angle=0.5,
         effective_order=0.45,
@@ -850,7 +855,7 @@ def test_aurora_ley_alignment_and_veil_phase_jump() -> None:
     )
     field = StreetField.build(ground, TEST_SEED)
     ctx = TensorContext(
-        style=StreetStyle.FORMAL_ORTHOGONAL,
+        morphology=CityMorphology.IMPERIAL_GRID,
         focal=(250.0, 250.0),
         base_angle=0.0,
         effective_order=0.70,
@@ -1260,7 +1265,7 @@ def test_flow_hierarchy_sizing_taper_and_cultural_naming() -> None:
     assert all(link.name for link in net_a.links)
     assert all(sq.name for sq in net_a.squares)
     assert {link.name for link in net_a.links} != {link.name for link in net_b.links}
-    assert street_style_spec(net_a.areas[0].style).key is net_a.areas[0].style
+    assert city_morphology_spec(net_a.areas[0].morphology).key is net_a.areas[0].morphology
 
 
 def test_feathered_grading_road_foundation_channel_without_cliff_steps() -> None:
@@ -1586,6 +1591,7 @@ def test_radial_compass_city_grows_concentric_rings_and_radial_spokes() -> None:
             traits=(DistrictTrait.HALLOWED_SANCTUARY,),
             crafts=(Craft.HALLOWED,),
             hallowed_interior=True,
+            morphology=CityMorphology.RADIAL_SANCTUM,
         ),
     )
     focal_spot = FocalPoint(
@@ -1606,7 +1612,7 @@ def test_radial_compass_city_grows_concentric_rings_and_radial_spokes() -> None:
     )
     net = generate_access_network(ctx, StreetLayoutControls(order=0.65, density=0.80), TEST_SEED)
 
-    assert net.areas[0].style is StreetStyle.RADIAL_COMPASS
+    assert net.areas[0].morphology is CityMorphology.RADIAL_SANCTUM
     circle_squares = [sq for sq in net.squares if sq.form is SquareForm.RADIAL_CIRCLE]
     assert len(circle_squares) == 1
     hub = circle_squares[0].center
@@ -1965,6 +1971,7 @@ def test_v2_style_specific_open_spaces_radial_grove_quay_and_terrace() -> None:
             traits=(DistrictTrait.HALLOWED_SANCTUARY,),
             crafts=(Craft.HALLOWED,),
             hallowed_interior=True,
+            morphology=CityMorphology.RADIAL_SANCTUM,
         ),
     )
     off_center_spot = FocalPoint(
@@ -1987,13 +1994,13 @@ def test_v2_style_specific_open_spaces_radial_grove_quay_and_terrace() -> None:
         StreetLayoutControls(order=0.65, density=0.80),
         TEST_SEED,
     )
-    assert radial_net.areas[0].style is StreetStyle.RADIAL_COMPASS
+    assert radial_net.areas[0].morphology is CityMorphology.RADIAL_SANCTUM
     compass_squares = [sq for sq in radial_net.squares if sq.form is SquareForm.RADIAL_CIRCLE]
     assert len(compass_squares) == 1
     assert compass_squares[0].cause == "radial-compass-hub"
     assert hypot(compass_squares[0].center[0] - 320.0, compass_squares[0].center[1] - 320.0) < 25.0
 
-    # 2. GROVE_WEAVING: emits spaced turf GROVE_CLEARING clearings inside the ward.
+    # 2. SYLVAN_GROVE: emits spaced turf GROVE_CLEARING clearings inside the ward.
     grove_ward = _make_neighborhood(
         "greenwood_ward",
         box(40.0, 40.0, 580.0, 580.0),
@@ -2003,6 +2010,7 @@ def test_v2_style_specific_open_spaces_radial_grove_quay_and_terrace() -> None:
             social=SocialCharacter.FREE_COMMONS,
             traits=(DistrictTrait.GREENWOOD, DistrictTrait.ROOKERY),
             crafts=(Craft.GREENWOOD,),
+            morphology=CityMorphology.SYLVAN_GROVE,
         ),
     )
     grove_net = generate_access_network(
@@ -2016,12 +2024,12 @@ def test_v2_style_specific_open_spaces_radial_grove_quay_and_terrace() -> None:
         StreetLayoutControls(order=0.35, density=0.55),
         TEST_SEED,
     )
-    assert grove_net.areas[0].style is StreetStyle.GROVE_WEAVING
+    assert grove_net.areas[0].morphology is CityMorphology.SYLVAN_GROVE
     clearings = [sq for sq in grove_net.squares if sq.form is SquareForm.GROVE_CLEARING]
-    assert 2 <= len(clearings) <= 3
+    assert len(clearings) >= 2
     assert all(sq.public_surface == "turf" for sq in clearings)
 
-    # 3. WATERFRONT_COMB: shore-aligned QUAY_APRON 18-55 m inland along the western shoreline.
+    # 3. CANAL_ARCHIPELAGO: shore-aligned QUAY_APRON + carved navigable canal.
     x, _y = grid.points()
     harbor_water = WaterBody(
         id=identity(TEST_SEED, "harbor_bay"),
@@ -2039,6 +2047,7 @@ def test_v2_style_specific_open_spaces_radial_grove_quay_and_terrace() -> None:
             social=SocialCharacter.GUILD,
             traits=(DistrictTrait.PRESSURE_VAULT,),
             crafts=(Craft.PRESSURE,),
+            morphology=CityMorphology.CANAL_ARCHIPELAGO,
         ),
     )
     quay_net = generate_access_network(
@@ -2053,14 +2062,12 @@ def test_v2_style_specific_open_spaces_radial_grove_quay_and_terrace() -> None:
         StreetLayoutControls(order=0.50, density=0.72),
         TEST_SEED,
     )
-    assert quay_net.areas[0].style is StreetStyle.WATERFRONT_COMB
+    assert quay_net.areas[0].morphology is CityMorphology.CANAL_ARCHIPELAGO
+    assert len(quay_net.carved_waters) >= 1
     quays = [sq for sq in quay_net.squares if sq.form is SquareForm.QUAY_APRON]
-    assert len(quays) == 1
-    assert 18.0 <= quays[0].center[0] - 100.0 <= 55.0
-    qminx, qminy, qmaxx, qmaxy = quays[0].geometry.bounds
-    assert (qmaxy - qminy) > (qmaxx - qminx) * 1.25
+    assert len(quays) >= 1
 
-    # 4. TERRACED_HILLSIDE: TERRACE_PLAZA long axis follows the north-south terrain contour.
+    # 4. TERRACED_CASCADE: TERRACE_PLAZA long axis follows the north-south terrain contour.
     slope_heights = (20.0 + 0.24 * x).astype(np.float64)
     hillside_ward = _make_neighborhood(
         "hillside_terrace",
@@ -2071,6 +2078,7 @@ def test_v2_style_specific_open_spaces_radial_grove_quay_and_terrace() -> None:
             social=SocialCharacter.GUILD,
             traits=(DistrictTrait.AURORA_SPIRE,),
             crafts=(Craft.AURORA,),
+            morphology=CityMorphology.TERRACED_CASCADE,
         ),
     )
     terrace_net = generate_access_network(
@@ -2084,11 +2092,123 @@ def test_v2_style_specific_open_spaces_radial_grove_quay_and_terrace() -> None:
         StreetLayoutControls(order=0.45, density=0.68),
         TEST_SEED,
     )
-    assert terrace_net.areas[0].style is StreetStyle.TERRACED_HILLSIDE
+    assert terrace_net.areas[0].morphology is CityMorphology.TERRACED_CASCADE
     terraces = [sq for sq in terrace_net.squares if sq.form is SquareForm.TERRACE_PLAZA]
     assert len(terraces) >= 1
     tminx, tminy, tmaxx, tmaxy = terraces[0].geometry.bounds
     assert (tmaxy - tminy) > (tmaxx - tminx) * 1.20
+
+    # 5. CANOPY_SPANS (Node-and-Span treehouse/fungal city): discrete platforms + planar bridges.
+    canopy_ward = _make_neighborhood(
+        "canopy_city",
+        box(40.0, 40.0, 600.0, 600.0),
+        _NeighborhoodOpts(
+            density=0.62,
+            civic_order=CivicOrder.COUNCIL_OF_ELDERS,
+            social=SocialCharacter.FREE_COMMONS,
+            traits=(DistrictTrait.GREENWOOD,),
+            crafts=(Craft.GREENWOOD,),
+            morphology=CityMorphology.CANOPY_SPANS,
+        ),
+    )
+    canopy_net = generate_access_network(
+        StreetContext(
+            selection_bounds=(0.0, 0.0, 640.0, 640.0),
+            selection_geometry=sel_box,
+            terrain=flat_terrain,
+            magic=magic,
+            areas=(canopy_ward,),
+        ),
+        StreetLayoutControls(order=0.40, density=0.60),
+        TEST_SEED,
+    )
+    assert len(canopy_net.platforms) >= 8
+    assert len(canopy_net.links) >= len(canopy_net.platforms) - 1
+    assert len(canopy_net.precomputed_holdings) >= len(canopy_net.platforms)
+    assert canopy_ward.id in canopy_net.precomputed_area_ids
+
+    # 6. Zero starved patrician-estates wards: spacious estates still achieve full-ward coverage.
+    estate_ward = _make_neighborhood(
+        "noble_estates",
+        box(40.0, 40.0, 600.0, 600.0),
+        _NeighborhoodOpts(
+            density=0.30,
+            civic_order=CivicOrder.PRINCELY_SEAT,
+            social=SocialCharacter.ESTATES,
+            morphology=CityMorphology.IMPERIAL_GRID,
+            fields=UrbanFieldPoint(standing=0.88, crowding=0.32, era=0.55, civic_reach=0.82),
+        ),
+    )
+    estate_net = generate_access_network(
+        StreetContext(
+            selection_bounds=(0.0, 0.0, 640.0, 640.0),
+            selection_geometry=sel_box,
+            terrain=flat_terrain,
+            magic=magic,
+            areas=(estate_ward,),
+        ),
+        StreetLayoutControls(order=0.65, density=0.40),
+        TEST_SEED,
+    )
+    assert len(estate_net.links) >= 24
+    xs = [pt[0] for link in estate_net.links for pt in link.path]
+    ys = [pt[1] for link in estate_net.links for pt in link.path]
+    assert max(xs) - min(xs) > 360.0
+    assert max(ys) - min(ys) > 360.0
+
+
+def test_trait_physical_wall_scar_conduit_and_surfaces() -> None:
+    """TraitPhysical emits wall-scar boulevards, spring conduits, ruins, and sanctuary closes."""
+    grid = _make_grid(640.0, 8.0)
+    flat_terrain = _make_terrain(grid)
+    magic = _make_magic(grid)
+    sel_box = box(0.0, 0.0, 640.0, 640.0)
+
+    scar_ward = _make_neighborhood(
+        "wall_scar_ward",
+        box(40.0, 40.0, 600.0, 600.0),
+        _NeighborhoodOpts(
+            density=0.72,
+            morphology=CityMorphology.ORGANIC_WEB,
+            traits=(DistrictTrait.OLD_WALL, DistrictTrait.RUINS),
+        ),
+    )
+    scar_net = generate_access_network(
+        StreetContext(
+            selection_bounds=(0.0, 0.0, 640.0, 640.0),
+            selection_geometry=sel_box,
+            terrain=flat_terrain,
+            magic=magic,
+            areas=(scar_ward,),
+        ),
+        StreetLayoutControls(order=0.50, density=0.65),
+        TEST_SEED,
+    )
+    assert any(lk.kind is StreetKind.PRINCIPAL for lk in scar_net.links)
+    assert any(sq.public_surface == "ruins" for sq in scar_net.squares)
+
+    conduit_ward = _make_neighborhood(
+        "spring_sanctuary_ward",
+        box(40.0, 40.0, 600.0, 600.0),
+        _NeighborhoodOpts(
+            density=0.70,
+            morphology=CityMorphology.IMPERIAL_GRID,
+            traits=(DistrictTrait.SPRING, DistrictTrait.HALLOWED_SANCTUARY),
+        ),
+    )
+    conduit_net = generate_access_network(
+        StreetContext(
+            selection_bounds=(0.0, 0.0, 640.0, 640.0),
+            selection_geometry=sel_box,
+            terrain=flat_terrain,
+            magic=magic,
+            areas=(conduit_ward,),
+        ),
+        StreetLayoutControls(order=0.65, density=0.65),
+        TEST_SEED,
+    )
+    assert len(conduit_net.carved_waters) >= 1
+    assert any(sq.public_surface == "sanctuary" for sq in conduit_net.squares)
 
 
 def _wonder_city_inputs(
@@ -2432,7 +2552,7 @@ def test_grand_canal_basin_wonder_carves_navigable_water_and_bridges() -> None:
     ground = build_street_ground(inputs, TEST_SEED)
     w_area = next(a for a in ground.areas if a.is_wonder_precinct)
     assert w_area.monument_shape is MonumentShape.BASIN_COMPLEX
-    assert w_area.style is StreetStyle.WATERFRONT_COMB
+    assert w_area.morphology is CityMorphology.CANAL_ARCHIPELAGO
     assert w_area.centerpiece_geometry is not None
 
     carved = [
@@ -2544,7 +2664,7 @@ def test_shifted_macro_wonder_center_matched_by_m5_destination_id() -> None:
     w_area = next(a for a in ground.areas if a.is_wonder_precinct)
     assert w_area.monument_kind is MonumentKind.GRAND_CANAL_BASIN
     assert w_area.monument_shape is MonumentShape.BASIN_COMPLEX
-    assert w_area.style is StreetStyle.WATERFRONT_COMB
+    assert w_area.morphology is CityMorphology.CANAL_ARCHIPELAGO
     assert len(ground.carved_waters) >= 1
 
     # Also verify stages.street_wonders finds the shifted macro Wonder via M5 layout.

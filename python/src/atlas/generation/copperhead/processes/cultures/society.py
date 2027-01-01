@@ -27,7 +27,6 @@ PRIMO_INEQ = 0.26
 OPEN_CROWD = 0.35
 DRIFT_CHANCE = 0.16
 HIGH_MOBILITY = 0.55
-MED_MOBILITY = 0.35
 WALL_FORT = 0.31
 HILL_FORT = 0.21
 RING_FORT = 0.20
@@ -81,8 +80,7 @@ def initial_society(
     floor = _floor_for(grouping, livelihood.mobility, inequality=0.1)
     built = BuiltProfile(
         walls=walls,
-        round_plan=livelihood.mobility > MED_MOBILITY
-        or walls in (HouseWalls.FELT, HouseWalls.HIDE),
+        round_plan=livelihood.mobility > HIGH_MOBILITY or walls.is_portable,
         grouping=grouping,
         floor_m2=floor,
         guard=HouseGuard.RING if livelihood.mobility > HIGH_MOBILITY else HouseGuard.NONE,
@@ -150,7 +148,7 @@ def _step_built(person: People, era: int, luck: Luck) -> tuple[BuiltProfile, lis
     grouping = _grouping_for(corporate, prev.descent, live.mobility, person.land.wooded)
     guard = _guard_for(person.land, live.mobility, person.war.fortification, walls)
     floor = _floor_for(grouping, live.mobility, auth.inequality)
-    round_plan = live.mobility > MED_MOBILITY or walls in (HouseWalls.FELT, HouseWalls.HIDE)
+    round_plan = live.mobility > HIGH_MOBILITY or walls.is_portable
 
     return (
         BuiltProfile(

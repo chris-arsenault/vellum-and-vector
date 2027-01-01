@@ -18,7 +18,7 @@ from atlas.generation.copperhead.catalogues.street.holdings import (
     ParcelContext,
     ParcelProfile,
 )
-from atlas.generation.copperhead.catalogues.street.styles import SquareForm, StreetStyle
+from atlas.generation.copperhead.catalogues.street.morphology import CityMorphology, SquareForm
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind
 from atlas.generation.copperhead.catalogues.urban.districts import SocialCharacter
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
@@ -63,7 +63,7 @@ class _AreaSpec:
     is_standalone: bool = False
     is_working_land: bool = False
     working_land_cover: str | None = None
-    style: StreetStyle = StreetStyle.FORMAL_ORTHOGONAL
+    morphology: CityMorphology = CityMorphology.IMPERIAL_GRID
     population: int = 800
 
 
@@ -125,7 +125,7 @@ def _neighborhood(
         practised_crafts=(),
         built=None,
         voice_spec=None,
-        style=spec.style,
+        morphology=spec.morphology,
         glacier_regime=GlacierRegime.NONE,
         hallowed_interior=False,
         ley_axis_rad=None,
@@ -201,7 +201,7 @@ def test_dense_closed_block_full_face_fill_and_post_clip_metrics() -> None:
 
         profile = ParcelProfile.resolve(
             ParcelContext(
-                style=area.style,
+                morphology=area.morphology,
                 posture=area.posture,
                 social=area.social,
                 density_demand=area.demand.density,
@@ -343,7 +343,7 @@ def test_spaced_village_and_estate_faces_keep_detached_green_gaps() -> None:
                     social=None,
                     density=0.35,
                     is_standalone=True,
-                    style=StreetStyle.ORGANIC_WEB,
+                    morphology=CityMorphology.ORGANIC_WEB,
                     population=180,
                 ),
             ),
@@ -356,7 +356,7 @@ def test_spaced_village_and_estate_faces_keep_detached_green_gaps() -> None:
                 _AreaSpec(
                     social=SocialCharacter.ESTATES,
                     density=0.32,
-                    style=StreetStyle.GROVE_WEAVING,
+                    morphology=CityMorphology.SYLVAN_GROVE,
                     population=240,
                 ),
             ),
@@ -386,16 +386,24 @@ def test_spaced_village_and_estate_faces_keep_detached_green_gaps() -> None:
         working = tuple(lot for lot in lots if lot.is_working_land)
         assert len(homesteads) >= 4, f"{label} should place multiple detached homesteads"
         homestead_coverage = sum(lot.area_m2() for lot in homesteads) / float(developable.area)
-        assert homestead_coverage < 0.55, (
-            f"{label} homestead coverage {homestead_coverage:.3f} should stay below 0.55"
-        )
+        if label == "village":
+            assert homestead_coverage < 0.55, (
+                f"{label} homestead coverage {homestead_coverage:.3f} should stay below 0.55"
+            )
+        else:
+            # Urban Estates districts partition closed blocks cleanly into large walled compound
+            # parcels (no dead empty voids between scattered boxes).
+            assert homestead_coverage >= 0.85
+            mean_lot_m2 = sum(lot.area_m2() for lot in homesteads) / max(1, len(homesteads))
+            assert mean_lot_m2 >= 650.0
 
-        # Verify positive green gap between detached homestead neighbors.
-        for i, lot_a in enumerate(homesteads):
-            for lot_b in homesteads[i + 1 :]:
-                if lot_a.geometry.distance(lot_b.geometry) < 0.5:
-                    msg = f"{label} detached homesteads should preserve green spacing"
-                    raise AssertionError(msg)
+        # Verify positive green gap between detached village homestead neighbors.
+        if label == "village":
+            for i, lot_a in enumerate(homesteads):
+                for lot_b in homesteads[i + 1 :]:
+                    if lot_a.geometry.distance(lot_b.geometry) < 0.5:
+                        msg = f"{label} detached homesteads should preserve green spacing"
+                        raise AssertionError(msg)
 
         if area.district_id is None:
             assert len(working) >= 1, "Standalone village should backfill interior working land"
@@ -421,7 +429,7 @@ def test_working_land_arable_strips_balks_farmstead_and_links() -> None:
             density=0.20,
             is_working_land=True,
             working_land_cover="arable",
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
         ),
     )
     # East-West road along the southern edge -> strips should elongate North-South (perpendicular!).
@@ -491,7 +499,7 @@ def test_working_land_single_field_farmstead_split_recomputes_entry() -> None:
             density=0.20,
             is_working_land=True,
             working_land_cover="pasture",
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
         ),
     )
     road = _link(
@@ -534,7 +542,7 @@ def test_working_land_contour_orientation_fallow_distance_and_unclamped_estates(
             density=0.20,
             is_working_land=True,
             working_land_cover="terraced",
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
         ),
     )
     # Far-flung single-field pasture > 1,000 m from the hill farmstead (small enough not to split
@@ -547,7 +555,7 @@ def test_working_land_contour_orientation_fallow_distance_and_unclamped_estates(
             density=0.20,
             is_working_land=True,
             working_land_cover="pasture",
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
         ),
     )
     distant_road = _link(
@@ -587,7 +595,7 @@ def test_working_land_contour_orientation_fallow_distance_and_unclamped_estates(
             density=0.20,
             is_working_land=True,
             working_land_cover="pasture",
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
         ),
     )
     huge_net = AccessNetwork(links=(distant_road,), areas=(huge_pasture,))
@@ -834,7 +842,7 @@ def test_working_land_with_none_cover_emits_working_uses_and_farmstead() -> None
             density=0.20,
             is_working_land=True,
             working_land_cover=None,
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
         ),
     )
     road = _link(
@@ -864,7 +872,7 @@ def test_working_land_south_of_road_orients_inward_into_parcel() -> None:
             density=0.20,
             is_working_land=True,
             working_land_cover="arable",
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
         ),
     )
     road = _link(
@@ -894,7 +902,7 @@ def test_shallow_field_farmstead_split_preserves_total_area() -> None:
             density=0.20,
             is_working_land=True,
             working_land_cover="pasture",
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
         ),
     )
     road = _link(
@@ -1026,7 +1034,7 @@ def test_standalone_rural_diffuse_gaps_deep_yards_and_working_land_backfill() ->
             social=None,
             density=0.28,
             is_standalone=True,
-            style=StreetStyle.ORGANIC_WEB,
+            morphology=CityMorphology.ORGANIC_WEB,
             population=95,
         ),
     )

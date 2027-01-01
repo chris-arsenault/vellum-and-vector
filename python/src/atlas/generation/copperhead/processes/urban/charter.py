@@ -7,6 +7,7 @@ from uuid import UUID
 
 import numpy as np
 import shapely as geo
+from scipy import ndimage as ndi
 from shapely import Point
 
 from atlas.generation.copperhead.arrays import XY, Mask, key
@@ -15,6 +16,14 @@ from atlas.generation.copperhead.catalogues.realms import PolityForm, WayKind
 from atlas.generation.copperhead.catalogues.resources.sources import SOURCES, Lode
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.settlements import SettlementRole, SiteSupports
+from atlas.generation.copperhead.catalogues.street.morphology import (
+    CityMorphology,
+    MorphologySite,
+    SiteBiophysics,
+    SiteCivics,
+    city_morphology_spec,
+    resolve_city_morphology,
+)
 from atlas.generation.copperhead.catalogues.urban.controls import CityProgramControls
 from atlas.generation.copperhead.catalogues.urban.districts import (
     ARID_OASIS_THRESHOLD,
@@ -43,6 +52,7 @@ from atlas.generation.copperhead.catalogues.urban.encounters import (
 from atlas.generation.copperhead.catalogues.urban.orders import (
     TYPICAL_CIVIC_GROUND,
     CivicGround,
+    CivicOrder,
     CivicOrderSpec,
     OrderPosture,
     civic_order_spec,
@@ -1275,13 +1285,109 @@ def derive_charter(
     for enc_cause in enc_pulls.causes[:3]:
         if enc_cause not in causes:
             causes.append(enc_cause)
+    morphology = _resolve_charter_morphology(
+        ground,
+        mask,
+        (order, posture, practised_crafts),
+        settlement.id,
+        seed,
+    )
+    causes.append(f"morphology {city_morphology_spec(morphology).name}")
     return CityCharter(
         settlement_id=settlement.id,
         civic_order=order,
         posture=posture,
         practised_crafts=practised_crafts,
         causes=tuple(causes),
+        morphology=morphology,
     )
+
+
+MORPHOLOGY_SHORE_REACH_M = 120.0
+ISLET_SLOPE_MIN = 0.09
+ISLET_MIN_COMPONENTS = 2
+VEIL_MORPHOLOGY_MIN = 0.35
+FIRST_TRAIT_CLAIM_MAX_DIV = 1.01
+DEFAULT_DISTRICT_HISTORY = DistrictHistory()
+
+
+def _resolve_charter_morphology(
+    ground: CityGround,
+    mask: Mask,
+    civic_pack: tuple[CivicOrder, OrderPosture, tuple[CityCraft, ...]],
+    settlement_id: UUID,
+    seed: int,
+) -> CityMorphology:
+    """Resolve the city's organizing `CityMorphology` from biophysical and civic evidence."""
+    order, posture, practised_crafts = civic_pack
+    dry_count = max(1, int(np.count_nonzero(mask)))
+    env = ground.environment
+    terr = ground.terrain
+    woodland = float(np.mean(env.woodland[mask])) if dry_count else 0.0
+    fungal = float(np.mean(env.fungal[mask])) if env.fungal is not None and dry_count else 0.0
+    aridity = float(np.mean(env.aridity[mask])) if dry_count else 0.0
+    wetness = float(np.mean(env.wetness[mask])) if dry_count else 0.0
+    slope = float(np.mean(terr.slope[mask])) if dry_count else 0.0
+    shore_share = (
+        float(np.mean(terr.water_distance_m[mask] <= MORPHOLOGY_SHORE_REACH_M))
+        if dry_count
+        else 0.0
+    )
+    sanctity = float(np.mean(ground.civic.sanctity[mask])) if dry_count else 0.0
+    raw_labeled, raw_count = ndi.label(mask)
+    labeled = np.asarray(raw_labeled, dtype=np.int32)
+    comp_count = int(raw_count)
+    min_islet_cells = max(12, dry_count // 40)
+    major_islets = (
+        sum(
+            1
+            for cid in range(1, comp_count + 1)
+            if int(np.count_nonzero(np.equal(labeled, cid))) >= min_islet_cells
+        )
+        if comp_count >= ISLET_MIN_COMPONENTS
+        else 0
+    )
+    scarp_water_pull = (
+        max(
+            (enc.intensity for enc in ground.encounters if enc.profile.anchors_walls),
+            default=0.0,
+        )
+        * unit(shore_share * 2.0)
+        * (1.0 if slope >= ISLET_SLOPE_MIN else 0.0)
+    )
+    islet_share = unit(
+        0.75 * min(1.0, max(0, major_islets - 1) / 3.0)
+        + 0.25 * shore_share * float(np.mean(terr.slope[mask] >= ISLET_SLOPE_MIN))
+        if major_islets >= ISLET_MIN_COMPONENTS
+        else 0.0
+    )
+    crafts = tuple(item.craft for item in practised_crafts)
+    has_veil = (
+        Craft.VEIL in crafts
+        or ground.craft_strength(Craft.VEIL, dry_ground_core(ground)) >= VEIL_MORPHOLOGY_MIN
+    )
+    site = MorphologySite(
+        biophysics=SiteBiophysics(
+            woodland=unit(woodland),
+            fungal=unit(fungal),
+            aridity=unit(aridity),
+            wetness=unit(wetness),
+            shore_share=unit(shore_share),
+            slope=max(0.0, slope),
+            islet_share=islet_share,
+            waterfall_pull=unit(scarp_water_pull),
+        ),
+        civics=SiteCivics(
+            civic_order=order,
+            posture=posture,
+            sanctity=unit(sanctity),
+            practised_crafts=crafts,
+            hallowed_interior=sanctity >= SANCTITY_STRONG_THRESHOLD,
+            glacier_regime=ground.glacier_regime(),
+            has_veil=has_veil,
+        ),
+    )
+    return resolve_city_morphology(_seed_u64(seed), key(settlement_id, "city-morphology"), site)
 
 
 def _order_cause_text(
@@ -1654,6 +1760,7 @@ def _select_district_traits(
     evidence: list[_TraitEvidence],
     district_uid: int,
     seed: int,
+    history: DistrictHistory = DEFAULT_DISTRICT_HISTORY,
 ) -> tuple[tuple[DistrictTrait, ...], list[str]]:
     if not evidence:
         return (DistrictTrait.ORDINARY,), []
@@ -1670,13 +1777,21 @@ def _select_district_traits(
     for idx, item in enumerate(ordered):
         if item.trait in seen or len(chosen) >= MAX_REASONABLE_TRAIT_LOAD:
             continue
+        repeat_div = history.trait_repeat_divisor(item.trait)
+        is_first_claim = repeat_div <= FIRST_TRAIT_CLAIM_MAX_DIV
         is_historic = item.trait in HISTORIC_CITY_TRAITS
         is_hallowed = (
             item.trait is DistrictTrait.HALLOWED_SANCTUARY
             and item.strength >= SANCTITY_STRONG_THRESHOLD
         )
-        strong_auto = not is_historic and (is_hallowed or item.strength >= TRAIT_STRONG_THRESHOLD)
-        penalty = 1.0 + TRAIT_DIMINISHING_STEP * len(chosen)
+        # Only allow automatic strong-trait claiming on the first district with peak evidence;
+        # subsequent wards face steep city-wide repetition decay so traits stay local & varied.
+        strong_auto = (
+            is_first_claim
+            and not is_historic
+            and (is_hallowed or item.strength >= TRAIT_STRONG_THRESHOLD)
+        )
+        penalty = (1.0 + TRAIT_DIMINISHING_STEP * len(chosen)) * repeat_div
         prob = (
             item.strength * HISTORIC_TRAIT_PROB_SCALE / penalty
             if is_historic
@@ -1801,14 +1916,17 @@ def characterize_district(
         )
         for role, weight in district_ground.role_scores()
     }
+    role = ranked(_seed_u64(seed), "urban.district_role", [(district_uid, role_options)])[0][0]
     social_options = {
         key(0, social.value): (
             social,
-            fpow(max(0.0, weight * w_socials.get(social, 1.0)), SOCIAL_WEIGHT_POWER),
+            fpow(
+                max(0.0, weight * w_socials.get(social, 1.0)),
+                SOCIAL_WEIGHT_POWER,
+            ),
         )
-        for social, weight in district_ground.social_scores()
+        for social, weight in district_ground.social_scores(role)
     }
-    role = ranked(_seed_u64(seed), "urban.district_role", [(district_uid, role_options)])[0][0]
     social = ranked(_seed_u64(seed), "urban.district_social", [(district_uid, social_options)])[0][
         0
     ]
@@ -1817,7 +1935,7 @@ def characterize_district(
     evidence.extend(_collect_environment_traits(context, site, climate, center, local_pulls))
     evidence.extend(_collect_historic_traits(context, site, center, core, local_pulls))
     evidence.extend(w_traits)
-    traits, trait_causes = _select_district_traits(evidence, district_uid, seed)
+    traits, trait_causes = _select_district_traits(evidence, district_uid, seed, history)
 
     mix = DistrictMix(role=role, social=social, traits=traits)
     composed = Demand.compose(mix, charter, ground.demand_site(center), controls)
