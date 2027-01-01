@@ -285,7 +285,6 @@ class TradeSpec:
 
 
 _QUAYSIDE: tuple[tuple[CityMorphology, float], ...] = ((CityMorphology.CANAL_ARCHIPELAGO, 1.8),)
-_YARDSIDE: tuple[tuple[CityMorphology, float], ...] = ()
 _HALLOWED: tuple[tuple[DistrictTrait, float], ...] = ((DistrictTrait.HALLOWED_SANCTUARY, 1.6),)
 
 # Compact table of all 22 trade specialties (15 mundane + 7 magic crafts).
@@ -314,7 +313,7 @@ _TRADE_ROWS: tuple[
         (-0.06, 0.0, 0.70, 0.34, 1.15),
         None,
         ("ore", "craft"),
-        _YARDSIDE,
+        (),
         (),
         (1.0, 1.0),
     ),
@@ -379,7 +378,7 @@ _TRADE_ROWS: tuple[
         (-0.04, 0.0, 0.52, 0.36, 1.20),
         None,
         ("ore", "craft"),
-        _YARDSIDE,
+        (),
         (),
         (1.0, 1.0),
     ),
@@ -509,7 +508,7 @@ _TRADE_ROWS: tuple[
         (0.06, 0.15, 0.85, 0.30, 1.35),
         Craft.FIRE,
         ("ore", "craft"),
-        _YARDSIDE,
+        (),
         (),
         (1.0, 1.0),
     ),

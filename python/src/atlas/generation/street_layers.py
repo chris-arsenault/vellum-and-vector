@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from uuid import UUID
 
+from shapely import Point
+
 from atlas.contracts import Record
 from atlas.generation.copperhead.arrays import identity
 from atlas.generation.copperhead.catalogues.street.holdings import HoldingUse, holding_use_spec
@@ -22,6 +24,8 @@ from atlas.generation.copperhead.products.street import (
     Millrace,
     Neighborhood,
     OpenSquare,
+    ParkFeature,
+    ParkReserve,
     Premises,
     StreetCrossing,
     StreetLink,
@@ -264,8 +268,46 @@ def _canal_mark(canal: CanalBasin) -> Mark:
     )
 
 
+def _park_mark(park: ParkReserve) -> Mark:
+    attrs: Record = {
+        "publicSurface": "grass",
+        "parkForm": park.park_form.value,
+        "name": park.name,
+        "nameStatus": "named" if park.name else "label",
+    }
+    return Mark(
+        park.id,
+        "plots",
+        "park",
+        "Open spaces",
+        park.geometry,
+        attrs,
+        links=(("Settlement", park.settlement_id),),
+        name=park.name,
+    )
+
+
+def _park_object_mark(obj: ParkFeature) -> Mark:
+    attrs: Record = {
+        "park": str(obj.park_id),
+        "nameStatus": "named" if obj.name else "label",
+    }
+    return Mark(
+        obj.id,
+        "objects",
+        obj.kind,
+        obj.group,
+        Point(obj.point[0], obj.point[1]),
+        attrs,
+        links=(("Part of", obj.park_id),),
+        name=obj.name,
+    )
+
+
 def _network_marks(network: AccessNetwork, areas_by_id: dict[UUID, Neighborhood]) -> Iterator[Mark]:
     link_ids = frozenset(link.id for link in network.links)
+    for park in network.parks:
+        yield _park_mark(park)
     for canal in network.carved_waters:
         yield _canal_mark(canal)
     for link in network.links:
@@ -274,6 +316,8 @@ def _network_marks(network: AccessNetwork, areas_by_id: dict[UUID, Neighborhood]
         yield _crossing_mark(crossing, link_ids)
     for sq in network.squares:
         yield _square_mark(sq, areas_by_id)
+    for obj in network.park_objects:
+        yield _park_object_mark(obj)
 
 
 def _works_marks(works: LocalWorks) -> Iterator[Mark]:

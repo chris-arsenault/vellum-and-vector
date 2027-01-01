@@ -16,6 +16,7 @@ from uuid import UUID
 import atlas_native
 import numpy as np
 import shapely as geo
+from scipy import ndimage as ndi
 from shapely import LineString, Point, Polygon
 
 from atlas.generation.copperhead.arrays import XY, Field, buffer, identity, key
@@ -29,6 +30,7 @@ from atlas.generation.copperhead.catalogues.street.morphology import (
     GrainProfile,
     SquareForm,
     city_morphology_spec,
+    grid_axis_angle,
 )
 from atlas.generation.copperhead.catalogues.street.tiers import (
     BRIDGE_MAX_SPAN_M,
@@ -43,10 +45,7 @@ from atlas.generation.copperhead.catalogues.street.tiers import (
     carriageway_width,
     street_tier_spec,
 )
-from atlas.generation.copperhead.catalogues.urban.districts import (
-    DistrictTrait,
-    district_trait_spec,
-)
+from atlas.generation.copperhead.catalogues.urban.districts import DistrictTrait
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.grid import Grid
@@ -84,6 +83,7 @@ from .network import (
     plan_steep_connector,
     size_network_hierarchy,
 )
+from .parks import realize_park_interiors
 from .rural import (
     RuralEnvironmentSignals,
     RuralGroundFeatures,
@@ -94,9 +94,7 @@ from .rural import (
 )
 from .substrates import (
     build_node_and_span_area,
-    build_wall_scar_corridors,
     carve_archipelago_canals,
-    carve_trait_conduits,
 )
 
 # Native kernel mask & flag constants (must match `python/native/src/streets.rs`).
@@ -131,18 +129,17 @@ STANDALONE_ROAD_RIBBON_BOOST = 0.22
 STANDALONE_ROAD_RIBBON_WIDTH_M = 62.0
 STANDALONE_ROAD_RIBBON_REACH_MULT = 1.9
 STANDALONE_ANCHOR_MAX_DIST_M = 1e5
-RURAL_VILLAGE_POP_SCALE = 8_000.0
 HALLOWED_GATE_CORRIDOR_M = 34.0
 MIN_LINKS_BUDGET = 40
 STANDALONE_MIN_LINKS_BUDGET = 16
 STANDALONE_MAX_LINKS_BUDGET = 60
 WORKING_MIN_LINKS_BUDGET = 12
 DEFAULT_MAX_DEPTH = 24
-INTERIOR_SEED_MAX_SPACING_M = 195.0
-TRAIT_ANCHOR_PRIORITY = 0.50
-TRAIT_ANCHOR_AREA_PER_SITE_HA = 38.0
-TRAIT_ANCHOR_MAX_PER_TRAIT = 6
-TRAIT_RADIUS_BOOST = 1.25
+INTERIOR_SEED_MAX_SPACING_M = 165.0
+INTERIOR_STEEP_LANE_SLOPE = 0.13
+ORGANIC_SEED_ORDER_THRESHOLD = 0.52
+ORGANIC_Y_FORK_LEFT = 2.15
+ORGANIC_Y_FORK_RIGHT = 2.05
 WORKING_MAX_DEPTH = 6
 QUAY_FREIGHT_SQUARE_MIN = 0.65
 QUAY_FREIGHT_SEED_MIN = 0.55
@@ -157,7 +154,6 @@ FALLBACK_VOICE_PROFILE = "english"
 MIN_POLYLINE_POINTS = 2
 MIN_SQUARE_RING_VERTS = 4
 MIN_CROSSING_SPAN_M = 0.1
-SQUARE_INTERIOR_INSET_SHARE = 0.60
 MIN_WATER_RASTER_STEP_SHARE = 0.55
 SQUARE_PROPENSITY_THRESHOLD = 0.30
 STEEP_CONNECTOR_MAX_DIST_M = 280.0
@@ -638,7 +634,6 @@ def _resolve_area_plans(
     seed: int,
 ) -> tuple[_AreaPlan, ...]:
     """Resolve continuous `GrainProfile` and local site signals for every neighborhood."""
-    _ = seed
     plans: list[_AreaPlan] = []
     for area_item in ground.areas:
         site = field.site_signals(
@@ -679,7 +674,12 @@ def _resolve_area_plans(
             rep = updated.geometry.representative_point()
         center = (float(rep.x), float(rep.y))
         anchor_ang, _ = field.anchor_at(center)
-        base_angle = updated.ley_axis_rad if updated.ley_axis_rad is not None else anchor_ang
+        if updated.ley_axis_rad is not None:
+            base_angle = updated.ley_axis_rad
+        elif spec.is_axial_grid and not updated.is_standalone:
+            base_angle = grid_axis_angle(updated.settlement_id, seed)
+        else:
+            base_angle = anchor_ang
         has_wall = _wonder_has_boundary_wall(updated, ground)
         plans.append(_AreaPlan(updated, grain, center, base_angle, has_boundary_wall=has_wall))
     return tuple(plans)
@@ -1097,108 +1097,6 @@ def _wonder_square_candidates(
     ]
 
 
-def _trait_anchor_form(surface: str, *, carves_conduit: bool) -> SquareForm:
-    if carves_conduit:
-        return SquareForm.QUAY_APRON
-    if surface == "green":
-        return SquareForm.GROVE_CLEARING
-    if surface == "ruins":
-        return SquareForm.IRREGULAR_GREEN
-    return SquareForm.FORMAL_RECT
-
-
-def _trait_anchor_points(
-    plan: _AreaPlan,
-    trait: DistrictTrait,
-    gate_points: Sequence[XY],
-    count: int,
-    seed: int,
-) -> list[XY]:
-    """Select well-spaced dry interior anchor sites for a district trait."""
-    phys = district_trait_spec(trait).physical
-    if phys.leaves_wall_scar and gate_points:
-        return list(gate_points[:TRAIT_ANCHOR_MAX_PER_TRAIT])
-    a = plan.area
-    minx, miny, maxx, maxy = a.geometry.bounds
-    span_x = max(40.0, maxx - minx)
-    span_y = max(40.0, maxy - miny)
-    attempts = max(12, count * 6)
-    draws = keyed(
-        seed,
-        "street.trait.anchor",
-        [key(a.id, f"{trait.value}/{slot}") for slot in range(attempts)],
-        2,
-    )
-    min_sep = max(135.0, plan.grain.square_radius_m * 5.0)
-    focal_clear = max(135.0, plan.grain.square_radius_m * 5.0)
-    chosen: list[XY] = []
-    geo.prepare(a.geometry)
-    for attempt in range(attempts):
-        if len(chosen) >= count:
-            break
-        px = minx + (0.12 + 0.76 * float(draws.item(attempt, 0))) * span_x
-        py = miny + (0.12 + 0.76 * float(draws.item(attempt, 1))) * span_y
-        if not bool(a.geometry.contains(Point(px, py))):
-            continue
-        if hypot(px - plan.center[0], py - plan.center[1]) < focal_clear:
-            continue
-        if any(hypot(px - ox, py - oy) < min_sep for ox, oy in chosen):
-            continue
-        chosen.append((px, py))
-    if not chosen and bool(a.geometry.contains(Point(plan.center[0], plan.center[1]))):
-        chosen.append(plan.center)
-    return chosen
-
-
-def _trait_physical_squares(
-    plan: _AreaPlan,
-    field: StreetField,
-    blocked: Geometry,
-    seed: int,
-    gate_points: Sequence[XY] = (),
-) -> list[SquareCandidate]:
-    """Emit scaled physical courts, ruin yards, sanctuaries, basins & clearings for traits."""
-    a = plan.area
-    out: list[SquareCandidate] = []
-    traits = [t for t in a.traits if t is not DistrictTrait.ORDINARY]
-    if not traits:
-        return out
-    area_ha = max(1.0, float(a.geometry.area) / 1e4)
-    per_trait = max(
-        1,
-        min(TRAIT_ANCHOR_MAX_PER_TRAIT, round(sqrt(area_ha / TRAIT_ANCHOR_AREA_PER_SITE_HA))),
-    )
-    for trait in traits[:2]:
-        spec = district_trait_spec(trait)
-        phys = spec.physical
-        if phys.radius_scale <= 0.0 or not phys.feature_cause:
-            continue
-        form = _trait_anchor_form(phys.surface, carves_conduit=phys.carves_conduit)
-        radius_m = max(14.0, plan.grain.square_radius_m * phys.radius_scale * TRAIT_RADIUS_BOOST)
-        sites = _trait_anchor_points(plan, trait, gate_points, per_trait, seed)
-        for s_idx, cand in enumerate(sites):
-            if not blocked.is_empty and bool(blocked.contains(Point(cand[0], cand[1]))):
-                continue
-            out.append(
-                SquareCandidate(
-                    id=identity(a.id, f"square.trait/{trait.value}/{s_idx}"),
-                    area_id=a.id,
-                    settlement_id=a.settlement_id,
-                    district_id=a.district_id,
-                    center=cand,
-                    radius_m=radius_m,
-                    bearing=_square_bearing(form, cand, plan.base_angle, field),
-                    form=form,
-                    priority=TRAIT_ANCHOR_PRIORITY,
-                    label=spec.name,
-                    cause=phys.feature_cause,
-                    area_clip=a.geometry,
-                    surface_override=None if form is SquareForm.GROVE_CLEARING else phys.surface,
-                )
-            )
-    return out
-
-
 def _style_specific_squares(
     plan: _AreaPlan,
     ground: StreetContext,
@@ -1231,21 +1129,19 @@ def _district_square_candidates(
     plan: _AreaPlan,
     ground: StreetContext,
     field: StreetField,
-    blocked_and_gates: tuple[Geometry, Sequence[XY]],
+    blocked: Geometry,
     seed: int,
 ) -> list[SquareCandidate]:
-    """Emit morphology- and trait-driven open-space candidates for one city district."""
-    blocked, gate_points = blocked_and_gates
-    trait_cands = _trait_physical_squares(plan, field, blocked, seed, gate_points)
+    """Emit morphology-driven open-space candidates anchored to real district convergence sites."""
     special = _style_specific_squares(plan, ground, field, blocked, seed)
     if special is not None:
-        return [*special, *trait_cands]
+        return special
 
     a = plan.area
     spec = city_morphology_spec(a.morphology)
     style_space = spec.open_space
     if style_space.square_propensity < SQUARE_PROPENSITY_THRESHOLD:
-        return trait_cands
+        return []
     local_focals = [
         f
         for f in ground.hotspots
@@ -1263,7 +1159,7 @@ def _district_square_candidates(
             )
         ]
     sq_form = spec.square_form_for(a.fields)
-    base_cands = [
+    return [
         SquareCandidate(
             id=identity(focal.id, f"square/{a.id}"),
             area_id=a.id,
@@ -1279,7 +1175,6 @@ def _district_square_candidates(
         )
         for focal in local_focals[:2]
     ]
-    return [*base_cands, *trait_cands]
 
 
 def _square_candidates_for_plans(
@@ -1287,13 +1182,11 @@ def _square_candidates_for_plans(
     ground: StreetContext,
     field: StreetField,
     seed: int,
-    wall_scar_gates: dict[UUID, list[XY]] | None = None,
 ) -> list[SquareCandidate]:
     """Assemble style-specific squares, village greens and hallowed-sanctuary plazas."""
     candidates: list[SquareCandidate] = []
     blocked_geoms: list[Geometry] = [*ground.reserved, *(w.geometry for w in ground.waters)]
     blocked = union(blocked_geoms) if blocked_geoms else Polygon()
-    gate_map = wall_scar_gates or {}
 
     for plan in plans:
         a = plan.area
@@ -1304,11 +1197,7 @@ def _square_candidates_for_plans(
             if green is not None:
                 candidates.append(green)
             continue
-        candidates.extend(
-            _district_square_candidates(
-                plan, ground, field, (blocked, gate_map.get(plan.area_id, ())), seed
-            )
-        )
+        candidates.extend(_district_square_candidates(plan, ground, field, blocked, seed))
 
     for idx, zone in enumerate(ground.hallowed_zones):
         rep = zone.geometry.representative_point()
@@ -2258,10 +2147,6 @@ def _collect_seeds_for_area(
         plan.geometry.buffer(plan.grain.block_span_m).covers(Point(focal[0], focal[1]))
     ):
         seeds.extend(_radial_hub_seeds(plan, focal, local_squares, grid, allowed_mask))
-    if not a.is_standalone and not a.is_working_land:
-        seeds.extend(
-            _interior_coverage_seeds(plan, (grid, allowed_mask, major_angle), seeds, base_tier)
-        )
     seeds.extend(_corridor_and_square_seeds(plan, field, major_angle, local_squares, fixed_records))
     seeds.extend(_waterfront_seeds(plan, ground, field, base_tier))
     seeds.extend(
@@ -2269,47 +2154,94 @@ def _collect_seeds_for_area(
             plan, focal, ground, (grid, allowed_mask, major_angle), (base_tier, lane_tier)
         )
     )
+    if not a.is_standalone and not a.is_working_land:
+        seeds.extend(
+            _interior_coverage_seeds(
+                plan,
+                field,
+                (grid, allowed_mask, major_angle),
+                seeds,
+                (base_tier, lane_tier),
+            )
+        )
     return tuple(seeds)
 
 
 def _interior_coverage_seeds(
     plan: _AreaPlan,
+    field: StreetField,
     grid_mask_angle: tuple[Grid, np.ndarray[tuple[int, int], np.dtype[np.uint8]], Field],
     existing: Sequence[SeedRow],
-    base_tier: float,
+    tiers: tuple[float, float],
 ) -> list[SeedRow]:
-    """Place evenly spaced collector seeds across dry interior ward ground lacking nearby seeds."""
+    """Seed every unreached dry interior pocket (using `LANE` on steep slopes > 13%)."""
     grid, allowed_mask, major_angle = grid_mask_angle
-    spacing = max(95.0, min(INTERIOR_SEED_MAX_SPACING_M, plan.grain.collector_span_m * 1.70))
-    minx, miny, maxx, maxy = plan.geometry.bounds
+    base_tier, lane_tier = tiers
+    spacing = max(85.0, min(INTERIOR_SEED_MAX_SPACING_M, plan.grain.collector_span_m * 1.45))
+    dry_cells: np.ndarray[tuple[int, int], np.dtype[np.bool_]] = np.asarray(
+        np.equal(allowed_mask, MASK_DRY), dtype=np.bool_
+    )
+    if not bool(np.any(dry_cells)):
+        return []
+    xx, yy = grid.points()
     geo.prepare(plan.geometry)
+    in_ward: np.ndarray[tuple[int, int], np.dtype[np.bool_]] = np.asarray(
+        np.logical_and(
+            dry_cells, np.asarray(geo.contains_xy(plan.geometry, xx, yy), dtype=np.bool_)
+        ),
+        dtype=np.bool_,
+    )
+    if not bool(np.any(in_ward)):
+        return []
     known: list[XY] = [(row[0], row[1]) for row in existing]
     extra: list[SeedRow] = []
-    nx = max(1, int((maxx - minx) / spacing))
-    ny = max(1, int((maxy - miny) / spacing))
-    for iy in range(ny):
-        for ix in range(nx):
-            cx = minx + (ix + 0.5) * (maxx - minx) / nx
-            cy = miny + (iy + 0.5) * (maxy - miny) / ny
-            if not bool(plan.geometry.contains(Point(cx, cy))):
-                continue
-            if any(hypot(cx - kx, cy - ky) < 0.88 * spacing for kx, ky in known):
-                continue
-            pt = _nearest_dry_seed(grid, allowed_mask, (cx, cy))
-            if pt is None:
-                continue
-            if any(hypot(pt[0] - kx, pt[1] - ky) < 0.72 * spacing for kx, ky in known):
-                continue
-            ang = _sample_angle(grid.x, grid.y, grid.step, major_angle, pt)
+    seed_mask: np.ndarray[tuple[int, int], np.dtype[np.bool_]] = np.zeros(
+        in_ward.shape, dtype=np.bool_
+    )
+    x0_val = float(grid.x.item(0))
+    y0_val = float(grid.y.item(0))
+    nx_last = len(grid.x) - 1
+    ny_last = len(grid.y) - 1
+    for kx, ky in known:
+        c = max(0, min(nx_last, round((kx - x0_val) / grid.step)))
+        r = max(0, min(ny_last, round((ky - y0_val) / grid.step)))
+        seed_mask[r, c] = True
+    max_extra = max(8, int(float(plan.geometry.area) / (spacing * spacing)) * 2)
+    for _ in range(max_extra):
+        if bool(np.any(seed_mask)):
+            dist_raw = ndi.distance_transform_edt(np.logical_not(seed_mask))
+            dist_m: Field = np.asarray(dist_raw, dtype=np.float64) * grid.step
+            cand_dist: Field = np.asarray(np.where(in_ward, dist_m, -1.0), dtype=np.float64)
+            best_flat = int(np.argmax(cand_dist))
+            best_d = float(cand_dist.reshape(-1).item(best_flat))
+            if best_d < spacing * 0.85:
+                break
+        else:
+            dry_flat = np.flatnonzero(in_ward.reshape(-1))
+            best_flat = int(dry_flat.item(len(dry_flat) // 2))
+        row, col = divmod(best_flat, len(grid.x))
+        pt = (float(grid.x.item(col)), float(grid.y.item(row)))
+        seed_mask[row, col] = True
+        ang = _sample_angle(grid.x, grid.y, grid.step, major_angle, pt)
+        slope = field.slope_at(pt)
+        tier = lane_tier if slope > INTERIOR_STEEP_LANE_SLOPE else base_tier
+        if plan.grain.effective_order >= ORGANIC_SEED_ORDER_THRESHOLD:
             extra.extend(
                 (
-                    (pt[0], pt[1], ang, 0.0, base_tier, 1.0),
-                    (pt[0], pt[1], ang + pi, 0.0, base_tier, -1.0),
-                    (pt[0], pt[1], ang + 0.5 * pi, 1.0, base_tier, 1.0),
-                    (pt[0], pt[1], ang - 0.5 * pi, 1.0, base_tier, -1.0),
+                    (pt[0], pt[1], ang, 0.0, tier, 1.0),
+                    (pt[0], pt[1], ang + pi, 0.0, tier, -1.0),
+                    (pt[0], pt[1], ang + 0.5 * pi, 1.0, lane_tier, 1.0),
+                    (pt[0], pt[1], ang - 0.5 * pi, 1.0, lane_tier, -1.0),
                 )
             )
-            known.append(pt)
+        else:
+            extra.extend(
+                (
+                    (pt[0], pt[1], ang, 0.0, tier, 1.0),
+                    (pt[0], pt[1], ang + ORGANIC_Y_FORK_LEFT, 1.0, lane_tier, 1.0),
+                    (pt[0], pt[1], ang - ORGANIC_Y_FORK_RIGHT, 1.0, lane_tier, -1.0),
+                )
+            )
     return extra
 
 
@@ -3036,21 +2968,6 @@ def _carve_archipelago_waters(
                     is_carved=False,
                 )
             )
-    for plan in plans:
-        if plan.area.settlement_id in by_city:
-            continue
-        for basin in carve_trait_conduits(plan.area, urban_ground, field, seed):
-            extra_canals.append(basin)
-            extra_water_bodies.append(
-                WaterBody(
-                    id=basin.id,
-                    geometry=basin.geometry,
-                    width_m=basin.width_m,
-                    bridgeable=True,
-                    fordable=False,
-                    is_carved=False,
-                )
-            )
     if not extra_water_bodies:
         return urban_ground, field, ()
     gx, gy = field.grid.points()
@@ -3067,29 +2984,6 @@ def _carve_archipelago_waters(
         carved_waters=(*urban_ground.carved_waters, *extra_canals),
     )
     return updated, StreetField.build(updated, seed), tuple(extra_canals)
-
-
-def _inject_trait_wall_scars(
-    plans: Sequence[_AreaPlan],
-    urban_ground: StreetContext,
-    controls: StreetLayoutControls,
-    seed: int,
-) -> tuple[StreetContext, dict[UUID, list[XY]]]:
-    """Inject curved `outgrown-wall` boulevard corridors and collect their gatehouse plaza sites."""
-    extra_corridors: list[StreetCorridor] = []
-    gates_by_area: dict[UUID, list[XY]] = {}
-    for plan in plans:
-        corridors, gates = build_wall_scar_corridors(plan.area, urban_ground, controls, seed)
-        if corridors:
-            extra_corridors.extend(corridors)
-        if gates:
-            gates_by_area[plan.area_id] = gates
-    if not extra_corridors:
-        return urban_ground, gates_by_area
-    updated = replace(
-        urban_ground, fixed_corridors=(*urban_ground.fixed_corridors, *extra_corridors)
-    )
-    return updated, gates_by_area
 
 
 def _realize_span_areas(
@@ -3233,7 +3127,6 @@ def _run_urban_access_network(
     field = StreetField.build(urban_ground, seed)
     plans = _resolve_area_plans(urban_ground, field, controls, seed)
     urban_ground, field, extra_canals = _carve_archipelago_waters(plans, urban_ground, field, seed)
-    urban_ground, wall_scar_gates = _inject_trait_wall_scars(plans, urban_ground, controls, seed)
 
     ground_plans = tuple(
         p for p in plans if not city_morphology_spec(p.area.morphology).is_node_and_span
@@ -3242,7 +3135,7 @@ def _run_urban_access_network(
     formed_squares = build_convergence_squares(
         urban_ground,
         field,
-        _square_candidates_for_plans(ground_plans, urban_ground, field, seed, wall_scar_gates),
+        _square_candidates_for_plans(ground_plans, urban_ground, field, seed),
         seed,
     )
     acc = _grow_ground_areas(
@@ -3316,12 +3209,13 @@ def generate_access_network(
     resolved_areas = tuple(resolved_by_id.get(a.id, a) for a in ground.areas)
     all_links = (*urban_links, *rural.links)
     all_squares = (*urban_squares, *rural.squares)
+    park_res = realize_park_interiors(ground.parks, all_links, seed)
     named_links, named_squares = _name_streets_and_squares(
-        all_links,
-        all_squares,
+        (*all_links, *park_res.links),
+        (*all_squares, *park_res.squares),
         resolved_areas,
         seed,
-        preserved_square_ids=rural.square_ids,
+        preserved_square_ids=rural.square_ids | frozenset(sq.id for sq in park_res.squares),
     )
 
     return AccessNetwork(
@@ -3331,10 +3225,16 @@ def generate_access_network(
         squares=named_squares,
         areas=resolved_areas,
         reserved=ground.reserved,
-        water=(*(w.geometry for w in ground.waters), *(c.geometry for c in extra_canals)),
+        water=(
+            *(w.geometry for w in ground.waters),
+            *(c.geometry for c in extra_canals),
+            *(p.geometry for p in park_res.ponds),
+        ),
         approaches=(*urban_approaches, *rural.approaches),
-        carved_waters=(*ground.carved_waters, *extra_canals),
+        carved_waters=(*ground.carved_waters, *extra_canals, *park_res.ponds),
         platforms=span_platforms,
+        parks=ground.parks,
+        park_objects=park_res.objects,
         precomputed_holdings=(*span_holdings, *rural.holdings),
         precomputed_area_ids=span_area_ids | rural.area_ids,
     )

@@ -42,6 +42,7 @@ from atlas.generation.copperhead.catalogues.street.controls import (
 )
 from atlas.generation.copperhead.catalogues.street.morphology import (
     CityMorphology,
+    ParkForm,
     SquareForm,
     UrbanFieldPoint,
     city_morphology_spec,
@@ -132,6 +133,7 @@ from atlas.generation.copperhead.products.street import (
     LocalGrading,
     Neighborhood,
     OpenSquare,
+    ParkReserve,
     RoadGradeProfile,
     StreetCrossing,
     StreetLink,
@@ -2157,58 +2159,120 @@ def test_v2_style_specific_open_spaces_radial_grove_quay_and_terrace() -> None:
     assert max(ys) - min(ys) > 360.0
 
 
-def test_trait_physical_wall_scar_conduit_and_surfaces() -> None:
-    """TraitPhysical emits wall-scar boulevards, spring conduits, ruins, and sanctuary closes."""
+def test_trait_fabric_modulates_network_without_clipart_stamps() -> None:
+    """DistrictTraits shape urban fabric continuously without floating clipart conduits or blobs."""
     grid = _make_grid(640.0, 8.0)
     flat_terrain = _make_terrain(grid)
     magic = _make_magic(grid)
     sel_box = box(0.0, 0.0, 640.0, 640.0)
 
-    scar_ward = _make_neighborhood(
-        "wall_scar_ward",
-        box(40.0, 40.0, 600.0, 600.0),
-        _NeighborhoodOpts(
-            density=0.72,
-            morphology=CityMorphology.ORGANIC_WEB,
-            traits=(DistrictTrait.OLD_WALL, DistrictTrait.RUINS),
-        ),
-    )
-    scar_net = generate_access_network(
-        StreetContext(
-            selection_bounds=(0.0, 0.0, 640.0, 640.0),
-            selection_geometry=sel_box,
-            terrain=flat_terrain,
-            magic=magic,
-            areas=(scar_ward,),
-        ),
-        StreetLayoutControls(order=0.50, density=0.65),
-        TEST_SEED,
-    )
-    assert any(lk.kind is StreetKind.PRINCIPAL for lk in scar_net.links)
-    assert any(sq.public_surface == "ruins" for sq in scar_net.squares)
+    for traits in (
+        (DistrictTrait.OLD_WALL, DistrictTrait.RUINS),
+        (DistrictTrait.SPRING, DistrictTrait.HALLOWED_SANCTUARY),
+        (DistrictTrait.OASIS_CANAL, DistrictTrait.FIRE_HEARTH),
+    ):
+        ward = _make_neighborhood(
+            f"trait_{traits[0].value}",
+            box(40.0, 40.0, 600.0, 600.0),
+            _NeighborhoodOpts(
+                density=0.70,
+                morphology=CityMorphology.IMPERIAL_GRID,
+                traits=traits,
+            ),
+        )
+        net = generate_access_network(
+            StreetContext(
+                selection_bounds=(0.0, 0.0, 640.0, 640.0),
+                selection_geometry=sel_box,
+                terrain=flat_terrain,
+                magic=magic,
+                areas=(ward,),
+            ),
+            StreetLayoutControls(order=0.65, density=0.65),
+            TEST_SEED,
+        )
+        assert len(net.links) >= 20
+        assert len(net.carved_waters) == 0
+        assert all(sq.public_surface in ("paving", "turf", "green") for sq in net.squares)
 
-    conduit_ward = _make_neighborhood(
-        "spring_sanctuary_ward",
+
+def test_park_reserve_realizes_trails_clearing_pond_and_trees() -> None:
+    """Inherited M5 WorkKind.PARK produces real M6 footpaths, clearing, pond and plantings."""
+    grid = _make_grid(640.0, 8.0)
+    flat_terrain = _make_terrain(grid)
+    magic = _make_magic(grid)
+    sel_box = box(0.0, 0.0, 640.0, 640.0)
+    park_poly = box(220.0, 220.0, 420.0, 420.0)
+    ward = _make_neighborhood(
+        "park_ward",
         box(40.0, 40.0, 600.0, 600.0),
-        _NeighborhoodOpts(
-            density=0.70,
-            morphology=CityMorphology.IMPERIAL_GRID,
-            traits=(DistrictTrait.SPRING, DistrictTrait.HALLOWED_SANCTUARY),
-        ),
+        _NeighborhoodOpts(density=0.68, morphology=CityMorphology.IMPERIAL_GRID),
     )
-    conduit_net = generate_access_network(
+    park = ParkReserve(
+        id=identity(TEST_SEED, "test_park"),
+        settlement_id=ward.settlement_id,
+        name="Emerald Square",
+        geometry=park_poly,
+        park_form=ParkForm.GRID_SQUARE,
+    )
+    net = generate_access_network(
         StreetContext(
             selection_bounds=(0.0, 0.0, 640.0, 640.0),
             selection_geometry=sel_box,
             terrain=flat_terrain,
             magic=magic,
-            areas=(conduit_ward,),
+            areas=(ward,),
+            reserved=(park_poly,),
+            parks=(park,),
         ),
-        StreetLayoutControls(order=0.65, density=0.65),
+        StreetLayoutControls(order=0.70, density=0.65),
         TEST_SEED,
     )
-    assert len(conduit_net.carved_waters) >= 1
-    assert any(sq.public_surface == "sanctuary" for sq in conduit_net.squares)
+    assert len(net.parks) == 1
+    assert any(lk.kind is StreetKind.TRACK and lk.area_id == park.id for lk in net.links)
+    assert any(sq.cause == "park-clearing" for sq in net.squares)
+    assert any(basin.area_id == park.id for basin in net.carved_waters)
+    assert any(obj.kind == "fountain" for obj in net.park_objects)
+    assert sum(1 for obj in net.park_objects if obj.kind == "tree") >= 8
+
+
+def test_steep_hillside_steps_street_down_to_lanes_and_covers_ward() -> None:
+    """Sloped wards above TIER_STREET max grade (16%) step down to lanes/stairs without voids."""
+    grid = _make_grid(520.0, 8.0)
+    x, y = grid.points()
+    # 18.5% uniform eastward slope (above TIER_STREET 16%, within TIER_LANE 20%).
+    height = 0.185 * x + 0.02 * y
+    slope = np.full_like(height, 0.186)
+    steep_terrain = StreetTerrainGrid(
+        grid=grid,
+        height=height,
+        slope=slope,
+        dry_mask=np.ones(height.shape, dtype=bool),
+        drag=np.zeros(height.shape, dtype=np.float64),
+        wind_angle=np.zeros(height.shape, dtype=np.float64),
+        wind_strength=np.full(height.shape, 2.0, dtype=np.float64),
+    )
+    ward = _make_neighborhood(
+        "steep_hill_ward",
+        box(40.0, 40.0, 480.0, 480.0),
+        _NeighborhoodOpts(density=0.65, morphology=CityMorphology.ORGANIC_WEB),
+    )
+    net = generate_access_network(
+        StreetContext(
+            selection_bounds=(0.0, 0.0, 520.0, 520.0),
+            selection_geometry=box(0.0, 0.0, 520.0, 520.0),
+            terrain=steep_terrain,
+            magic=_make_magic(grid),
+            areas=(ward,),
+        ),
+        StreetLayoutControls(order=0.45, density=0.65),
+        TEST_SEED,
+    )
+    assert len(net.links) >= 20
+    xs = [pt[0] for lk in net.links for pt in lk.path]
+    ys = [pt[1] for lk in net.links for pt in lk.path]
+    assert max(xs) - min(xs) > 300.0
+    assert max(ys) - min(ys) > 300.0
 
 
 def _wonder_city_inputs(
@@ -3250,3 +3314,74 @@ def test_m3b_steep_mountain_hillside_falls_back_to_terraced_cottages() -> None:
     )
     assert len(premises.buildings) >= 2
     assert len(premises.foundations) >= 2
+
+
+def test_node_and_span_avoids_parks_and_oversized_hillside_core_forms_common() -> None:
+    """`NODE_AND_SPAN` keeps platforms/spans off parks; un-roaded hillside superblocks form green commons."""
+    grid = _make_grid(640.0, 8.0)
+    flat_terrain = _make_terrain(grid)
+    magic = _make_magic(grid)
+    sel_box = box(0.0, 0.0, 640.0, 640.0)
+    park_poly = box(250.0, 250.0, 390.0, 390.0)
+    canopy_ward = _make_neighborhood(
+        "canopy_park_ward",
+        box(40.0, 40.0, 600.0, 600.0),
+        _NeighborhoodOpts(density=0.68, morphology=CityMorphology.CANOPY_SPANS),
+    )
+    park = ParkReserve(
+        id=identity(TEST_SEED, "canopy_park"),
+        settlement_id=canopy_ward.settlement_id,
+        name="Bough Green",
+        geometry=park_poly,
+        park_form=ParkForm.WOODLAND_COMMON,
+    )
+    net = generate_access_network(
+        StreetContext(
+            selection_bounds=(0.0, 0.0, 640.0, 640.0),
+            selection_geometry=sel_box,
+            terrain=flat_terrain,
+            magic=magic,
+            areas=(canopy_ward,),
+            reserved=(park_poly,),
+            parks=(park,),
+        ),
+        StreetLayoutControls(order=0.45, density=0.68),
+        TEST_SEED,
+    )
+    park_inner = park_poly.buffer(-0.5)
+    assert net.platforms
+    assert all(not plat.intersects(park_inner) for plat in net.platforms)
+    assert all(not lot.geometry.intersects(park_inner) for lot in net.precomputed_holdings)
+    span_links = [lnk for lnk in net.links if lnk.kind is not StreetKind.TRACK]
+    assert all(not lnk.axis().intersects(park_inner) for lnk in span_links)
+
+    # An un-roaded 260m x 220m hillside super-face forms shallow perimeter lots + an intact COMMON core.
+    hill_ward = _make_neighborhood(
+        "hill_superblock",
+        box(100.0, 100.0, 360.0, 320.0),
+        _NeighborhoodOpts(density=0.65, morphology=CityMorphology.ORGANIC_WEB),
+    )
+    corners = [(100.0, 100.0), (360.0, 100.0), (360.0, 320.0), (100.0, 320.0)]
+    node_ids = [identity(TEST_SEED, f"hill_n/{i}") for i in range(4)]
+    rim_links = tuple(
+        StreetLink(
+            id=identity(TEST_SEED, f"hill_l/{i}"),
+            from_point=corners[i],
+            to_point=corners[(i + 1) % 4],
+            path=(corners[i], corners[(i + 1) % 4]),
+            from_node=node_ids[i],
+            to_node=node_ids[(i + 1) % 4],
+            width_m=7.0,
+            kind=StreetKind.STREET,
+            area_id=hill_ward.id,
+        )
+        for i in range(4)
+    )
+    hill_holdings = generate_holdings(
+        AccessNetwork(links=rim_links, areas=(hill_ward,)),
+        LocalHoldingsControls(),
+        TEST_SEED,
+    )
+    commons = [lot for lot in hill_holdings.lots if float(lot.geometry.area) > 8_000.0]
+    assert len(commons) == 1
+    assert commons[0].use_kind.value == "common"

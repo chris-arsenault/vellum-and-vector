@@ -21,9 +21,8 @@ from shapely.geometry.polygon import orient as orient_poly
 
 from atlas.generation.copperhead import forms
 from atlas.generation.copperhead.arrays import XY, key
-from atlas.generation.copperhead.catalogues.street.morphology import ParkForm
+from atlas.generation.copperhead.catalogues.street.morphology import ParkForm, grid_axis_angle
 from atlas.generation.copperhead.chance import draws
-from atlas.generation.copperhead.processes.urban.morphology import grid_axis_angle
 from atlas.generation.copperhead.shapes import ONE, ZERO, Bodies, BySize, Character, Roughness
 from atlas.generation.copperhead.spatial import Geometry, area, coords, polygons
 
@@ -31,10 +30,14 @@ MIN_UNIT_AREA = 1e-6
 MIN_RING_POINTS = 4
 MIN_SOLIDITY = 0.74
 HUB_FALLBACK_RATIO = 1.25
-WEDGE_ARC_SAMPLES = 18
-WEDGE_MAX_SWEEP_RAD = pi * 0.44
-WEDGE_ASPECT_MIN = 1.35
-WEDGE_ASPECT_SPAN = 0.85
+HUB_ROTUNDA_SAMPLES = 40
+WEDGE_ARC_SAMPLES = 36
+WEDGE_MAX_SWEEP_RAD = pi * 0.60
+WEDGE_ASPECT_MIN = 2.65
+WEDGE_ASPECT_SPAN = 1.15
+WEDGE_DIST_ASPECT_SLOPE = 0.68
+WEDGE_MAX_ASPECT = 5.20
+WEDGE_MIN_FILLET_M = 2.0
 GRID_ASPECT_MIN = 1.08
 GRID_ASPECT_SPAN = 0.72
 GRID_CHAMFER_SHARE = 0.14
@@ -101,7 +104,10 @@ def _normalize_area(poly: Geometry, center: XY, target_area: float) -> Geometry:
     return scale_geom(picked, xfact=factor, yfact=factor, origin=center)
 
 
-def _place_local(local_pts: list[XY], center: XY, target_area: float, angle: float) -> Geometry:
+def place_local_polygon(
+    local_pts: list[XY], center: XY, target_area: float, angle: float
+) -> Geometry:
+    """Scale, rotate and translate a normalized local polygon onto `center` with `target_area`."""
     raw = Polygon(local_pts)
     raw_area = max(float(raw.area), MIN_UNIT_AREA)
     scale = sqrt(target_area / raw_area)
@@ -203,7 +209,25 @@ def _shape_grid_square(req: ParkShapeRequest) -> Geometry:
             (-hw, hh - ch),
             (-hw, -hh + ch),
         ]
-    return _place_local(local_pts, req.center, req.target_area, angle)
+    return place_local_polygon(local_pts, req.center, req.target_area, angle)
+
+
+def _shape_hub_rotunda(req: ParkShapeRequest) -> Geometry:
+    """Smooth circular/elliptical sanctum rotunda garden when a radial park sits near the hub."""
+    vals = draws(req.draw_seed, "urban.park.rotunda", 1, 2)
+    aspect = 1.0 + 0.14 * float(vals.item(0, 0))
+    hx, hy = req.hub_center
+    cx, cy = req.center
+    ang = (
+        atan2(cy - hy, cx - hx) + 0.5 * pi
+        if hypot(cx - hx, cy - hy) > 1.0
+        else float(vals.item(0, 1)) * pi
+    )
+    rx = sqrt(aspect)
+    ry = 1.0 / sqrt(aspect)
+    angs = np.linspace(0.0, 2.0 * pi, HUB_ROTUNDA_SAMPLES, endpoint=False)
+    local_pts: list[XY] = [(rx * float(cos(a)), ry * float(sin(a))) for a in angs]
+    return place_local_polygon(local_pts, req.center, req.target_area, ang)
 
 
 def _shape_radial_wedge(req: ParkShapeRequest) -> Geometry:
@@ -213,12 +237,16 @@ def _shape_radial_wedge(req: ParkShapeRequest) -> Geometry:
     dist = hypot(cx - hx, cy - hy)
     eq_r = sqrt(max(req.target_area, MIN_UNIT_AREA) / pi)
     if dist < eq_r * HUB_FALLBACK_RATIO:
-        return _shape_courtyard_orchard(req)
+        return _shape_hub_rotunda(req)
 
     vals = draws(req.draw_seed, "urban.park.wedge", 1, 1)
-    aspect = WEDGE_ASPECT_MIN + WEDGE_ASPECT_SPAN * float(vals.item(0, 0))
+    base_aspect = WEDGE_ASPECT_MIN + WEDGE_ASPECT_SPAN * float(vals.item(0, 0))
+    aspect = min(
+        WEDGE_MAX_ASPECT,
+        base_aspect + WEDGE_DIST_ASPECT_SLOPE * max(0.0, dist / max(eq_r, 20.0) - 1.5),
+    )
     # Arc length L = aspect * radial thickness dr; area = L * dr = aspect * dr^2.
-    dr = min(dist * 0.72, sqrt(req.target_area / aspect))
+    dr = min(dist * 0.68, sqrt(req.target_area / aspect))
     r_in = max(eq_r * 0.35, dist - 0.5 * dr)
     r_out = dist + 0.5 * dr
     r_mid = 0.5 * (r_in + r_out)
@@ -234,7 +262,12 @@ def _shape_radial_wedge(req: ParkShapeRequest) -> Geometry:
         (hx + r_in * float(cos(a)), hy + r_in * float(sin(a)))
         for a in np.linspace(t1, t0, WEDGE_ARC_SAMPLES)
     ]
-    wedge = Polygon([*outer_arc, *inner_arc])
+    wedge: Geometry = Polygon([*outer_arc, *inner_arc])
+    fillet_r = min(0.28 * (r_out - r_in), eq_r * 0.24)
+    if fillet_r >= WEDGE_MIN_FILLET_M:
+        rounded = area(wedge.buffer(-fillet_r).buffer(fillet_r))
+        if not rounded.is_empty:
+            wedge = rounded
     return _normalize_area(wedge, req.center, req.target_area)
 
 
@@ -258,7 +291,7 @@ def _shape_ribbon(
         (0.0, hh),
         (-hw * 0.94, hh * 0.88),
     ]
-    base = _place_local(local_pts, req.center, req.target_area, req.orient)
+    base = place_local_polygon(local_pts, req.center, req.target_area, req.orient)
     return _deform_with_forms(
         base if isinstance(base, Polygon) else Polygon(), req, _RIBBON_CHARACTER, tag
     )
@@ -295,7 +328,7 @@ def _shape_courtyard_orchard(req: ParkShapeRequest) -> Geometry:
         (-hw, hh - ch),
         (-hw, -hh + ch),
     ]
-    return _place_local(local_pts, req.center, req.target_area, req.orient)
+    return place_local_polygon(local_pts, req.center, req.target_area, req.orient)
 
 
 def _shape_woodland_common(req: ParkShapeRequest) -> Geometry:
@@ -312,7 +345,7 @@ def _shape_woodland_common(req: ParkShapeRequest) -> Geometry:
         rad = COMMON_RADIAL_MIN + COMMON_RADIAL_SPAN * float(vals.item(0, 6 + (idx % 4)))
         ang = base_a + jitter_a
         local_pts.append((rad * sx * cos(ang), rad * sy * sin(ang)))
-    base = _place_local(local_pts, req.center, req.target_area, req.orient)
+    base = place_local_polygon(local_pts, req.center, req.target_area, req.orient)
     return _deform_with_forms(
         base if isinstance(base, Polygon) else Polygon(), req, _COMMON_CHARACTER, "common"
     )
@@ -333,4 +366,4 @@ def shape_morphology_park(park_form: ParkForm, req: ParkShapeRequest) -> Geometr
     return _PARK_SHAPERS[park_form](req)
 
 
-__all__ = ["ParkShapeRequest", "shape_morphology_park"]
+__all__ = ["ParkShapeRequest", "place_local_polygon", "shape_morphology_park"]

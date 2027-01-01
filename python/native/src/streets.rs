@@ -31,6 +31,7 @@ const MASK_WATER_FORDABLE: u8 = 3;
 const MASK_COLLAR_DRY: u8 = 4;
 
 const TIER_COUNT: usize = 5;
+const TIER_STREET: u8 = 1;
 const TIER_LANE: u8 = 2;
 const TIER_ALLEY: u8 = 3;
 
@@ -804,6 +805,7 @@ struct PlanarGraph<'a> {
     edge_pairs: HashSet<(usize, usize)>,
     node_grid: NodeGrid,
     seg_grid: SegmentGrid,
+    bridge_sites: Vec<Point>,
     grown_links: usize,
 }
 
@@ -835,6 +837,7 @@ impl<'a> PlanarGraph<'a> {
             edge_pairs: HashSet::new(),
             node_grid: NodeGrid::new(node_cell),
             seg_grid: SegmentGrid::new(seg_cell),
+            bridge_sites: Vec::new(),
             grown_links: 0,
         }
     }
@@ -1184,6 +1187,11 @@ impl<'a> PlanarGraph<'a> {
         }
         if eval.crest_cut_m > GRADE_CREST_TRIGGER_M && eval.water_span_m <= 0.0 {
             flags |= FLAG_NEEDS_GRADING;
+        }
+        if (flags & (FLAG_BRIDGE | FLAG_FORD)) != 0 {
+            if let Some(mid) = self.water_crossing_midpoint(&pts) {
+                self.bridge_sites.push(mid);
+            }
         }
         self.insert_edge_record(EdgeRecord {
             u,
@@ -1816,6 +1824,11 @@ impl<'a> PlanarGraph<'a> {
             heading_between(p, self.nodes[end_node])
         };
 
+        if (validation.flags & (FLAG_BRIDGE | FLAG_FORD)) != 0 {
+            if let Some(mid) = self.water_crossing_midpoint(&path) {
+                self.bridge_sites.push(mid);
+            }
+        }
         self.insert_edge_record(EdgeRecord {
             u: tip.node,
             v: end_node,
@@ -2422,10 +2435,15 @@ impl<'a> PlanarGraph<'a> {
         let steps = (len / seg_target).round().clamp(2.0, 7.0) as usize;
         let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
         let perp = [-dir[1], dir[0]];
-        let organic = (1.0 - 0.90 * self.params.effective_order).clamp(0.04, 1.0);
-        let max_lat = (len * curve_share * 1.5 * self.params.meander_mult * organic)
-            .min(len * 0.18)
-            .clamp(0.0, len * 0.18);
+        let organic = (1.0 - 0.88 * self.params.effective_order).clamp(0.04, 1.0);
+        let lat_cap = if self.params.meander_mult >= 1.05 && self.params.effective_order < 0.48 {
+            len * 0.24
+        } else {
+            len * 0.18
+        };
+        let max_lat = (len * curve_share * 1.65 * self.params.meander_mult * organic)
+            .min(lat_cap)
+            .clamp(0.0, lat_cap);
         if max_lat < 1e-2 {
             return vec![a, b];
         }
@@ -2585,6 +2603,38 @@ impl<'a> PlanarGraph<'a> {
         }
     }
 
+    fn water_crossing_midpoint(&self, path: &[Point]) -> Option<Point> {
+        let sub_step = self.grid.sample_step_m();
+        let mut sx = 0.0;
+        let mut sy = 0.0;
+        let mut count = 0usize;
+        for w in path.windows(2) {
+            let seg_len = dist(w[0], w[1]);
+            if seg_len <= 1e-9 {
+                continue;
+            }
+            let subs = ((seg_len / sub_step).ceil() as usize).max(1);
+            for k in 0..subs {
+                let mid = lerp(w[0], w[1], (k as f64 + 0.5) / subs as f64);
+                let m = self.grid.mask_at(mid);
+                if m == MASK_WATER_BRIDGEABLE || m == MASK_WATER_FORDABLE {
+                    sx += mid[0];
+                    sy += mid[1];
+                    count += 1;
+                }
+            }
+        }
+        if count > 0 {
+            Some([sx / count as f64, sy / count as f64])
+        } else if !path.is_empty() {
+            let first = path[0];
+            let last = *path.last().unwrap();
+            Some([0.5 * (first[0] + last[0]), 0.5 * (first[1] + last[1])])
+        } else {
+            None
+        }
+    }
+
     fn validate_step_physics(&self, tip: GrowTip, path: &[Point]) -> Option<StepValidation> {
         let eval = self.evaluate_profile(path);
         if eval.has_blocked || !eval.endpoints_dry || eval.length_m < self.params.min_link_length()
@@ -2619,8 +2669,23 @@ impl<'a> PlanarGraph<'a> {
         let tier_rule = self.tier_rules[usize::from(tip.tier)];
         let crossed_water = eval.water_span_m > 0.0;
 
-        // Water crossing rules: respect bridge_eligible, ford_max_width_m, bridge_max_span_m.
+        // Water crossing rules: respect bridge_eligible, ford_max_width_m, bridge_max_span_m,
+        // never throw dead-end local bridges across boundary canals into the outer collar, and
+        // enforce continuous spacing (~2 block spans) between adjacent water crossings.
         if crossed_water {
+            if eval.ends_in_collar {
+                return None;
+            }
+            let min_bridge_spacing = (self.params.block_span_m * 1.95).max(85.0);
+            if let Some(cross_mid) = self.water_crossing_midpoint(path) {
+                if self
+                    .bridge_sites
+                    .iter()
+                    .any(|&other| dist(cross_mid, other) < min_bridge_spacing)
+                {
+                    return None;
+                }
+            }
             if eval.has_bridgeable_water {
                 if tier_rule.bridge_eligible && eval.water_span_m <= self.params.bridge_max_span_m {
                     flags |= FLAG_BRIDGE;
@@ -2638,17 +2703,23 @@ impl<'a> PlanarGraph<'a> {
             }
         }
 
-        // Tier-accurate grade & stairs rules.
+        // Tier-accurate grade & stairs rules, with steep-slope step-down from street to lane/stairs.
         let is_stairs = eval.qualifies_for_stairs(tip.tier, &self.params);
 
         let final_tier = if is_stairs {
             flags |= FLAG_STAIRS;
             TIER_ALLEY
-        } else {
-            if eval.max_grade > tier_rule.max_grade {
-                return None;
-            }
+        } else if eval.max_grade <= tier_rule.max_grade {
             tip.tier
+        } else if tip.tier == TIER_STREET
+            && eval.max_grade <= self.tier_rules[usize::from(TIER_LANE)].max_grade
+        {
+            TIER_LANE
+        } else if tip.tier == TIER_STREET && eval.qualifies_for_stairs(TIER_LANE, &self.params) {
+            flags |= FLAG_STAIRS;
+            TIER_ALLEY
+        } else {
+            return None;
         };
 
         // Intermediate crest grading rules.
@@ -2801,17 +2872,18 @@ impl<'a> PlanarGraph<'a> {
             }
             t => t,
         };
+        let axis_pull = (0.28 + 0.56 * self.params.effective_order).clamp(0.28, 0.84);
         for &side in sides {
             let perp = end_heading + side * FRAC_PI_2;
             let aligned = align_heading_to_axis(perp, branch_axis_ang);
             let jitter = self.params.branch_jitter_rad
-                * (1.0 - 0.65 * self.params.effective_order)
+                * (1.15 - 0.82 * self.params.effective_order)
                 * self
                     .draw
                     .signed([p[0] + side * 11.0, p[1] + parent.depth as f64]);
             let child = GrowTip {
                 node,
-                heading: blend_directed(perp, aligned, 0.68) + jitter,
+                heading: blend_directed(perp, aligned, axis_pull) + jitter,
                 axis: other_axis,
                 tier: child_tier,
                 depth: parent.depth + 1,

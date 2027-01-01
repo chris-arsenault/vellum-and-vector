@@ -263,6 +263,23 @@ class DistrictGround:
 TYPICAL_DISTRICT_GROUND = DistrictGround()
 
 
+@dataclass(frozen=True)
+class RoleFabric:
+    """Declarative M6 street, lot and economic-pull signature of an `EconomicRole`."""
+
+    frontage_mult: float = 1.0
+    depth_mult: float = 1.0
+    courtyard_bias: float = 0.0
+    market_pull: float = 0.30
+    craft_pull: float = 0.20
+    freight_pull: float = 0.15
+    civic_pull: float = 0.20
+    garden_pull: float = 0.10
+
+
+DEFAULT_ROLE_FABRIC = RoleFabric()
+
+
 @dataclass(frozen=True, kw_only=True)
 class EconomicRoleSpec:
     """One authored district economic role with its demand delta and site weights."""
@@ -275,6 +292,8 @@ class EconomicRoleSpec:
     """What this district contributes to the city's livelihood."""
     delta: DemandDelta
     """Additive demand shift applied to districts carrying this role."""
+    fabric: RoleFabric = DEFAULT_ROLE_FABRIC
+    """Declarative M6 parcel, courtyard and economic pull parameters for this role."""
     base_weight: float
     """Baseline draw before local site and trade modifiers."""
     arrivals_weight: float = 0.0
@@ -328,12 +347,30 @@ class EconomicRoleSpec:
         return max(ECONOMIC_ROLE_FLOOR, raw) / ground.history.role_repeat_divisor(self.key)
 
 
+MARKET_FABRIC = RoleFabric(
+    frontage_mult=0.84, market_pull=0.82, freight_pull=0.28, civic_pull=0.28, garden_pull=0.05
+)
+WORKSHOPS_FABRIC = RoleFabric(
+    frontage_mult=1.06, depth_mult=1.20, courtyard_bias=0.14, craft_pull=0.84, garden_pull=0.06
+)
+FREIGHT_FABRIC = RoleFabric(
+    frontage_mult=1.18, depth_mult=1.30, freight_pull=0.84, craft_pull=0.32, garden_pull=0.04
+)
+PROVISION_FABRIC = RoleFabric(
+    frontage_mult=1.08, depth_mult=1.22, market_pull=0.42, craft_pull=0.44, garden_pull=0.36
+)
+HOUSEHOLDS_FABRIC = RoleFabric(frontage_mult=0.96, courtyard_bias=0.06, garden_pull=0.16)
+LEARNED_FABRIC = RoleFabric(
+    frontage_mult=1.14, depth_mult=1.08, courtyard_bias=0.28, civic_pull=0.84, garden_pull=0.24
+)
+
 ECONOMIC_ROLES: tuple[EconomicRoleSpec, ...] = (
     EconomicRoleSpec(
         key=EconomicRole.MARKET,
         name="Market exchange",
         about="Central bazaars, arcades and retail stalls clustered where regional traffic meets dry frontage.",
         delta=DemandDelta(trade=0.85, access=0.60, civic=0.25),
+        fabric=MARKET_FABRIC,
         base_weight=0.65,
         arrivals_weight=2.00,
         dryness_weight=0.35,
@@ -344,6 +381,7 @@ ECONOMIC_ROLES: tuple[EconomicRoleSpec, ...] = (
         name="Craft workshops",
         about="Kilns, tanneries, looms and smithies concentrated downwind of residential quarters.",
         delta=DemandDelta(work=0.90, access=0.35),
+        fabric=WORKSHOPS_FABRIC,
         base_weight=0.55,
         industrial_weight=2.05,
         downwind_weight=1.05,
@@ -354,6 +392,7 @@ ECONOMIC_ROLES: tuple[EconomicRoleSpec, ...] = (
         name="Freight hub",
         about="Warehouses, cart yards, wharves and pack-animal depots handling bulk arrivals.",
         delta=DemandDelta(access=0.65, trade=0.50, work=0.55),
+        fabric=FREIGHT_FABRIC,
         base_weight=0.20,
         arrivals_weight=2.40,
         port_weight=1.45,
@@ -364,6 +403,7 @@ ECONOMIC_ROLES: tuple[EconomicRoleSpec, ...] = (
         name="Food provision",
         about="Granaries, mills, orchards, stockyards and produce markets anchored on fertile ground.",
         delta=DemandDelta(work=0.65, green=0.25, access=0.40),
+        fabric=PROVISION_FABRIC,
         base_weight=0.45,
         food_weight=1.90,
         fertility_weight=1.25,
@@ -374,6 +414,7 @@ ECONOMIC_ROLES: tuple[EconomicRoleSpec, ...] = (
         name="Household services",
         about="Everyday residential wards woven with bakeries, baths, tailors and neighborhood shops.",
         delta=DemandDelta(housing=0.45, trade=0.45, access=0.25),
+        fabric=HOUSEHOLDS_FABRIC,
         base_weight=0.55,
         density_weight=0.85,
         dryness_weight=0.45,
@@ -384,6 +425,7 @@ ECONOMIC_ROLES: tuple[EconomicRoleSpec, ...] = (
         name="Learned services",
         about="Academies, chanceries, libraries and cloistered halls seeking quiet upwind ground.",
         delta=DemandDelta(civic=0.80, green=0.35, housing=0.20),
+        fabric=LEARNED_FABRIC,
         base_weight=0.25,
         wealth_weight=1.55,
         upwind_weight=0.55,
@@ -628,22 +670,24 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
 
 
 @dataclass(frozen=True)
-class TraitPhysical:
-    """Declarative street-level physical signature emitted by a `DistrictTrait`."""
+class TraitFabric:
+    """Block-integrated M6 urban fabric modifiers owned by each `DistrictTrait`."""
 
-    feature_cause: str = ""
-    """Cause tag for a trait-owned open plaza, court, or clearing when non-empty."""
-    surface: str = "paving"
-    """Public surface kind (`paving`, `green`, `ruins`, `basin`, `sanctuary`)."""
-    radius_scale: float = 0.0
-    """Relative radius multiplier on the district's base square radius (`0` = none)."""
-    carves_conduit: bool = False
-    """True when this trait carves a visible stone canal/spring channel across the ward."""
-    leaves_wall_scar: bool = False
-    """True when this trait leaves an outgrown interior wall scar with a density step."""
+    density_shift: float = 0.0
+    """Additive shift to local street grain intensity."""
+    order_shift: float = 0.0
+    """Additive shift to street-network alignment order."""
+    garden_gap: float = 0.0
+    """Extra garden/grove open-space gap between neighboring urban plots."""
+    occupancy_mult: float = 1.0
+    """Multiplier on buildable-lot occupancy (e.g., < 1 for weathered ruins)."""
+    standing_shift: float = 0.0
+    """Additive shift to parcel standing (e.g., + for notable-resident estates/salons)."""
+    courtyard_bias: float = 0.0
+    """Additive shift to inward courtyard / cloister propensity."""
 
 
-NO_TRAIT_PHYSICAL = TraitPhysical()
+DEFAULT_TRAIT_FABRIC = TraitFabric()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -658,8 +702,8 @@ class DistrictTraitSpec:
     """What distinguishes a district bearing this trait."""
     delta: DemandDelta
     """Additive demand shift contributed by this trait."""
-    physical: TraitPhysical = NO_TRAIT_PHYSICAL
-    """Declarative physical street-scale feature signature for this trait."""
+    fabric: TraitFabric = DEFAULT_TRAIT_FABRIC
+    """Block-integrated street, lot, courtyard and occupancy modifiers for this trait."""
     craft: Craft | None = None
     """Magical craft medium expressed by this trait, if any."""
     base_weight: float = 0.0
@@ -734,7 +778,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Fire hearthworks",
         about="Geothermal flues, blast-kilns and heat-vented galleries tapping volcanic Fire veins.",
         delta=DemandDelta(work=0.32, density=0.10),
-        physical=TraitPhysical("fire-hearthworks", "paving", 0.72),
+        fabric=TraitFabric(density_shift=0.06, order_shift=0.05, courtyard_bias=0.12),
         craft=Craft.FIRE,
     ),
     DistrictTraitSpec(
@@ -742,7 +786,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Aurora sanctum",
         about="Crystal-roofed observatories and light-retaining courts attuned to incident Aurora.",
         delta=DemandDelta(civic=0.28, green=0.10),
-        physical=TraitPhysical("aurora-sanctum", "sanctuary", 0.85),
+        fabric=TraitFabric(order_shift=0.12, standing_shift=0.10, courtyard_bias=0.22),
         craft=Craft.AURORA,
     ),
     DistrictTraitSpec(
@@ -750,7 +794,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Pressure wharf",
         about="Baffled wind-locks, pneumatic lifts and heavy docks harnessing ambient Pressure fronts.",
         delta=DemandDelta(work=0.20, access=0.24),
-        physical=TraitPhysical("pressure-wharf", "paving", 0.78, carves_conduit=True),
+        fabric=TraitFabric(density_shift=0.04, order_shift=0.08, courtyard_bias=0.08),
         craft=Craft.PRESSURE,
     ),
     DistrictTraitSpec(
@@ -758,7 +802,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Salt ossuary",
         about="Preserved brine vaults, whitewashed reliquaries and curing yards shaped by Salt magic.",
         delta=DemandDelta(work=0.24, civic=0.24, green=-0.16, density=0.08),
-        physical=TraitPhysical("salt-ossuary", "paving", 0.74),
+        fabric=TraitFabric(density_shift=0.06, order_shift=0.06, courtyard_bias=0.24),
         craft=Craft.SALT,
     ),
     DistrictTraitSpec(
@@ -766,7 +810,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Greenwood encroachment",
         about="Living root-arches and trained boughs woven directly into streets and timber frames.",
         delta=DemandDelta(housing=0.14, green=0.36, density=-0.18, permeability=-0.12),
-        physical=TraitPhysical("greenwood-encroachment", "green", 0.96),
+        fabric=TraitFabric(density_shift=-0.06, order_shift=-0.08, garden_gap=0.22),
         craft=Craft.GREENWOOD,
     ),
     DistrictTraitSpec(
@@ -774,7 +818,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Veil discontinuity",
         about="Warded threshold courts and customs yards flanking a localized Veil opening.",
         delta=DemandDelta(permeability=-0.18, civic=0.18, trade=0.15),
-        physical=TraitPhysical("veil-discontinuity", "sanctuary", 0.78),
+        fabric=TraitFabric(order_shift=-0.10, standing_shift=0.06, courtyard_bias=0.18),
         craft=Craft.VEIL,
     ),
     DistrictTraitSpec(
@@ -782,7 +826,9 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Hallowed sanctuary",
         about="Still pilgrim precinct, votive cloisters and relic shrines raised over Hallowed ground.",
         delta=DemandDelta(civic=0.44, green=0.20, work=-0.10, permeability=0.10),
-        physical=TraitPhysical("hallowed-sanctuary", "sanctuary", 0.92),
+        fabric=TraitFabric(
+            order_shift=0.14, garden_gap=0.10, standing_shift=0.12, courtyard_bias=0.26
+        ),
         craft=Craft.HALLOWED,
         sanctity_weight=SANCTITY_TRAIT_SCALE,
     ),
@@ -791,7 +837,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Flood exposure",
         about="Low-lying embankments, stilt foundations and seasonal sluice-meadows beside high water.",
         delta=DemandDelta(green=0.24, permeability=-0.12, density=-0.10),
-        physical=TraitPhysical("flood-exposure", "green", 0.70, carves_conduit=True),
+        fabric=TraitFabric(density_shift=-0.04, garden_gap=0.14, occupancy_mult=0.88),
         wetness_weight=2.10,
         min_wetness=FLOOD_TRAIT_THRESHOLD,
     ),
@@ -800,7 +846,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Reliable spring",
         about="Public fountain courts, bathhouses and shaded conduits fed by an unfailing aquifer.",
         delta=DemandDelta(green=0.16, civic=0.20),
-        physical=TraitPhysical("reliable-spring", "basin", 0.75, carves_conduit=True),
+        fabric=TraitFabric(garden_gap=0.08, standing_shift=0.06, courtyard_bias=0.16),
         fertility_weight=0.55,
         aridity_weight=0.45,
     ),
@@ -809,7 +855,9 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Ancient ruins",
         about="Weathered foundations, reused ashlar terraces and half-buried vaults from older eras.",
         delta=DemandDelta(permeability=-0.18, civic=0.14),
-        physical=TraitPhysical("ancient-ruins", "ruins", 0.92),
+        fabric=TraitFabric(
+            density_shift=-0.05, order_shift=-0.12, garden_gap=0.12, occupancy_mult=0.68
+        ),
         wealth_weight=0.30,
         hazard_weight=0.55,
     ),
@@ -818,7 +866,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Outgrown wall",
         about="An earlier defensive curtain absorbed into the city fabric as elevated walkways and gates.",
         delta=DemandDelta(permeability=-0.15, green=0.15, density=0.08),
-        physical=TraitPhysical("outgrown-wall", "paving", 0.65, leaves_wall_scar=True),
+        fabric=TraitFabric(density_shift=0.05, order_shift=0.08, courtyard_bias=0.10),
         fortification_weight=0.75,
     ),
     DistrictTraitSpec(
@@ -826,7 +874,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Notable resident",
         about="Patron workshops, salons and landmark houses drawn around a celebrated family or order.",
         delta=DemandDelta(trade=0.20, access=0.12, civic=0.12),
-        physical=TraitPhysical("notable-resident", "paving", 0.62),
+        fabric=TraitFabric(standing_shift=0.16, courtyard_bias=0.14),
         wealth_weight=0.55,
         contact_weight=0.45,
     ),
@@ -835,7 +883,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Creature rookery",
         about="High eaves, cliff ledges or sheltered groves shared with urban-adapted wild beasts.",
         delta=DemandDelta(green=0.22, permeability=-0.12),
-        physical=TraitPhysical("creature-rookery", "green", 0.80),
+        fabric=TraitFabric(density_shift=-0.04, garden_gap=0.16, occupancy_mult=0.90),
         woodland_weight=0.65,
         hazard_weight=0.75,
     ),
@@ -844,7 +892,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Oasis canal",
         about="Qanat channels, shaded palm walks and terraced cisterns cooling arid-climate wards.",
         delta=DemandDelta(green=0.30, civic=0.16, access=0.14),
-        physical=TraitPhysical("oasis-canal", "basin", 0.84, carves_conduit=True),
+        fabric=TraitFabric(order_shift=0.06, garden_gap=0.16, courtyard_bias=0.24),
         aridity_weight=2.40,
         min_aridity=ARID_OASIS_THRESHOLD,
     ),
@@ -853,7 +901,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         name="Fungal canopy",
         about="Giant mushroom cap-shelter, carved stipe galleries and suspended mycelium footbridges.",
         delta=DemandDelta(green=0.22, work=0.16, permeability=0.12),
-        physical=TraitPhysical("fungal-canopy", "green", 0.96),
+        fabric=TraitFabric(density_shift=-0.05, order_shift=-0.06, garden_gap=0.20),
         fungal_weight=2.60,
         min_fungal=FUNGAL_CANOPY_THRESHOLD,
     ),
@@ -873,6 +921,34 @@ def social_character_spec(social: SocialCharacter) -> SocialCharacterSpec:
 def district_trait_spec(trait: DistrictTrait) -> DistrictTraitSpec:
     """Return the authored specification for a district trait."""
     return next(spec for spec in DISTRICT_TRAITS if spec.key is trait)
+
+
+def combined_trait_fabric(traits: tuple[DistrictTrait, ...]) -> TraitFabric:
+    """Aggregate block-integrated `TraitFabric` effects across all traits on a ward."""
+    if not traits:
+        return DEFAULT_TRAIT_FABRIC
+    density = 0.0
+    order = 0.0
+    garden_gap = 0.0
+    occ_mult = 1.0
+    standing = 0.0
+    courtyard = 0.0
+    for trait in traits:
+        fab = district_trait_spec(trait).fabric
+        density += fab.density_shift
+        order += fab.order_shift
+        garden_gap = max(garden_gap, fab.garden_gap)
+        occ_mult = min(occ_mult, fab.occupancy_mult)
+        standing += fab.standing_shift
+        courtyard = max(courtyard, fab.courtyard_bias)
+    return TraitFabric(
+        density_shift=max(-0.18, min(0.18, density)),
+        order_shift=max(-0.22, min(0.22, order)),
+        garden_gap=garden_gap,
+        occupancy_mult=occ_mult,
+        standing_shift=max(-0.18, min(0.24, standing)),
+        courtyard_bias=courtyard,
+    )
 
 
 def trait_for_craft(craft: Craft) -> DistrictTrait:

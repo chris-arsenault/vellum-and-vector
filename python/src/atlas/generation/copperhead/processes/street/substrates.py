@@ -31,10 +31,6 @@ from atlas.generation.copperhead.catalogues.street.holdings import (
 )
 from atlas.generation.copperhead.catalogues.street.morphology import city_morphology_spec
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind, carriageway_width
-from atlas.generation.copperhead.catalogues.urban.districts import (
-    DistrictTrait,
-    district_trait_spec,
-)
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.products.street import (
     CanalBasin,
@@ -56,9 +52,9 @@ from atlas.generation.copperhead.shapes import (
     Roughness,
     lobes,
 )
-from atlas.generation.copperhead.spatial import Geometry, coords, parts, polygons, union
+from atlas.generation.copperhead.spatial import Geometry, coords, polygons, union
 
-from .ground import StreetContext, StreetCorridor
+from .ground import StreetContext
 from .network import StreetField
 
 MIN_RECT_COORDS = 4
@@ -67,35 +63,30 @@ PLATFORM_MIN_GAP_M = 8.0
 PLATFORM_HUB_PLAZA_RATIO = 0.36
 PLATFORM_MAX_LOOP_RATIO = 1.50
 PLATFORM_MAX_LOOP_DEGREE = 4
+SPAN_BRIDGE_MIN_LEN_M = 6.0
+SPAN_BRIDGE_MIN_SPACING_M = 72.0
 MIN_ISLET_LOBES = 3
-MAX_SECONDARY_HUBS = 3
+MAX_NATURAL_ISLET_AREA_M2 = 35_000.0
+MIN_ISLET_COVERAGE_SHARE = 0.55
+MAX_SECONDARY_HUBS = 5
 HIGH_CROWD_POD_THRESHOLD = 0.72
 MIN_SPAN_NODES = 2
 SMALL_POD_MAX_R_M = 19.0
 MED_POD_MAX_R_M = 28.0
 HUB_MARKET_THRESHOLD = 0.45
-MIN_CANAL_AREA_M2 = 4000.0
-BRANCH_CANAL_AREA_M2 = 45_000.0
+MIN_CANAL_AREA_M2 = 40_000.0
 MIN_CARVED_BASIN_M2 = 400.0
-CONDUIT_MIN_AREA_M2 = 5000.0
-CONDUIT_WIDTH_MIN_M = 7.0
-CONDUIT_WIDTH_MAX_M = 11.5
-CONDUIT_BRANCH_AREA_M2 = 850_000.0
-WALL_SCAR_MIN_AREA_M2 = 12_000.0
-WALL_SCAR_MIN_LEN_M = 90.0
-WALL_SCAR_ARC_STEPS = 14
-WALL_SCAR_WIDTH_MULT = 1.65
-WALL_SCAR_MIN_WIDTH_M = 10.0
-WALL_SCAR_GATE_MIN_LEN_M = 280.0
-WALL_SCAR_MULTI_GATE_LEN_M = 800.0
-CANAL_WIDTH_MIN_M = 14.0
-CANAL_WIDTH_MAX_M = 24.0
-CANAL_BASE_STEPS = 12
-MULTI_BRANCH_SPAN_M = 850.0
+CANAL_WIDTH_MIN_M = 11.0
+CANAL_WIDTH_MAX_M = 16.5
+CANAL_BASE_STEPS = 16
+CANAL_MAX_BOW_SHARE = 0.14
+CANAL_BOW_MID = 0.5
+CANAL_INHERITED_REACH_M = 35.0
 CANOPY_GLADE_MIN_EXTENT_M = 240.0
-CANOPY_GLADE_THRESHOLD = -0.10
+CANOPY_GLADE_THRESHOLD = -0.34
+CANOPY_GLADE_MAX_WAVE_M = 240.0
 CANOPY_EXTENT_REF_M = 260.0
-CANOPY_EXTENT_POWER = 0.36
+CANOPY_EXTENT_POWER = 0.24
 LOBE_SPECTRUM = (32, 3, 0.55)
 PLAZA_SPECTRUM = (36, 3, 0.50)
 MIN_RING_POINTS = 3
@@ -157,17 +148,6 @@ _BASTION_PLAZA_CHARACTER = Character(
     bodies=_WHOLE_BODIES,
     spread=0.06,
     coupling=0.20,
-)
-
-_CANAL_CHARACTER = Character(
-    roughness=Roughness(
-        amplitude=BySize.steady(0.055),
-        cusp=0.0,
-        patchiness=0.18,
-    ),
-    bodies=_WHOLE_BODIES,
-    spread=0.08,
-    coupling=0.25,
 )
 
 
@@ -345,11 +325,18 @@ def _harvest_natural_islets(area_item: Neighborhood, water_union: Geometry) -> l
         if not water_union.is_empty
         else area_item.geometry
     )
+    dry_area = float(dry_ground.area)
+    if dry_area < MIN_FACE_AREA_M2:
+        return []
     lobes_found = sorted(_valid_polys(dry_ground), key=lambda p: -float(p.area))
-    if len(lobes_found) < MIN_ISLET_LOBES:
+    islets = [p for p in lobes_found if float(p.area) <= MAX_NATURAL_ISLET_AREA_M2]
+    if (
+        len(islets) < MIN_ISLET_LOBES
+        or sum(float(p.area) for p in islets) < dry_area * MIN_ISLET_COVERAGE_SHARE
+    ):
         return []
     out: list[_PlatformNode] = []
-    for idx, lobe in enumerate(lobes_found[:24]):
+    for idx, lobe in enumerate(islets[:24]):
         rep = lobe.representative_point()
         out.append(
             _PlatformNode(
@@ -369,7 +356,7 @@ def _glade_density_values(area_id: UUID, sites: Sequence[XY], extent_r: float, s
     if not sites or extent_r < CANOPY_GLADE_MIN_EXTENT_M:
         return np.ones(len(sites), dtype=np.float64)
     pts = np.asarray(sites, dtype=np.float64)
-    wavelength = max(160.0, extent_r * 0.52)
+    wavelength = min(CANOPY_GLADE_MAX_WAVE_M, max(140.0, extent_r * 0.48))
     raw = atlas_native.noise_fields(
         "street.canopy.glade",
         [key(seed, f"glade/{area_id}") % 2**64],
@@ -380,6 +367,16 @@ def _glade_density_values(area_id: UUID, sites: Sequence[XY], extent_r: float, s
     return unpack(raw, len(sites)).ravel()
 
 
+def _platform_exclusions(ground: StreetContext) -> tuple[Geometry, Geometry, Geometry]:
+    """Return `(water_union, reserved_union, blocked_union)` so platforms and spans avoid parks."""
+    water_union = union([w.geometry for w in ground.waters]) if ground.waters else Polygon()
+    reserved_parts = [r.buffer(2.5) for r in ground.reserved if not r.is_empty]
+    reserved_union = union(reserved_parts) if reserved_parts else Polygon()
+    blocked_parts = [g for g in (water_union, reserved_union) if not g.is_empty]
+    blocked_union = union(blocked_parts) if blocked_parts else Polygon()
+    return water_union, reserved_union, blocked_union
+
+
 def _sample_platform_nodes(
     area_item: Neighborhood,
     ground: StreetContext,
@@ -388,16 +385,16 @@ def _sample_platform_nodes(
     """Place discrete dry-ground hub and cluster platforms sized continuously by extent & fields."""
     spec = city_morphology_spec(area_item.morphology)
     prof = spec.platform
-    water_union = union([w.geometry for w in ground.waters]) if ground.waters else Polygon()
+    _, _, blocked_union = _platform_exclusions(ground)
     if prof.surface_label == "rock-islet":
-        islets = _harvest_natural_islets(area_item, water_union)
+        islets = _harvest_natural_islets(area_item, blocked_union)
         if islets:
             return islets, prof.cluster_spacing_m
 
     fields = area_item.fields
     dry_geom = (
-        area_item.geometry.difference(water_union)
-        if not water_union.is_empty
+        area_item.geometry.difference(blocked_union)
+        if not blocked_union.is_empty
         else area_item.geometry
     )
     if dry_geom.is_empty or float(dry_geom.area) < MIN_FACE_AREA_M2:
@@ -526,6 +523,7 @@ def _planar_span_edges(
     nodes: Sequence[_PlatformNode],
     cluster_spacing_m: float,
     water_union: Geometry,
+    reserved_union: Geometry,
 ) -> list[tuple[int, int, LineString, bool]]:
     pairs = sorted(
         (
@@ -543,6 +541,9 @@ def _planar_span_edges(
     )
     parent = list(range(len(nodes)))
     degree = [0] * len(nodes)
+    has_reserved = not reserved_union.is_empty
+    if has_reserved:
+        geo.prepare(reserved_union)
 
     def _find(u: int) -> int:
         while parent[u] != u:
@@ -551,11 +552,16 @@ def _planar_span_edges(
         return u
 
     edges: list[tuple[int, int, LineString, bool]] = []
-    for _, i, j in pairs:
+    max_span_m = max(cluster_spacing_m * 2.85, 220.0)
+    for d, i, j in pairs:
+        if d > max_span_m:
+            continue
         ri, rj = _find(i), _find(j)
         if ri == rj:
             continue
         seg = LineString([nodes[i].center, nodes[j].center])
+        if has_reserved and bool(reserved_union.intersects(seg)):
+            continue
         if any(seg.crosses(existing) for _, _, existing, _ in edges):
             continue
         parent[ri] = rj
@@ -563,8 +569,13 @@ def _planar_span_edges(
         degree[j] += 1
         edges.append((i, j, seg, nodes[i].is_hub or nodes[j].is_hub))
 
+    no_loop_zone = (
+        union([g for g in (water_union, reserved_union) if not g.is_empty])
+        if (not water_union.is_empty or has_reserved)
+        else Polygon()
+    )
     _append_dry_loop_edges(
-        nodes, pairs, edges, degree, (cluster_spacing_m * PLATFORM_MAX_LOOP_RATIO, water_union)
+        nodes, pairs, edges, degree, (cluster_spacing_m * PLATFORM_MAX_LOOP_RATIO, no_loop_zone)
     )
     return edges
 
@@ -572,18 +583,20 @@ def _planar_span_edges(
 def _connect_platforms_planar(
     area_item: Neighborhood,
     nodes: Sequence[_PlatformNode],
-    water_union: Geometry,
+    exclusions: tuple[Geometry, Geometry],
     controls: StreetLayoutControls,
     spacing_m: float,
 ) -> tuple[list[StreetLink], list[StreetCrossing]]:
     """Connect platforms with a planar MST plus short non-crossing loop bridges."""
     if len(nodes) < MIN_SPAN_NODES:
         return [], []
+    water_union, reserved_union = exclusions
     spec = city_morphology_spec(area_item.morphology)
     prof = spec.platform
-    edges = _planar_span_edges(nodes, spacing_m, water_union)
+    edges = _planar_span_edges(nodes, spacing_m, water_union, reserved_union)
     links: list[StreetLink] = []
     crossings: list[StreetCrossing] = []
+    bridge_mids: list[XY] = []
     for e_idx, (i, j, seg, is_primary) in enumerate(edges):
         ni, nj = nodes[i], nodes[j]
         kind = StreetKind.STREET if is_primary else StreetKind.LANE
@@ -607,18 +620,26 @@ def _connect_platforms_planar(
         )
         if not water_union.is_empty and seg.intersects(water_union):
             span_geom = seg.intersection(water_union)
-            if not span_geom.is_empty:
-                crossings.append(
-                    StreetCrossing(
-                        id=identity(link_id, "span.bridge"),
-                        link_id=link_id,
-                        water_id=identity(area_item.id, "span.water"),
-                        geometry=span_geom,
-                        bridge=True,
-                        span_m=float(span_geom.length),
-                        name="",
+            span_len = float(span_geom.length)
+            if not span_geom.is_empty and span_len >= SPAN_BRIDGE_MIN_LEN_M:
+                c_pt = span_geom.centroid
+                c_xy = (float(c_pt.x), float(c_pt.y))
+                if all(
+                    hypot(c_xy[0] - bx, c_xy[1] - by) >= SPAN_BRIDGE_MIN_SPACING_M
+                    for bx, by in bridge_mids
+                ):
+                    bridge_mids.append(c_xy)
+                    crossings.append(
+                        StreetCrossing(
+                            id=identity(link_id, "span.bridge"),
+                            link_id=link_id,
+                            water_id=identity(area_item.id, "span.water"),
+                            geometry=span_geom,
+                            bridge=True,
+                            span_m=span_len,
+                            name="",
+                        )
                     )
-                )
     return links, crossings
 
 
@@ -709,7 +730,7 @@ def _platform_holdings_and_squares(
                         name=f"{area_item.district_name} Crown" if node.idx == 0 else "",
                         public_surface="paving"
                         if spec.platform.surface_label == "rock-islet"
-                        else "green",
+                        else "turf",
                         cause=spec.platform.surface_label,
                     )
                 )
@@ -730,6 +751,7 @@ def _platform_holdings_and_squares(
         ):
             lot_id = identity(area_item.id, f"platform.lot/{node.idx}/{s_idx}")
             site = HoldingSite(
+                role=area_item.role,
                 social=area_item.social,
                 practised_crafts=area_item.practised_crafts,
                 traits=area_item.traits,
@@ -796,8 +818,10 @@ def build_node_and_span_area(
     nodes, spacing_m = _sample_platform_nodes(area_item, ground, seed)
     if not nodes:
         return NodeSpanResult()
-    water_union = union([w.geometry for w in ground.waters]) if ground.waters else Polygon()
-    links, crossings = _connect_platforms_planar(area_item, nodes, water_union, controls, spacing_m)
+    water_union, reserved_union, _ = _platform_exclusions(ground)
+    links, crossings = _connect_platforms_planar(
+        area_item, nodes, (water_union, reserved_union), controls, spacing_m
+    )
     squares, holdings = _platform_holdings_and_squares(area_item, nodes, links, seed)
     return NodeSpanResult(
         links=tuple(links),
@@ -808,11 +832,23 @@ def build_node_and_span_area(
     )
 
 
-def _line_points(p0: XY, p1: XY, steps: int) -> Field:
-    ts = np.linspace(0.0, 1.0, steps + 1, dtype=np.float64)
-    xs = p0[0] + (p1[0] - p0[0]) * ts
-    ys = p0[1] + (p1[1] - p0[1]) * ts
-    return np.column_stack((xs, ys))
+def _smooth_canal_arc(
+    origin: XY,
+    axis_angle: float,
+    half_span: float,
+    bow_m: float,
+) -> LineString:
+    """Construct a gently curved stone-quayed canal centerline (quadratic Bézier arc)."""
+    dx, dy = cos(axis_angle), sin(axis_angle)
+    nx, ny = -dy, dx
+    p0 = (origin[0] - half_span * dx, origin[1] - half_span * dy)
+    p2 = (origin[0] + half_span * dx, origin[1] + half_span * dy)
+    p1 = (origin[0] + bow_m * nx, origin[1] + bow_m * ny)
+    ts = np.linspace(0.0, 1.0, CANAL_BASE_STEPS + 1, dtype=np.float64)
+    one_t = 1.0 - ts
+    xs = one_t * one_t * p0[0] + 2.0 * one_t * ts * p1[0] + ts * ts * p2[0]
+    ys = one_t * one_t * p0[1] + 2.0 * one_t * ts * p1[1] + ts * ts * p2[1]
+    return LineString(np.column_stack((xs, ys)))
 
 
 def carve_archipelago_canals(
@@ -821,72 +857,45 @@ def carve_archipelago_canals(
     field: StreetField,
     seed: int,
 ) -> tuple[CanalBasin, ...]:
-    """Carve sinuous navigable canals via `forms.Batch` for `CANAL_ARCHIPELAGO` neighborhoods."""
+    """Carve one gently curved secondary canal when a large canal-city ward lacks an M5 canal.
+
+    Never carves perpendicular `+` / `X` crosses across a ward: inherited M5 canals and natural
+    waterways own the primary channel network, and secondary local canals are single smooth arcs
+    sweeping gracefully from the ward's waterfront side.
+    """
     geom = area_item.geometry
     if geom.is_empty or float(geom.area) < MIN_CANAL_AREA_M2:
         return ()
+    near_scope = geom.buffer(CANAL_INHERITED_REACH_M)
+    if any(
+        not basin.geometry.is_empty and basin.geometry.intersects(near_scope)
+        for basin in ground.carved_waters
+    ):
+        return ()
+
     rep = geom.representative_point()
     cx, cy = float(rep.x), float(rep.y)
     minx, miny, maxx, maxy = geom.bounds
     span = max(maxx - minx, maxy - miny)
     w_ang, _ = field.water_at((cx, cy))
-    draws = keyed(seed, "street.canal.curve", [key(area_item.id, "axis")], 2)
-    extent_w_mult = fpow(max(span, 500.0) / 700.0, 0.25)
+    draws = keyed(seed, "street.canal.curve", [key(area_item.id, "axis")], 4)
+    extent_w_mult = fpow(max(span, 500.0) / 700.0, 0.22)
     width_m = (
         CANAL_WIDTH_MIN_M + float(draws.item(0, 0)) * (CANAL_WIDTH_MAX_M - CANAL_WIDTH_MIN_M)
     ) * extent_w_mult
 
-    dx, dy = cos(w_ang), sin(w_ang)
-    main_pts = _line_points(
-        (cx - 0.65 * span * dx, cy - 0.65 * span * dy),
-        (cx + 0.65 * span * dx, cy + 0.65 * span * dy),
-        CANAL_BASE_STEPS,
-    )
-    main_len = float(LineString(main_pts).length)
-    detail = max(24.0, width_m * 1.85)
-    broad = max(detail * 3.0, span * 0.55)
-
-    courses: list[forms.Outline] = [
-        (main_pts, False, [(0.0, main_len, 0, key(area_item.id, "canal/main"), w_ang)])
-    ]
-    bands: list[tuple[int, float, float]] = [(1, detail, broad)]
-    widths: list[float] = [width_m]
-
-    if float(geom.area) >= BRANCH_CANAL_AREA_M2:
-        b_ang = w_ang + 0.5 * pi + (float(draws.item(0, 1)) - 0.5) * 0.35
-        bdx, bdy = cos(b_ang), sin(b_ang)
-        offsets = (-0.24 * span, 0.24 * span) if span >= MULTI_BRANCH_SPAN_M else (0.0,)
-        for b_idx, along in enumerate(offsets):
-            origin = (cx + along * dx, cy + along * dy)
-            sign = 1.0 if b_idx % 2 == 0 else -1.0
-            branch_pts = _line_points(
-                (origin[0] - 0.55 * span * sign * bdx, origin[1] - 0.55 * span * sign * bdy),
-                (origin[0] + 0.55 * span * sign * bdx, origin[1] + 0.55 * span * sign * bdy),
-                CANAL_BASE_STEPS,
-            )
-            branch_len = float(LineString(branch_pts).length)
-            courses.append(
-                (
-                    branch_pts,
-                    False,
-                    [(0.0, branch_len, 0, key(area_item.id, f"canal/branch/{b_idx}"), b_ang)],
-                )
-            )
-            bands.append((1, detail, max(detail * 2.6, span * 0.42)))
-            widths.append(width_m * 0.72)
-
-    batch = forms.Batch(courses, [_CANAL_CHARACTER.to_packed(1.0)], bands)
-    shaped_lines, _ = batch.draw(seed, ("street.canal.margin", "street.canal.field"))
-
-    canal_geoms = [
-        LineString(line).buffer(0.5 * w, cap_style="flat", join_style="round")
-        for line, w in zip(shaped_lines, widths, strict=True)
-        if len(line) >= MIN_LINE_POINTS
-    ]
-    if not canal_geoms:
+    # Offset off-center and bend smoothly so the secondary canal feels like a real navigation cut.
+    canal_ang = w_ang + (float(draws.item(0, 1)) - 0.5) * 0.45
+    nx, ny = -sin(canal_ang), cos(canal_ang)
+    lateral_shift = (float(draws.item(0, 3)) - 0.5) * 0.28 * span
+    origin = (cx + lateral_shift * nx, cy + lateral_shift * ny)
+    bow_sign = 1.0 if float(draws.item(0, 2)) >= CANAL_BOW_MID else -1.0
+    bow_m = bow_sign * (0.06 + 0.08 * abs(float(draws.item(0, 2)) - CANAL_BOW_MID) * 2.0) * span
+    line = _smooth_canal_arc(origin, canal_ang, 0.68 * span, bow_m)
+    if line.is_empty:
         return ()
 
-    merged = union(canal_geoms).intersection(geom)
+    merged = line.buffer(0.5 * width_m, cap_style="flat", join_style="mitre").intersection(geom)
     if ground.waters:
         merged = merged.difference(union([w.geometry for w in ground.waters]))
     if merged.is_empty or float(merged.area) < MIN_CARVED_BASIN_M2:
@@ -902,202 +911,8 @@ def carve_archipelago_canals(
     )
 
 
-def carve_trait_conduits(
-    area_item: Neighborhood,
-    ground: StreetContext,
-    field: StreetField,
-    seed: int,
-) -> tuple[CanalBasin, ...]:
-    """Carve `forms.Batch`-shaped spring, oasis, or sluice conduits for `carves_conduit` traits."""
-    conduit_traits = (
-        []
-        if area_item.is_standalone or area_item.is_working_land or area_item.is_wonder_precinct
-        else [
-            t
-            for t in area_item.traits
-            if t is not DistrictTrait.ORDINARY and district_trait_spec(t).physical.carves_conduit
-        ]
-    )
-    geom = area_item.geometry
-    if not conduit_traits or geom.is_empty or float(geom.area) < CONDUIT_MIN_AREA_M2:
-        return ()
-
-    rep = geom.representative_point()
-    cx, cy = float(rep.x), float(rep.y)
-    minx, miny, maxx, maxy = geom.bounds
-    span = max(maxx - minx, maxy - miny)
-    w_ang, _ = field.water_at((cx, cy))
-    draws = keyed(seed, "street.trait.conduit", [key(area_item.id, conduit_traits[0].value)], 2)
-    extent_mult = fpow(max(span, 350.0) / 650.0, 0.22)
-    width_m = (
-        CONDUIT_WIDTH_MIN_M + float(draws.item(0, 0)) * (CONDUIT_WIDTH_MAX_M - CONDUIT_WIDTH_MIN_M)
-    ) * extent_mult
-
-    dx, dy = cos(w_ang), sin(w_ang)
-    main_pts = _line_points(
-        (cx - 0.60 * span * dx, cy - 0.60 * span * dy),
-        (cx + 0.60 * span * dx, cy + 0.60 * span * dy),
-        CANAL_BASE_STEPS,
-    )
-    main_len = float(LineString(main_pts).length)
-    detail = max(18.0, width_m * 1.9)
-    broad = max(detail * 3.0, span * 0.50)
-
-    courses: list[forms.Outline] = [
-        (main_pts, False, [(0.0, main_len, 0, key(area_item.id, "trait.conduit/0"), w_ang)])
-    ]
-    bands: list[tuple[int, float, float]] = [(1, detail, broad)]
-    widths: list[float] = [width_m]
-
-    if float(geom.area) >= CONDUIT_BRANCH_AREA_M2:
-        b_ang = w_ang + 0.5 * pi + (float(draws.item(0, 1)) - 0.5) * 0.40
-        bdx, bdy = cos(b_ang), sin(b_ang)
-        branch_pts = _line_points(
-            (cx - 0.42 * span * bdx, cy - 0.42 * span * bdy),
-            (cx + 0.42 * span * bdx, cy + 0.42 * span * bdy),
-            CANAL_BASE_STEPS,
-        )
-        branch_len = float(LineString(branch_pts).length)
-        courses.append(
-            (branch_pts, False, [(0.0, branch_len, 0, key(area_item.id, "trait.conduit/1"), b_ang)])
-        )
-        bands.append((1, detail, max(detail * 2.5, span * 0.40)))
-        widths.append(width_m * 0.78)
-
-    batch = forms.Batch(courses, [_CANAL_CHARACTER.to_packed(1.0)], bands)
-    shaped_lines, _ = batch.draw(seed, ("street.conduit.margin", "street.conduit.field"))
-    conduit_geoms = [
-        LineString(line).buffer(0.5 * w, cap_style="flat", join_style="round")
-        for line, w in zip(shaped_lines, widths, strict=True)
-        if len(line) >= MIN_LINE_POINTS
-    ]
-    merged = union(conduit_geoms).intersection(geom) if conduit_geoms else Polygon()
-    if not merged.is_empty and ground.waters:
-        merged = merged.difference(union([w.geometry for w in ground.waters]))
-    if merged.is_empty or float(merged.area) < MIN_CARVED_BASIN_M2:
-        return ()
-    lead_name = district_trait_spec(conduit_traits[0]).name
-    return (
-        CanalBasin(
-            id=identity(area_item.id, f"trait.conduit/{conduit_traits[0].value}"),
-            area_id=area_item.id,
-            geometry=merged,
-            width_m=width_m,
-            name=f"{area_item.district_name} {lead_name}",
-        ),
-    )
-
-
-def _wall_scar_arc_points(area_item: Neighborhood, seed: int) -> tuple[Field, float]:
-    """Construct a curved defensive wall-scar polyline sweeping across an `outgrown-wall` ward."""
-    geom = area_item.geometry
-    rep = geom.representative_point()
-    cx, cy = float(rep.x), float(rep.y)
-    minx, miny, maxx, maxy = geom.bounds
-    span = max(maxx - minx, maxy - miny)
-    draws = keyed(seed, "street.wall_scar.arc", [key(area_item.id, "arc")], 2)
-
-    center = area_item.settlement_center
-    if center is not None and hypot(cx - center[0], cy - center[1]) >= 0.25 * span:
-        ox, oy = center
-        rad = hypot(cx - ox, cy - oy) * (0.86 + 0.24 * float(draws.item(0, 0)))
-        mid_ang = atan2(cy - oy, cx - ox)
-        sweep = min(pi * 0.85, (span * 0.72) / max(rad, 60.0))
-        angs = np.linspace(mid_ang - sweep, mid_ang + sweep, WALL_SCAR_ARC_STEPS + 1)
-        pts = np.column_stack((ox + rad * np.cos(angs), oy + rad * np.sin(angs)))
-        return pts, mid_ang + 0.5 * pi
-
-    ang = float(draws.item(0, 1)) * pi
-    dx, dy = cos(ang), sin(ang)
-    nx, ny = -dy, dx
-    bow = (float(draws.item(0, 0)) - 0.5) * 0.26 * span
-    ts = np.linspace(-0.55, 0.55, WALL_SCAR_ARC_STEPS + 1)
-    xs = cx + ts * span * dx + (1.0 - (ts / 0.55) ** 2) * bow * nx
-    ys = cy + ts * span * dy + (1.0 - (ts / 0.55) ** 2) * bow * ny
-    return np.column_stack((xs, ys)), ang
-
-
-def _emit_wall_scar_segments(
-    area_id: UUID,
-    clipped: Geometry,
-    width_m: float,
-) -> tuple[list[StreetCorridor], list[XY]]:
-    segs = [part for part in parts([clipped]) if isinstance(part, LineString)]
-    corridors: list[StreetCorridor] = []
-    gates: list[XY] = []
-    for idx, seg in enumerate(segs):
-        seg_len = float(seg.length)
-        if seg_len < WALL_SCAR_MIN_LEN_M:
-            continue
-        corridors.append(
-            StreetCorridor(
-                id=identity(area_id, f"trait.wall_scar/{idx}"),
-                geometry=seg,
-                width_m=width_m,
-                kind=StreetKind.PRINCIPAL,
-                inherited=False,
-                locally_refined=False,
-                area_id=area_id,
-                causes=("outgrown-wall-scar",),
-            )
-        )
-        fracs: tuple[float, ...] = (
-            (0.28, 0.72)
-            if seg_len >= WALL_SCAR_MULTI_GATE_LEN_M
-            else ((0.50,) if seg_len >= WALL_SCAR_GATE_MIN_LEN_M else ())
-        )
-        for frac in fracs:
-            pt = seg.interpolate(frac, normalized=True)
-            gates.append((float(pt.x), float(pt.y)))
-    return corridors, gates
-
-
-def build_wall_scar_corridors(
-    area_item: Neighborhood,
-    ground: StreetContext,
-    controls: StreetLayoutControls,
-    seed: int,
-) -> tuple[list[StreetCorridor], list[XY]]:
-    """Build a wide curved old-wall boulevard and gatehouse anchor points for `leaves_wall_scar`."""
-    has_scar = not (
-        area_item.is_standalone or area_item.is_working_land or area_item.is_wonder_precinct
-    ) and any(
-        t is not DistrictTrait.ORDINARY and district_trait_spec(t).physical.leaves_wall_scar
-        for t in area_item.traits
-    )
-    geom = area_item.geometry
-    if not has_scar or geom.is_empty or float(geom.area) < WALL_SCAR_MIN_AREA_M2:
-        return [], []
-
-    raw_pts, bearing = _wall_scar_arc_points(area_item, seed)
-    raw_len = float(LineString(raw_pts).length)
-    if raw_len < WALL_SCAR_MIN_LEN_M:
-        return [], []
-    detail = max(28.0, raw_len * 0.04)
-    broad = max(detail * 3.0, raw_len * 0.42)
-    batch = forms.Batch(
-        [(raw_pts, False, [(0.0, raw_len, 0, key(area_item.id, "wall-scar"), bearing)])],
-        [_CANAL_CHARACTER.to_packed(0.65)],
-        [(1, detail, broad)],
-    )
-    shaped, _ = batch.draw(seed, ("street.wall_scar.margin", "street.wall_scar.field"))
-    if not shaped or len(shaped[0]) < MIN_LINE_POINTS:
-        return [], []
-
-    dry_scope = (
-        geom.difference(union([w.geometry for w in ground.waters])) if ground.waters else geom
-    )
-    clipped = LineString(shaped[0]).intersection(dry_scope)
-    if clipped.is_empty:
-        return [], []
-    width_m = max(WALL_SCAR_MIN_WIDTH_M, controls.width_m * WALL_SCAR_WIDTH_MULT)
-    return _emit_wall_scar_segments(area_item.id, clipped, width_m)
-
-
 __all__ = [
     "NodeSpanResult",
     "build_node_and_span_area",
-    "build_wall_scar_corridors",
     "carve_archipelago_canals",
-    "carve_trait_conduits",
 ]

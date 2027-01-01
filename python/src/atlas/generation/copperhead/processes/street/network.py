@@ -77,10 +77,10 @@ ANCHOR_REACH_M = 260.0
 ANCHOR_MIN_WEIGHT = 0.10
 WATER_REACH_M = 220.0
 WATER_MIN_WEIGHT = 0.02
-CURL_DRIFT_RAD = 1.85
+CURL_DRIFT_RAD = 2.45
 CURL_ORDER_BASE = 0.28
 CURL_ORDER_SPAN = 0.72
-VEIL_ZONE_SCALE = 4.2
+VEIL_ZONE_SCALE = 3.2
 VEIL_TEAR_TRIGGER = 0.30
 VEIL_TEAR_JUMP_RAD = (pi / 4.0) * 0.85
 AURORA_LEY_WEIGHT = 1.45
@@ -97,9 +97,9 @@ HALLOWED_INTERIOR_WEIGHT = 4.5
 HALLOWED_RIM_WEIGHT = 3.2
 HALLOWED_GATE_CLEARANCE_M = 22.0
 HALLOWED_GATE_WEIGHT = 3.8
-CURL_WAVELENGTH_MIN_M = 90.0
-CURL_WAVELENGTH_SHARE = 0.42
-ZONE_WAVELENGTH_SHARE = 0.65
+CURL_WAVELENGTH_MIN_M = 65.0
+CURL_WAVELENGTH_SHARE = 0.28
+ZONE_WAVELENGTH_SHARE = 0.34
 NOISE_OCTAVES = 3
 TENSOR_EPS = 1e-6
 
@@ -425,14 +425,12 @@ class StreetField:
 
         sacred = 0.0
         grove = 0.0
-        working = 0.0
         for enc in encounters:
             if enc.geometry.is_empty or not enc.geometry.intersects(geom):
                 continue
             profile = enc.profile
             civic = profile.civic.scaled(enc.intensity)
             sacred = max(sacred, civic.sacred_pull)
-            working = max(working, civic.working_pull)
             if enc.is_preserved_grove:
                 grove = max(grove, enc.intensity)
             else:
@@ -444,7 +442,6 @@ class StreetField:
             wind_strength=wind_strength,
             encounter_sacred=sacred,
             encounter_grove=grove,
-            encounter_working=working,
             hallowed_interior=hallowed_interior,
         )
 
@@ -458,7 +455,6 @@ class SiteSignals:
     wind_strength: float = 0.0
     encounter_sacred: float = 0.0
     encounter_grove: float = 0.0
-    encounter_working: float = 0.0
     hallowed_interior: bool = False
 
 
@@ -560,8 +556,12 @@ def _compute_raw_tensor(
         sx, sy = _add_fold(sx, sy, field.water_angle, tensor.water * water_w, fold)
         curl_w = max(tensor.curl * (0.35 + 1.15 * (1.0 - ctx.effective_order)), 0.04)
 
-    sx, sy = _add_fold(sx, sy, ax, tensor.axial * (0.45 + 0.75 * anchor_w), fold)
-    sx, sy = _add_fold(sx, sy, 0.0, tensor.compass, fold)
+    if city_morphology_spec(ctx.morphology).is_axial_grid:
+        sx, sy = _add_fold(sx, sy, ctx.base_angle, tensor.axial + tensor.compass, fold)
+        sx, sy = _add_fold(sx, sy, field.anchor_angle, 0.18 * tensor.axial * anchor_w, fold)
+    else:
+        sx, sy = _add_fold(sx, sy, ax, tensor.axial * (0.45 + 0.75 * anchor_w), fold)
+        sx, sy = _add_fold(sx, sy, 0.0, tensor.compass, fold)
     sx, sy = _add_fold(sx, sy, field.wind_angle, tensor.wind * wind_w, fold)
     sx, sy = _add_fold(sx, sy, ctx.base_angle + curl_drift, curl_w, fold)
 
@@ -666,22 +666,25 @@ def compute_tensor_grid(
         curl_drift = curl_drift * 0.15
 
     major = _compute_raw_tensor(field, ctx, curl_drift)
-    major = _apply_magic_tensor_mods(major, field, magic, hallowed_zones, ctx)
 
     style_jump = ctx.resolved_tensor().phase_jump_rad
     has_veil_tear = (
         magic.veil_tear is not None and float(np.max(magic.veil_tear)) >= VEIL_TEAR_TRIGGER
     )
+    zone_quantized: Field | None = None
     if style_jump > TENSOR_EPS or has_veil_tear:
         zone_raw = noise_fields(
             "street.tensor.zone", [key(ctx.area_key, "zone")], pts, zone_wave, 2
         ).reshape(x.shape)
-        quantized = np.round(zone_raw * VEIL_ZONE_SCALE)
-        jump_grid = np.full(x.shape, style_jump, dtype=np.float64)
-        if magic.veil_tear is not None:
-            tear_mask = magic.veil_tear >= VEIL_TEAR_TRIGGER
-            jump_grid = np.where(tear_mask, np.maximum(jump_grid, VEIL_TEAR_JUMP_RAD), jump_grid)
-        major = major + quantized * jump_grid
+        zone_quantized = np.round(zone_raw * VEIL_ZONE_SCALE)
+    if style_jump > TENSOR_EPS and zone_quantized is not None:
+        major = major + zone_quantized * style_jump
+
+    major = _apply_magic_tensor_mods(major, field, magic, hallowed_zones, ctx)
+
+    if has_veil_tear and zone_quantized is not None and magic.veil_tear is not None:
+        tear_mask = magic.veil_tear >= VEIL_TEAR_TRIGGER
+        major = major + np.where(tear_mask, zone_quantized * VEIL_TEAR_JUMP_RAD, 0.0)
 
     minor = np.asarray(major + _HALF_PI, dtype=np.float64)
     return np.asarray(major, dtype=np.float64), minor
@@ -703,7 +706,6 @@ class SquareCandidate:
     label: str
     cause: str
     area_clip: Geometry | None = None
-    surface_override: str | None = None
 
     def is_clear(
         self,
@@ -826,7 +828,7 @@ class SquareCandidate:
                 center=self.center,
                 form=self.form,
                 name=self.label or spec.default_label,
-                public_surface=self.surface_override or spec.surface,
+                public_surface=spec.surface,
                 cause=self.cause,
             ),
             ring_points=ring,

@@ -91,7 +91,6 @@ MIN_SOLID_SANCTUM_R_M = 3.0
 MIN_MASONS_YARD_RADIUS_M = 2.0
 MAX_MASONS_YARD_SIDE_M = 18.0
 PRECINCT_ADJACENCY_M = 120.0
-SOLID_CLEARANCE_TOL_M = 1.0
 SINGLE_PART_COUNT = 1
 
 # Monumental architectural masonry & span proportions.
@@ -107,7 +106,6 @@ GATE_MAX_PIER_W_M = 22.0
 GATE_MIN_GAP_HW_M = 2.5
 GATE_MAX_GAP_HW_M = 12.0
 SANCTUM_MAX_R_M = 30.0
-ZIGGURAT_MAX_HALF_M = 44.0
 
 _ZIGGURAT_TIERS: tuple[tuple[float, str, int], ...] = (
     (1.00, "terrace_outer", 1),

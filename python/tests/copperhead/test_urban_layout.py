@@ -462,7 +462,7 @@ def _expected_buildable(
             continue
         if work.kind in (WorkKind.WALL, WorkKind.PRINCIPAL_WAY):
             exclusions.append(area(work.geometry.buffer(max(work.width_m, 1.0) * 0.5)))
-        elif work.kind in (WorkKind.PARK, WorkKind.RESERVATION, WorkKind.MONUMENT):
+        elif work.kind in (WorkKind.PARK, WorkKind.CANAL, WorkKind.RESERVATION, WorkKind.MONUMENT):
             exclusions.append(work.geometry)
     excluded = area(union(exclusions)) if exclusions else Polygon()
     return (
@@ -504,7 +504,7 @@ def _assert_layout_geometry_invariants(
 
     forbidden: list[Geometry] = [*ground.water_polygons]
     for work in layout.works:
-        if work.kind in (WorkKind.PARK, WorkKind.RESERVATION, WorkKind.MONUMENT):
+        if work.kind in (WorkKind.PARK, WorkKind.CANAL, WorkKind.RESERVATION, WorkKind.MONUMENT):
             forbidden.append(work.geometry)
         elif work.kind in (WorkKind.WALL, WorkKind.PRINCIPAL_WAY):
             forbidden.append(area(work.geometry.buffer(max(work.width_m, 1.0) * 0.5)))
@@ -2028,3 +2028,77 @@ def test_merge_slivers_never_merges_across_canal_wall_or_reserve_barrier() -> No
     assert abs(sum(float(p.area) for p in merged[0]) - float(d0_main.area + sliver.area)) < 1e-6
     assert abs(sum(float(p.area) for p in merged[1]) - float(d1_main.area)) < 1e-6
     assert abs(sum(float(p.area) for p in merged[2]) - float(d2_main.area)) < 1e-6
+
+
+def test_parks_are_atomically_owned_by_single_ward() -> None:
+    """A park placed across a boundary between two district seeds belongs wholly to one ward."""
+    sid = identity(TEST_SEED, "atomic-park-city")
+    ground = _make_ground(sid, _SiteSpec(tag="atomic-park-city", step_m=30.0))
+    body_geom = Point(1_000.0, 1_000.0).buffer(420.0)
+    body = CityBody(
+        settlement_id=sid,
+        geometry=body_geom,
+        area_m2=float(body_geom.area),
+        characteristic_radius_m=420.0,
+    )
+    demand = Demand(housing=0.55, work=0.30, trade=0.35, green=0.35, density=0.60)
+    districts = (
+        DistrictProgram(
+            id=identity(sid, "west-ward"),
+            settlement_id=sid,
+            name="West Ward",
+            center=(760.0, 1_000.0),
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.GUILD,
+            demand=demand,
+        ),
+        DistrictProgram(
+            id=identity(sid, "east-ward"),
+            settlement_id=sid,
+            name="East Ward",
+            center=(1_240.0, 1_000.0),
+            role=EconomicRole.MARKET,
+            social=SocialCharacter.GUILD,
+            demand=demand,
+        ),
+    )
+    # Park straddling the x=1000 midline (shifted slightly west so West Ward owns ~62% initially).
+    straddling_park = CityWork(
+        id=identity(sid, "midline-park"),
+        settlement_id=sid,
+        kind=WorkKind.PARK,
+        name="Midline Park",
+        geometry=box(910.0, 920.0, 1_050.0, 1_080.0),
+    )
+    barriers = PartitionBarriers(
+        reserves=ReservePlan(works=(straddling_park,), avoid_geometry=straddling_park.geometry),
+        ways=WaysResult(works=(), junctions=()),
+        walls=WallsResult(works=(), sheltered=()),
+    )
+    layout = compose_layout(
+        ground,
+        body,
+        CityProgram(bodies=(body,), districts=districts),
+        barriers,
+        PartitionOptions(seed=TEST_SEED, population=18_000),
+    )
+    park_area = float(straddling_park.geometry.area)
+    overlaps = sorted(
+        (
+            float(d.geometry.intersection(straddling_park.geometry).area) / park_area
+            for d in layout.districts
+        ),
+        reverse=True,
+    )
+    assert overlaps[0] >= 0.999
+    assert overlaps[1] <= 0.001
+    owner, neighbor = sorted(
+        layout.districts,
+        key=lambda d: float(d.geometry.intersection(straddling_park.geometry).area),
+        reverse=True,
+    )
+    assert len(layout.parks_enclosed_by(owner.geometry.buffer(30.0))) == 1
+    assert layout.parks_enclosed_by(neighbor.geometry.buffer(30.0)) == ()
+    # Buildable tracts still exclude the park completely.
+    for tract in layout.tracts:
+        assert float(tract.geometry.intersection(straddling_park.geometry).area) <= 1e-3

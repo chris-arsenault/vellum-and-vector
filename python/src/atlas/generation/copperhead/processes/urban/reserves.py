@@ -31,6 +31,7 @@ from atlas.generation.copperhead.grid import Grid
 from atlas.generation.copperhead.processes.urban.morphology import city_hub_center
 from atlas.generation.copperhead.processes.urban.parks import (
     ParkShapeRequest,
+    place_local_polygon,
     shape_morphology_park,
 )
 from atlas.generation.copperhead.products.realms import OVERLAND_WAY_KINDS
@@ -787,25 +788,6 @@ def _pick_component(clipped: Geometry, center: XY) -> Polygon | None:
     return max(comps, key=lambda poly: float(poly.area))
 
 
-def _place_local_polygon(
-    local_pts: list[XY],
-    center: XY,
-    target_area: float,
-    orient: float,
-) -> Polygon:
-    base = Polygon(local_pts)
-    raw_area = max(float(base.area), MIN_UNIT_AREA)
-    factor = sqrt(target_area / raw_area)
-    cos_a = cos(orient)
-    sin_a = sin(orient)
-    cx, cy = center
-    world_pts = [
-        (cx + (lx * cos_a - ly * sin_a) * factor, cy + (lx * sin_a + ly * cos_a) * factor)
-        for lx, ly in local_pts
-    ]
-    return Polygon(world_pts)
-
-
 def _normalize_rough_oval(
     ring_poly: Geometry,
     center: XY,
@@ -842,7 +824,7 @@ def _shape_courtyard(center: XY, target_area: float, orient: float, draw_seed: i
         (-hw, hh - ch),
         (-hw, -hh + ch),
     ]
-    return _place_local_polygon(local_pts, center, target_area, orient)
+    return place_local_polygon(local_pts, center, target_area, orient)
 
 
 def _shape_bastion(center: XY, target_area: float, orient: float, draw_seed: int) -> Geometry:
@@ -854,7 +836,7 @@ def _shape_bastion(center: XY, target_area: float, orient: float, draw_seed: int
         angle = 2.0 * pi * idx / total
         rad = 1.0 if idx % 2 == 0 else BASTION_INNER_RATIO
         local_pts.append((rad * cos(angle), rad * sin(angle)))
-    return _place_local_polygon(local_pts, center, target_area, orient)
+    return place_local_polygon(local_pts, center, target_area, orient)
 
 
 def _shape_quay(center: XY, target_area: float, orient: float, draw_seed: int) -> Geometry:
@@ -874,7 +856,7 @@ def _shape_quay(center: XY, target_area: float, orient: float, draw_seed: int) -
         (-hw * 0.36, hh * 0.90),
         (-hw, hh * 0.90),
     ]
-    return _place_local_polygon(local_pts, center, target_area, orient)
+    return place_local_polygon(local_pts, center, target_area, orient)
 
 
 def _shape_precinct(center: XY, target_area: float, orient: float, draw_seed: int) -> Geometry:
@@ -894,7 +876,7 @@ def _shape_sanctum(center: XY, target_area: float, orient: float, _draw_seed: in
         angle = 2.0 * pi * idx / total
         rad = 1.0 if idx % 2 == 0 else SANCTUM_INNER_RATIO
         local_pts.append((rad * cos(angle), rad * sin(angle)))
-    return _place_local_polygon(local_pts, center, target_area, orient)
+    return place_local_polygon(local_pts, center, target_area, orient)
 
 
 def _extract_wonder_local_grid(

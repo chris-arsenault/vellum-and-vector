@@ -40,7 +40,10 @@ from atlas.generation.copperhead.catalogues.street.trades import (
     draw_signature_trades,
     trade_spec,
 )
-from atlas.generation.copperhead.catalogues.urban.districts import SocialCharacter
+from atlas.generation.copperhead.catalogues.urban.districts import (
+    SocialCharacter,
+    combined_trait_fabric,
+)
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.products.street import (
     AccessNetwork,
@@ -83,7 +86,7 @@ PRECOMPUTED_RURAL_FULL_DENSITY = 0.70
 RUINED_MEGALITH_OCCUPANCY_SHARE = 0.42
 WATER_EDGE_REACH_M = 14.0
 LOT_DRAW_COUNT = 8
-OUTBUILDING_ESTATE_AREA_M2 = 450.0
+OUTBUILDING_ESTATE_AREA_M2 = 360.0
 OUTBUILDING_FARMSTEAD_AREA_M2 = 320.0
 OUTBUILDING_CHANCE_CUTOFF = 0.78
 OUTBUILDING_CONDITION_MULT = 0.92
@@ -132,6 +135,7 @@ class _AreaState:
     area: Neighborhood
     center: XY
     dense_urban: bool
+    occupancy_mult: float
     signatures: tuple[TradeSpecialty, ...]
     rural_budget: int | None
     precomputed_rural: bool = False
@@ -215,9 +219,9 @@ def _build_area_states(network: AccessNetwork, seed: int) -> dict[UUID, _AreaSta
         dense_urban = (
             not area_ctx.is_standalone
             and not area_ctx.is_working_land
-            and area_ctx.social is not SocialCharacter.ESTATES
             and area_ctx.demand.density >= DENSE_URBAN_MIN_DENSITY
         )
+        occupancy_mult = combined_trait_fabric(area_ctx.traits).occupancy_mult
         sig_ground = SignatureGround(
             practised_crafts=area_ctx.practised_crafts,
             traits=area_ctx.traits,
@@ -244,6 +248,7 @@ def _build_area_states(network: AccessNetwork, seed: int) -> dict[UUID, _AreaSta
             area=area_ctx,
             center=center,
             dense_urban=dense_urban,
+            occupancy_mult=occupancy_mult,
             signatures=signatures,
             rural_budget=budget,
             precomputed_rural=is_precomputed_rural,
@@ -272,14 +277,15 @@ def _should_occupy_lot(
     if state.area.is_wonder_precinct and state.area.monument_shape is MonumentShape.RUINED_MEGALITH:
         prob = controls.density * RUINED_MEGALITH_OCCUPANCY_SHARE
     elif state.dense_urban:
-        prob = (
+        base_prob = (
             1.0
             if controls.density >= DENSE_FULL_OCCUPANCY_THRESHOLD
             else controls.density / DENSE_FULL_OCCUPANCY_THRESHOLD
         )
+        prob = base_prob * state.occupancy_mult
     else:
         return state.needs_housing(item.lot) or roll <= min(
-            0.96, controls.density * (0.78 + 0.22 * state.demand_density)
+            0.96, controls.density * (0.78 + 0.22 * state.demand_density) * state.occupancy_mult
         )
     return roll <= prob
 

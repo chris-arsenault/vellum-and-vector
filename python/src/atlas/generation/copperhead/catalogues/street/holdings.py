@@ -16,9 +16,13 @@ from atlas.generation.copperhead.arrays import key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.urban.districts import (
+    DEFAULT_ROLE_FABRIC,
     DistrictTrait,
+    EconomicRole,
     SocialCharacter,
     SocialParcels,
+    combined_trait_fabric,
+    economic_role_spec,
     social_character_spec,
 )
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
@@ -43,7 +47,6 @@ DENSE_URBAN_INTENSITY = 0.56
 TRADE_INTENSITY_BASE = 0.32
 TRADE_INTENSITY_PER = 0.90
 TRADE_INTENSITY_MOST = 1.15
-GREENWOOD_GARDEN_GAP = 0.22
 GROVE_GARDEN_GAP_MIN = 0.28
 REF_FLOOR_M2 = 64.0
 
@@ -133,6 +136,7 @@ class ParcelContext:
     morphology: CityMorphology
     posture: OrderPosture
     fields: UrbanFieldPoint = DEFAULT_URBAN_FIELD
+    role: EconomicRole | None = None
     social: SocialCharacter | None = None
     traits: tuple[DistrictTrait, ...] = ()
     density_demand: float = 0.5
@@ -174,24 +178,29 @@ class ParcelProfile:
             if ctx.social is not None
             else STANDALONE_PARCELS
         )
+        role_fab = (
+            economic_role_spec(ctx.role).fabric if ctx.role is not None else DEFAULT_ROLE_FABRIC
+        )
+        trait_fab = combined_trait_fabric(ctx.traits)
         intensity = (
-            unit(0.55 * fields.crowding + 0.40 * ctx.density_demand + 0.05)
+            unit(
+                0.55 * fields.crowding + 0.40 * ctx.density_demand + 0.05 + trait_fab.density_shift
+            )
             if ctx.is_district
             else unit(ctx.density_demand * 0.85)
         )
         glacier_compact = 0.85 if ctx.glacier_regime is GlacierRegime.SUBGLACIAL else 1.0
         built_width = 0.72 + 0.28 * ctx.built.footprint_scale
-        compound_depth = 1.18 if (ctx.built.is_compound or fields.is_estate_regime()) else 1.0
+        compound_depth = 1.18 if ctx.built.is_compound else 1.0
         density_narrow = 1.38 - 0.64 * intensity
-        estate_front_lift = 1.35 if fields.is_estate_regime() else 1.0
-        freight_depth_lift = 1.0 + 0.45 * fields.economic.freight
+        freight_depth_lift = 1.0 + 0.28 * fields.economic.freight
 
         frontage_m = max(
             4.2,
             controls.grain_m
             * density_narrow
             * social.frontage
-            * estate_front_lift
+            * role_fab.frontage_mult
             * open_space.frontage_mult
             * built_width
             * glacier_compact,
@@ -201,6 +210,7 @@ class ParcelProfile:
             controls.frontage_depth_m
             * (1.16 - 0.34 * intensity)
             * social.depth
+            * role_fab.depth_mult
             * compound_depth
             * freight_depth_lift
             * glacier_compact,
@@ -208,13 +218,23 @@ class ParcelProfile:
         min_area_m2 = max(MIN_SLIVER_AREA_M2, frontage_m * depth_m * 0.22)
         diversity_mult = social.diversity if social.diversity != 1.0 else open_space.diversity_mult
         diversity = unit(controls.diversity * (1.0 - 0.45 * fields.civic_reach) * diversity_mult)
-        greenwood = GREENWOOD_GARDEN_GAP if DistrictTrait.GREENWOOD in ctx.traits else 0.0
-        grove_gap = max(open_space.garden_gap, greenwood, 0.28 * unit(ctx.encounter_grove))
+        grove_gap = max(
+            open_space.garden_gap, trait_fab.garden_gap, 0.28 * unit(ctx.encounter_grove)
+        )
         max_gap_share = unit(social.gap + grove_gap) * (
             0.35 if ctx.glacier_regime is GlacierRegime.SUBGLACIAL else 1.0
         )
-        standing = unit(0.50 * fields.standing + 0.30 * social.standing + 0.20 * unit(ctx.wealth))
-        court_bonus = 0.16 if ctx.built.is_compound else 0.0
+        standing = unit(
+            0.50 * fields.standing
+            + 0.30 * social.standing
+            + 0.20 * unit(ctx.wealth)
+            + trait_fab.standing_shift
+        )
+        court_bonus = (
+            (0.16 if ctx.built.is_compound else 0.0)
+            + role_fab.courtyard_bias
+            + trait_fab.courtyard_bias
+        )
         court_propensity = unit((social.court + court_bonus) * (0.45 + 0.75 * intensity))
         return cls(
             frontage_m=frontage_m,
@@ -250,6 +270,7 @@ class UseLift:
 class HoldingSite:
     """Evaluated site, street-frontage and demand context for one candidate parcel."""
 
+    role: EconomicRole | None = None
     social: SocialCharacter | None = SocialCharacter.GUILD
     practised_crafts: tuple[Craft, ...] = ()
     traits: tuple[DistrictTrait, ...] = ()
@@ -274,11 +295,7 @@ class HoldingSite:
 
     @property
     def dense_urban(self) -> bool:
-        return (
-            self.is_district
-            and self.local_intensity >= DENSE_URBAN_INTENSITY
-            and self.social is not SocialCharacter.ESTATES
-        )
+        return self.is_district and self.local_intensity >= DENSE_URBAN_INTENSITY
 
     @property
     def trade_intensity(self) -> float:
@@ -304,7 +321,8 @@ class OpenGroundPull:
             + self.fertility_w * site.fertility
             + self.woodland_w * site.woodland
         )
-        return max(0.0, raw)
+        fab = economic_role_spec(site.role).fabric if site.role is not None else DEFAULT_ROLE_FABRIC
+        return max(0.0, raw * (0.70 + 1.80 * fab.garden_pull))
 
 
 NO_OPEN_PULL = OpenGroundPull()
@@ -416,17 +434,17 @@ class HoldingUseSpec:
 
 _GARDEN_SOCIALS: tuple[tuple[SocialCharacter, float], ...] = (
     (SocialCharacter.TENEMENTS, 0.20),
-    (SocialCharacter.ESTATES, 1.95),
+    (SocialCharacter.ESTATES, 0.62),
     (SocialCharacter.GUILD, 0.55),
     (SocialCharacter.NEWCOMERS, 0.45),
-    (SocialCharacter.FREE_COMMONS, 1.30),
+    (SocialCharacter.FREE_COMMONS, 1.15),
 )
 _COMMON_SOCIALS: tuple[tuple[SocialCharacter, float], ...] = (
     (SocialCharacter.TENEMENTS, 0.25),
-    (SocialCharacter.ESTATES, 0.80),
+    (SocialCharacter.ESTATES, 0.38),
     (SocialCharacter.GUILD, 0.50),
     (SocialCharacter.NEWCOMERS, 0.40),
-    (SocialCharacter.FREE_COMMONS, 1.35),
+    (SocialCharacter.FREE_COMMONS, 1.20),
 )
 _GARDEN_LIFTS = (
     UseLift(crafts=(Craft.GREENWOOD,), traits=(DistrictTrait.GREENWOOD,), factor=1.55),

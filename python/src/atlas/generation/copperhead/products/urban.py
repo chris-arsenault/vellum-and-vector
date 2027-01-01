@@ -790,6 +790,10 @@ class CityBody:
         """True when `point` lies inside or on the boundary of the city body."""
         return bool(self.geometry.covers(Point(point[0], point[1])))
 
+    def perimeter_intersection(self, zone: Geometry) -> Geometry:
+        """Return the portion of the city body's outer boundary intersecting `zone`."""
+        return self.geometry.boundary.intersection(zone)
+
     def facts(self) -> Record:
         """Compact inspection record for a city body."""
         return {
@@ -1042,18 +1046,14 @@ def _geometry_primarily_within(
     geom: Geometry,
     shape: Geometry,
     *,
-    border_share: float = 0.40,
-    area_share: float = 0.50,
+    area_share: float = 0.55,
 ) -> bool:
-    """True when `geom` is mostly wrapped along its perimeter or covered in area by `shape`."""
+    """True when `geom` lies primarily within `shape` by enclosed area."""
     if geom.is_empty or not geom.intersects(shape):
         return False
-    perimeter = max(float(geom.length), 1.0)
     total_area = max(float(geom.area), 1.0)
-    boundary = geom.boundary
-    shared_edge = float(boundary.intersection(shape).length)
     shared_area = float(geom.intersection(shape).area)
-    return shared_edge / perimeter >= border_share or shared_area / total_area >= area_share
+    return shared_area / total_area >= area_share
 
 
 @dataclass(frozen=True)

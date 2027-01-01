@@ -101,8 +101,6 @@ NON_STREET_CURVE_STEP_M = 0.5
 NON_STREET_BARRIER_REACH_M = 12.0
 FOUR_PI = 4.0 * pi
 STANDALONE_OPEN_AREA_M2 = 45_000.0
-ESTATE_DEPTH_CAP_M = 36.0
-VILLAGE_DEPTH_CAP_M = 23.0
 STANDALONE_MIN_DEPTH_M = 24.0
 STANDALONE_MAX_DEPTH_M = 46.0
 STANDALONE_DEEP_FACE_RADIUS_M = 42.0
@@ -127,9 +125,6 @@ BACKFILL_ARABLE_CUTOFF = 0.72
 BACKFILL_ORCHARD_CUTOFF = 0.90
 MIN_HOMESTEAD_W_M = 8.0
 MAX_HOMESTEAD_W_M = 34.0
-MIN_HOMESTEAD_D_M = 10.0
-MIN_GREEN_PAD_M = 1.8
-MAX_GREEN_PAD_M = 7.5
 MIN_DENSE_SEED_W_M = 4.8
 MAX_DENSE_SEED_W_M = 38.0
 MIN_SEED_SEP_M = 3.8
@@ -738,6 +733,7 @@ class AreaParcelContext:
             morphology=area.morphology,
             posture=area.posture,
             fields=area.fields,
+            role=area.role,
             social=area.social,
             traits=area.traits,
             density_demand=area.demand.density,
@@ -815,6 +811,7 @@ class AreaParcelContext:
         demand = self.area.demand
         cover = (self.area.working_land_cover or "arable") if self.area.is_working_land else None
         return HoldingSite(
+            role=self.area.role,
             social=self.area.social,
             practised_crafts=self.area.practised_crafts,
             traits=self.area.traits,
@@ -1245,6 +1242,55 @@ def partition_inhabited_face(
     return _partition_spaced_face(ctx, streets, plan)
 
 
+OVERSIZED_CORE_MIN_AREA_M2 = 32_000.0
+OVERSIZED_CORE_BAND_AREA_MULT = 3.8
+OVERSIZED_CORE_DEPTH_MULT = 1.45
+
+
+def _emit_core_commons(
+    ctx: AreaParcelContext,
+    streets: StreetIndex,
+    core_polys: Sequence[Polygon],
+    face_idx: int,
+    start_idx: int,
+) -> list[Holding]:
+    """Emit intact olive-green `COMMON` hillside/ravine interiors behind street frontage bands."""
+    out: list[Holding] = []
+    for offset, poly in enumerate(core_polys):
+        center = _representative_xy(poly)
+        nearest = streets.nearest_link(center)
+        if nearest is None:
+            continue
+        link_idx, _ = nearest
+        route = streets.link_at(link_idx)
+        lot_id = ctx.lot_identity(face_idx, start_idx + offset, route.id)
+        span = sqrt(max(MIN_FACE_AREA_M2, float(poly.area)))
+        standing = ctx.standing_at_points(
+            np.asarray([[center[0], center[1]]], dtype=np.float64), [route.kind], [False]
+        )[0]
+        out.append(
+            Holding(
+                id=lot_id,
+                area_id=ctx.area.id,
+                settlement_id=ctx.area.settlement_id,
+                district_id=ctx.area.district_id,
+                geometry=poly,
+                use_kind=HoldingUse.COMMON,
+                street_id=route.id,
+                published_way_id=route.source_way_id
+                if route.source_way_id is not None
+                else route.id,
+                entry=center,
+                bearing=(1.0, 0.0),
+                inward=(0.0, 1.0),
+                frontage_m=span,
+                depth_m=span,
+                standing=standing,
+            )
+        )
+    return out
+
+
 def _partition_dense_face(
     ctx: AreaParcelContext,
     streets: StreetIndex,
@@ -1252,7 +1298,7 @@ def _partition_dense_face(
 ) -> list[Holding]:
     profile = ctx.profile
     band_depth = _clamp(profile.depth_m * BAND_DEPTH_MULT, BAND_DEPTH_MIN_M, BAND_DEPTH_MAX_M)
-    work_parts = _dense_work_parts(plan, streets, band_depth)
+    work_parts, core_commons, effective_open_rim = _dense_work_parts(plan, streets, band_depth)
     if not work_parts:
         return []
     all_seeds = _collect_dense_seeds(ctx, streets, plan)
@@ -1265,7 +1311,7 @@ def _partition_dense_face(
         if float(work_poly.area) < MIN_FACE_AREA_M2:
             continue
         sub_seeds = _seeds_for_work_part(
-            ctx, work_poly, all_seeds, face_idx=plan.face_idx, is_open_rim=plan.is_open_rim
+            ctx, work_poly, all_seeds, face_idx=plan.face_idx, is_open_rim=effective_open_rim
         )
         if not sub_seeds:
             continue
@@ -1273,7 +1319,7 @@ def _partition_dense_face(
             work_poly=work_poly,
             face_boundary=face_boundary,
             seeds=tuple(sub_seeds),
-            is_open_rim=plan.is_open_rim,
+            is_open_rim=effective_open_rim,
             band_depth=band_depth,
         )
         part_lots = _emit_dense_part(
@@ -1281,6 +1327,8 @@ def _partition_dense_face(
         )
         lots.extend(part_lots)
         emitted += len(part_lots)
+    if core_commons:
+        lots.extend(_emit_core_commons(ctx, streets, core_commons, plan.face_idx, emitted))
     return lots
 
 
@@ -1288,13 +1336,30 @@ def _dense_work_parts(
     plan: _FacePlan,
     streets: StreetIndex,
     band_depth: float,
-) -> list[Polygon]:
-    if not plan.is_open_rim:
-        return [plan.face]
-    band = build_flat_frontage_band(plan.runs, streets, band_depth)
-    if band is None:
-        return []
-    return polygons(plan.face.intersection(band))
+) -> tuple[list[Polygon], list[Polygon], bool]:
+    if plan.is_open_rim:
+        band = build_flat_frontage_band(plan.runs, streets, band_depth)
+        return (
+            (polygons(plan.face.intersection(band)), [], True)
+            if band is not None
+            else ([], [], True)
+        )
+    min_core_area = max(
+        OVERSIZED_CORE_MIN_AREA_M2, (band_depth * OVERSIZED_CORE_BAND_AREA_MULT) ** 2
+    )
+    if float(plan.face.area) > min_core_area:
+        inscribed_r = float(geo.maximum_inscribed_circle(plan.face, tolerance=1.5).length)
+        if inscribed_r > band_depth * OVERSIZED_CORE_DEPTH_MULT:
+            band = build_flat_frontage_band(plan.runs, streets, band_depth)
+            if band is not None:
+                rim_parts = polygons(plan.face.intersection(band))
+                cores = [
+                    p
+                    for p in polygons(plan.face.difference(band))
+                    if float(p.area) >= MIN_FACE_AREA_M2 * 2.0
+                ]
+                return rim_parts, cores, True
+    return [plan.face], [], False
 
 
 def _seeds_for_work_part(

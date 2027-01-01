@@ -19,6 +19,11 @@ from shapely.ops import linemerge, nearest_points
 
 from atlas.generation.copperhead.arrays import XY, Field, Mask, identity, key
 from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.street.morphology import (
+    DEFAULT_WALL_PROFILE,
+    WallProfile,
+    city_morphology_spec,
+)
 from atlas.generation.copperhead.catalogues.urban.controls import (
     WALL_MIN_SHELTER_SHARE,
     WALL_OLD_WEAR_SCALE_M,
@@ -33,6 +38,7 @@ from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegim
 from atlas.generation.copperhead.catalogues.urban.orders import OrderPosture
 from atlas.generation.copperhead.chance import fields, keyed
 from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.processes.urban.morphology import city_hub_center
 from atlas.generation.copperhead.products.urban import (
     CityBody,
     CityGround,
@@ -633,9 +639,9 @@ class _CityMeta:
 
     settlement_id: UUID
     body_area_m2: float
-    radius_m: float
     posture: OrderPosture
     seed: int
+    wall_profile: WallProfile = DEFAULT_WALL_PROFILE
 
     def min_shelter_area(self) -> float:
         return self.body_area_m2 * WALL_MIN_SHELTER_SHARE
@@ -657,7 +663,12 @@ class _CityMeta:
         raw = fields("urban.walls.rim", [noise_key], pts, wavelength, RIM_NOISE_OCTAVES)
         clipped = np.clip(raw.reshape(frame.x_mesh.shape), -RIM_NOISE_CLIP, RIM_NOISE_CLIP)
         planned = unit(self.posture.planned_order)
-        scale = target_depth_m * RIM_NOISE_AMP * (1.0 - RIM_NOISE_PLAN_REDUCE * planned)
+        scale = (
+            target_depth_m
+            * RIM_NOISE_AMP
+            * (1.0 - RIM_NOISE_PLAN_REDUCE * planned)
+            * self.wall_profile.rim_noise_mult
+        )
         return np.asarray(scale * clipped, dtype=np.float64)
 
     def wear_values(self, mids: list[XY], era: int, bank_idx: int, wavelength: float) -> Field:
@@ -935,8 +946,10 @@ def enclose_city(
     settlement_id = body.settlement_id
     charter = program.charter_of(settlement_id)
     posture = charter.posture if charter is not None else OrderPosture()
+    morph_spec = city_morphology_spec(charter.morphology) if charter is not None else None
+    wall_profile = morph_spec.walls if morph_spec is not None else DEFAULT_WALL_PROFILE
     danger = ground.danger_at(_city_core(body, program))
-    wall_chance = _wall_propensity(ground, posture, context, danger)
+    wall_chance = _wall_propensity(ground, posture, context, danger, wall_profile)
     walled_wonders = _walled_wonder_works(ground, context)
 
     decisions = _settlement_draws(seed, settlement_id)
@@ -944,7 +957,9 @@ def enclose_city(
     if not city_walled and not walled_wonders:
         return WallsResult(works=(), sheltered=())
 
-    frame, obstacles, meta = _prepare_city_state(ground, body, context, posture, seed)
+    frame, obstacles, meta = _prepare_city_state(
+        ground, body, context, (posture, wall_profile), seed
+    )
     precinct_works = (
         _enclose_wonder_precincts(ground, body, (frame, obstacles, meta), context, walled_wonders)
         if walled_wonders
@@ -998,12 +1013,14 @@ def _enclose_city_banks(
         all_works.extend(outer.works)
         all_sheltered.extend(outer.sheltered)
         if float(decisions.item(4)) < _inner_era_propensity(
-            body, program, meta.posture, context, primary.bank_radius_m
+            body, program, meta, context, primary.bank_radius_m
         ):
             outer_shelter = union(outer.sheltered) if outer.sheltered else None
             outer_walls = [w.geometry for w in outer.works if w.kind is WorkKind.WALL]
             outer_wall_geom = union(outer_walls) if outer_walls else None
-            focal_xy = _citadel_focus_xy(program, primary, ground)
+            focal_xy = _citadel_focus_xy(program, primary, ground) or (
+                city_hub_center(ground, body) if meta.wall_profile.concentric_hub_focus else None
+            )
             inner = _run_inner_era(
                 ground,
                 state,
@@ -1054,8 +1071,14 @@ def _encounter_fortify_pull(ground: CityGround) -> float:
 
 
 def _wall_propensity(
-    ground: CityGround, posture: OrderPosture, context: WallContext, danger: float
+    ground: CityGround,
+    posture: OrderPosture,
+    context: WallContext,
+    danger: float,
+    wall_profile: WallProfile = DEFAULT_WALL_PROFILE,
 ) -> float:
+    if wall_profile.propensity_mult <= 0.0:
+        return 0.0
     controls = context.controls
     fort = unit(posture.fortification)
     conflict = unit(context.conflict_intensity)
@@ -1090,16 +1113,17 @@ def _wall_propensity(
         + glacier_boost
         - trade_discount
     )
-    return unit(max(0.0, raw) * controls.fortification)
+    return unit(max(0.0, raw) * wall_profile.propensity_mult * controls.fortification)
 
 
 def _inner_era_propensity(
     body: CityBody,
     program: CityProgram,
-    posture: OrderPosture,
+    meta: _CityMeta,
     context: WallContext,
     bank_radius_m: float,
 ) -> float:
+    posture = meta.posture
     r_norm = bank_radius_m / INNER_SIZE_REF_M
     r_pow = fpow(r_norm, INNER_SIZE_EXP)
     size_factor = r_pow / (1.0 + r_pow)
@@ -1124,6 +1148,7 @@ def _inner_era_propensity(
         + INNER_CONFLICT_WEIGHT * unit(context.conflict_intensity)
         + INNER_WAR_WEIGHT * unit(context.war_fortification)
         + INNER_SCALE_WEIGHT * urban_scale
+        + meta.wall_profile.inner_ring_boost
         - INNER_PROPENSITY_BIAS
     )
     return unit(max(0.0, raw) * scale_gate * min(INNER_CTRL_CAP, controls.fortification))
@@ -1148,9 +1173,10 @@ def _prepare_city_state(
     ground: CityGround,
     body: CityBody,
     context: WallContext,
-    posture: OrderPosture,
+    posture_and_morph: tuple[OrderPosture, WallProfile],
     seed: int,
 ) -> tuple[_TerrainFrame, _CityObstacles, _CityMeta]:
+    posture, wall_profile = posture_and_morph
     base_grid = ground.grid
     step = base_grid.step
     x0 = float(base_grid.x.item(0))
@@ -1242,9 +1268,9 @@ def _prepare_city_state(
     meta = _CityMeta(
         settlement_id=body.settlement_id,
         body_area_m2=body.area_m2,
-        radius_m=body.characteristic_radius_m,
         posture=posture,
         seed=seed,
+        wall_profile=wall_profile,
     )
     return frame, obstacles, meta
 
@@ -1607,7 +1633,12 @@ def _outer_mode_weights(
         if can_historic
         else 0.0
     )
-    return (w_perim, w_faub, w_hist)
+    wp = meta.wall_profile
+    return (
+        w_perim * wp.perimeter_mode_mult,
+        w_faub * wp.faubourg_mode_mult,
+        w_hist * wp.historic_mode_mult,
+    )
 
 
 def _choose_outer_mode(

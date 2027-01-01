@@ -41,6 +41,12 @@ const publicSurfaces = new Map<unknown, string>([
 ]);
 const plotColours: Record<string, string> = {
   yard: "#cec8b5",
+  court: "#d2c8b0",
+  garden: "#9ab57c",
+  common: "#a5be86",
+  park: "#89ad6e",
+  orchard: "#8ead6f",
+  pasture: "#b6c58b",
   field: "#c9bb8d",
   square: "#d9cbaf",
 };

@@ -70,10 +70,11 @@ BODY_HALO_STEPS = 0.75
 SLOPE_LINEAR_TOLL = 4.0
 SLOPE_QUAD_TOLL = 60.0
 WETNESS_TOLL = 1.5
-WAY_BARRIER_STEP_SHARE = 0.65
-WAY_BARRIER_TOLL = 7.0
+WAY_BARRIER_STEP_SHARE = 0.55
+WAY_BARRIER_TOLL = 1.45
+WAY_BARRIER_MIN_WIDTH_M = 8.0
 GATE_PASSAGE_STEP_MULT = 1.45
-RESERVE_BARRIER_TOLL = 10.0
+RESERVE_BARRIER_TOLL = 2.20
 ELEV_BAND_RATE = 0.018
 PULL_BASE = 0.80
 PULL_HOUSING_WEIGHT = 0.25
@@ -322,9 +323,10 @@ class PartitionOptions:
 
 @dataclass(frozen=True)
 class _BuildableSpace:
-    """Derived buildable ground and barrier footprints for one city layout."""
+    """Derived buildable ground, contiguous district domain and barrier footprints for one city."""
 
     buildable: Geometry
+    district_domain: Geometry
     way_beds: Geometry
     way_barrier: Geometry
     hard_barrier: Geometry
@@ -938,8 +940,9 @@ def compose_layout(
         named_works = _name_works(space.raw_works, settlement_id, options)
         return CityLayout(bodies=(body,), districts=(), tracts=(), works=named_works)
 
-    raw_geoms = _partition_buildable(ground, body, planned, space, options)
-    district_geoms = _fold_sliver_districts(raw_geoms, body)
+    raw_territories = _partition_buildable(ground, body, planned, space, options)
+    territories, district_geoms = _fold_and_clip_districts(raw_territories, space.buildable, body)
+    territories = _assign_parks_atomically(territories, space.raw_works, space.district_domain)
     district_names, named_works = _assign_cultural_names(
         (ground, body), planned, district_geoms, space.raw_works, options
     )
@@ -960,7 +963,7 @@ def compose_layout(
         district_names,
         tracts,
         by_district,
-        (composer.encounter_zones, composer.glacier_regime),
+        (composer.encounter_zones, composer.glacier_regime, territories),
     )
     return CityLayout(
         bodies=(body,),
@@ -983,33 +986,110 @@ def _reconcile_wall_traits(
     )
 
 
-def _fold_sliver_districts(
-    district_geoms: dict[UUID, Geometry], body: CityBody
-) -> dict[UUID, Geometry]:
-    active: dict[UUID, Geometry] = {
+def _fold_and_clip_districts(
+    raw_territories: dict[UUID, Geometry],
+    buildable: Geometry,
+    body: CityBody,
+) -> tuple[dict[UUID, Geometry], dict[UUID, Geometry]]:
+    """Fold sliver districts using buildable tract area while keeping contiguous ward territories."""
+    territories: dict[UUID, Geometry] = {
         uid: geom
-        for uid, geom in district_geoms.items()
+        for uid, geom in raw_territories.items()
         if not geom.is_empty and float(geom.area) > 0.0
     }
-    if len(active) <= MIN_DISTRICTS_FOR_FOLD:
-        return active
+    clipped: dict[UUID, Geometry] = {
+        uid: area(geom.intersection(buildable)) for uid, geom in territories.items()
+    }
+    empty_ids = [uid for uid, geom in clipped.items() if geom.is_empty or float(geom.area) <= 0.0]
+    for uid in empty_ids:
+        target = _strongest_district_neighbor(uid, territories[uid], territories, body)
+        if target is not None:
+            territories[target] = area(union((territories[target], territories[uid])))
+        del territories[uid]
+        del clipped[uid]
 
-    total_area = sum(float(geom.area) for geom in active.values())
-    if total_area <= 0.0:
-        return active
+    total_area = sum(float(geom.area) for geom in clipped.values())
+    if len(clipped) <= MIN_DISTRICTS_FOR_FOLD or total_area <= 0.0:
+        return territories, clipped
     min_area = total_area * MIN_DISTRICT_AREA_SHARE
 
-    while len(active) > MIN_DISTRICTS_FOR_FOLD:
-        smallest_id = min(active, key=lambda uid: (float(active[uid].area), str(uid)))
-        sliver_geom = active[smallest_id]
-        if float(sliver_geom.area) >= min_area:
+    while len(clipped) > MIN_DISTRICTS_FOR_FOLD:
+        smallest_id = min(clipped, key=lambda uid: (float(clipped[uid].area), str(uid)))
+        if float(clipped[smallest_id].area) >= min_area:
             break
-        target_id = _strongest_district_neighbor(smallest_id, sliver_geom, active, body)
+        target_id = _strongest_district_neighbor(
+            smallest_id, territories[smallest_id], territories, body
+        )
         if target_id is None:
             break
-        active[target_id] = area(union((active[target_id], sliver_geom)))
-        del active[smallest_id]
-    return active
+        territories[target_id] = area(union((territories[target_id], territories[smallest_id])))
+        clipped[target_id] = area(union((clipped[target_id], clipped[smallest_id])))
+        del territories[smallest_id]
+        del clipped[smallest_id]
+    return territories, clipped
+
+
+def _reabsorb_pinched_shards(
+    territories: dict[UUID, Geometry],
+    owned_parks: dict[UUID, list[Polygon]],
+) -> dict[UUID, Geometry]:
+    """Fold any small non-park ward shard pinched off by atomic park assignment into its neighbor."""
+    ordered_ids = list(territories.keys())
+    geoms = [territories[uid] for uid in ordered_ids]
+    for idx, uid in enumerate(ordered_ids):
+        comps = [p for p in polygons(geoms[idx]) if not p.is_empty and float(p.area) > 0.0]
+        if len(comps) <= 1:
+            continue
+        largest = max(comps, key=lambda p: float(p.area))
+        my_parks = owned_parks.get(uid, ())
+        kept: list[Polygon] = [largest]
+        for comp in comps:
+            if comp is largest:
+                continue
+            holds_my_park = any(float(comp.intersection(pk).area) > 1.0 for pk in my_parks)
+            if holds_my_park or float(comp.area) >= 0.20 * float(largest.area):
+                kept.append(comp)
+                continue
+            neighbor = _longest_border_neighbor(comp, idx, geoms)
+            if neighbor is not None:
+                geoms[neighbor] = area(union((geoms[neighbor], comp)))
+            else:
+                kept.append(comp)
+        geoms[idx] = area(union(kept))
+    return dict(zip(ordered_ids, geoms, strict=True))
+
+
+def _assign_parks_atomically(
+    territories: dict[UUID, Geometry],
+    raw_works: tuple[CityWork, ...],
+    district_domain: Geometry,
+) -> dict[UUID, Geometry]:
+    """Assign each M5 park polygon wholly to its dominant ward so borders never slice parks."""
+    if len(territories) <= 1 or district_domain.is_empty:
+        return territories
+    updated = dict(territories)
+    owned_parks: dict[UUID, list[Polygon]] = {}
+    for work in raw_works:
+        if work.kind is not WorkKind.PARK or work.geometry.is_empty:
+            continue
+        in_dom = area(work.geometry.intersection(district_domain))
+        for park_poly in polygons(in_dom):
+            if park_poly.is_empty or float(park_poly.area) <= 1.0:
+                continue
+            owner_id = max(
+                updated,
+                key=lambda uid: (
+                    float(updated[uid].intersection(park_poly).area),
+                    -float(updated[uid].distance(park_poly)),
+                    str(uid),
+                ),
+            )
+            updated[owner_id] = area(union((updated[owner_id], park_poly)))
+            owned_parks.setdefault(owner_id, []).append(park_poly)
+            for other_id in list(updated.keys()):
+                if other_id != owner_id and updated[other_id].intersects(park_poly):
+                    updated[other_id] = area(updated[other_id].difference(park_poly))
+    return _reabsorb_pinched_shards(updated, owned_parks)
 
 
 def _strongest_district_neighbor(
@@ -1075,46 +1155,64 @@ def _gated_wall_barrier(
     return None if gated.is_empty else gated
 
 
-def _build_space(
-    ground: CityGround, body: CityBody, barriers: PartitionBarriers
-) -> _BuildableSpace:
-    reserves = barriers.reserves
-    ways = barriers.ways
-    walls = barriers.walls
-    raw_works = (*reserves.works, *ways.works, *walls.works)
-    step = ground.step_m
-    exclusions: list[Geometry] = [*ground.water_polygons, *ground.neighbor_exclusions]
+def _collect_work_barriers(
+    raw_works: tuple[CityWork, ...], step: float
+) -> tuple[
+    list[Geometry], list[Geometry], list[Geometry], list[Geometry], list[Geometry], list[Geometry]
+]:
+    exclusions: list[Geometry] = []
+    domain_excl: list[Geometry] = []
     way_bed_parts: list[Geometry] = []
-    way_ribbon_parts: list[Geometry] = [
-        work.geometry
-        for work in raw_works
-        if work.kind is WorkKind.CANAL and not work.geometry.is_empty
-    ]
+    way_ribbon_parts: list[Geometry] = []
     wall_line_parts: list[Geometry] = []
     gate_passages: list[Geometry] = []
-    hard_parts: list[Geometry] = [g for g in ground.water_polygons if not g.is_empty]
-
     for work in raw_works:
         if work.geometry.is_empty:
             continue
         if work.kind in _BUFFERED_BED_KINDS:
             half_width = max(work.width_m, MIN_BED_WIDTH_M) * 0.5
             bed = area(work.geometry.buffer(half_width))
-            if not bed.is_empty:
-                exclusions.append(bed)
-                if work.kind is WorkKind.PRINCIPAL_WAY:
-                    way_bed_parts.append(bed)
+            if bed.is_empty:
+                continue
+            exclusions.append(bed)
+            if work.kind is WorkKind.PRINCIPAL_WAY:
+                way_bed_parts.append(bed)
+                if work.width_m >= WAY_BARRIER_MIN_WIDTH_M:
                     way_ribbon_parts.append(
                         work.geometry.buffer(max(half_width, WAY_BARRIER_STEP_SHARE * step))
                     )
-                elif work.kind is WorkKind.WALL:
-                    wall_line_parts.append(work.geometry)
+            else:
+                wall_line_parts.append(work.geometry)
         elif work.kind is WorkKind.GATE:
             gate_passages.append(
                 work.geometry.buffer(max(work.width_m, GATE_PASSAGE_STEP_MULT * step))
             )
         elif work.kind in _FOOTPRINT_EXCLUDE_KINDS:
             exclusions.append(work.geometry)
+            if work.kind is WorkKind.CANAL:
+                domain_excl.append(work.geometry)
+                way_ribbon_parts.append(work.geometry)
+    return exclusions, domain_excl, way_bed_parts, way_ribbon_parts, wall_line_parts, gate_passages
+
+
+def _build_space(
+    ground: CityGround, body: CityBody, barriers: PartitionBarriers
+) -> _BuildableSpace:
+    reserves = barriers.reserves
+    raw_works = (*reserves.works, *barriers.ways.works, *barriers.walls.works)
+    w_excl, w_dom_excl, way_bed_parts, way_ribbon_parts, wall_line_parts, gate_passages = (
+        _collect_work_barriers(raw_works, ground.step_m)
+    )
+    base_excl: list[Geometry] = [*ground.water_polygons, *ground.neighbor_exclusions]
+    exclusions = [*base_excl, *w_excl]
+    gated_walls = _gated_wall_barrier(wall_line_parts, gate_passages)
+    domain_excl = [*base_excl, *w_dom_excl]
+    if gated_walls is not None:
+        domain_excl.append(area(gated_walls.buffer(MIN_BED_WIDTH_M * 0.5)))
+    hard_parts: list[Geometry] = [
+        *(g for g in ground.water_polygons if not g.is_empty),
+        *(w.geometry for w in raw_works if w.kind is WorkKind.CANAL and not w.geometry.is_empty),
+    ]
 
     exclusion_union = area(union(exclusions)) if exclusions else Polygon()
     buildable = (
@@ -1122,20 +1220,57 @@ def _build_space(
         if not exclusion_union.is_empty
         else area(body.geometry)
     )
+    domain_union = area(union(domain_excl)) if domain_excl else Polygon()
+    district_domain = (
+        area(body.geometry.difference(domain_union))
+        if not domain_union.is_empty
+        else area(body.geometry)
+    )
     way_beds = area(union(way_bed_parts)) if way_bed_parts else Polygon()
     way_barrier = area(union(way_ribbon_parts)) if way_ribbon_parts else Polygon()
-    gated_walls = _gated_wall_barrier(wall_line_parts, gate_passages)
     if gated_walls is not None:
         hard_parts.append(gated_walls)
     hard_barrier = union(hard_parts) if hard_parts else Polygon()
     return _BuildableSpace(
         buildable=buildable,
+        district_domain=district_domain,
         way_beds=way_beds,
         way_barrier=way_barrier,
         hard_barrier=hard_barrier,
         avoid_geometry=reserves.avoid_geometry,
         raw_works=raw_works,
     )
+
+
+def _enforce_same_bank_contiguity(
+    claims: list[list[Polygon]],
+) -> list[list[Polygon]]:
+    """Reassign disconnected non-primary ward shards to their longest shared-border neighbor."""
+    buckets: list[list[Polygon]] = [list(items) for items in claims]
+    for _ in range(12):
+        unions = [area(union(items)) if items else Polygon() for items in buckets]
+        moved = False
+        for owner_idx, geom in enumerate(unions):
+            comps = [p for p in polygons(geom) if not p.is_empty and float(p.area) > 0.0]
+            if len(comps) <= 1:
+                continue
+            largest = max(comps, key=lambda p: float(p.area))
+            kept: list[Polygon] = [largest]
+            for comp in comps:
+                if comp is largest:
+                    continue
+                neighbor = _longest_border_neighbor(comp, owner_idx, unions)
+                if neighbor is not None:
+                    buckets[neighbor].append(comp)
+                    moved = True
+                else:
+                    kept.append(comp)
+            buckets[owner_idx] = kept
+            if moved:
+                break
+        if not moved:
+            break
+    return buckets
 
 
 def _partition_buildable(
@@ -1146,22 +1281,23 @@ def _partition_buildable(
     options: PartitionOptions,
 ) -> dict[UUID, Geometry]:
     if len(planned) == 1:
-        return {planned[0].id: space.buildable}
+        return {planned[0].id: space.district_domain}
 
     subgrid, terrain = _extract_subgrid(ground, body)
     if subgrid.count == 0:
-        return _nearest_fallback_partition(planned, space.buildable)
+        return _nearest_fallback_partition(planned, space.district_domain)
 
     owners = _run_global_contest(ground, body, planned, (subgrid, terrain, space), options)
     splitter = _FaceSplitter(subgrid, subgrid.owner_grid(owners), planned, space.hard_barrier)
-    claims = splitter.split_all(space.buildable)
+    claims = splitter.split_all(space.district_domain)
     merged = merge_slivers(
         claims,
         ground.step_m,
-        float(space.buildable.area),
+        float(space.district_domain.area),
         barriers=(space.hard_barrier, space.avoid_geometry),
     )
-    return {planned[idx].id: area(union(parts)) for idx, parts in enumerate(merged) if parts}
+    contiguous = _enforce_same_bank_contiguity(merged)
+    return {planned[idx].id: area(union(parts)) for idx, parts in enumerate(contiguous) if parts}
 
 
 def _nearest_fallback_partition(
@@ -1601,16 +1737,16 @@ def _materialize_districts(
     district_names: dict[UUID, str],
     tracts: tuple[CityTract, ...],
     by_district: dict[UUID, list[int]],
-    site_context: tuple[tuple[_EncounterZone, ...], GlacierRegime] = ((), GlacierRegime.NONE),
+    site_context: tuple[tuple[_EncounterZone, ...], GlacierRegime, dict[UUID, Geometry]],
 ) -> tuple[District, ...]:
-    encounter_zones, glacier_regime = site_context
+    encounter_zones, glacier_regime, territories = site_context
     districts: list[District] = []
     for prog in planned:
         tract_indices = by_district.get(prog.id)
         if not tract_indices:
             continue
         d_tracts = [tracts[i] for i in tract_indices]
-        realized_geom = area(union(t.geometry for t in d_tracts))
+        realized_geom = territories.get(prog.id) or area(union(t.geometry for t in d_tracts))
         causes = _district_causes(prog.causes, realized_geom, encounter_zones, glacier_regime)
         districts.append(
             District(

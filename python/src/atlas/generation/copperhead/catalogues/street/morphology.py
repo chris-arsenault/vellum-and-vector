@@ -16,15 +16,19 @@ from enum import StrEnum
 from math import pow as fpow
 from types import MappingProxyType
 from typing import override
+from uuid import UUID
 
 from atlas.generation.copperhead.arrays import key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.urban.districts import (
+    DEFAULT_ROLE_FABRIC,
     DistrictTrait,
     EconomicRole,
     SocialCharacter,
     SocialGrain,
+    combined_trait_fabric,
+    economic_role_spec,
     social_character_spec,
 )
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
@@ -32,7 +36,7 @@ from atlas.generation.copperhead.catalogues.urban.orders import (
     CivicOrder,
     OrderPosture,
 )
-from atlas.generation.copperhead.chance import ranked
+from atlas.generation.copperhead.chance import keyed, ranked
 
 from .controls import StreetLayoutControls
 
@@ -46,6 +50,7 @@ LOCAL_OVERRIDE_POWER = 2.0
 ANISO_OVERRIDE_THRESHOLD = 0.45
 ESTATE_STANDING_MIN = 0.68
 ESTATE_CROWDING_MAX = 0.56
+FREIGHT_ROLE_DOMINANT = 0.50
 HIGH_DOMINANCE_MIN = 0.75
 LOCAL_SHORE_SQUARE_MIN = 0.45
 LOCAL_FREIGHT_SQUARE_MIN = 0.65
@@ -235,6 +240,37 @@ DEFAULT_PLATFORM = PlatformProfile(
 
 
 @dataclass(frozen=True)
+class MacroWayProfile:
+    """City-scale M5 arterial routing behavior owned by each `CityMorphology`."""
+
+    collector_density_mult: float = 1.0
+    beltway_enabled: bool = True
+    sinuosity_mult: float = 1.0
+    grove_repel_mult: float = 1.0
+    contour_weight: float = 0.0
+    wind_align_weight: float = 0.0
+
+
+DEFAULT_MACRO_WAYS = MacroWayProfile()
+
+
+@dataclass(frozen=True)
+class WallProfile:
+    """City-scale M5 wall propensity, mode bias, and geometric regularity."""
+
+    propensity_mult: float = 1.0
+    inner_ring_boost: float = 0.0
+    perimeter_mode_mult: float = 1.0
+    faubourg_mode_mult: float = 1.0
+    historic_mode_mult: float = 1.0
+    rim_noise_mult: float = 1.0
+    concentric_hub_focus: bool = False
+
+
+DEFAULT_WALL_PROFILE = WallProfile()
+
+
+@dataclass(frozen=True)
 class EconomicPulls:
     """Continuous intra-city economic pull intensities [0, 1] at a site or district."""
 
@@ -252,10 +288,6 @@ class EconomicPulls:
             ("civic-sacred", self.civic_sacred),
         )
         return max(pairs, key=lambda item: item[1])
-
-    def commercial_intensity(self) -> float:
-        """Combined market + freight frontage pressure [0, 1]."""
-        return unit(0.65 * self.market + 0.45 * self.freight)
 
 
 @dataclass(frozen=True)
@@ -304,19 +336,15 @@ class UrbanFieldPoint:
     @classmethod
     def from_district(cls, info: DistrictFieldInputs) -> UrbanFieldPoint:
         """Derive a baseline continuous `UrbanFieldPoint` from district attributes and position."""
-        spec_p = social_character_spec(info.social).parcels if info.social is not None else None
-        base_standing = spec_p.standing if spec_p is not None else 0.46
+        social_spec = social_character_spec(info.social) if info.social is not None else None
+        base_standing = social_spec.parcels.standing if social_spec is not None else 0.46
         seg = info.posture.standing_segregation
         standing = unit(
             base_standing * (0.65 + 0.35 * seg)
             + unit(info.wealth) * (0.28 - 0.10 * seg)
             + 0.12 * (info.core_proximity - 0.5)
         )
-        social_crowd = (
-            0.22
-            if info.social is SocialCharacter.TENEMENTS
-            else (-0.28 if info.social is SocialCharacter.ESTATES else 0.0)
-        )
+        social_crowd = social_spec.grain.density * 1.45 if social_spec is not None else 0.0
         crowding = unit(
             0.55 * unit(info.density_demand) + 0.25 * info.core_proximity + 0.20 + social_crowd
         )
@@ -327,21 +355,20 @@ class UrbanFieldPoint:
             + 0.35 * info.core_proximity
             - 0.15 * (1.0 - standing)
         )
-        market = 0.78 if info.role is EconomicRole.MARKET else (0.32 + 0.25 * info.core_proximity)
-        craft = 0.80 if info.role is EconomicRole.WORKSHOPS else (0.18 + 0.20 * (1.0 - standing))
+        role_fab = (
+            economic_role_spec(info.role).fabric if info.role is not None else DEFAULT_ROLE_FABRIC
+        )
+        market = role_fab.market_pull * (0.84 + 0.26 * info.core_proximity)
+        craft = role_fab.craft_pull * (0.86 + 0.26 * (1.0 - standing))
+        shore_pull = 0.65 * fpow(unit(info.shore_proximity), 1.6)
         freight = (
-            max(0.76, info.shore_proximity)
-            if info.role is EconomicRole.FREIGHT
-            else 0.65 * fpow(unit(info.shore_proximity), 1.6)
+            max(role_fab.freight_pull, info.shore_proximity)
+            if role_fab.freight_pull >= FREIGHT_ROLE_DOMINANT
+            else 0.35 * role_fab.freight_pull + shore_pull
         )
-        civic_sacred = (
-            0.82
-            if info.role is EconomicRole.LEARNED
-            else (0.20 + 0.30 * info.core_proximity * info.posture.citadel_focus)
+        civic_sacred = role_fab.civic_pull * (
+            0.84 + 0.30 * info.core_proximity * info.posture.citadel_focus
         )
-        if info.role is EconomicRole.HOUSEHOLDS:
-            market = min(market, 0.32)
-            craft = min(craft, 0.22)
         return cls(
             standing=standing,
             crowding=crowding,
@@ -363,19 +390,14 @@ class UrbanFieldPoint:
         """Continuous collector-block spacing multiplier across tenements, residential and estates."""
         if self.is_estate_regime():
             estate_t = unit((self.standing - 0.62) / 0.38)
-            return 1.38 + 0.55 * estate_t
-        return 0.74 + 0.62 * (1.0 - self.crowding) + 0.22 * self.standing
+            return 1.18 + 0.17 * estate_t
+        return 0.78 + 0.44 * (1.0 - self.crowding) + 0.14 * self.standing
 
     def alley_infill_drive(self) -> float:
         """Continuous drive [0, 1] to subdivide macro-blocks with back-lanes, alleys and courts."""
         if self.is_estate_regime():
             return 0.0
         return unit(0.68 * self.crowding + 0.32 * self.era - 0.28 * self.standing)
-
-    def yard_share(self) -> float:
-        """Target private garden/yard fraction [0.06, 0.72] inside urban residential parcels."""
-        raw = 0.10 + 0.42 * (1.0 - self.crowding) + 0.28 * self.standing - 0.14 * self.era
-        return max(0.06, min(0.72, raw))
 
 
 DEFAULT_URBAN_FIELD = UrbanFieldPoint()
@@ -538,6 +560,8 @@ class MorphologyGrammar:
     tensor: TensorWeights
     kinematics: GrowthKinematics
     open_space: OpenSpaceProfile
+    macro_ways: MacroWayProfile = DEFAULT_MACRO_WAYS
+    walls: WallProfile = DEFAULT_WALL_PROFILE
 
     @property
     def preserves_groves(self) -> bool:
@@ -594,9 +618,10 @@ class MorphologyGrammar:
         social = (
             social_character_spec(ctx.social).grain if ctx.social is not None else STANDALONE_GRAIN
         )
-        trait_density = -0.06 if DistrictTrait.GREENWOOD in ctx.traits else 0.0
-        if ctx.glacier_regime is GlacierRegime.SUBGLACIAL:
-            trait_density += 0.08
+        trait_fab = combined_trait_fabric(ctx.traits)
+        trait_density = trait_fab.density_shift + (
+            0.08 if ctx.glacier_regime is GlacierRegime.SUBGLACIAL else 0.0
+        )
 
         raw_intensity = (
             0.48 * fields.crowding
@@ -611,11 +636,14 @@ class MorphologyGrammar:
             else raw_intensity
         )
         hallowed_order = 0.18 if ctx.hallowed_interior else 0.0
+        dom_w = 0.42 + 0.22 * self.paradigm_dominance
+        ctrl_w = 1.0 - dom_w
         effective_order = unit(
-            0.40 * controls.order
-            + 0.28 * fields.civic_reach
-            + 0.32 * kin.order_bias * (0.45 + 0.55 * self.paradigm_dominance)
+            0.60 * ctrl_w * controls.order
+            + 0.40 * ctrl_w * fields.civic_reach
+            + dom_w * kin.order_bias
             + hallowed_order
+            + trait_fab.order_shift
             + 0.08 * unit(ctx.encounter_sacred)
         )
         lot_depth = controls.frontage_depth_m
@@ -700,6 +728,14 @@ class CityMorphologySpec:
     about: str
     grammar: MorphologyGrammar
     base_pull: float = MORPHOLOGY_FLOOR
+
+    @property
+    def macro_ways(self) -> MacroWayProfile:
+        return self.grammar.macro_ways
+
+    @property
+    def walls(self) -> WallProfile:
+        return self.grammar.walls
 
     @property
     def substrate(self) -> SubstrateRegime:
@@ -966,6 +1002,18 @@ CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
             TensorWeights(0.05, 1.85, 0.65, 0.12, 0.06, 0.02, 0.05, 0.0, anisotropic=True),
             GrowthKinematics(0.84, 1.00, 0.88, 0.04, 0.14, 0.10, 0.05, 1.18),
             OpenSpaceProfile(SquareForm.RADIAL_CIRCLE, 0.84, 1.02, 0.72, 0.14),
+            macro_ways=MacroWayProfile(
+                collector_density_mult=0.0,
+                beltway_enabled=False,
+                sinuosity_mult=0.30,
+            ),
+            walls=WallProfile(
+                propensity_mult=1.20,
+                inner_ring_boost=0.32,
+                historic_mode_mult=1.60,
+                rim_noise_mult=0.25,
+                concentric_hub_focus=True,
+            ),
         ),
     ),
     ImperialGridSpec(
@@ -979,6 +1027,16 @@ CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
             TensorWeights(1.80, 0.04, 0.15, 0.14, 0.08, 0.03, 0.04, 0.0, anisotropic=False),
             GrowthKinematics(0.90, 1.04, 0.94, 0.03, 0.10, 0.06, 0.04, 1.15),
             OpenSpaceProfile(SquareForm.FORMAL_RECT, 0.74, 1.06, 0.65, 0.12),
+            macro_ways=MacroWayProfile(
+                collector_density_mult=0.0,
+                beltway_enabled=False,
+                sinuosity_mult=0.25,
+            ),
+            walls=WallProfile(
+                propensity_mult=1.10,
+                perimeter_mode_mult=1.40,
+                rim_noise_mult=0.30,
+            ),
         ),
     ),
     OrganicWebSpec(
@@ -989,8 +1047,8 @@ CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
         grammar=MorphologyGrammar(
             MorphologyForm.ground(GeometryBasis.ORGANIC_WEB),
             0.40,
-            TensorWeights(0.28, 0.16, 0.0, 0.42, 0.28, 0.10, 0.95, 0.0, anisotropic=False),
-            GrowthKinematics(0.28, 0.96, 0.92, 0.24, 0.56, 0.72, 0.26, 0.98),
+            TensorWeights(0.14, 0.14, 0.0, 0.42, 0.28, 0.08, 1.45, 0.38, anisotropic=False),
+            GrowthKinematics(0.18, 0.96, 0.90, 0.38, 0.72, 1.25, 0.34, 0.98),
             OpenSpaceProfile(SquareForm.IRREGULAR_GREEN, 0.58, 0.96, 1.18, 0.18),
         ),
     ),
@@ -1002,9 +1060,20 @@ CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
         grammar=MorphologyGrammar(
             MorphologyForm.ground(GeometryBasis.TERRACED_CASCADE, roof_bias=RoofBias.STONE_KEEP),
             0.78,
-            TensorWeights(0.08, 0.05, 0.0, 1.85, 0.16, 0.08, 0.18, 0.0, anisotropic=True),
-            GrowthKinematics(0.50, 1.02, 0.68, 0.12, 0.44, 0.28, 0.16, 0.95),
+            TensorWeights(0.06, 0.04, 0.0, 2.10, 0.14, 0.06, 0.24, 0.0, anisotropic=True),
+            GrowthKinematics(0.42, 1.02, 0.66, 0.18, 0.54, 0.45, 0.20, 0.95),
             OpenSpaceProfile(SquareForm.TERRACE_PLAZA, 0.62, 0.94, 1.08, 0.14),
+            macro_ways=MacroWayProfile(
+                collector_density_mult=0.55,
+                beltway_enabled=False,
+                sinuosity_mult=0.70,
+                contour_weight=1.35,
+            ),
+            walls=WallProfile(
+                propensity_mult=1.05,
+                perimeter_mode_mult=1.60,
+                faubourg_mode_mult=0.50,
+            ),
         ),
     ),
     CanalArchipelagoSpec(
@@ -1015,9 +1084,19 @@ CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
         grammar=MorphologyGrammar(
             MorphologyForm.waterway(),
             0.82,
-            TensorWeights(0.24, 0.04, 0.0, 0.16, 1.85, 0.04, 0.18, 0.0, anisotropic=True),
-            GrowthKinematics(0.62, 0.96, 0.72, 0.10, 0.34, 0.22, 0.10, 1.06),
+            TensorWeights(0.18, 0.04, 0.0, 0.16, 1.95, 0.04, 0.34, 0.14, anisotropic=True),
+            GrowthKinematics(0.50, 0.96, 0.74, 0.16, 0.44, 0.38, 0.14, 1.06),
             OpenSpaceProfile(SquareForm.QUAY_APRON, 0.72, 0.92, 0.95, 0.10),
+            macro_ways=MacroWayProfile(
+                collector_density_mult=0.35,
+                beltway_enabled=False,
+                sinuosity_mult=0.55,
+            ),
+            walls=WallProfile(
+                propensity_mult=0.25,
+                perimeter_mode_mult=1.80,
+                historic_mode_mult=0.30,
+            ),
         ),
     ),
     SylvanGroveSpec(
@@ -1028,9 +1107,19 @@ CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
         grammar=MorphologyGrammar(
             MorphologyForm.ground(GeometryBasis.ORGANIC_WEB, roof_bias=RoofBias.TIMBER_HALL),
             0.72,
-            TensorWeights(0.06, 0.18, 0.0, 0.26, 0.14, 0.18, 1.25, 0.0, anisotropic=False),
-            GrowthKinematics(0.20, 1.08, 0.95, 0.32, 0.62, 0.92, 0.36, 0.94),
+            TensorWeights(0.04, 0.14, 0.0, 0.24, 0.14, 0.12, 1.75, 0.42, anisotropic=False),
+            GrowthKinematics(0.12, 1.12, 0.94, 0.44, 0.78, 1.55, 0.42, 0.94),
             OpenSpaceProfile(SquareForm.GROVE_CLEARING, 0.80, 1.18, 1.28, 0.32),
+            macro_ways=MacroWayProfile(
+                collector_density_mult=0.65,
+                beltway_enabled=True,
+                sinuosity_mult=1.45,
+                grove_repel_mult=2.20,
+            ),
+            walls=WallProfile(
+                propensity_mult=0.45,
+                faubourg_mode_mult=1.20,
+            ),
         ),
     ),
     CanopySpansSpec(
@@ -1047,6 +1136,13 @@ CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
             TensorWeights(0.05, 0.35, 0.0, 0.10, 0.05, 0.10, 0.85, 0.0, anisotropic=False),
             GrowthKinematics(0.32, 1.15, 1.00, 0.26, 0.50, 0.45, 0.20, 0.90),
             OpenSpaceProfile(SquareForm.GROVE_CLEARING, 0.88, 1.15, 1.25, 0.34),
+            macro_ways=MacroWayProfile(
+                collector_density_mult=0.0,
+                beltway_enabled=False,
+                sinuosity_mult=0.15,
+                grove_repel_mult=1.80,
+            ),
+            walls=WallProfile(propensity_mult=0.0),
         ),
     ),
     CitadelIsletsSpec(
@@ -1063,6 +1159,18 @@ CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
             TensorWeights(0.20, 0.25, 0.0, 1.10, 0.45, 0.05, 0.25, 0.0, anisotropic=True),
             GrowthKinematics(0.64, 1.05, 0.82, 0.14, 0.36, 0.20, 0.12, 1.12),
             OpenSpaceProfile(SquareForm.TERRACE_PLAZA, 0.72, 0.98, 1.05, 0.12),
+            macro_ways=MacroWayProfile(
+                collector_density_mult=0.0,
+                beltway_enabled=False,
+                sinuosity_mult=0.15,
+            ),
+            walls=WallProfile(
+                propensity_mult=1.25,
+                perimeter_mode_mult=2.40,
+                faubourg_mode_mult=0.15,
+                historic_mode_mult=0.10,
+                rim_noise_mult=0.55,
+            ),
         ),
     ),
     CourtyardWarrenSpec(
@@ -1073,9 +1181,20 @@ CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
         grammar=MorphologyGrammar(
             MorphologyForm.ground(GeometryBasis.ORGANIC_WEB, roof_bias=RoofBias.COURTYARD_KASBAH),
             0.74,
-            TensorWeights(0.32, 0.10, 0.0, 0.28, 0.12, 0.45, 0.85, 0.0, anisotropic=False),
-            GrowthKinematics(0.34, 0.90, 0.88, 0.26, 0.68, 0.64, 0.44, 0.92),
+            TensorWeights(0.16, 0.08, 0.0, 0.26, 0.12, 0.35, 1.35, 0.48, anisotropic=False),
+            GrowthKinematics(0.22, 0.86, 0.86, 0.34, 0.82, 0.95, 0.58, 0.92),
             OpenSpaceProfile(SquareForm.IRREGULAR_GREEN, 0.58, 0.90, 1.16, 0.08),
+            macro_ways=MacroWayProfile(
+                collector_density_mult=0.35,
+                beltway_enabled=False,
+                sinuosity_mult=0.85,
+                wind_align_weight=0.85,
+            ),
+            walls=WallProfile(
+                propensity_mult=1.15,
+                inner_ring_boost=0.15,
+                perimeter_mode_mult=1.35,
+            ),
         ),
     ),
 )
@@ -1110,13 +1229,24 @@ def resolve_city_morphology(
     return ordered[0][0] if ordered and ordered[0] else CityMorphology.ORGANIC_WEB
 
 
+GRID_AXIS_MAX_TILT_RAD = 0.32
+
+
+def grid_axis_angle(settlement_id: UUID, seed: int) -> float:
+    """Shared surveyed cardinal grid orientation for M5 avenues, formal parks, and M6 blocks."""
+    draws = keyed(seed, "urban.morph.grid", [key(settlement_id, "grid")], 1)
+    return (float(draws.item(0, 0)) - 0.5) * GRID_AXIS_MAX_TILT_RAD
+
+
 __all__ = [
     "ALLEY_INFILL_THRESHOLD",
     "CITY_MORPHOLOGIES",
     "CITY_MORPHOLOGY_BY_KEY",
+    "DEFAULT_MACRO_WAYS",
     "DEFAULT_ORDER_POSTURE",
     "DEFAULT_PLATFORM",
     "DEFAULT_URBAN_FIELD",
+    "DEFAULT_WALL_PROFILE",
     "STANDALONE_GRAIN",
     "CanalArchipelagoSpec",
     "CanopySpansSpec",
@@ -1131,6 +1261,7 @@ __all__ = [
     "GrainProfile",
     "GrowthKinematics",
     "ImperialGridSpec",
+    "MacroWayProfile",
     "MorphologyGrammar",
     "MorphologySite",
     "OpenSpaceProfile",
@@ -1147,6 +1278,8 @@ __all__ = [
     "TensorWeights",
     "TerracedCascadeSpec",
     "UrbanFieldPoint",
+    "WallProfile",
     "city_morphology_spec",
+    "grid_axis_angle",
     "resolve_city_morphology",
 ]

@@ -33,6 +33,7 @@ from atlas.generation.copperhead.catalogues.street import (
     BuildingFunction,
     BuiltHabit,
     CityMorphology,
+    DistrictFieldInputs,
     GrainContext,
     HoldingSite,
     HoldingUse,
@@ -1104,3 +1105,55 @@ def test_boundary_grazing_footprint_normalized_to_polygonal_area(
     crossing_fp = geo.from_wkb(crossing_feat.footprint)
     assert crossing_fp.geom_type in ("Polygon", "MultiPolygon")
     assert crossing_fp.area == pytest.approx(60.0, rel=1e-4)
+
+
+def test_role_fabric_trait_fabric_and_patrician_estates_balance() -> None:
+    """RoleFabric and TraitFabric differentiate lots/fields without turning estates into deserts."""
+    controls = LocalHoldingsControls()
+    posture = civic_order_spec(CivicOrder.PRINCELY_SEAT).posture
+    market_prof = ParcelProfile.resolve(
+        ParcelContext(
+            morphology=CityMorphology.ORGANIC_WEB,
+            posture=posture,
+            role=EconomicRole.MARKET,
+            social=SocialCharacter.GUILD,
+        ),
+        controls,
+    )
+    freight_prof = ParcelProfile.resolve(
+        ParcelContext(
+            morphology=CityMorphology.ORGANIC_WEB,
+            posture=posture,
+            role=EconomicRole.FREIGHT,
+            social=SocialCharacter.GUILD,
+        ),
+        controls,
+    )
+    # Market frontages are narrower than freight warehouses; freight lots are deeper.
+    assert market_prof.frontage_m < freight_prof.frontage_m
+    assert freight_prof.depth_m > market_prof.depth_m
+
+    estate_fields = UrbanFieldPoint.from_district(
+        DistrictFieldInputs(
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.ESTATES,
+            posture=posture,
+            wealth=0.85,
+            density_demand=0.25,
+            core_proximity=0.6,
+        )
+    )
+    # Estate blocks remain walkable villa blocks (not 1.9x superblocks) and stay predominantly buildable.
+    assert estate_fields.block_scale_mult() <= 1.36
+    estate_site = HoldingSite(
+        role=EconomicRole.HOUSEHOLDS,
+        social=SocialCharacter.ESTATES,
+        housing_demand=0.55,
+        green_demand=0.85,
+        civic_demand=0.35,
+        local_intensity=0.42,
+    )
+    dwelling_w = holding_use_spec(HoldingUse.DWELLING).weight(estate_site)
+    garden_w = holding_use_spec(HoldingUse.GARDEN).weight(estate_site)
+    common_w = holding_use_spec(HoldingUse.COMMON).weight(estate_site)
+    assert dwelling_w > (garden_w + common_w) * 1.8

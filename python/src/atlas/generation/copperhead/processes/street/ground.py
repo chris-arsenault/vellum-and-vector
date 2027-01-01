@@ -35,7 +35,9 @@ from atlas.generation.copperhead.catalogues.street.controls import StreetLayoutC
 from atlas.generation.copperhead.catalogues.street.morphology import (
     CityMorphology,
     DistrictFieldInputs,
+    ParkForm,
     UrbanFieldPoint,
+    city_morphology_spec,
 )
 from atlas.generation.copperhead.catalogues.street.tiers import (
     BRIDGE_MAX_SPAN_M,
@@ -79,6 +81,7 @@ from atlas.generation.copperhead.products.settlements import Settlement
 from atlas.generation.copperhead.products.street import (
     CanalBasin,
     Neighborhood,
+    ParkReserve,
     StreetCrossing,
 )
 from atlas.generation.copperhead.products.urban import (
@@ -184,6 +187,7 @@ HALLOWED_INTERIOR_OVERLAP_SHARE = 0.25
 
 # Wall, wonder centerpiece, canal basin & reserve geometry constants.
 MIN_WALL_HALF_WIDTH_M = 1.5
+MIN_PARK_SELECTION_SHARE = 0.50
 MIN_WONDER_APPROACH_PAD_M = 8.0
 PORTAL_FIRE_MIN_SPACING_M = 45.0
 ENCOUNTER_CENTROID_BUCKET_M = 50.0
@@ -200,8 +204,6 @@ WONDER_CENTERPIECE_INSET_SHARE = 0.14
 WONDER_CENTERPIECE_INSET_MIN_M = 14.0
 WONDER_CENTERPIECE_INSET_MAX_M = 28.0
 WONDER_BASIN_WATER_REACH_M = 140.0
-WONDER_BASIN_TARGET_MIN_SHARE = 0.25
-WONDER_BASIN_TARGET_MAX_SHARE = 0.37
 WONDER_BASIN_MAX_WIDTH_SHARE = 0.78
 WONDER_BASIN_MIN_WIDTH_M = 14.0
 WONDER_BASIN_QUAY_MIN_M = 14.0
@@ -668,6 +670,7 @@ class StreetContext:
     subglacial_portals: tuple[XY, ...] = ()
     inherited_crossings: tuple[StreetCrossing, ...] = ()
     carved_waters: tuple[CanalBasin, ...] = ()
+    parks: tuple[ParkReserve, ...] = ()
     rural_specs: tuple[RuralGroundSpec, ...] = ()
     environment: CityEnvironment | None = None
 
@@ -684,6 +687,7 @@ class _CityWorkPack:
     reserved: tuple[Geometry, ...]
     gates: tuple[GatePassage, ...]
     walls: tuple[Geometry, ...] = ()
+    parks: tuple[ParkReserve, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -705,6 +709,7 @@ class _DispatchOutput:
     hotspots: list[FocalPoint]
     carved_waters: list[WaterBody]
     canals: list[CanalBasin]
+    parks: list[ParkReserve]
     rural_specs: list[RuralGroundSpec]
 
 
@@ -1420,6 +1425,7 @@ class _SettlementDispatcher:
         hotspots: list[FocalPoint] = []
         carved_waters: list[WaterBody] = []
         canals: list[CanalBasin] = []
+        parks: list[ParkReserve] = []
         occupied_cores: list[Geometry] = []
         standalone_queue: list[Subject[Settlement]] = []
         city_entries: list[_CityDispatchEntry] = []
@@ -1433,7 +1439,11 @@ class _SettlementDispatcher:
             regime = survey.regimes.get(subj.id, GlacierRegime.NONE)
             profile = self._resolve_city_profile(subj)
             pack = _collect_city_works(
-                layout, subj.id, self.selection_geom, self.waters, self.controls.width_m
+                layout,
+                subj.id,
+                self.selection_geom,
+                self.waters,
+                (self.controls.width_m, city_morphology_spec(profile.morphology).park_form),
             )
             wonder_res = self.build_wonder_neighborhoods(subj, layout, regime, profile, pack)
             city_areas, city_focals = self.build_city_neighborhoods(
@@ -1449,6 +1459,7 @@ class _SettlementDispatcher:
             gates.extend(pack.gates)
             carved_waters.extend(wonder_res.waters)
             canals.extend(wonder_res.canals)
+            parks.extend(pack.parks)
             city_entries.append(
                 _CityDispatchEntry(subj, regime, profile, tuple(combined_areas), pack)
             )
@@ -1482,6 +1493,7 @@ class _SettlementDispatcher:
             hotspots=hotspots,
             carved_waters=carved_waters,
             canals=canals,
+            parks=parks,
             rural_specs=rural_specs,
         )
 
@@ -2197,19 +2209,26 @@ def _collect_city_corridors_and_bridges(
     settlement_id: UUID,
     selection_geom: Geometry,
     waters: Sequence[WaterBody],
-    default_width_m: float,
+    corridor_opts: tuple[float, Geometry],
 ) -> tuple[tuple[StreetCorridor, ...], tuple[StreetCrossing, ...]]:
-    """Extract inherited `PRINCIPAL_WAY` corridors and `BRIDGE` crossings from `CityLayout`."""
+    """Extract inherited `PRINCIPAL_WAY` corridors (trimmed off parks) and `BRIDGE` crossings."""
+    default_width_m, park_block = corridor_opts
+    has_park_block = not park_block.is_empty
     corridors: list[StreetCorridor] = []
     for work in layout.works_of(settlement_id, WorkKind.PRINCIPAL_WAY):
         if work.geometry.is_empty or not work.geometry.intersects(selection_geom):
             continue
         clipped = work.geometry.intersection(selection_geom)
-        if not clipped.is_empty:
+        if has_park_block and clipped.intersects(park_block):
+            clipped = clipped.difference(park_block)
+        if clipped.is_empty:
+            continue
+        segs = [ln for ln in _extract_lines(clipped) if float(ln.length) >= MIN_LINK_LENGTH_M]
+        for s_idx, seg in enumerate(segs):
             corridors.append(
                 StreetCorridor(
-                    id=work.id,
-                    geometry=clipped,
+                    id=work.id if s_idx == 0 else identity(work.id, f"park_trim/{s_idx}"),
+                    geometry=seg,
                     width_m=max(default_width_m, work.width_m),
                     kind=StreetKind.PRINCIPAL,
                     inherited=True,
@@ -2285,25 +2304,47 @@ def _collect_city_works(
     settlement_id: UUID,
     selection_geom: Geometry,
     waters: Sequence[WaterBody],
-    default_width_m: float,
+    style_defaults: tuple[float, ParkForm],
 ) -> _CityWorkPack:
     """Project parent `CityLayout` works into fixed corridors, crossings, gates and reserves."""
-    corridors, crossings = _collect_city_corridors_and_bridges(
-        layout, settlement_id, selection_geom, waters, default_width_m
-    )
+    default_width_m, park_form = style_defaults
     gates, wall_reserved = _collect_city_gates_and_walls(
         layout, settlement_id, selection_geom, default_width_m
     )
     reserved = list(wall_reserved)
-    for work_kind in (WorkKind.PARK, WorkKind.RESERVATION):
-        for work in layout.works_of(settlement_id, work_kind):
-            if work.geometry.is_empty or not work.geometry.intersects(selection_geom):
-                continue
-            clipped = area(work.geometry.intersection(selection_geom))
-            if not clipped.is_empty:
-                reserved.append(clipped)
+    parks: list[ParkReserve] = []
+    for work in layout.works_of(settlement_id, WorkKind.PARK):
+        if work.geometry.is_empty or not work.geometry.intersects(selection_geom):
+            continue
+        clipped = area(work.geometry.intersection(selection_geom))
+        if not clipped.is_empty:
+            reserved.append(clipped)
+            if float(clipped.area) >= MIN_PARK_SELECTION_SHARE * float(work.geometry.area):
+                parks.append(
+                    ParkReserve(
+                        id=work.id,
+                        settlement_id=settlement_id,
+                        name=work.name,
+                        geometry=clipped,
+                        park_form=park_form,
+                    )
+                )
+    for work in layout.works_of(settlement_id, WorkKind.RESERVATION):
+        if work.geometry.is_empty or not work.geometry.intersects(selection_geom):
+            continue
+        clipped = area(work.geometry.intersection(selection_geom))
+        if not clipped.is_empty:
+            reserved.append(clipped)
 
-    return _CityWorkPack(corridors, crossings, tuple(reserved), gates, tuple(wall_reserved))
+    park_inners = [inner for p in parks if not (inner := area(p.geometry.buffer(-1.0))).is_empty]
+    park_block = union(park_inners) if park_inners else Polygon()
+    corridors, crossings = _collect_city_corridors_and_bridges(
+        layout, settlement_id, selection_geom, waters, (default_width_m, park_block)
+    )
+
+    return _CityWorkPack(
+        corridors, crossings, tuple(reserved), gates, tuple(wall_reserved), tuple(parks)
+    )
 
 
 def _extract_lines(geom: Geometry) -> list[LineString]:
@@ -3176,6 +3217,7 @@ def build_street_ground(inputs: StreetInputs, seed: int) -> StreetContext:
         subglacial_portals=subglacial_portals,
         inherited_crossings=tuple(crossings),
         carved_waters=tuple(dispatched.canals),
+        parks=tuple(dispatched.parks),
         rural_specs=tuple(dispatched.rural_specs),
         environment=env,
     )

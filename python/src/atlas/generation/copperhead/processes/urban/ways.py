@@ -19,6 +19,11 @@ from shapely.ops import linemerge, nearest_points, substring
 
 from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask, identity, key
 from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.street.morphology import (
+    DEFAULT_MACRO_WAYS,
+    MacroWayProfile,
+    city_morphology_spec,
+)
 from atlas.generation.copperhead.catalogues.urban.controls import (
     WAY_CURVE_AMPLITUDE_SHARE,
     CityLayoutControls,
@@ -42,7 +47,7 @@ from atlas.generation.copperhead.products.urban import (
 )
 from atlas.generation.copperhead.spatial import Geometry, area, parts, polygons, union
 
-from .morphology import build_morphology_skeleton
+from .morphology import build_engineered_canals, build_morphology_roads
 
 type _Edge = tuple[int, int]
 type _Chain = tuple[int, ...]
@@ -347,13 +352,29 @@ class _EncounterStepModel:
     flux_x: Field | None
     flux_y: Field | None
     planned_order: float
+    contour_weight: float = 0.0
+    wind_xy: XY = (0.0, 0.0)
+    wind_align_weight: float = 0.0
 
     def step_factors(self, a: Indices, b: Indices, dr: int, dc: int) -> tuple[Field, Field, Field]:
         """Return `(grade_boost, slope_boost, cost_mult)` for dry edges `(a, b)`."""
         casc = 0.5 * (self.cascade_prox[a] + self.cascade_prox[b])
-        grade_boost = np.asarray(1.0 + CASCADE_GRADE_BOOST * casc, dtype=np.float64)
+        grade_boost = np.asarray(
+            1.0 + CASCADE_GRADE_BOOST * casc + self.contour_weight, dtype=np.float64
+        )
         slope_boost = np.asarray(1.0 + CASCADE_SLOPE_BOOST * casc, dtype=np.float64)
         mult = np.asarray(0.5 * (self.encounter_mult[a] + self.encounter_mult[b]), dtype=np.float64)
+        if self.wind_align_weight > 0.0:
+            wx, wy = self.wind_xy
+            wmag = hypot(wx, wy)
+            if wmag > PRESSURE_FLUX_EPS:
+                step_len = hypot(dr, dc)
+                align = abs(
+                    (float(dc) / step_len) * (wx / wmag) + (float(dr) / step_len) * (wy / wmag)
+                )
+                mult = np.asarray(
+                    mult * (1.0 - 0.14 * self.wind_align_weight * align), dtype=np.float64
+                )
         if self.ley_axis is not None and self.planned_order >= LEY_ALIGN_MIN_ORDER:
             edge_angle = atan2(float(dr), float(dc))
             ley_a = self.ley_axis[a]
@@ -528,13 +549,26 @@ def route_ways(
         return WaysResult(works=(), junctions=())
 
     charter = program.charter_of(settlement_id)
+    macro = (
+        city_morphology_spec(charter.morphology).macro_ways
+        if charter is not None
+        else DEFAULT_MACRO_WAYS
+    )
     planned_order = charter.posture.planned_order if charter is not None else DEFAULT_PLANNED_ORDER
     citadel_focus = charter.posture.citadel_focus if charter is not None else 0.0
     wall_outer_by_dest = _wonder_wall_outer_map(ground, options.controls, citadel_focus)
-    survey = _build_survey(
-        ground, body, program, reserves, (options.bridge_span_m, wall_outer_by_dest)
+    canal_works = build_engineered_canals(
+        ground, body, charter, reserves, (options.bridge_span_m, options.seed)
     )
-    graph = _build_movement_graph(ground, survey, planned_order, options.seed)
+    extra_waters = tuple(w.geometry for w in canal_works if not w.geometry.is_empty)
+    survey = _build_survey(
+        ground,
+        body,
+        program,
+        reserves,
+        (options.bridge_span_m, wall_outer_by_dest, extra_waters),
+    )
+    graph = _build_movement_graph(ground, survey, planned_order, options.seed, macro)
 
     approach_works, approach_terms, approach_bridge_mids = _resolve_approaches(
         ground, survey, planned_order, options.seed
@@ -544,21 +578,34 @@ def route_ways(
     )
     if len(terminals) < MIN_POLY_POINTS:
         junctions = tuple(term.point for term in terminals)
-        return WaysResult(works=tuple(approach_works), junctions=junctions)
+        return WaysResult(works=(*approach_works, *canal_works), junctions=junctions)
 
-    state = _route_all_tiers(survey, graph, terminals, options.controls, approach_bridge_mids)
+    morph_works, morph_junctions = build_morphology_roads(
+        ground, body, charter, reserves, options.seed
+    )
+    skeleton_groups = _skeleton_virtual_groups(survey, morph_works)
+    state = _route_all_tiers(
+        survey,
+        graph,
+        terminals,
+        options.controls,
+        (approach_bridge_mids, macro, skeleton_groups),
+    )
     interior_works, junctions = _emit_interior_works(
         survey, graph, state, terminals, (planned_order, settlement_id)
     )
+    interior_works, junctions = _snap_ways_to_skeleton(
+        interior_works, junctions, morph_works, survey.grid.step
+    )
     base_works = (*approach_works, *interior_works)
     promenade_works, prom_junctions = _synthesize_reserve_promenades(
-        survey, (reserves, wall_outer_by_dest), base_works, settlement_id
-    )
-    morph_works, morph_junctions = build_morphology_skeleton(
-        ground, body, charter, reserves, options.seed
+        survey, (reserves, wall_outer_by_dest), (*base_works, *morph_works), settlement_id
     )
     all_junctions = (*junctions, *prom_junctions, *morph_junctions)
-    return WaysResult(works=(*base_works, *promenade_works, *morph_works), junctions=all_junctions)
+    return WaysResult(
+        works=(*base_works, *promenade_works, *morph_works, *canal_works),
+        junctions=all_junctions,
+    )
 
 
 def _wonder_wall_outer_map(
@@ -614,13 +661,14 @@ def _build_survey(
     body: CityBody,
     program: CityProgram,
     reserves: ReservePlan,
-    span_and_walls: tuple[float, dict[UUID, float]],
+    span_and_walls: tuple[float, dict[UUID, float], tuple[Geometry, ...]],
 ) -> _GridSurvey:
-    bridge_span_m, wall_outer_by_dest = span_and_walls
+    bridge_span_m, wall_outer_by_dest, extra_waters = span_and_walls
     grid = ground.grid
     x_mesh, y_mesh = grid.points()
     terrain = ground.terrain
-    water_union = area(union(ground.water_polygons)) if ground.water_polygons else Polygon()
+    all_waters = (*ground.water_polygons, *extra_waters)
+    water_union = area(union(all_waters)) if all_waters else Polygon()
     hard_excl_geom = union(ground.hard_exclusions) if ground.hard_exclusions else Polygon()
     avoid_parts = [g for g in (reserves.avoid_geometry, hard_excl_geom) if not g.is_empty]
     for work in reserves.works:
@@ -716,10 +764,11 @@ def _build_movement_graph(
     survey: _GridSurvey,
     planned_order: float,
     seed: int,
+    macro: MacroWayProfile = DEFAULT_MACRO_WAYS,
 ) -> _MovementGraph:
     rows, cols = survey.shape
     index = np.arange(survey.size, dtype=np.int64).reshape(rows, cols)
-    cell_fields, step_model = _flatten_cell_fields(ground, survey, planned_order, seed)
+    cell_fields, step_model = _flatten_cell_fields(ground, survey, planned_order, seed, macro)
 
     starts: list[Indices] = []
     ends: list[Indices] = []
@@ -818,14 +867,18 @@ def _line_midpoint(line: LineString) -> XY:
 
 
 def _flatten_cell_fields(
-    ground: CityGround, survey: _GridSurvey, planned_order: float, seed: int
+    ground: CityGround,
+    survey: _GridSurvey,
+    planned_order: float,
+    seed: int,
+    macro: MacroWayProfile = DEFAULT_MACRO_WAYS,
 ) -> tuple[_CellFields, _EncounterStepModel]:
     terrain = ground.terrain
     env = ground.environment
     civic = ground.civic
     x_mesh, y_mesh = survey.grid.points()
-    noise_mult = _cell_noise_multiplier(ground, survey, planned_order, seed)
-    encounter_mult = _encounter_road_multiplier(ground, survey)
+    noise_mult = _cell_noise_multiplier(ground, survey, planned_order, seed, macro.sinuosity_mult)
+    encounter_mult = _encounter_road_multiplier(ground, survey, macro.grove_repel_mult)
     cascade_prox = _cascade_proximity_field(ground, survey)
     ley_field = civic.ley_axis_rad
     flux = civic.pressure_flux_xy
@@ -845,11 +898,16 @@ def _flatten_cell_fields(
         flux_x=flux[0].ravel() if flux is not None else None,
         flux_y=flux[1].ravel() if flux is not None else None,
         planned_order=unit(planned_order),
+        contour_weight=macro.contour_weight,
+        wind_xy=env.wind_xy,
+        wind_align_weight=macro.wind_align_weight,
     )
     return cf, step_model
 
 
-def _encounter_road_multiplier(ground: CityGround, survey: _GridSurvey) -> Field:
+def _encounter_road_multiplier(
+    ground: CityGround, survey: _GridSurvey, grove_repel_mult: float = 1.0
+) -> Field:
     x_mesh, y_mesh = survey.grid.points()
     mult = np.ones(survey.shape, dtype=np.float64)
     step = survey.grid.step
@@ -859,7 +917,7 @@ def _encounter_road_multiplier(ground: CityGround, survey: _GridSurvey) -> Field
         grove_geom = union(ground.preserved_groves)
         if not grove_geom.is_empty:
             in_grove = np.asarray(contains_xy(grove_geom, x_mesh, y_mesh), dtype=np.bool_)
-            mult = np.where(in_grove, mult * PRESERVED_GROVE_ROAD_MULT, mult)
+            mult = np.where(in_grove, mult * PRESERVED_GROVE_ROAD_MULT * grove_repel_mult, mult)
     fungal = ground.environment.fungal
     if fungal is not None:
         excess = np.clip(
@@ -1206,13 +1264,17 @@ def _bridge_span_line(
 
 
 def _cell_noise_multiplier(
-    ground: CityGround, survey: _GridSurvey, planned_order: float, seed: int
+    ground: CityGround,
+    survey: _GridSurvey,
+    planned_order: float,
+    seed: int,
+    sinuosity_mult: float = 1.0,
 ) -> Field:
     order = unit(planned_order)
-    if order >= NOISE_ZERO_ORDER:
+    if order >= NOISE_ZERO_ORDER or sinuosity_mult <= 0.0:
         return np.ones(survey.shape, dtype=np.float64)
     grid_break = NOISE_GRID_BREAK * (1.0 - order / NOISE_ZERO_ORDER)
-    organic = (1.0 - order) + grid_break
+    organic = ((1.0 - order) + grid_break) * sinuosity_mult
     x_mesh, y_mesh = survey.grid.points()
     pts = np.column_stack((x_mesh.ravel(), y_mesh.ravel()))
     bounds = survey.body_geom.bounds
@@ -2018,21 +2080,110 @@ def _deduplicate_terminals(raw: list[_Terminal]) -> list[_Terminal]:
     return sorted(by_cell.values(), key=lambda item: (-item.attract, item.cell))
 
 
+def _skeleton_virtual_groups(
+    survey: _GridSurvey, morph_works: tuple[CityWork, ...]
+) -> tuple[tuple[int, ...], ...]:
+    """Project macro morphology road segments onto passable dry cells as zero-cost virtual links."""
+    if not morph_works:
+        return ()
+    step = max(survey.grid.step, 15.0)
+    groups: list[tuple[int, ...]] = []
+    for work in morph_works:
+        geom = work.geometry
+        if not isinstance(geom, LineString) or float(geom.length) < step:
+            continue
+        samples = max(2, int(float(geom.length) / step) + 1)
+        seen: dict[int, None] = {}
+        for i in range(samples):
+            pt = geom.interpolate(i / (samples - 1), normalized=True)
+            cell = _nearest_cell_in_mask(survey, (float(pt.x), float(pt.y)), survey.passable_dry)
+            if (
+                cell is not None
+                and _dist_xy(survey.cell_xy(cell), (float(pt.x), float(pt.y))) <= step * 1.5
+            ):
+                seen[cell] = None
+        if len(seen) >= MIN_POLY_POINTS:
+            groups.append(tuple(seen))
+    return tuple(groups)
+
+
+def _snap_ways_to_skeleton(
+    works: list[CityWork],
+    junctions: tuple[XY, ...],
+    morph_works: tuple[CityWork, ...],
+    step_m: float,
+) -> tuple[list[CityWork], tuple[XY, ...]]:
+    """Snap interior feeder-way endpoints within `1.8 * step_m` directly onto skeleton lines."""
+    if not works or not morph_works:
+        return works, junctions
+    skel_union = union([w.geometry for w in morph_works if not w.geometry.is_empty])
+    if skel_union.is_empty:
+        return works, junctions
+    snap_tol = max(24.0, step_m * 1.8)
+    moved_pts: dict[XY, XY] = {}
+    out: list[CityWork] = []
+    for work in works:
+        if work.kind is not WorkKind.PRINCIPAL_WAY or not isinstance(work.geometry, LineString):
+            out.append(work)
+            continue
+        pts = [(float(c[0]), float(c[1])) for c in work.geometry.coords]
+        if len(pts) < MIN_POLY_POINTS:
+            out.append(work)
+            continue
+        changed = False
+        for end_idx in (0, -1):
+            orig = pts[end_idx]
+            p = Point(orig[0], orig[1])
+            dist = float(skel_union.distance(p))
+            if MIN_POLY_POINTS * 0.025 < dist <= snap_tol:
+                nearest = nearest_points(skel_union, p)[0]
+                snapped = (float(nearest.x), float(nearest.y))
+                pts[end_idx] = snapped
+                moved_pts[orig] = snapped
+                changed = True
+        out.append(
+            CityWork(
+                id=work.id,
+                settlement_id=work.settlement_id,
+                kind=work.kind,
+                name=work.name,
+                geometry=LineString(pts) if changed else work.geometry,
+                width_m=work.width_m,
+                strength=work.strength,
+                destination_id=work.destination_id,
+                causes=work.causes,
+            )
+            if changed
+            else work
+        )
+    snapped_junctions = tuple(moved_pts.get(j, j) for j in junctions)
+    return out, snapped_junctions
+
+
 def _route_all_tiers(
     survey: _GridSurvey,
     graph: _MovementGraph,
     terminals: list[_Terminal],
     controls: CityLayoutControls,
-    approach_bridge_mids: tuple[XY, ...] = (),
+    routing_ctx: tuple[tuple[XY, ...], MacroWayProfile, tuple[tuple[int, ...], ...]],
 ) -> _NetworkState:
+    approach_bridge_mids, macro, skeleton_groups = routing_ctx
     state = _NetworkState(approach_bridge_mids=approach_bridge_mids)
     if not graph.edge_count:
         return state
+    for group in skeleton_groups:
+        for a, b in pairwise(group):
+            state.virtual_edges.add(_canon_edge(a, b))
     _route_tier1_backbone(survey, graph, terminals, state)
-    if controls.way_density > 0.0 and len(terminals) >= MIN_LOOP_TERMINALS:
-        _route_tier2_collectors(survey, graph, terminals, controls.way_density, state)
-    if controls.way_density >= BELT_MIN_DENSITY and len(terminals) >= MIN_BELT_TERMINALS:
-        _route_tier3_beltway(survey, graph, terminals, controls.way_density, state)
+    eff_density = controls.way_density * macro.collector_density_mult
+    if eff_density > 0.0 and len(terminals) >= MIN_LOOP_TERMINALS:
+        _route_tier2_collectors(survey, graph, terminals, eff_density, state)
+    if (
+        macro.beltway_enabled
+        and eff_density >= BELT_MIN_DENSITY
+        and len(terminals) >= MIN_BELT_TERMINALS
+    ):
+        _route_tier3_beltway(survey, graph, terminals, eff_density, state)
     return state
 
 
