@@ -15,6 +15,7 @@ from atlas.generation.copperhead.products.street import (
     AccessNetwork,
     Holdings,
     LocalWorks,
+    MillRiverReach,
     Premises,
 )
 
@@ -22,15 +23,8 @@ from .access import generate_access_network
 from .grading import apply_feathered_grading
 from .ground import StreetContext, StreetInputs, build_street_ground
 from .holdings import generate_holdings
-from .millrace import MillRiverReach
 from .premises import generate_premises
-from .siting import PremisesContext
-from .works import (
-    DEFAULT_WORKS_CONTEXT,
-    LocalWorksContext,
-    StreetFabric,
-    generate_local_works,
-)
+from .works import StreetFabric, generate_local_works
 
 
 def run_street_layout(inputs: StreetInputs, seed: int) -> AccessNetwork:
@@ -62,28 +56,22 @@ def run_premises(
     holdings: Holdings,
     controls: PremisesControls,
     seed: int,
-    *,
-    context: PremisesContext,
 ) -> Premises:
     """Site buildings, monument precincts, foundations, households, names and addresses."""
-    return generate_premises(network, holdings, controls, seed, context=context)
+    return generate_premises(network, holdings, controls, seed)
 
 
 def run_local_works(
     fabric: StreetFabric,
     controls: LocalWorksControls,
     seed: int,
-    *,
-    context: LocalWorksContext = DEFAULT_WORKS_CONTEXT,
 ) -> LocalWorks:
     """Site local civic services, street-graph catchments and procedural gravity millraces."""
-    return generate_local_works(fabric, controls, seed, context=context)
+    return generate_local_works(fabric, controls, seed)
 
 
 __all__ = [
-    "LocalWorksContext",
     "MillRiverReach",
-    "PremisesContext",
     "StreetContext",
     "StreetFabric",
     "StreetInputs",

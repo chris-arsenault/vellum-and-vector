@@ -26,6 +26,9 @@ const objectColours: Record<string, string> = {
   shrub: "#6d8a4a",
   reeds: "#93a35c",
   boulder: "#8a8580",
+  log: "#7a5c3e",
+  rubble: "#8c8275",
+  cart: "#7d5a38",
   fountain: "#508eaa",
   statue: "#686669",
 };
@@ -63,6 +66,7 @@ const kindMark: Record<string, string> = {
   waterworks: "water",
   roads: "way",
   plots: "plot",
+  landmarks: "structure",
   structures: "structure",
   ruins: "structure",
   objects: "object",

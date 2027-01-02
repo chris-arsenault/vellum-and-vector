@@ -7,20 +7,25 @@ nuisance siting, and fixes V2's wrong-occupation Baker fallback.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
 from types import MappingProxyType
 
 from atlas.generation.copperhead.arrays import key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
-from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.selection import Entry, unit
 from atlas.generation.copperhead.catalogues.urban.districts import (
     DistrictTrait,
     SocialCharacter,
-    district_trait_spec,
 )
 from atlas.generation.copperhead.chance import ranked
 
-from .morphology import DEFAULT_URBAN_FIELD, CityMorphology, UrbanFieldPoint
+from .morphology import CityMorphology
+from .site import (
+    MorphologyBias,
+    Occupation,
+    ParcelSite,
+    TradeSpecialty,
+    TraitLift,
+)
 
 # Trade weighing calibration constants.
 GENTEEL_STANDING = 0.30
@@ -41,42 +46,6 @@ TRADE_LEAST_WEIGHT = 0.02
 NUISANCE_LEAST_TIMES = 0.10
 
 
-class Occupation(StrEnum):
-    """Six published building occupations matching `catalogue.json` `buildings` feature kinds."""
-
-    HOUSE = "house"
-    SHOP = "shop"
-    WORKSHOP = "workshop"
-    WAREHOUSE = "warehouse"
-    INN = "inn"
-    INSTITUTION = "institution"
-
-
-class BuildingFunction(StrEnum):
-    """Three frontend roof-colouring categories matching `realScaleStyles.ts`."""
-
-    RESIDENTIAL = "residential"
-    ECONOMIC = "economic"
-    CIVIC = "civic"
-
-
-OCCUPATION_FUNCTION: MappingProxyType[Occupation, BuildingFunction] = MappingProxyType(
-    {
-        Occupation.HOUSE: BuildingFunction.RESIDENTIAL,
-        Occupation.SHOP: BuildingFunction.ECONOMIC,
-        Occupation.WORKSHOP: BuildingFunction.ECONOMIC,
-        Occupation.WAREHOUSE: BuildingFunction.ECONOMIC,
-        Occupation.INN: BuildingFunction.ECONOMIC,
-        Occupation.INSTITUTION: BuildingFunction.CIVIC,
-    }
-)
-
-
-def occupation_function(occupation: Occupation) -> BuildingFunction:
-    """Return the frontend roof-colouring function for `occupation`."""
-    return OCCUPATION_FUNCTION[occupation]
-
-
 @dataclass(frozen=True)
 class NuisanceProfile:
     """Five directional neighborhood nuisance channels evaluated in one siting pass.
@@ -89,10 +58,15 @@ class NuisanceProfile:
     """
 
     smoke: float = 0.0
+    """Smoke and ash plume intensity carried downwind [0, 1]."""
     foulness: float = 0.0
+    """Effluent and stench intensity carried downstream [0, 1]."""
     noise: float = 0.0
+    """Hammering, sawing or machinery sound pressure [0, 1]."""
     disorder: float = 0.0
+    """Late-night transit rowdiness and crowd friction [0, 1]."""
     stigma: float = 0.0
+    """Social prestige aversion on high-standing frontages [0, 1]."""
 
     def total(self) -> float:
         """Combined scalar nuisance intensity [0, 1]."""
@@ -132,160 +106,168 @@ class NuisanceProfile:
 CLEAN_NUISANCE = NuisanceProfile()
 
 
-class TradeSpecialty(StrEnum):
-    """Twenty-two TTRPG trade and magical-craft specialties (15 mundane + 7 magic crafts)."""
-
-    SMITH = "smith"
-    CARPENTER = "carpenter"
-    BAKER = "baker"
-    WEAVER = "weaver"
-    TANNER = "tanner"
-    POTTER = "potter"
-    CHANDLER = "chandler"
-    APOTHECARY = "apothecary"
-    JEWELER = "jeweler"
-    BOOKSELLER = "bookseller"
-    MERCER = "mercer"
-    SHIPWRIGHT = "shipwright"
-    PROVISIONER = "provisioner"
-    TAVERN = "tavern-inn"
-    STABLES = "stables"
-    FIRE_FORGE = "fire-forge"
-    AURORA_OBSERVATORY = "aurora-observatory"
-    PRESSURE_WORKS = "pressure-works"
-    SALT_REFINERY = "salt-refinery"
-    GREENWOOD_CONSERVATORY = "greenwood-conservatory"
-    VEIL_CURIOSITY = "veil-curiosity"
-    HALLOWED_SCRIPTORIUM = "hallowed-scriptorium"
-
-
 @dataclass(frozen=True)
-class SignatureGround:
-    """Neighborhood inputs weighed when drawing its signature trades."""
+class TradeGroundPull:
+    """Declarative response of a trade specialty to local M1-M4 hydrology, earth and bazaar fields."""
 
-    practised_crafts: tuple[Craft, ...] = ()
-    traits: tuple[DistrictTrait, ...] = ()
-    economies: tuple[str, ...] = ()
-    morphology: CityMorphology = CityMorphology.ORGANIC_WEB
-    fields: UrbanFieldPoint = DEFAULT_URBAN_FIELD
-    social: SocialCharacter | None = SocialCharacter.GUILD
+    sea: float = 0.0
+    """Gain from coastal sea or tidal harbor reach."""
+    river: float = 0.0
+    """Gain from perennial river frontage."""
+    mill_head: float = 0.0
+    """Gain from dropping river or cascade waterpower head."""
+    metal: float = 0.0
+    """Gain from local metal ore and industrial bazaar demand."""
+    clay: float = 0.0
+    """Gain from local pottery/brick clay availability."""
+    wood: float = 0.0
+    """Gain from local woodland, fungal canopy or medicinal springs."""
+    food: float = 0.0
+    """Gain from arable fertility and food bazaar demand."""
+    transit: float = 0.0
+    """Gain from incoming arrivals, travel flow and traveller contact."""
+    prominence: float = 0.0
+    """Gain from hilltop (+1) vs low valley (-1) elevation prominence."""
+
+    def multiplier(self, site: ParcelSite) -> float:
+        """Evaluate continuous M1-M4 physical site multiplier centered near 1.0."""
+        g = site.ground
+        raw = (
+            1.0
+            + self.sea * g.sea
+            + self.river * g.river
+            + self.mill_head * g.mill_head
+            + self.metal * (0.70 * g.metal + 0.30 * (g.bazaar_industrial - 0.30))
+            + self.clay * (g.clay - 0.25)
+            + self.wood * (max(g.woodland, g.fungal, 0.70 * g.spring) - 0.20)
+            + self.food * (0.55 * (g.fertility - 0.50) + 0.45 * (g.bazaar_food - 0.35))
+            + self.transit * (max(g.arrivals, g.flow, g.contact) - 0.40)
+            + self.prominence * g.prominence
+        )
+        return max(0.35, min(2.40, raw))
 
 
-@dataclass(frozen=True)
-class TradeSite:
-    """Lot-level context weighed when assigning a trade specialty to one commercial/work site."""
-
-    allowed: tuple[Occupation, ...] = (Occupation.SHOP, Occupation.INN)
-    standing: float = 0.50
-    clustering: float = 0.56
-    practised_crafts: tuple[Craft, ...] = ()
-    traits: tuple[DistrictTrait, ...] = ()
-    signatures: tuple[TradeSpecialty, ...] = ()
-    economies: tuple[str, ...] = ()
-    street_trades: tuple[tuple[TradeSpecialty, float], ...] = ()
-    standing_segregation: float = 0.50
-    square_or_corner: bool = False
-    downwind: float = 0.0
-    downstream: float = 0.0
-
-    def peer_count(self, trade: TradeSpecialty) -> float:
-        return next((count for item, count in self.street_trades if item is trade), 0.0)
+NEUTRAL_TRADE_PULL = TradeGroundPull()
 
 
 @dataclass(frozen=True, kw_only=True)
-class TradeSpec:
+class TradeSpec(Entry):
     """Authoritative declaration for one of the 22 trade/craft specialties."""
 
     key: TradeSpecialty
-    name: str
-    about: str
+    """Serialized catalogue key for this trade specialty."""
     occupation: Occupation
+    """Published building occupation hosting this trade."""
     nuisance: NuisanceProfile = CLEAN_NUISANCE
+    """Five-channel directional nuisance profile."""
+    ground_pull: TradeGroundPull = NEUTRAL_TRADE_PULL
+    """Continuous M1-M4 hydrology, earth, relief and bazaar affinity."""
     standing_delta: float = 0.0
+    """Regard shift propagated to neighboring street frontage."""
     standing_pref: float = 0.0
+    """Minimum household standing preferred by genteel luxury trades."""
     trade_draw: float = 0.65
+    """Intrinsic commercial custom draw [0, 1]."""
     residential_share: float = 0.35
+    """Upper-storey household living share [0, 1]."""
     cluster_pull: float = 1.0
+    """Strength of guild street-clustering with same-trade peers."""
+    base_prevalence: float = 1.0
+    """Baseline urban prevalence tier weight."""
+    requires_water: bool = False
+    """Whether this trade requires direct navigable sea, canal or river access."""
     craft: Craft | None = None
+    """Magical craft medium harnessed by this trade, if magical."""
     economies: tuple[str, ...] = ()
-    morphologies: tuple[tuple[CityMorphology, float], ...] = ()
-    traits: tuple[tuple[DistrictTrait, float], ...] = ()
+    """Regional export and livelihood tokens feeding this trade."""
+    morphologies: tuple[MorphologyBias, ...] = ()
+    """Signature weight bonuses keyed by `CityMorphology`."""
+    traits: tuple[TraitLift, ...] = ()
+    """Signature weight bonuses keyed by `DistrictTrait`."""
     square_or_corner_mult: float = 1.0
+    """Frontage multiplier on public squares and street corners."""
     elsewhere_mult: float = 1.0
+    """Frontage multiplier on ordinary mid-block street fronts."""
 
     @property
     def published_as(self) -> str:
         """Published kebab-case trade tag derived from the specialty key."""
         return self.key.value
 
-    def craft_open(
-        self,
-        practised_crafts: tuple[Craft, ...],
-        traits: tuple[DistrictTrait, ...],
-    ) -> bool:
-        """True when this trade requires no craft, or its craft is practised/evidenced locally."""
-        if self.craft is None:
-            return True
-        if self.craft in practised_crafts:
-            return True
-        return any(district_trait_spec(trait).craft is self.craft for trait in traits)
-
-    def signature_weight(self, ground: SignatureGround) -> float:
+    def signature_weight(self, site: ParcelSite) -> float:
         """Evaluate weight for becoming one of a neighborhood's signature trades."""
-        if not self.craft_open(ground.practised_crafts, ground.traits):
+        if not site.craft_open(self.craft):
             return 0.0
-        w = SIGNATURE_CRAFT_WEIGHT if self.craft is not None else SIGNATURE_PLAIN_WEIGHT
-        if any(e in self.economies for e in ground.economies):
+        if self.requires_water and not site.has_navigable_water():
+            return 0.0
+        ward = site.ward
+        g = site.ground
+        w = (
+            SIGNATURE_CRAFT_WEIGHT * (0.65 + 0.70 * site.craft_strength(self.craft))
+            if self.craft is not None
+            else SIGNATURE_PLAIN_WEIGHT * self.base_prevalence
+        )
+        if any(e in self.economies for e in ward.economies):
             w += SIGNATURE_ECONOMY_ADD
-        w += next((val for m, val in self.morphologies if m is ground.morphology), 0.0)
+        w += next((m.value for m in self.morphologies if m.morphology is ward.morphology), 0.0)
         if any(e in ("fish", "salt", "shipping", "timber") for e in self.economies):
-            w += 1.50 * ground.fields.freight_pull
+            w += 1.50 * max(g.sea, g.river)
         if (
             self.nuisance.smoke > CRAFT_NUISANCE_THRESHOLD
             or self.nuisance.foulness > CRAFT_NUISANCE_THRESHOLD
         ):
-            w += 1.40 * ground.fields.craft_pull
+            w += 1.25 * max(g.bazaar_industrial, g.mill_head, g.metal, g.clay)
         if (
-            ground.social in (SocialCharacter.ESTATES, SocialCharacter.GUILD)
+            ward.social in (SocialCharacter.ESTATES, SocialCharacter.GUILD)
             and self.standing_pref >= GENTEEL_STANDING
         ):
             w += SIGNATURE_GENTEEL_ADD
-        trait_set = frozenset(ground.traits)
-        w += sum(val for trait, val in self.traits if trait in trait_set)
-        return max(0.0, w)
+        trait_set = frozenset(ward.traits)
+        w += sum(item.addend for item in self.traits if item.trait in trait_set)
+        return max(0.0, w * self.ground_pull.multiplier(site))
 
-    def site_weight(self, site: TradeSite) -> float:
-        """Evaluate weight for siting this trade on `site` with 5-channel directional nuisance."""
-        if self.occupation not in site.allowed or not self.craft_open(
-            site.practised_crafts, site.traits
-        ):
+    def site_weight(self, site: ParcelSite) -> float:
+        """Evaluate weight for siting this trade on `site` with M1-M4 physics and 5-channel nuisance."""
+        ward = site.ward
+        front = site.frontage
+        g = site.ground
+        if self.occupation not in ward.allowed_occupations or not site.craft_open(self.craft):
             return 0.0
-        w = TRADE_BASE_WEIGHT + TRADE_PER_DRAW * self.trade_draw
-        if site.standing < self.standing_pref:
+        if self.requires_water and not site.has_navigable_water():
+            return 0.0
+        w = (TRADE_BASE_WEIGHT + TRADE_PER_DRAW * self.trade_draw) * self.base_prevalence
+        if self.craft is not None:
+            w *= 0.65 + 1.55 * site.craft_strength(self.craft)
+        standing = front.effective_standing
+        if standing < self.standing_pref:
             w *= BELOW_STANDING_TIMES
         elif self.standing_pref >= GENTEEL_STANDING:
-            w *= 1.0 + GENTEEL_PER_STANDING * (site.standing - self.standing_pref)
-        if self.key in site.signatures:
+            w *= 1.0 + GENTEEL_PER_STANDING * (standing - self.standing_pref)
+        if self.key in ward.signatures:
             w *= SIGNATURE_TIMES
-        if any(e in self.economies for e in site.economies):
+        if any(e in self.economies for e in ward.economies):
             w *= ECONOMY_TIMES
-        peers = site.peer_count(self.key)
+        peers = next(
+            (item.peers for item in ward.street_trades if item.trade is self.key),
+            0.0,
+        )
         if peers > 0.0:
-            w *= 1.0 + site.clustering * self.cluster_pull * CLUSTER_PER_PEER * min(
+            w *= 1.0 + ward.clustering * self.cluster_pull * CLUSTER_PER_PEER * min(
                 peers, CLUSTER_MOST_PEERS
             )
+        w *= self.ground_pull.multiplier(site)
         w *= self.nuisance.site_multiplier(
-            downwind=site.downwind,
-            downstream=site.downstream,
-            standing=site.standing,
-            segregation=site.standing_segregation,
+            downwind=g.wind_alignment,
+            downstream=g.downstream,
+            standing=standing,
+            segregation=ward.standing_segregation,
         )
-        w *= self.square_or_corner_mult if site.square_or_corner else self.elsewhere_mult
+        w *= self.square_or_corner_mult if front.square_or_corner else self.elsewhere_mult
         return max(TRADE_LEAST_WEIGHT, w)
 
 
-_QUAYSIDE: tuple[tuple[CityMorphology, float], ...] = ((CityMorphology.CANAL_ARCHIPELAGO, 1.8),)
-_HALLOWED: tuple[tuple[DistrictTrait, float], ...] = ((DistrictTrait.HALLOWED_SANCTUARY, 1.6),)
+_QUAYSIDE: tuple[MorphologyBias, ...] = (MorphologyBias(CityMorphology.CANAL_ARCHIPELAGO, 1.8),)
+_HALLOWED: tuple[TraitLift, ...] = (TraitLift(DistrictTrait.HALLOWED_SANCTUARY, 1.6),)
 
 # Compact table of all 22 trade specialties (15 mundane + 7 magic crafts).
 _TRADE_ROWS: tuple[
@@ -298,8 +280,8 @@ _TRADE_ROWS: tuple[
         tuple[float, float, float, float, float],
         Craft | None,
         tuple[str, ...],
-        tuple[tuple[CityMorphology, float], ...],
-        tuple[tuple[DistrictTrait, float], ...],
+        tuple[MorphologyBias, ...],
+        tuple[TraitLift, ...],
         tuple[float, float],
     ],
     ...,
@@ -592,6 +574,63 @@ _TRADE_ROWS: tuple[
     ),
 )
 
+_PREVALENCE_BY_TRADE: MappingProxyType[TradeSpecialty, tuple[float, bool]] = MappingProxyType(
+    {
+        # Tier 1: Ubiquitous daily livelihood trades across every neighborhood.
+        TradeSpecialty.BAKER: (2.35, False),
+        TradeSpecialty.PROVISIONER: (1.75, False),
+        TradeSpecialty.TAVERN: (1.85, False),
+        TradeSpecialty.CARPENTER: (1.55, False),
+        TradeSpecialty.WEAVER: (1.50, False),
+        TradeSpecialty.CHANDLER: (1.35, False),
+        # Tier 2: Clustered guild & nuisance rows (dozens in major cities, tightly grouped).
+        TradeSpecialty.SMITH: (1.15, False),
+        TradeSpecialty.TANNER: (0.95, False),
+        TradeSpecialty.POTTER: (0.95, False),
+        TradeSpecialty.STABLES: (0.90, False),
+        TradeSpecialty.MERCER: (0.85, False),
+        TradeSpecialty.SHIPWRIGHT: (1.45, True),
+        # Tier 3: High-standing specialists & evidenced magical crafts.
+        TradeSpecialty.APOTHECARY: (0.46, False),
+        TradeSpecialty.BOOKSELLER: (0.34, False),
+        TradeSpecialty.JEWELER: (0.28, False),
+        TradeSpecialty.FIRE_FORGE: (0.42, False),
+        TradeSpecialty.AURORA_OBSERVATORY: (0.30, False),
+        TradeSpecialty.PRESSURE_WORKS: (0.38, False),
+        TradeSpecialty.SALT_REFINERY: (0.40, False),
+        TradeSpecialty.GREENWOOD_CONSERVATORY: (0.36, False),
+        TradeSpecialty.VEIL_CURIOSITY: (0.32, False),
+        TradeSpecialty.HALLOWED_SCRIPTORIUM: (0.32, False),
+    }
+)
+
+_PULL_BY_TRADE: MappingProxyType[TradeSpecialty, TradeGroundPull] = MappingProxyType(
+    {
+        TradeSpecialty.SMITH: TradeGroundPull(metal=0.95, mill_head=0.45),
+        TradeSpecialty.CARPENTER: TradeGroundPull(wood=0.80, mill_head=0.35),
+        TradeSpecialty.BAKER: TradeGroundPull(food=0.55, mill_head=0.25),
+        TradeSpecialty.WEAVER: TradeGroundPull(food=0.30, river=0.25),
+        TradeSpecialty.TANNER: TradeGroundPull(river=0.65, prominence=-0.35),
+        TradeSpecialty.POTTER: TradeGroundPull(clay=1.15),
+        TradeSpecialty.CHANDLER: TradeGroundPull(sea=0.85, river=0.35, transit=0.35),
+        TradeSpecialty.APOTHECARY: TradeGroundPull(wood=0.60),
+        TradeSpecialty.JEWELER: TradeGroundPull(metal=0.50, prominence=0.35),
+        TradeSpecialty.BOOKSELLER: TradeGroundPull(prominence=0.35),
+        TradeSpecialty.MERCER: TradeGroundPull(transit=0.40, prominence=0.25),
+        TradeSpecialty.SHIPWRIGHT: TradeGroundPull(sea=1.15, river=0.65),
+        TradeSpecialty.PROVISIONER: TradeGroundPull(food=0.65, sea=0.30, river=0.30, transit=0.35),
+        TradeSpecialty.TAVERN: TradeGroundPull(transit=0.65),
+        TradeSpecialty.STABLES: TradeGroundPull(transit=0.80),
+        TradeSpecialty.FIRE_FORGE: TradeGroundPull(metal=0.85),
+        TradeSpecialty.AURORA_OBSERVATORY: TradeGroundPull(prominence=0.75),
+        TradeSpecialty.PRESSURE_WORKS: TradeGroundPull(sea=0.80, river=0.35),
+        TradeSpecialty.SALT_REFINERY: TradeGroundPull(sea=0.75),
+        TradeSpecialty.GREENWOOD_CONSERVATORY: TradeGroundPull(wood=0.85),
+        TradeSpecialty.VEIL_CURIOSITY: TradeGroundPull(transit=0.45),
+        TradeSpecialty.HALLOWED_SCRIPTORIUM: TradeGroundPull(prominence=0.55),
+    }
+)
+
 TRADES: tuple[TradeSpec, ...] = tuple(
     TradeSpec(
         key=row[0],
@@ -599,11 +638,14 @@ TRADES: tuple[TradeSpec, ...] = tuple(
         about=row[2],
         occupation=row[3],
         nuisance=row[4],
+        ground_pull=_PULL_BY_TRADE[row[0]],
         standing_delta=row[5][0],
         standing_pref=row[5][1],
         trade_draw=row[5][2],
         residential_share=row[5][3],
         cluster_pull=row[5][4],
+        base_prevalence=_PREVALENCE_BY_TRADE[row[0]][0],
+        requires_water=_PREVALENCE_BY_TRADE[row[0]][1],
         craft=row[6],
         economies=row[7],
         morphologies=row[8],
@@ -627,20 +669,20 @@ def trade_spec(specialty: TradeSpecialty) -> TradeSpec:
 def draw_signature_trades(
     seed: int,
     area_key: int,
-    ground: SignatureGround,
+    site: ParcelSite,
     count: int = 3,
 ) -> tuple[TradeSpecialty, ...]:
     """Draw `count` distinct signature trades for a neighborhood via `atlas_native.weighted_ranks`."""
     if count <= 0:
         return ()
-    options = {key(0, spec.key.value): (spec.key, spec.signature_weight(ground)) for spec in TRADES}
+    options = {key(0, spec.key.value): (spec.key, spec.signature_weight(site)) for spec in TRADES}
     ordered = ranked(seed, "street.signature_trades", [(area_key, options)])
     if not ordered or not ordered[0]:
         return ()
     return tuple(ordered[0][:count])
 
 
-def draw_trade_for_site(seed: int, lot_key: int, site: TradeSite) -> TradeSpecialty | None:
+def draw_trade_for_site(seed: int, lot_key: int, site: ParcelSite) -> TradeSpecialty | None:
     """Draw a compatible trade specialty for `site`, or None when no trade is craft-eligible."""
     options: dict[int, tuple[TradeSpecialty, float]] = {}
     for spec in TRADES:

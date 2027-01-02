@@ -29,13 +29,15 @@ from atlas.generation.copperhead.catalogues.street.morphology import (
 from atlas.generation.copperhead.catalogues.street.premises import (
     Occupation,
     PremisesKind,
-    PremisesSite,
     RoofComposition,
     premises_spec,
     select_premises,
 )
+from atlas.generation.copperhead.catalogues.street.site import (
+    ParcelFrontage,
+    ParcelSite,
+)
 from atlas.generation.copperhead.catalogues.street.trades import (
-    SignatureGround,
     TradeSpecialty,
     draw_signature_trades,
     trade_spec,
@@ -57,26 +59,29 @@ from atlas.generation.copperhead.products.street import (
 from atlas.generation.copperhead.products.urban import WorkKind
 from atlas.generation.copperhead.spatial import Geometry, union
 
+from .compounds import realize_set_piece_compounds
 from .footprints import build_holding_roofs, build_outbuilding_roof
 from .precincts import build_monument_precincts
 from .siting import (
     CLEAR_WOODLAND_THRESHOLD,
     GRADE_FOUNDATION_SLOPE,
     MAX_BUILDING_SLOPE,
-    PremisesContext,
     RankedLot,
     RuralPace,
     StreetFields,
-    WaterIndex,
+    area_has_waterfront,
     assign_street_addresses,
-    build_water_index,
     compute_capacity,
-    compute_directional_exposure,
+    demand_for_area,
     nearest_point_on_geom,
+    network_height_at,
+    network_woodland_at,
     rank_lots,
     rural_building_budget,
     rural_pace_reached,
+    sample_network_site_ground,
     site_grade,
+    ward_for_area,
 )
 
 # Siting, outbuilding, naming, and household calibration constants.
@@ -84,7 +89,8 @@ DENSE_URBAN_MIN_DENSITY = 0.25
 DENSE_FULL_OCCUPANCY_THRESHOLD = 0.80
 PRECOMPUTED_RURAL_FULL_DENSITY = 0.70
 RUINED_MEGALITH_OCCUPANCY_SHARE = 0.42
-WATER_EDGE_REACH_M = 14.0
+PROPER_TAVERN_MIN_STANDING = 0.62
+PROPER_HALL_MIN_STANDING = 0.72
 LOT_DRAW_COUNT = 8
 OUTBUILDING_ESTATE_AREA_M2 = 360.0
 OUTBUILDING_FARMSTEAD_AREA_M2 = 320.0
@@ -174,11 +180,16 @@ class _AreaState:
 class _SitingEnv:
     """Shared read-only environment passed across single-pass holding placement."""
 
+    network: AccessNetwork
     controls: PremisesControls
     seed: int
-    context: PremisesContext
-    water_index: WaterIndex | None
     monument_union: Geometry | None
+
+    def height_at(self, xy: XY) -> float:
+        return network_height_at(self.network, xy)
+
+    def woodland_at(self, xy: XY) -> float:
+        return network_woodland_at(self.network, xy)
 
 
 @dataclass
@@ -211,7 +222,10 @@ class _PopulationTarget:
     household_size: float
 
 
-def _build_area_states(network: AccessNetwork, seed: int) -> dict[UUID, _AreaState]:
+def _build_area_states(
+    network: AccessNetwork,
+    seed: int,
+) -> dict[UUID, _AreaState]:
     states: dict[UUID, _AreaState] = {}
     for area_ctx in network.areas:
         c_pt = area_ctx.geometry.centroid
@@ -222,18 +236,24 @@ def _build_area_states(network: AccessNetwork, seed: int) -> dict[UUID, _AreaSta
             and area_ctx.demand.density >= DENSE_URBAN_MIN_DENSITY
         )
         occupancy_mult = combined_trait_fabric(area_ctx.traits).occupancy_mult
-        sig_ground = SignatureGround(
-            practised_crafts=area_ctx.practised_crafts,
-            traits=area_ctx.traits,
-            economies=area_ctx.exports,
-            morphology=area_ctx.morphology,
-            fields=area_ctx.fields,
-            social=area_ctx.social,
+        ward_ground, water_edge = sample_network_site_ground(
+            network, area_ctx, center, center, lot_geom=area_ctx.geometry
+        )
+        has_waterfront = water_edge or area_has_waterfront(network, area_ctx, center)
+        sig_site = ParcelSite(
+            ground=ward_ground,
+            frontage=ParcelFrontage(
+                lot_standing=area_ctx.fields.standing,
+                local_standing=area_ctx.fields.standing,
+                water_edge=has_waterfront,
+            ),
+            demand=demand_for_area(area_ctx),
+            ward=ward_for_area(area_ctx, dense_urban=dense_urban),
         )
         signatures = draw_signature_trades(
             seed,
             key(area_ctx.id, "street.signatures"),
-            sig_ground,
+            sig_site,
             count=SIGNATURE_TRADE_COUNT,
         )
         is_precomputed_rural = (
@@ -290,12 +310,6 @@ def _should_occupy_lot(
     return roll <= prob
 
 
-def _is_water_edge(lot: Holding, water_index: WaterIndex | None) -> bool:
-    if water_index is None:
-        return False
-    return water_index.distance_to(lot.geometry) <= WATER_EDGE_REACH_M
-
-
 def _make_approach(entrance: XY, entry: XY) -> LineString:
     if hypot(entrance[0] - entry[0], entrance[1] - entry[1]) > APPROACH_MIN_LEN_M:
         return LineString([entrance, entry])
@@ -335,9 +349,6 @@ def _site_one_holding(
     area_ctx = state.area
     seg = state.standing_segregation
     local_standing = buffers.fields.local_standing(lot.street_id, lot.standing, seg)
-    exposure = compute_directional_exposure(
-        lot.entry, state.center, area_ctx, env.water_index, env.context.height_fn
-    )
     base_habit = area_ctx.built_habit()
     roof_bias = city_morphology_spec(area_ctx.morphology).roof_bias
     if roof_bias is RoofBias.PLATFORM_PAVILION:
@@ -346,31 +357,31 @@ def _site_one_holding(
         habit = replace(base_habit, grouping="compound")
     else:
         habit = base_habit
-    site = PremisesSite(
-        holding_use=lot.use_kind,
-        frontage_m=lot.frontage_m,
-        depth_m=lot.depth_m,
-        area_m2=item.lot_area_m2,
-        corner=lot.corner,
-        square_facing=lot.square_facing,
-        lot_standing=lot.standing,
-        local_standing=local_standing,
-        civic_order=area_ctx.civic_order,
-        social=area_ctx.social,
-        traits=area_ctx.traits,
-        practised_crafts=area_ctx.practised_crafts,
-        density_demand=state.demand_density,
-        standing_segregation=seg,
-        street_trades=buffers.fields.street_trades(lot.street_id),
+    sg, water_edge = sample_network_site_ground(
+        env.network, area_ctx, lot.entry, state.center, lot_geom=lot.geometry
+    )
+    ward = replace(
+        ward_for_area(area_ctx, dense_urban=state.dense_urban, built=habit),
         signatures=state.signatures,
-        economies=area_ctx.exports,
-        anchor=item.anchor,
-        dense_urban=state.dense_urban,
-        water_edge=_is_water_edge(lot, env.water_index),
-        glacier_regime=area_ctx.glacier_regime,
-        built=habit,
-        downwind=exposure.downwind,
-        downstream=exposure.downstream,
+        street_trades=buffers.fields.street_trades(lot.street_id),
+    )
+    site = ParcelSite(
+        ground=sg,
+        frontage=ParcelFrontage(
+            holding_use=lot.use_kind,
+            street_kind=item.street_kind,
+            frontage_m=lot.frontage_m,
+            depth_m=lot.depth_m,
+            area_m2=item.lot_area_m2,
+            lot_standing=lot.standing,
+            local_standing=local_standing,
+            corner=lot.corner,
+            square_facing=lot.square_facing,
+            anchor=item.anchor,
+            water_edge=water_edge,
+        ),
+        demand=demand_for_area(area_ctx),
+        ward=ward,
     )
     choice = select_premises(env.seed, key(lot.id, "street.premises.select"), site, env.controls)
     if choice is None:
@@ -380,7 +391,7 @@ def _site_one_holding(
     if built_roof is None:
         return
     geom, roof_parts = built_roof
-    rise = site_grade(env.context.height_fn, lot.entry, geom)
+    rise = site_grade(env.height_at, lot.entry, geom)
     if rise > MAX_BUILDING_SLOPE or (
         env.monument_union is not None and env.monument_union.intersects(geom)
     ):
@@ -394,13 +405,13 @@ def _site_one_holding(
             building_id=b_id,
             support=geom,
             rise=rise,
-            height_m=env.context.height_fn(center_xy),
-            woodland=env.context.woodland_fn(center_xy),
+            height_m=env.height_at(center_xy),
+            woodland=env.woodland_at(center_xy),
         ),
         buffers.foundations,
     )
 
-    eff_standing = site.effective_standing
+    eff_standing = site.frontage.effective_standing
     capacity = compute_capacity(choice, float(geom.area), area_ctx, eff_standing)
     condition = unit(
         0.36 * env.controls.condition
@@ -475,7 +486,7 @@ def _try_site_outbuilding(
     if env.monument_union is not None and env.monument_union.intersects(out_geom):
         return
     entrance = nearest_point_on_geom(lot.entry, out_geom)
-    rise = site_grade(env.context.height_fn, entrance, out_geom)
+    rise = site_grade(env.height_at, entrance, out_geom)
     if rise > MAX_BUILDING_SLOPE:
         return
 
@@ -487,8 +498,8 @@ def _try_site_outbuilding(
             building_id=out_id,
             support=out_geom,
             rise=rise,
-            height_m=env.context.height_fn(center_xy),
-            woodland=env.context.woodland_fn(center_xy),
+            height_m=env.height_at(center_xy),
+            woodland=env.woodland_at(center_xy),
         ),
         buffers.foundations,
     )
@@ -612,17 +623,83 @@ def _split_households(
     return tuple(out)
 
 
-def _proper_name_suffix(bld: Building) -> str | None:
+def _flagship_trade_indices(
+    buildings: list[Building],
+    locked_lot_ids: set[UUID],
+) -> set[int]:
+    """Pick at most 1 flagship master-house per `(area_id, TradeSpecialty)` for proper naming."""
+    best: dict[tuple[UUID, TradeSpecialty], tuple[float, int]] = {}
+    for idx, bld in enumerate(buildings):
+        if (
+            bld.trade is None
+            or bld.monument_id is not None
+            or bld.name_status == "proper"
+            or bld.lot_id in locked_lot_ids
+        ):
+            continue
+        t_spec = trade_spec(bld.trade)
+        min_st = 0.0 if t_spec.craft is not None else PROMINENT_WORKSHOP_STANDING
+        if bld.standing < min_st:
+            continue
+        score = bld.standing * 100.0 + min(90.0, float(bld.geometry.area) * 0.12)
+        slot = (bld.area_id, bld.trade)
+        prev = best.get(slot)
+        if prev is None or score > prev[0]:
+            best[slot] = (score, idx)
+    return {pair[1] for pair in best.values()}
+
+
+def _is_notable_hall_candidate(bld: Building, locked_lot_ids: set[UUID]) -> bool:
+    if bld.premises_kind not in (
+        PremisesKind.MANOR,
+        PremisesKind.COUNTING_HOUSE,
+        PremisesKind.FOUNDRY,
+    ):
+        return False
+    if bld.monument_id is not None or bld.name_status == "proper":
+        return False
+    return bld.lot_id not in locked_lot_ids and bld.standing >= PROPER_HALL_MIN_STANDING
+
+
+def _notable_hall_indices(
+    buildings: list[Building],
+    locked_lot_ids: set[UUID],
+) -> set[int]:
+    """Select only the top flagship noble mansions, counting houses and foundries per ward."""
+    grouped: dict[tuple[UUID, PremisesKind], list[tuple[float, int]]] = {}
+    for idx, bld in enumerate(buildings):
+        if not _is_notable_hall_candidate(bld, locked_lot_ids):
+            continue
+        score = bld.standing * 100.0 + min(95.0, float(bld.geometry.area) * 0.10)
+        grouped.setdefault((bld.area_id, bld.premises_kind), []).append((score, idx))
+    chosen: set[int] = set()
+    for items in grouped.values():
+        items.sort(key=lambda pair: -pair[0])
+        quota = min(10, max(3, len(items) // 35))
+        chosen.update(idx for _, idx in items[:quota])
+    return chosen
+
+
+def _proper_name_suffix(
+    bld: Building,
+    *,
+    is_flagship_trade: bool,
+    is_notable_hall: bool,
+) -> str | None:
     if bld.monument_id is not None or bld.name_status == "proper":
         return None
+    if bld.premises_kind is PremisesKind.TAVERN_INN and bld.standing < PROPER_TAVERN_MIN_STANDING:
+        return None
+    if bld.premises_kind in (
+        PremisesKind.FOUNDRY,
+        PremisesKind.COUNTING_HOUSE,
+        PremisesKind.MANOR,
+    ):
+        return _PROPER_SUFFIX_BY_PREMISES[bld.premises_kind] if is_notable_hall else None
     suffix = _PROPER_SUFFIX_BY_PREMISES.get(bld.premises_kind)
     if suffix is not None:
         return suffix
-    if bld.trade is not None:
-        t_spec = trade_spec(bld.trade)
-        if t_spec.craft is not None or bld.standing >= PROMINENT_WORKSHOP_STANDING:
-            return t_spec.name
-    return None
+    return trade_spec(bld.trade).name if (is_flagship_trade and bld.trade is not None) else None
 
 
 def _voice_for_area(
@@ -671,6 +748,8 @@ def _assign_cultural_names(
     buildings: list[Building],
     network: AccessNetwork,
     seed: int,
+    *,
+    locked_lot_ids: set[UUID],
 ) -> list[Building]:
     """Assign culturally authentic proper names to inns, shrines, halls and prominent workshops."""
     if not buildings:
@@ -680,10 +759,18 @@ def _assign_cultural_names(
     profiles = atlas_native.naming_profiles()
     default_profile = profiles[0] if profiles else DEFAULT_FALLBACK_PROFILE
 
+    flagships = _flagship_trade_indices(buildings, locked_lot_ids)
+    notable_halls = _notable_hall_indices(buildings, locked_lot_ids)
     targets: list[tuple[int, str]] = []
     rows: list[_NativeNameRow] = []
     for idx, bld in enumerate(buildings):
-        suffix = _proper_name_suffix(bld)
+        if bld.lot_id in locked_lot_ids:
+            continue
+        suffix = _proper_name_suffix(
+            bld,
+            is_flagship_trade=(idx in flagships),
+            is_notable_hall=(idx in notable_halls),
+        )
         if suffix is None:
             continue
         area_ctx = areas_by_id.get(bld.area_id)
@@ -726,7 +813,6 @@ def _refined_wonder_exclusions(
 
 def _collect_monument_exclusions(
     network: AccessNetwork,
-    context: PremisesContext,
     precinct_buildings: tuple[Building, ...],
 ) -> Geometry | None:
     """Exclude compact Wonder centerpieces, emitted monument buildings, and local reservations."""
@@ -734,7 +820,7 @@ def _collect_monument_exclusions(
     exclusions.extend(pb.geometry for pb in precinct_buildings if not pb.geometry.is_empty)
     exclusions.extend(
         work.geometry
-        for work in context.monument_works
+        for work in network.monument_works
         if not work.geometry.is_empty
         and not (
             work.kind is WorkKind.MONUMENT
@@ -749,35 +835,36 @@ def generate_premises(
     holdings: Holdings,
     controls: PremisesControls,
     seed: int,
-    *,
-    context: PremisesContext,
 ) -> Premises:
-    """Site buildings, precincts, foundations, households, cultural names and street addresses."""
+    """Site buildings, precincts, set-pieces, foundations, households, names and addresses."""
     area_states = _build_area_states(network, seed)
     fields = StreetFields(network.links)
-    water_index = build_water_index(network.water)
 
-    precinct_buildings, precinct_foundations = build_monument_precincts(network, context, seed)
+    precinct_buildings, precinct_foundations = build_monument_precincts(network, seed)
+    compound_lots = [lot for lot in holdings.lots if lot.set_piece is not None]
+    compound_lot_ids = {lot.id for lot in compound_lots}
+    regular_lots = [lot for lot in holdings.lots if lot.set_piece is None]
+    compound_res = realize_set_piece_compounds(network, compound_lots, seed)
+
     buffers = _SitingBuffers(
         fields=fields,
-        buildings=list(precinct_buildings),
-        foundations=list(precinct_foundations),
+        buildings=[*precinct_buildings, *compound_res.buildings],
+        foundations=[*precinct_foundations, *compound_res.foundations],
     )
 
-    for pb in precinct_buildings:
+    for pb in buffers.buildings:
         state = area_states.get(pb.area_id)
         seg = state.standing_segregation if state is not None else 0.5
         buffers.fields.seed_from_building(pb, seg)
 
     env = _SitingEnv(
+        network=network,
         controls=controls,
         seed=seed,
-        context=context,
-        water_index=water_index,
-        monument_union=_collect_monument_exclusions(network, context, precinct_buildings),
+        monument_union=_collect_monument_exclusions(network, precinct_buildings),
     )
 
-    ranked = rank_lots(holdings.lots, network.links)
+    ranked = rank_lots(tuple(regular_lots), network.links)
     if ranked:
         lot_keys = [key(item.lot.id, "street.premises.draws") for item in ranked]
         draw_matrix = keyed(seed, "street.premises.lot", lot_keys, count=LOT_DRAW_COUNT)
@@ -789,9 +876,15 @@ def generate_premises(
             _site_one_holding(item, state, env, buffers, lot_draws)
 
     populated = _populate_buildings(buffers.buildings, network, controls, seed)
-    named = _assign_cultural_names(populated, network, seed)
+    named = _assign_cultural_names(populated, network, seed, locked_lot_ids=compound_lot_ids)
     addressed = assign_street_addresses(named, network.links)
-    return Premises(buildings=addressed, foundations=tuple(buffers.foundations))
+    return Premises(
+        buildings=addressed,
+        foundations=tuple(buffers.foundations),
+        compound_plots=compound_res.plots,
+        compound_waters=compound_res.waters,
+        compound_objects=compound_res.objects,
+    )
 
 
-__all__ = ["PremisesContext", "generate_premises"]
+__all__ = ["generate_premises"]

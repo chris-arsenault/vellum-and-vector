@@ -1,7 +1,7 @@
 """What materials offer, where they belong and what a local occurrence contains."""
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import radians
 from typing import override
 
@@ -62,12 +62,28 @@ SUBMERGED = Access("Water depth", "#35bccb")
 
 
 @dataclass(frozen=True)
+class EarthCraftShares:
+    """Urban craft material shares `(stone, clay, metal)` [0, 1] offered by a resource."""
+
+    stone: float = 0.0
+    clay: float = 0.0
+    metal: float = 0.0
+
+
+ZERO_EARTH_SHARES = EarthCraftShares()
+METAL_EARTH_SHARES = EarthCraftShares(metal=1.0)
+STONE_EARTH_SHARES = EarthCraftShares(stone=1.0)
+CLAY_EARTH_SHARES = EarthCraftShares(clay=1.0)
+
+
+@dataclass(frozen=True)
 class Source(ABC):
     group: str
     use: str
     renewal: str
     frequency: float
     exceptional: str
+    earth: EarthCraftShares = field(default=ZERO_EARTH_SHARES, kw_only=True)
 
     @property
     def samples(self) -> float:
@@ -225,6 +241,7 @@ MINERALS = (
         "Mother lode",
         COPPER,
         (*HARD, Rock.VEINROCK),
+        earth=METAL_EARTH_SHARES,
     ),
     Lode(
         "Metals",
@@ -234,6 +251,7 @@ MINERALS = (
         "Mother lode",
         Mineral("Iron", BAND, "Ochre", 1.3),
         HARD + BEDS,
+        earth=METAL_EARTH_SHARES,
     ),
     Lode(
         "Metals",
@@ -243,6 +261,7 @@ MINERALS = (
         "Mother lode",
         Mineral("Tin", THREAD, "Copper", 1.2),
         (Rock.GRANITE, Rock.SCHIST),
+        earth=METAL_EARTH_SHARES,
     ),
     Lode(
         "Metals",
@@ -252,6 +271,7 @@ MINERALS = (
         "Mother lode",
         Mineral("Lead", THREAD, "Zinc", 0.9),
         BEDS,
+        earth=METAL_EARTH_SHARES,
     ),
     Lode(
         "Metals",
@@ -261,6 +281,7 @@ MINERALS = (
         "Mother lode",
         Mineral("Gold", THREAD, "Silver", 1.6),
         HARD,
+        earth=METAL_EARTH_SHARES,
     ),
     Lode(
         "Metals",
@@ -270,6 +291,7 @@ MINERALS = (
         "Mother lode",
         Mineral("Silver", THREAD, "Lead", 1.1),
         HARD + BEDS,
+        earth=METAL_EARTH_SHARES,
     ),
     Lode(
         "Metals",
@@ -279,6 +301,7 @@ MINERALS = (
         "Mother lode",
         Mineral("Mercury", POCKET, "Sulphur", 0.8),
         HOT,
+        earth=EarthCraftShares(metal=0.75),
     ),
     Lode(
         "Minerals",
@@ -288,6 +311,7 @@ MINERALS = (
         "Gem pocket",
         Mineral("Gems", POCKET, "Quartz", 1.6),
         HARD,
+        earth=EarthCraftShares(stone=0.45),
     ),
     Lode(
         "Minerals",
@@ -315,6 +339,7 @@ MINERALS = (
         "Mother lode",
         Mineral("Graphite", BAND, "Quartz", 1.2),
         (Rock.GNEISS, Rock.SCHIST, Rock.SLATE),
+        earth=EarthCraftShares(clay=0.40),
     ),
     Lode(
         "Stone",
@@ -324,6 +349,7 @@ MINERALS = (
         "Massive bed",
         Mineral("Marble", BAND, "Alabaster", 0.6),
         (Rock.MARBLE, Rock.LIMESTONE),
+        earth=STONE_EARTH_SHARES,
     ),
     Lode(
         "Stone",
@@ -333,6 +359,7 @@ MINERALS = (
         "Glass bed",
         Mineral("Obsidian", POCKET, "Pumice", 0.8),
         HOT,
+        earth=EarthCraftShares(stone=0.85),
     ),
     Lode(
         "Earth",
@@ -342,6 +369,7 @@ MINERALS = (
         "Deep bed",
         Mineral("Fine clay", BAND, "Flint", 0.9),
         BEDS,
+        earth=CLAY_EARTH_SHARES,
     ),
     Lode("Fuel", "Fuel", "Finite", 1.4, "Great seam", COAL, BEDS),
     Lode("Fuel", "Fuel and pitch", "Finite", 0.9, "Deep reservoir", OIL, BEDS, cover_m=940),

@@ -11,19 +11,28 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from math import ceil, cos, floor, hypot, sin
+from math import ceil, cos, exp, floor, hypot, sin
 from uuid import UUID
 
-from shapely import LineString, Point, Polygon, STRtree
+from shapely import LineString, Point, Polygon
 from shapely.ops import nearest_points
 
 from atlas.generation.copperhead.arrays import XY
 from atlas.generation.copperhead.catalogues.selection import unit
-from atlas.generation.copperhead.catalogues.street.holdings import HoldingUse, holding_use_spec
+from atlas.generation.copperhead.catalogues.street.holdings import (
+    BuiltHabit,
+    HoldingUse,
+    holding_use_spec,
+)
 from atlas.generation.copperhead.catalogues.street.premises import (
     Occupation,
     PremisesChoice,
     premises_spec,
+)
+from atlas.generation.copperhead.catalogues.street.site import (
+    DemandMix,
+    ParcelWard,
+    TradePeer,
 )
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind, street_tier_spec
 from atlas.generation.copperhead.catalogues.street.trades import (
@@ -31,17 +40,18 @@ from atlas.generation.copperhead.catalogues.street.trades import (
     TradeSpecialty,
     trade_spec,
 )
+from atlas.generation.copperhead.catalogues.urban.districts import SiteGround
 from atlas.generation.copperhead.products.street import (
+    AccessNetwork,
     Building,
     Holding,
+    MillRiverReach,
     Neighborhood,
     StreetLink,
 )
-from atlas.generation.copperhead.products.urban import CityDestination, CityWonder, CityWork
 from atlas.generation.copperhead.spatial import Geometry, coords, polygons
 
 type HeightSampler = Callable[[XY], float]
-type WoodlandSampler = Callable[[XY], float]
 
 # Physical grading, clearance, field propagation and siting thresholds.
 MAX_BUILDING_SLOPE = 0.45
@@ -101,30 +111,14 @@ TANGENT_EPS_MAX_M = 0.5
 TANGENT_EPS_MIN_M = 1e-3
 TANGENT_EPS_SHARE = 1e-3
 NUISANCE_CHANNEL_COUNT = 5
-
-
-@dataclass(frozen=True)
-class PremisesContext:
-    """Terrain, woodland and inherited M5 monument context for `generate_premises`."""
-
-    height_fn: HeightSampler
-    woodland_fn: WoodlandSampler
-    monument_works: tuple[CityWork, ...] = ()
-    wonders: tuple[CityWonder, ...] = ()
-    major_destinations: tuple[CityDestination, ...] = ()
-
-
-@dataclass(frozen=True)
-class WaterIndex:
-    """Strictly typed STRtree wrapper over water polygons avoiding untyped array indexing."""
-
-    tree: STRtree
-    geoms: tuple[Geometry, ...]
-
-    def distance_to(self, target: Geometry) -> float:
-        """Exact Euclidean distance (m) from `target` to the nearest water polygon."""
-        idx = int(self.tree.nearest(target))
-        return float(target.distance(self.geoms[idx]))
+WATER_EDGE_REACH_M = 14.0
+WARD_WATERFRONT_REACH_M = 45.0
+NAVIGABLE_WATER_MIN_AREA_M2 = 3_200.0
+NAVIGABLE_WATER_MIN_HALF_WIDTH_M = 5.5
+FALLBACK_RIVER_DECAY_M = 240.0
+FALLBACK_SEA_DECAY_M = 320.0
+FALLBACK_SPRING_DECAY_M = 140.0
+DENSE_URBAN_MIN_DENSITY = 0.25
 
 
 @dataclass(frozen=True)
@@ -235,7 +229,7 @@ class StreetFields:
         )
         return _clamp(base_standing + shift, STANDING_MIN, STANDING_MAX)
 
-    def street_trades(self, link_id: UUID) -> tuple[tuple[TradeSpecialty, float], ...]:
+    def street_trades(self, link_id: UUID) -> tuple[TradePeer, ...]:
         """Return active trade intensities along `link_id` (including 1-hop spillover)."""
         idx = self._link_index.get(link_id)
         if idx is None:
@@ -243,7 +237,10 @@ class StreetFields:
         trades = self._link_trades[idx]
         if not trades:
             return ()
-        return tuple(sorted(trades.items(), key=lambda pair: pair[0].value))
+        return tuple(
+            TradePeer(trade=trade, peers=peers)
+            for trade, peers in sorted(trades.items(), key=lambda pair: pair[0].value)
+        )
 
     def link_nuisance(self, link_id: UUID) -> NuisanceProfile:
         """Return accumulated 5-channel nuisance intensity currently active on `link_id`."""
@@ -322,8 +319,8 @@ def compute_directional_exposure(
     lot_entry: XY,
     area_center: XY,
     area: Neighborhood,
-    water_index: WaterIndex | None,
-    height_fn: HeightSampler,
+    water_distance_m: float | None = None,
+    height_fn: HeightSampler | None = None,
 ) -> NuisanceExposure:
     """Compute local `(downwind, downstream)` factors in `[-1, +1]` for 5-channel nuisance."""
     dx = lot_entry[0] - area_center[0]
@@ -337,20 +334,22 @@ def compute_directional_exposure(
         alignment = (dx * wx + dy * wy) / dist
         downwind = _clamp(alignment * unit(area.wind_strength), -1.0, 1.0)
 
-    dz = height_fn(area_center) - height_fn(lot_entry)
+    dz = (height_fn(area_center) - height_fn(lot_entry)) if height_fn is not None else 0.0
     ref_drop = max(DOWNSTREAM_MIN_DROP_M, DOWNSTREAM_SLOPE_SCALE * max(dist, DOWNSTREAM_REF_DIST_M))
     downstream = _clamp(dz / ref_drop, -1.0, 1.0)
 
-    if water_index is not None and abs(dz) > MIN_DISPLACEMENT_M:
-        water_dist = water_index.distance_to(Point(lot_entry[0], lot_entry[1]))
-        if water_dist <= WATER_DOWNSTREAM_REACH_M:
-            near_share = 1.0 - water_dist / WATER_DOWNSTREAM_REACH_M
-            sign = 1.0 if dz > 0.0 else -1.0
-            downstream = _clamp(
-                downstream + sign * WATER_DOWNSTREAM_BOOST * near_share,
-                -1.0,
-                1.0,
-            )
+    if (
+        water_distance_m is not None
+        and abs(dz) > MIN_DISPLACEMENT_M
+        and water_distance_m <= WATER_DOWNSTREAM_REACH_M
+    ):
+        near_share = 1.0 - water_distance_m / WATER_DOWNSTREAM_REACH_M
+        sign = 1.0 if dz > 0.0 else -1.0
+        downstream = _clamp(
+            downstream + sign * WATER_DOWNSTREAM_BOOST * near_share,
+            -1.0,
+            1.0,
+        )
 
     return NuisanceExposure(downwind=downwind, downstream=downstream)
 
@@ -832,21 +831,205 @@ def nearest_point_on_geom(origin: XY, target: Geometry) -> XY:
     return (float(on_target.x), float(on_target.y))
 
 
-def build_water_index(water: tuple[Geometry, ...]) -> WaterIndex | None:
-    """Build a typed `WaterIndex` over non-empty water polygons, or None when absent."""
-    valid = tuple(geom for geom in water if not geom.is_empty)
-    return WaterIndex(tree=STRtree(list(valid)), geoms=valid) if valid else None
+def _is_navigable_water_geom(geom: Geometry) -> bool:
+    return (
+        not geom.is_empty
+        and float(geom.area) >= NAVIGABLE_WATER_MIN_AREA_M2
+        and not geom.buffer(-NAVIGABLE_WATER_MIN_HALF_WIDTH_M).is_empty
+    )
+
+
+def network_height_at(network: AccessNetwork, xy: XY) -> float:
+    """Sample terrain elevation (m) from `network.ground`, defaulting to `0.0` in flat tests."""
+    return network.ground.sample_height(xy) if network.ground is not None else 0.0
+
+
+def network_woodland_at(network: AccessNetwork, xy: XY) -> float:
+    """Sample woodland closure [0, 1] from `network.ground`, defaulting to `0.0` in tests."""
+    return network.ground.sample_woodland(xy) if network.ground is not None else 0.0
+
+
+def _polygon_water_distances(
+    water: tuple[Geometry, ...],
+    target: Geometry,
+) -> tuple[float | None, float | None]:
+    if not water:
+        return None, None
+    any_d = min((float(g.distance(target)) for g in water if not g.is_empty), default=None)
+    nav_d = min(
+        (float(g.distance(target)) for g in water if _is_navigable_water_geom(g)),
+        default=None,
+    )
+    return any_d, nav_d
+
+
+def area_has_waterfront(network: AccessNetwork, area: Neighborhood, center: XY) -> bool:
+    """True when `area` borders boat-navigable or major water within `WARD_WATERFRONT_REACH_M`."""
+    if network.ground is not None and (
+        network.ground.water_distance(center) <= WARD_WATERFRONT_REACH_M
+    ):
+        return True
+    any_d, _ = _polygon_water_distances(network.water, area.geometry)
+    return any_d is not None and any_d <= WARD_WATERFRONT_REACH_M
+
+
+def _reach_hydrology_at(
+    reaches: tuple[MillRiverReach, ...],
+    target: Geometry,
+) -> tuple[float, float]:
+    if not reaches:
+        return 0.0, 0.0
+    best_river = 0.0
+    best_head = 0.0
+    for reach in reaches:
+        if not reach.perennial:
+            continue
+        bank_d = max(0.0, float(target.distance(reach.geometry)) - 0.5 * reach.width_m)
+        best_river = max(best_river, exp(-bank_d / FALLBACK_RIVER_DECAY_M))
+        if reach.is_millable():
+            best_head = max(best_head, 0.85 * exp(-bank_d / FALLBACK_SPRING_DECAY_M))
+    return unit(best_river), unit(best_head)
+
+
+def sample_network_site_ground(
+    network: AccessNetwork,
+    area: Neighborhood,
+    point: XY,
+    core: XY,
+    lot_geom: Geometry | None = None,
+) -> tuple[SiteGround, bool]:
+    """Sample M1-M4 `SiteGround` and `water_edge` at `point` from `network.ground` + `water`."""
+    target = lot_geom if lot_geom is not None else Point(point[0], point[1])
+    local_spring = max(
+        (
+            exp(-hypot(point[0] - sx, point[1] - sy) / FALLBACK_SPRING_DECAY_M)
+            for sx, sy in area.springs
+        ),
+        default=0.0,
+    )
+    reach_river, reach_head = _reach_hydrology_at(network.river_reaches, target)
+    cg = network.ground
+    if cg is not None:
+        base = cg.site_ground(point, core)
+        w_dist = cg.water_distance(point)
+        exposure = compute_directional_exposure(point, core, area, w_dist, cg.sample_height)
+        wind_align = exposure.downwind if area.wind_strength > 0.0 else base.wind_alignment
+        downstream = (
+            _clamp(0.55 * base.downstream + 0.45 * exposure.downstream, -1.0, 1.0)
+            if abs(base.downstream) > MIN_DISPLACEMENT_M
+            else exposure.downstream
+        )
+        nav_d = cg.navigable_water_distance(point)
+        water_edge = nav_d <= WATER_EDGE_REACH_M
+        if not water_edge and network.water:
+            _, poly_nav_d = _polygon_water_distances(network.water, target)
+            water_edge = poly_nav_d is not None and poly_nav_d <= WATER_EDGE_REACH_M
+        return (
+            replace(
+                base,
+                wind_alignment=wind_align,
+                downstream=downstream,
+                river=max(base.river, reach_river),
+                mill_head=max(base.mill_head, reach_head),
+                spring=max(base.spring, local_spring),
+            ),
+            water_edge,
+        )
+
+    any_d, nav_d = _polygon_water_distances(network.water, target)
+    exposure = compute_directional_exposure(point, core, area, any_d, None)
+    poly_river = unit(exp(-any_d / FALLBACK_RIVER_DECAY_M)) if any_d is not None else 0.0
+    sea = unit(0.65 * exp(-nav_d / FALLBACK_SEA_DECAY_M)) if nav_d is not None else 0.0
+    return (
+        SiteGround(
+            wind_alignment=exposure.downwind,
+            downstream=exposure.downstream,
+            river=max(poly_river, reach_river),
+            mill_head=reach_head,
+            sea=sea,
+            spring=unit(local_spring),
+        ),
+        nav_d is not None and nav_d <= WATER_EDGE_REACH_M,
+    )
+
+
+def demand_for_area(
+    area: Neighborhood,
+    *,
+    gardens_control: float = 0.32,
+    commons_control: float = 0.26,
+    civic_control: float = 1.0,
+) -> DemandMix:
+    """Assemble catalogue `DemandMix` from `area.demand` and continuous `area.fields`."""
+    dem = area.demand
+    return DemandMix(
+        housing=dem.housing,
+        work=dem.work,
+        trade=max(dem.trade, area.fields.market_pull),
+        civic=max(dem.civic, area.fields.civic_sacred_pull),
+        green=dem.green,
+        density=dem.density,
+        gardens_control=gardens_control,
+        commons_control=commons_control,
+        civic_control=civic_control,
+    )
+
+
+def ward_for_area(
+    area: Neighborhood,
+    *,
+    dense_urban: bool | None = None,
+    local_intensity: float | None = None,
+    built: BuiltHabit | None = None,
+) -> ParcelWard:
+    """Assemble catalogue `ParcelWard` from `area` charter, morphology, posture and fields."""
+    resolved_dense = (
+        dense_urban
+        if dense_urban is not None
+        else (
+            not area.is_standalone
+            and not area.is_working_land
+            and area.demand.density >= DENSE_URBAN_MIN_DENSITY
+        )
+    )
+    return ParcelWard(
+        civic_order=area.civic_order,
+        morphology=area.morphology,
+        role=area.role,
+        social=area.social,
+        traits=area.traits,
+        practised_crafts=area.practised_crafts,
+        glacier_regime=area.glacier_regime,
+        population=area.population,
+        is_district=area.district_id is not None,
+        dense_urban=resolved_dense,
+        local_intensity=(local_intensity if local_intensity is not None else area.fields.crowding),
+        era=area.fields.era,
+        civic_reach=area.fields.civic_reach,
+        standing_segregation=area.posture.standing_segregation,
+        use_mixing=area.posture.use_mixing,
+        planned_order=area.posture.planned_order,
+        fortification=area.posture.fortification,
+        built=built if built is not None else area.built_habit(),
+        economies=area.exports,
+    )
 
 
 __all__ = [
     "NuisanceExposure",
-    "PremisesContext",
     "RankedLot",
     "StreetFields",
+    "area_has_waterfront",
     "assign_street_addresses",
     "compute_capacity",
     "compute_directional_exposure",
+    "demand_for_area",
+    "nearest_point_on_geom",
+    "network_height_at",
+    "network_woodland_at",
     "rank_lots",
     "rural_building_budget",
+    "sample_network_site_ground",
     "site_grade",
+    "ward_for_area",
 ]

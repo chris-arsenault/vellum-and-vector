@@ -50,7 +50,10 @@ from atlas.generation.copperhead.catalogues.street.tiers import (
     StreetKind,
     carriageway_width,
 )
-from atlas.generation.copperhead.catalogues.urban.destinations import DestinationKind
+from atlas.generation.copperhead.catalogues.urban.destinations import (
+    DestinationKind,
+    HotspotKind,
+)
 from atlas.generation.copperhead.catalogues.urban.districts import (
     REF_CITY_RADIUS_M,
     DistrictTrait,
@@ -70,7 +73,10 @@ from atlas.generation.copperhead.processes.urban.ground import (
     CityMagicInputs,
     CityPhysicalInputs,
     CitySocialInputs,
+    CivicMagicFields,
     build_city_ground,
+    build_window_civic,
+    extract_window_approaches,
 )
 from atlas.generation.copperhead.products.continents import Continents
 from atlas.generation.copperhead.products.cultures.people import Cultures, People
@@ -80,12 +86,15 @@ from atlas.generation.copperhead.products.realms import OVERLAND_WAY_KINDS, Real
 from atlas.generation.copperhead.products.settlements import Settlement
 from atlas.generation.copperhead.products.street import (
     CanalBasin,
+    HotspotAnchor,
+    MillRiverReach,
     Neighborhood,
     ParkReserve,
     StreetCrossing,
 )
 from atlas.generation.copperhead.products.urban import (
     CityApproach,
+    CityDestination,
     CityEnvironment,
     CityGround,
     CityLayout,
@@ -99,7 +108,15 @@ from atlas.generation.copperhead.products.urban import (
 )
 from atlas.generation.copperhead.products.water import Water
 from atlas.generation.copperhead.scale import Bounds
-from atlas.generation.copperhead.spatial import Geometry, area, coords, parts, polygons, union
+from atlas.generation.copperhead.spatial import (
+    Geometry,
+    area,
+    centroid_xy,
+    coords,
+    parts,
+    polygons,
+    union,
+)
 from atlas.generation.copperhead.subjects import Subject
 
 # Unclamped grid spacing calibration (derived continuously from selection extent).
@@ -673,6 +690,12 @@ class StreetContext:
     parks: tuple[ParkReserve, ...] = ()
     rural_specs: tuple[RuralGroundSpec, ...] = ()
     environment: CityEnvironment | None = None
+    city_ground: CityGround | None = None
+    monument_works: tuple[CityWork, ...] = ()
+    destinations: tuple[CityDestination, ...] = ()
+    walls: tuple[Geometry, ...] = ()
+    layout_gate_points: tuple[XY, ...] = ()
+    river_reaches: tuple[MillRiverReach, ...] = ()
 
     @property
     def grid_step_m(self) -> float:
@@ -711,6 +734,43 @@ class _DispatchOutput:
     canals: list[CanalBasin]
     parks: list[ParkReserve]
     rural_specs: list[RuralGroundSpec]
+
+
+def _collect_settlement_focals_and_hotspots(
+    program: CityProgram | None,
+    settlement_id: UUID,
+    selection_geom: Geometry,
+) -> tuple[list[FocalPoint], list[HotspotAnchor]]:
+    focals: list[FocalPoint] = []
+    hotspots: list[HotspotAnchor] = []
+    if program is None:
+        return focals, hotspots
+    for dest in program.destinations_of(settlement_id):
+        if not bool(selection_geom.covers(Point(dest.point[0], dest.point[1]))):
+            continue
+        prom = (
+            MAJOR_WORK_PROMINENCE if dest.kind is DestinationKind.MAJOR_WORK else HOTSPOT_PROMINENCE
+        )
+        focals.append(
+            FocalPoint(
+                id=dest.id,
+                settlement_id=settlement_id,
+                area_id=dest.district_id,
+                center=dest.point,
+                label=dest.name or dest.label,
+                prominence=prom,
+            )
+        )
+        if dest.kind is DestinationKind.HOTSPOT:
+            try:
+                hk = HotspotKind(dest.label)
+            except ValueError:
+                hk = None
+            if hk is not None:
+                hotspots.append(
+                    HotspotAnchor(id=dest.id, kind=hk, point=dest.point, name=dest.name)
+                )
+    return focals, hotspots
 
 
 @dataclass(frozen=True)
@@ -872,6 +932,10 @@ class _SettlementDispatcher:
         city_center = (float(city_pt.x), float(city_pt.y))
 
         areas: list[Neighborhood] = []
+        focals, in_window_hotspots = _collect_settlement_focals_and_hotspots(
+            program, subj.id, self.selection_geom
+        )
+
         for district in layout.districts_of(subj.id):
             if not district.geometry.intersects(self.selection_geom):
                 continue
@@ -897,6 +961,14 @@ class _SettlementDispatcher:
                     core_proximity=core_prox,
                     shore_proximity=shore_prox,
                 )
+            )
+            ward_hotspots = tuple(
+                h
+                for h in in_window_hotspots
+                if bool(clipped.buffer(24.0).covers(Point(h.point[0], h.point[1])))
+            )
+            ward_springs = tuple(
+                sp for sp in self.springs if bool(clipped.buffer(30.0).covers(Point(sp[0], sp[1])))
             )
             areas.append(
                 Neighborhood(
@@ -934,29 +1006,10 @@ class _SettlementDispatcher:
                     settlement_center=city_center,
                     culture_name=prof.culture_name,
                     exports=prof.exports,
+                    hotspots=ward_hotspots,
+                    springs=ward_springs,
                 )
             )
-
-        focals: list[FocalPoint] = []
-        if program is not None:
-            for dest in program.destinations_of(subj.id):
-                if not bool(self.selection_geom.covers(Point(dest.point[0], dest.point[1]))):
-                    continue
-                prom = (
-                    MAJOR_WORK_PROMINENCE
-                    if dest.kind is DestinationKind.MAJOR_WORK
-                    else HOTSPOT_PROMINENCE
-                )
-                focals.append(
-                    FocalPoint(
-                        id=dest.id,
-                        settlement_id=subj.id,
-                        area_id=dest.district_id,
-                        center=dest.point,
-                        label=dest.name or dest.label,
-                        prominence=prom,
-                    )
-                )
         return areas, focals
 
     def _make_city_fringe(
@@ -3082,6 +3135,144 @@ def _sample_wind_grids(grid: Grid, physical: CityPhysicalInputs) -> tuple[Field,
     return np.asarray(angle, dtype=np.float64), np.asarray(strength, dtype=np.float64)
 
 
+def _longest_reach_line(geom: Geometry) -> LineString | None:
+    if isinstance(geom, LineString):
+        return geom
+    lines = [item for item in parts(geo.get_parts(geom)) if isinstance(item, LineString)]
+    return max(lines, key=lambda item: float(item.length)) if lines else None
+
+
+def _collect_river_reaches(
+    water_net: Water,
+    scope: Polygon,
+    terrain: CityTerrain,
+) -> tuple[MillRiverReach, ...]:
+    """Extract resolved river reaches intersecting `scope` with surveyed or terrain stage heights."""
+    reaches_out: list[MillRiverReach] = []
+    for subj in water_net.rivers.resolved:
+        line = _longest_reach_line(subj.geometry)
+        if line is None or line.is_empty or not line.intersects(scope):
+            continue
+        river = subj.domain
+        width_m, _ = river.dimensions
+        survey = river.survey
+        if survey is not None and survey.level.size >= MIN_POLYLINE_VERTICES:
+            stages_m = (float(survey.level.item(0)), float(survey.level.item(-1)))
+        else:
+            start_pt: XY = (float(line.coords[0][0]), float(line.coords[0][1]))
+            end_pt: XY = (float(line.coords[-1][0]), float(line.coords[-1][1]))
+            stages_m = (terrain.sample_height(start_pt), terrain.sample_height(end_pt))
+        reaches_out.append(
+            MillRiverReach(
+                id=subj.id,
+                geometry=line,
+                discharge_m3s=river.discharge,
+                width_m=width_m,
+                stages_m=stages_m,
+                downstream_id=river.downstream,
+                perennial=river.regime == "perennial",
+                pinned=subj.pinned,
+            )
+        )
+    return tuple(reaches_out)
+
+
+def _collect_window_approaches(
+    settlements: Sequence[Subject[Settlement]],
+    ways: Ways,
+    grid_box: Polygon,
+    selection_box: Polygon,
+) -> tuple[CityApproach, ...]:
+    """Collect deduplicated regional approaches across settlements touching the street window."""
+    seen: set[UUID] = set()
+    approaches: list[CityApproach] = []
+    for subj in settlements:
+        char_r = max(STANDALONE_MIN_RADIUS_M, 0.5 * urban_diameter_m(subj.domain))
+        for app in extract_window_approaches(ways, subj, char_r, grid_box, selection_box):
+            if app.way_id not in seen:
+                seen.add(app.way_id)
+                approaches.append(app)
+    return tuple(approaches)
+
+
+def _extract_layout_works(
+    layout: CityLayout | None,
+    selection_geom: Geometry,
+) -> tuple[tuple[CityWork, ...], tuple[Geometry, ...], tuple[XY, ...]]:
+    """Extract intersecting M5 monument/reservation works plus defensive walls and gate centers."""
+    if layout is None:
+        return (), (), ()
+    monument_works = tuple(
+        work
+        for work in (
+            *layout.works_of_kind(WorkKind.MONUMENT),
+            *layout.works_of_kind(WorkKind.RESERVATION),
+        )
+        if work.geometry.intersects(selection_geom)
+    )
+    walls = tuple(work.geometry for work in layout.works_of_kind(WorkKind.WALL))
+    gate_pts = tuple(centroid_xy(work.geometry) for work in layout.works_of_kind(WorkKind.GATE))
+    return monument_works, walls, gate_pts
+
+
+def _resolved_points_within(
+    subjects: Sequence[Subject[object]],
+    container: Geometry,
+) -> tuple[XY, ...]:
+    return tuple(
+        (float(subj.centre.x), float(subj.centre.y))
+        for subj in subjects
+        if bool(container.covers(subj.centre))
+    )
+
+
+def _assemble_window_city_ground(
+    inputs: StreetInputs,
+    settlements: Sequence[Subject[Settlement]],
+    survey: _MergedSurvey,
+    grids: tuple[CityTerrain, CityEnvironment, CivicMagicFields, float],
+    features: tuple[tuple[WaterBody, ...], tuple[CityWonder, ...], Polygon],
+) -> CityGround:
+    """Build the window-wide M1-M4 `CityGround` carried on `AccessNetwork` across M6."""
+    city_terrain, env, civic_magic, far_m = grids
+    waters, wonders, grid_box = features
+    grid = city_terrain.grid
+    primary_regime = (
+        survey.regimes[settlements[0].id]
+        if settlements and settlements[0].id in survey.regimes
+        else GlacierRegime.NONE
+    )
+    window_terrain = replace(
+        city_terrain,
+        ice_thickness_m=survey.ice_thickness_m,
+        glacier_regime=primary_regime,
+    )
+    window_approaches = _collect_window_approaches(
+        settlements, inputs.social.ways, grid_box, box(*inputs.selection_bounds)
+    )
+    window_civic = build_window_civic(
+        grid, inputs.social.civilization, civic_magic, far_m, window_approaches
+    )
+    water_net = inputs.physical.water
+    primary_id = settlements[0].id if settlements else identity(UUID(int=0), "street.window")
+    return CityGround(
+        settlement_id=primary_id,
+        terrain=window_terrain,
+        environment=env,
+        civic=window_civic,
+        approaches=window_approaches,
+        water_polygons=tuple(wb.geometry for wb in waters),
+        selection_bounds=inputs.selection_bounds,
+        encounters=survey.encounters,
+        hard_exclusions=survey.hard_exclusions,
+        preserved_groves=survey.preserved_groves,
+        spring_points=_resolved_points_within(water_net.springs.resolved, grid_box),
+        cascade_points=_resolved_points_within(water_net.cascades.resolved, grid_box),
+        meltwater_points=survey.meltwater_points,
+        wonders=wonders,
+    )
+
+
 def build_street_ground(inputs: StreetInputs, seed: int) -> StreetContext:
     """Assemble the complete unclamped street ground, encounters, magic and neighborhoods."""
     selection_geom = inputs.resolved_selection()
@@ -3135,16 +3326,8 @@ def build_street_ground(inputs: StreetInputs, seed: int) -> StreetContext:
         grid, survey.meltwater_points, fire_energy, selection_geom
     )
     water_net = inputs.physical.water
-    in_window_springs = tuple(
-        (float(s.centre.x), float(s.centre.y))
-        for s in water_net.springs.resolved
-        if bool(selection_geom.covers(s.centre))
-    )
-    in_window_cascades = tuple(
-        (float(c.centre.x), float(c.centre.y))
-        for c in water_net.cascades.resolved
-        if bool(selection_geom.covers(c.centre))
-    )
+    in_window_springs = _resolved_points_within(water_net.springs.resolved, selection_geom)
+    in_window_cascades = _resolved_points_within(water_net.cascades.resolved, selection_geom)
 
     dispatcher = _SettlementDispatcher(
         selection_geom=selection_geom,
@@ -3165,11 +3348,6 @@ def build_street_ground(inputs: StreetInputs, seed: int) -> StreetContext:
         subglacial_portals=subglacial_portals,
     )
     dispatched = dispatcher.dispatch_all(settlements, survey)
-    areas = dispatched.areas
-    corridors = dispatched.corridors
-    crossings = dispatched.crossings
-    gates = dispatched.gates
-    city_reserved = dispatched.reserved
     hotspots = [*wonder_focals, *dispatched.hotspots]
     if dispatched.carved_waters:
         waters = (*waters, *dispatched.carved_waters)
@@ -3180,9 +3358,34 @@ def build_street_ground(inputs: StreetInputs, seed: int) -> StreetContext:
         terrain_grid = replace(
             terrain_grid, dry_mask=np.asarray(terrain_grid.dry_mask & ~in_carved, dtype=bool)
         )
-    reserved = (*survey.hard_exclusions, *wonder_reserves, *city_reserved)
+        carved_dist = np.asarray(ndi.distance_transform_edt(~in_carved), dtype=np.float64) * (
+            grid.step
+        )
+        city_terrain = city_terrain.with_carved_water(in_carved, carved_dist)
+    reserved = (*survey.hard_exclusions, *wonder_reserves, *dispatched.reserved)
 
-    subglacial_areas = [a for a in areas if a.glacier_regime is GlacierRegime.SUBGLACIAL]
+    window_ground = _assemble_window_city_ground(
+        inputs,
+        settlements,
+        survey,
+        (
+            replace(city_terrain, dry_mask=terrain_grid.dry_mask),
+            env,
+            CivicMagicFields(
+                sanctity=sanctity,
+                craft_fields=craft_fields,
+                ley_axis_rad=survey.ley_axis_rad,
+                pressure_flux_xy=survey.pressure_flux_xy,
+            ),
+            far_m,
+        ),
+        (waters, wonders, grid_box),
+    )
+    monument_works, walls, layout_gates = _extract_layout_works(inputs.city_layout, selection_geom)
+    river_reaches = _collect_river_reaches(water_net, grid_box, window_ground.terrain)
+    destinations = inputs.city_program.destinations if inputs.city_program is not None else ()
+
+    subglacial_areas = [a for a in dispatched.areas if a.glacier_regime is GlacierRegime.SUBGLACIAL]
     if subglacial_areas and subglacial_portals:
         primary_sub = subglacial_areas[0]
         hotspots.extend(
@@ -3203,21 +3406,27 @@ def build_street_ground(inputs: StreetInputs, seed: int) -> StreetContext:
         selection_geometry=selection_geom,
         terrain=terrain_grid,
         magic=magic_grid,
-        areas=tuple(areas),
+        areas=tuple(dispatched.areas),
         waters=waters,
-        fixed_corridors=tuple(corridors),
+        fixed_corridors=tuple(dispatched.corridors),
         hotspots=tuple(hotspots),
         reserved=reserved,
         preserved_groves=survey.preserved_groves,
-        gates=tuple(gates),
+        gates=tuple(dispatched.gates),
         hallowed_zones=hallowed_zones,
         encounters=survey.encounters,
         wonders=wonders,
         meltwater_points=survey.meltwater_points,
         subglacial_portals=subglacial_portals,
-        inherited_crossings=tuple(crossings),
+        inherited_crossings=tuple(dispatched.crossings),
         carved_waters=tuple(dispatched.canals),
         parks=tuple(dispatched.parks),
         rural_specs=tuple(dispatched.rural_specs),
         environment=env,
+        city_ground=window_ground,
+        monument_works=monument_works,
+        destinations=destinations,
+        walls=walls,
+        layout_gate_points=layout_gates,
+        river_reaches=river_reaches,
     )

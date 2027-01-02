@@ -8,8 +8,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from math import log1p
 
-from atlas.generation.copperhead.catalogues.selection import unit
-from atlas.generation.copperhead.catalogues.urban.districts import EconomicRole
+from atlas.generation.copperhead.catalogues.selection import Entry, unit
+from atlas.generation.copperhead.catalogues.urban.districts import (
+    EconomicRole,
+    SiteGround,
+)
 from atlas.generation.copperhead.catalogues.urban.orders import CivicOrder
 
 # Smooth continuous major-work scaling parameters (no step-function population brackets).
@@ -112,20 +115,21 @@ class FootprintSpan:
         return self.min_area_m2 + (self.max_area_m2 - self.min_area_m2) * t
 
 
-@dataclass(frozen=True)
-class WorkGround:
-    """City-level conditions weighed when selecting city-founded major works."""
+TYPICAL_DESTINATION_SITE = SiteGround(sea=0.30, river=0.30)
 
+
+@dataclass(frozen=True)
+class DestinationGround:
+    """Unified `SiteGround` + civic/role context weighed by urban major works and district hotspots."""
+
+    site: SiteGround = TYPICAL_DESTINATION_SITE
+    """Unified terrain, hydrology, earth, magic and civilization ground at this site."""
     civic_order: CivicOrder = CivicOrder.COUNCIL_OF_ELDERS
     """City governance order from the city charter."""
-    has_water: bool = True
-    """Whether the city fronts navigable water, estuary or coast."""
+    role: EconomicRole = EconomicRole.MARKET
+    """District economic role (used by district hotspots)."""
     practises_craft: bool = False
     """Whether the city maintains an institutionalized magical craft."""
-    sanctity: float = 0.15
-    """Local Hallowed ground and sacred pilgrimage standing [0, 1]."""
-    aridity: float = 0.25
-    """Climate dryness favoring desert caravanserais [0, 1]."""
     substrate_age: float = 0.20
     """Depth of prior cultural substrates favoring monumental ruins [0, 1]."""
     existing_works: tuple[UrbanWorkKind, ...] = ()
@@ -136,20 +140,23 @@ class WorkGround:
         pairs = tuple((spec.key, spec.weight(self)) for spec in URBAN_WORKS)
         return tuple(sorted(pairs, key=lambda item: (-item[1], item[0].value)))
 
+    def hotspot_scores(self) -> tuple[tuple[HotspotKind, float], ...]:
+        """Rank all district hotspots from highest to lowest weight."""
+        pairs = tuple((spec.key, spec.weight(self)) for spec in HOTSPOTS)
+        return tuple(sorted(pairs, key=lambda item: (-item[1], item[0].value)))
 
-TYPICAL_WORK_GROUND = WorkGround()
+
+TYPICAL_DESTINATION_GROUND = DestinationGround()
+MIN_NAVIGABLE_FRONTAGE = 0.08
+MIN_LOCAL_MAGIC_SIGNAL = 0.20
 
 
 @dataclass(frozen=True, kw_only=True)
-class UrbanWorkSpec:
+class UrbanWorkSpec(Entry):
     """One authored wonder-scale urban major work and its siting rules."""
 
     key: UrbanWorkKind
     """Serialized catalogue key for this major work."""
-    name: str
-    """Human-readable monument title."""
-    about: str
-    """Civic, sacred or commercial purpose of this monument."""
     span: FootprintSpan
     """Reserved compound area range and influence radius."""
     site_preference: UrbanSitePreference
@@ -158,10 +165,22 @@ class UrbanWorkSpec:
     """Compound silhouette reserved on the city layout."""
     orders: tuple[CivicOrder, ...] = ()
     """Civic orders that strongly favor raising this monument."""
+    requires_sea: bool = False
+    """Whether this work requires maritime sea or tidal estuary harbor frontage."""
     requires_water: bool = False
     """Whether this work requires coastal or navigable river frontage."""
     requires_craft: bool = False
-    """Whether this work requires an institutionalized magical craft."""
+    """Whether this work requires an institutionalized or active magical craft."""
+    prominence_weight: float = 0.0
+    """Additional draw from elevated hilltop prominence."""
+    scarp_weight: float = 0.0
+    """Additional draw from defensive bluff or rim exposure."""
+    sea_weight: float = 0.0
+    """Additional draw from sea or tidal estuary harbor reach."""
+    river_weight: float = 0.0
+    """Additional draw from perennial navigable river reach."""
+    arrivals_weight: float = 0.0
+    """Additional draw from incoming overland or river highway arrivals."""
     sanctity_weight: float = 0.0
     """Additional draw from local Hallowed ground and sacred centrality."""
     aridity_weight: float = 0.0
@@ -169,23 +188,43 @@ class UrbanWorkSpec:
     substrate_weight: float = 0.0
     """Additional draw from ancient cultural substrate depth."""
 
-    def weight(self, ground: WorkGround) -> float:
+    def _is_eligible(
+        self,
+        ground: DestinationGround,
+        *,
+        water_reach: float,
+        has_craft: bool,
+    ) -> bool:
+        if self.key in ground.existing_works:
+            return False
+        if self.requires_sea and ground.site.sea < MIN_NAVIGABLE_FRONTAGE:
+            return False
+        if self.requires_water and water_reach < MIN_NAVIGABLE_FRONTAGE:
+            return False
+        return not (self.requires_craft and not has_craft)
+
+    def weight(self, ground: DestinationGround) -> float:
         """Evaluate eligibility and draw weight for founding this major work."""
-        if (
-            self.key in ground.existing_works
-            or (self.requires_water and not ground.has_water)
-            or (self.requires_craft and not ground.practises_craft)
-        ):
+        site = ground.site
+        water_reach = max(site.sea, 0.85 * site.river)
+        peak_magic = max((val for _, val in site.magic.as_pairs()), default=0.0)
+        has_craft = ground.practises_craft or peak_magic >= MIN_LOCAL_MAGIC_SIGNAL
+        if not self._is_eligible(ground, water_reach=water_reach, has_craft=has_craft):
             return 0.0
         order_draw = WORK_ORDER_WEIGHT if ground.civic_order in self.orders else 0.0
-        craft_draw = WORK_CRAFT_WEIGHT if self.requires_craft else 0.0
+        craft_draw = WORK_CRAFT_WEIGHT * (1.0 + 0.65 * peak_magic) if self.requires_craft else 0.0
         return max(
             0.0,
             WORK_BASE_WEIGHT
             + order_draw
             + craft_draw
-            + self.sanctity_weight * ground.sanctity
-            + self.aridity_weight * ground.aridity
+            + self.prominence_weight * max(0.0, site.prominence)
+            + self.scarp_weight * site.scarp
+            + self.sea_weight * site.sea
+            + self.river_weight * site.river
+            + self.arrivals_weight * max(site.arrivals, site.flow)
+            + self.sanctity_weight * site.sanctity
+            + self.aridity_weight * site.aridity
             + self.substrate_weight * ground.substrate_age,
         )
 
@@ -199,6 +238,7 @@ URBAN_WORKS: tuple[UrbanWorkSpec, ...] = (
         site_preference=UrbanSitePreference.HIGH_GROUND,
         footprint=CompoundFootprint.COURTYARD,
         orders=(CivicOrder.PRINCELY_SEAT, CivicOrder.AUTOCRACY, CivicOrder.SLAVE_HOLDING),
+        prominence_weight=1.35,
     ),
     UrbanWorkSpec(
         key=UrbanWorkKind.CITADEL,
@@ -208,6 +248,8 @@ URBAN_WORKS: tuple[UrbanWorkSpec, ...] = (
         site_preference=UrbanSitePreference.HIGH_GROUND,
         footprint=CompoundFootprint.BASTION,
         orders=(CivicOrder.AUTOCRACY, CivicOrder.PRINCELY_SEAT, CivicOrder.COUNCIL_OF_ELDERS),
+        prominence_weight=1.65,
+        scarp_weight=1.45,
     ),
     UrbanWorkSpec(
         key=UrbanWorkKind.GREAT_LIBRARY,
@@ -217,6 +259,7 @@ URBAN_WORKS: tuple[UrbanWorkSpec, ...] = (
         site_preference=UrbanSitePreference.CENTRAL,
         footprint=CompoundFootprint.COURTYARD,
         orders=(CivicOrder.DEMOCRACY, CivicOrder.MERCHANT_COUNCIL, CivicOrder.COUNCIL_OF_ELDERS),
+        prominence_weight=0.75,
     ),
     UrbanWorkSpec(
         key=UrbanWorkKind.CATHEDRAL,
@@ -226,6 +269,7 @@ URBAN_WORKS: tuple[UrbanWorkSpec, ...] = (
         site_preference=UrbanSitePreference.SACRED,
         footprint=CompoundFootprint.SANCTUM,
         orders=(CivicOrder.THEOCRACY, CivicOrder.PRINCELY_SEAT),
+        prominence_weight=0.85,
         sanctity_weight=3.40,
     ),
     UrbanWorkSpec(
@@ -236,7 +280,10 @@ URBAN_WORKS: tuple[UrbanWorkSpec, ...] = (
         site_preference=UrbanSitePreference.WATERFRONT,
         footprint=CompoundFootprint.QUAY,
         orders=(CivicOrder.MERCHANT_COUNCIL, CivicOrder.FREEHOLD, CivicOrder.DEMOCRACY),
+        requires_sea=True,
         requires_water=True,
+        sea_weight=1.40,
+        river_weight=0.45,
     ),
     UrbanWorkSpec(
         key=UrbanWorkKind.COLOSSUS,
@@ -246,6 +293,8 @@ URBAN_WORKS: tuple[UrbanWorkSpec, ...] = (
         site_preference=UrbanSitePreference.HIGH_GROUND,
         footprint=CompoundFootprint.PRECINCT,
         orders=(CivicOrder.AUTOCRACY, CivicOrder.THEOCRACY, CivicOrder.PRINCELY_SEAT),
+        prominence_weight=1.15,
+        sea_weight=0.55,
     ),
     UrbanWorkSpec(
         key=UrbanWorkKind.ARCANE_SANCTUM,
@@ -266,6 +315,7 @@ URBAN_WORKS: tuple[UrbanWorkSpec, ...] = (
         site_preference=UrbanSitePreference.APPROACH,
         footprint=CompoundFootprint.COURTYARD,
         orders=(CivicOrder.MERCHANT_COUNCIL, CivicOrder.FREEHOLD, CivicOrder.COUNCIL_OF_ELDERS),
+        arrivals_weight=1.15,
         aridity_weight=3.00,
     ),
     UrbanWorkSpec(
@@ -275,47 +325,19 @@ URBAN_WORKS: tuple[UrbanWorkSpec, ...] = (
         span=FootprintSpan(min_area_m2=5_000.0, max_area_m2=15_000.0, influence_m=360.0),
         site_preference=UrbanSitePreference.HIGH_GROUND,
         footprint=CompoundFootprint.PRECINCT,
+        prominence_weight=0.80,
+        scarp_weight=0.70,
         substrate_weight=3.20,
     ),
 )
 
 
-@dataclass(frozen=True)
-class HotspotGround:
-    """District-level conditions weighed when selecting everyday and specialized hotspots."""
-
-    role: EconomicRole = EconomicRole.MARKET
-    """District economic role."""
-    has_water: bool = True
-    """Whether this district or city borders navigable water."""
-    practises_craft: bool = False
-    """Whether the city practises a magical craft."""
-    sanctity: float = 0.10
-    """Local Hallowed ground intensity [0, 1]."""
-    aridity: float = 0.20
-    """Climate dryness favoring public cisterns [0, 1]."""
-    danger: float = 0.15
-    """Local security pressure favoring watchhouses [0, 1]."""
-
-    def hotspot_scores(self) -> tuple[tuple[HotspotKind, float], ...]:
-        """Rank all district hotspots from highest to lowest weight."""
-        pairs = tuple((spec.key, spec.weight(self)) for spec in HOTSPOTS)
-        return tuple(sorted(pairs, key=lambda item: (-item[1], item[0].value)))
-
-
-TYPICAL_HOTSPOT_GROUND = HotspotGround()
-
-
 @dataclass(frozen=True, kw_only=True)
-class HotspotSpec:
+class HotspotSpec(Entry):
     """One authored district hotspot POI and its eligibility rules."""
 
     key: HotspotKind
     """Serialized catalogue key for this hotspot."""
-    name: str
-    """Human-readable hotspot title."""
-    about: str
-    """Everyday civic, trade or craft function served by this anchor."""
     span: FootprintSpan
     """Footprint area range and pedestrian draw radius."""
     site_preference: UrbanSitePreference
@@ -323,9 +345,23 @@ class HotspotSpec:
     roles: tuple[EconomicRole, ...] = ()
     """District economic roles strongly served by this hotspot."""
     requires_water: bool = False
-    """Whether this hotspot requires waterfront access."""
+    """Whether this hotspot requires sea or navigable river frontage."""
     requires_craft: bool = False
-    """Whether this hotspot requires a practised magical craft."""
+    """Whether this hotspot requires a practised or active magical craft."""
+    prominence_weight: float = 0.0
+    """Additional draw from hilltop (+1) vs valley (-1) elevation."""
+    sea_weight: float = 0.0
+    """Additional draw from coastal sea or estuary frontage."""
+    river_weight: float = 0.0
+    """Additional draw from perennial river frontage."""
+    mill_head_weight: float = 0.0
+    """Additional draw from dropping river or cascade waterpower head."""
+    spring_weight: float = 0.0
+    """Additional draw from potable spring or aquifer proximity."""
+    earth_weight: float = 0.0
+    """Additional draw from accessible local metal, clay or stone."""
+    arrivals_weight: float = 0.0
+    """Additional draw from incoming highway or gate arrivals and flow."""
     sanctity_weight: float = 0.0
     """Additional draw from local sanctity."""
     aridity_weight: float = 0.0
@@ -333,22 +369,36 @@ class HotspotSpec:
     danger_weight: float = 0.0
     """Additional draw from local security hazard."""
 
-    def weight(self, ground: HotspotGround) -> float:
+    def weight(self, ground: DestinationGround) -> float:
         """Evaluate eligibility and draw weight for siting this hotspot."""
-        if (self.requires_craft and not ground.practises_craft) or (
-            self.requires_water and not ground.has_water
+        site = ground.site
+        water_reach = max(site.sea, site.river)
+        peak_magic = max((val for _, val in site.magic.as_pairs()), default=0.0)
+        has_craft = ground.practises_craft or peak_magic >= MIN_LOCAL_MAGIC_SIGNAL
+        if (self.requires_craft and not has_craft) or (
+            self.requires_water and water_reach < MIN_NAVIGABLE_FRONTAGE
         ):
             return 0.0
         role_draw = HOTSPOT_ROLE_WEIGHT if ground.role in self.roles else 0.0
-        craft_draw = HOTSPOT_CRAFT_WEIGHT if self.requires_craft else 0.0
+        craft_draw = (
+            HOTSPOT_CRAFT_WEIGHT * (1.0 + 0.65 * peak_magic) if self.requires_craft else 0.0
+        )
+        earth_signal = max(site.metal, site.clay, site.stone, site.magic.fire)
         return max(
             0.0,
             HOTSPOT_BASE_WEIGHT
             + role_draw
             + craft_draw
-            + self.sanctity_weight * ground.sanctity
-            + self.aridity_weight * ground.aridity
-            + self.danger_weight * ground.danger,
+            + self.prominence_weight * site.prominence
+            + self.sea_weight * site.sea
+            + self.river_weight * site.river
+            + self.mill_head_weight * site.mill_head
+            + self.spring_weight * site.spring
+            + self.earth_weight * earth_signal
+            + self.arrivals_weight * max(site.arrivals, site.flow, site.contact)
+            + self.sanctity_weight * site.sanctity
+            + self.aridity_weight * site.aridity
+            + self.danger_weight * max(site.danger, site.hazard),
         )
 
 
@@ -360,6 +410,7 @@ HOTSPOTS: tuple[HotspotSpec, ...] = (
         span=FootprintSpan(min_area_m2=1_200.0, max_area_m2=3_200.0, influence_m=220.0),
         site_preference=UrbanSitePreference.CENTRAL,
         roles=(EconomicRole.MARKET, EconomicRole.PROVISION),
+        arrivals_weight=0.85,
     ),
     HotspotSpec(
         key=HotspotKind.GUILD_HALL,
@@ -368,6 +419,7 @@ HOTSPOTS: tuple[HotspotSpec, ...] = (
         span=FootprintSpan(min_area_m2=900.0, max_area_m2=2_400.0, influence_m=190.0),
         site_preference=UrbanSitePreference.CENTRAL,
         roles=(EconomicRole.WORKSHOPS, EconomicRole.MARKET),
+        earth_weight=0.55,
     ),
     HotspotSpec(
         key=HotspotKind.GRAND_INN,
@@ -376,6 +428,7 @@ HOTSPOTS: tuple[HotspotSpec, ...] = (
         span=FootprintSpan(min_area_m2=700.0, max_area_m2=1_800.0, influence_m=170.0),
         site_preference=UrbanSitePreference.APPROACH,
         roles=(EconomicRole.HOUSEHOLDS, EconomicRole.FREIGHT, EconomicRole.MARKET),
+        arrivals_weight=1.35,
     ),
     HotspotSpec(
         key=HotspotKind.SHRINE,
@@ -384,15 +437,20 @@ HOTSPOTS: tuple[HotspotSpec, ...] = (
         span=FootprintSpan(min_area_m2=600.0, max_area_m2=1_600.0, influence_m=180.0),
         site_preference=UrbanSitePreference.SACRED,
         roles=(EconomicRole.LEARNED, EconomicRole.HOUSEHOLDS),
+        prominence_weight=0.65,
+        spring_weight=0.55,
         sanctity_weight=2.40,
     ),
     HotspotSpec(
         key=HotspotKind.FOUNDRY,
         name="Foundry",
-        about="Heavy furnace yard, brick kiln or smithing court.",
+        about="Heavy furnace yard, brick kiln or waterpowered smithing court.",
         span=FootprintSpan(min_area_m2=1_100.0, max_area_m2=2_800.0, influence_m=200.0),
         site_preference=UrbanSitePreference.EDGE,
         roles=(EconomicRole.WORKSHOPS, EconomicRole.FREIGHT),
+        prominence_weight=-0.45,
+        mill_head_weight=1.15,
+        earth_weight=1.25,
     ),
     HotspotSpec(
         key=HotspotKind.WHARF,
@@ -402,6 +460,8 @@ HOTSPOTS: tuple[HotspotSpec, ...] = (
         site_preference=UrbanSitePreference.WATERFRONT,
         roles=(EconomicRole.FREIGHT, EconomicRole.PROVISION),
         requires_water=True,
+        sea_weight=1.80,
+        river_weight=1.65,
     ),
     HotspotSpec(
         key=HotspotKind.SCRIPTORIUM,
@@ -410,6 +470,7 @@ HOTSPOTS: tuple[HotspotSpec, ...] = (
         span=FootprintSpan(min_area_m2=800.0, max_area_m2=2_200.0, influence_m=200.0),
         site_preference=UrbanSitePreference.HIGH_GROUND,
         roles=(EconomicRole.LEARNED,),
+        prominence_weight=0.95,
     ),
     HotspotSpec(
         key=HotspotKind.CRAFT_SANCTUM,
@@ -427,6 +488,7 @@ HOTSPOTS: tuple[HotspotSpec, ...] = (
         span=FootprintSpan(min_area_m2=600.0, max_area_m2=1_400.0, influence_m=160.0),
         site_preference=UrbanSitePreference.EDGE,
         roles=(EconomicRole.HOUSEHOLDS, EconomicRole.FREIGHT),
+        prominence_weight=0.55,
         danger_weight=2.10,
     ),
     HotspotSpec(
@@ -436,6 +498,7 @@ HOTSPOTS: tuple[HotspotSpec, ...] = (
         span=FootprintSpan(min_area_m2=1_000.0, max_area_m2=2_800.0, influence_m=230.0),
         site_preference=UrbanSitePreference.CENTRAL,
         roles=(EconomicRole.MARKET, EconomicRole.FREIGHT),
+        arrivals_weight=0.95,
     ),
     HotspotSpec(
         key=HotspotKind.OASIS_CISTERN,
@@ -444,6 +507,7 @@ HOTSPOTS: tuple[HotspotSpec, ...] = (
         span=FootprintSpan(min_area_m2=750.0, max_area_m2=2_000.0, influence_m=210.0),
         site_preference=UrbanSitePreference.CENTRAL,
         roles=(EconomicRole.PROVISION, EconomicRole.HOUSEHOLDS),
+        spring_weight=1.45,
         aridity_weight=2.80,
     ),
 )

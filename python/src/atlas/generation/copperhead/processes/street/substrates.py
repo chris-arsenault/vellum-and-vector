@@ -25,12 +25,16 @@ from atlas.generation.copperhead.arrays import XY, Field, buffer, identity, key,
 from atlas.generation.copperhead.catalogues.street.controls import StreetLayoutControls
 from atlas.generation.copperhead.catalogues.street.holdings import (
     MIN_FACE_AREA_M2,
-    HoldingSite,
     HoldingUse,
     allocate_holding_use,
 )
 from atlas.generation.copperhead.catalogues.street.morphology import city_morphology_spec
+from atlas.generation.copperhead.catalogues.street.site import (
+    ParcelFrontage,
+    ParcelSite,
+)
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind, carriageway_width
+from atlas.generation.copperhead.catalogues.urban.districts import TYPICAL_SITE_GROUND
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.products.street import (
     CanalBasin,
@@ -40,6 +44,7 @@ from atlas.generation.copperhead.products.street import (
     StreetCrossing,
     StreetLink,
 )
+from atlas.generation.copperhead.products.urban import CityGround
 from atlas.generation.copperhead.shapes import (
     CRYSTAL_CLEAVAGE,
     ONE,
@@ -56,6 +61,7 @@ from atlas.generation.copperhead.spatial import Geometry, coords, polygons, unio
 
 from .ground import StreetContext
 from .network import StreetField
+from .siting import demand_for_area, ward_for_area
 
 MIN_RECT_COORDS = 4
 GRID_SUBDIV_MIN = 4
@@ -691,6 +697,7 @@ def _platform_holdings_and_squares(
     nodes: Sequence[_PlatformNode],
     links: Sequence[StreetLink],
     seed: int,
+    city_ground: CityGround | None = None,
 ) -> tuple[list[OpenSquare], list[Holding]]:
     """Subdivide hub platforms into plaza + rim lots and cluster pods into holdings."""
     spec = city_morphology_spec(area_item.morphology)
@@ -750,23 +757,26 @@ def _platform_holdings_and_squares(
             _subdivide_platform_sectors(node, rim_geom, sectors)
         ):
             lot_id = identity(area_item.id, f"platform.lot/{node.idx}/{s_idx}")
-            site = HoldingSite(
-                role=area_item.role,
-                social=area_item.social,
-                practised_crafts=area_item.practised_crafts,
-                traits=area_item.traits,
-                morphology=area_item.morphology,
-                use_mixing=area_item.posture.use_mixing,
-                housing_demand=area_item.demand.housing,
-                work_demand=area_item.demand.work,
-                trade_demand=max(area_item.demand.trade, fields.market_pull),
-                civic_demand=max(area_item.demand.civic, fields.civic_sacred_pull),
-                green_demand=area_item.demand.green,
-                street_kind=link.kind,
-                corner=node.is_hub,
-                square_facing=node.is_hub,
-                is_district=not area_item.is_standalone,
-                local_intensity=fields.crowding,
+            rep = lot_poly.representative_point()
+            rep_xy: XY = (float(rep.x), float(rep.y))
+            sg = (
+                city_ground.site_ground(rep_xy, node.center)
+                if city_ground is not None
+                else TYPICAL_SITE_GROUND
+            )
+            site = ParcelSite(
+                ground=sg,
+                frontage=ParcelFrontage(
+                    street_kind=link.kind,
+                    corner=node.is_hub,
+                    square_facing=node.is_hub,
+                ),
+                demand=demand_for_area(area_item),
+                ward=ward_for_area(
+                    area_item,
+                    dense_urban=not area_item.is_standalone,
+                    local_intensity=fields.crowding,
+                ),
             )
             use_kind = allocate_holding_use(seed, key(lot_id, "use"), site)
             if use_kind in (HoldingUse.COURT, HoldingUse.GARDEN, HoldingUse.COMMON) and node.is_hub:
@@ -775,14 +785,13 @@ def _platform_holdings_and_squares(
                     if fields.market_pull >= HUB_MARKET_THRESHOLD
                     else HoldingUse.CIVIC
                 )
-            rep = lot_poly.representative_point()
             entry_xy: XY = (
                 (
                     cx + node.radius_m * PLATFORM_HUB_PLAZA_RATIO * cos(mid_ang),
                     cy + node.radius_m * PLATFORM_HUB_PLAZA_RATIO * sin(mid_ang),
                 )
                 if node.is_hub
-                else (float(rep.x), float(rep.y))
+                else rep_xy
             )
             est_span = sqrt(max(MIN_FACE_AREA_M2, float(lot_poly.area)))
             holdings.append(
@@ -822,7 +831,9 @@ def build_node_and_span_area(
     links, crossings = _connect_platforms_planar(
         area_item, nodes, (water_union, reserved_union), controls, spacing_m
     )
-    squares, holdings = _platform_holdings_and_squares(area_item, nodes, links, seed)
+    squares, holdings = _platform_holdings_and_squares(
+        area_item, nodes, links, seed, ground.city_ground
+    )
     return NodeSpanResult(
         links=tuple(links),
         crossings=tuple(crossings),

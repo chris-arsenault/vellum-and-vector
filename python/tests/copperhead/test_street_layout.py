@@ -69,7 +69,6 @@ from atlas.generation.copperhead.catalogues.water import (
 )
 from atlas.generation.copperhead.families.settlements import known as known_settlement
 from atlas.generation.copperhead.grid import Grid
-from atlas.generation.copperhead.processes import stages
 from atlas.generation.copperhead.processes.street.access import generate_access_network
 from atlas.generation.copperhead.processes.street.grading import apply_feathered_grading
 from atlas.generation.copperhead.processes.street.ground import (
@@ -97,7 +96,6 @@ from atlas.generation.copperhead.processes.street.network import (
     size_network_hierarchy,
 )
 from atlas.generation.copperhead.processes.street.premises import generate_premises
-from atlas.generation.copperhead.processes.street.siting import PremisesContext
 from atlas.generation.copperhead.processes.street.works import StreetFabric, generate_local_works
 from atlas.generation.copperhead.processes.urban.ground import (
     CityClimateInputs,
@@ -105,7 +103,6 @@ from atlas.generation.copperhead.processes.urban.ground import (
     CityPhysicalInputs,
     CitySocialInputs,
 )
-from atlas.generation.copperhead.processes.world import Run, World
 from atlas.generation.copperhead.products.civilization import Bazaar, Civilization, Paths
 from atlas.generation.copperhead.products.climate import (
     Atmosphere,
@@ -2731,18 +2728,13 @@ def test_shifted_macro_wonder_center_matched_by_m5_destination_id() -> None:
     assert w_area.morphology is CityMorphology.CANAL_ARCHIPELAGO
     assert len(ground.carved_waters) >= 1
 
-    # Also verify stages.street_wonders finds the shifted macro Wonder via M5 layout.
-    sel_scale = Scale(
-        bounds=inputs.selection_bounds, quality=Quality.STANDARD, cylindrical=False, latitudes=None
+    # Also verify AccessNetwork.ground carries the shifted macro Wonder via M5 layout.
+    net_check = generate_access_network(ground, inputs.controls, TEST_SEED)
+    assert net_check.ground is not None
+    assert any(
+        w.id == mon_id and w.kind is MonumentKind.GRAND_CANAL_BASIN
+        for w in net_check.ground.wonders
     )
-    stub_world = World(Run(seed=TEST_SEED, scale=sel_scale)).adding(
-        Continents(seed=TEST_SEED, scale=sel_scale, land=()),
-        shifted_monuments,
-    )
-    stage_wonders = stages.street_wonders(
-        stub_world, inputs.city_layout, inputs.resolved_selection()
-    )
-    assert any(w.id == mon_id and w.kind is MonumentKind.GRAND_CANAL_BASIN for w in stage_wonders)
 
 
 def test_adjacent_sheet_over_shifted_macro_center_emits_no_phantom_wonder_disc() -> None:
@@ -2935,10 +2927,6 @@ def test_m3b_rural_pipeline_farming_village_vs_market_town_morphology_and_invari
             holdings,
             PremisesControls(),
             TEST_SEED,
-            context=PremisesContext(
-                height_fn=ground.terrain.height_at,
-                woodland_fn=lambda _xy: 0.15,
-            ),
         )
         occupied_lot_ids = {b.lot_id for b in premises.buildings}
         homestead_ids = {h.id for h in homesteads}
@@ -3310,7 +3298,6 @@ def test_m3b_steep_mountain_hillside_falls_back_to_terraced_cottages() -> None:
         holdings,
         PremisesControls(),
         TEST_SEED,
-        context=PremisesContext(height_fn=ground.terrain.height_at, woodland_fn=lambda _xy: 0.1),
     )
     assert len(premises.buildings) >= 2
     assert len(premises.foundations) >= 2

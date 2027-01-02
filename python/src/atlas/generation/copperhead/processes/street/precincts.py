@@ -63,8 +63,9 @@ from .footprints import (
 from .siting import (
     CLEAR_WOODLAND_THRESHOLD,
     GRADE_FOUNDATION_SLOPE,
-    PremisesContext,
     nearest_point_on_geom,
+    network_height_at,
+    network_woodland_at,
     site_grade,
 )
 
@@ -1553,21 +1554,21 @@ def _ensure_has_main(
 
 def build_monument_precincts(
     network: AccessNetwork,
-    context: PremisesContext,
     seed: int,
 ) -> tuple[tuple[Building, ...], tuple[Foundation, ...]]:
     """Lay out iconic Wonder centerpieces and unified Major-Work compounds."""
     if not network.areas:
         return (), ()
 
+    wonders = network.ground.wonders if network.ground is not None else ()
     index = _LookupIndex(
-        wonders_by_id=MappingProxyType({item.id: item for item in context.wonders}),
-        wonders=context.wonders,
-        dests_by_id=MappingProxyType({item.id: item for item in context.major_destinations}),
+        wonders_by_id=MappingProxyType({item.id: item for item in wonders}),
+        wonders=wonders,
+        dests_by_id=MappingProxyType({item.id: item for item in network.destinations}),
     )
     contexts = [
         ctx
-        for work in context.monument_works
+        for work in network.monument_works
         if (ctx := _match_precinct_context(work, index, network)) is not None
     ]
     covered_area_ids = {ctx.area_ctx.id for ctx in contexts if ctx.is_wonder_centerpiece}
@@ -1595,7 +1596,7 @@ def build_monument_precincts(
             raw_masses, frame, row_draws
         )
         clean_masses = _enforce_non_overlapping_masses(adjusted, frame)
-        _emit_precinct_buildings(ctx, frame, (clean_masses, condition), context, sink)
+        _emit_precinct_buildings(ctx, frame, (clean_masses, condition), network, sink)
 
     return tuple(sink.buildings), tuple(sink.foundations)
 
@@ -1604,7 +1605,7 @@ def _emit_precinct_buildings(
     ctx: _PrecinctContext,
     frame: _PrecinctFrame,
     adjusted: tuple[tuple[_PrecinctMass, ...], float],
-    context: PremisesContext,
+    network: AccessNetwork,
     sink: _PrecinctSink,
 ) -> None:
     masses, condition = adjusted
@@ -1641,16 +1642,18 @@ def _emit_precinct_buildings(
             if hypot(entrance[0] - road_entry[0], entrance[1] - road_entry[1]) > APPROACH_STUB_M
             else LineString([entrance, (entrance[0] + APPROACH_STUB_M, entrance[1])])
         )
-        rise = site_grade(context.height_fn, entrance, geom)
-        woodland = context.woodland_fn(center_xy)
+
+        def height_fn(xy: XY) -> float:
+            return network_height_at(network, xy)
+
+        rise = site_grade(height_fn, entrance, geom)
+        woodland = network_woodland_at(network, center_xy)
         if rise > GRADE_FOUNDATION_SLOPE or woodland > CLEAR_WOODLAND_THRESHOLD:
             sink.foundations.append(
                 Foundation(
                     building_id=b_id,
                     support=geom,
-                    height_m=context.height_fn(center_xy)
-                    if rise > GRADE_FOUNDATION_SLOPE
-                    else None,
+                    height_m=height_fn(center_xy) if rise > GRADE_FOUNDATION_SLOPE else None,
                     clear_cover=woodland > CLEAR_WOODLAND_THRESHOLD,
                 )
             )

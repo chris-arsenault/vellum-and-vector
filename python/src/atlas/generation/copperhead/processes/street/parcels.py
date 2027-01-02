@@ -33,7 +33,6 @@ from atlas.generation.copperhead.catalogues.street.holdings import (
     MIN_FACE_AREA_M2,
     MIN_SLIVER_AREA_M2,
     SQUARE_FRONTAGE_TOL_M,
-    HoldingSite,
     HoldingUse,
     ParcelContext,
     ParcelProfile,
@@ -41,7 +40,12 @@ from atlas.generation.copperhead.catalogues.street.holdings import (
     holding_use_for_land,
     holding_use_spec,
 )
+from atlas.generation.copperhead.catalogues.street.site import (
+    ParcelFrontage,
+    ParcelSite,
+)
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind, street_tier_spec
+from atlas.generation.copperhead.catalogues.urban.districts import TYPICAL_SITE_GROUND
 from atlas.generation.copperhead.chance import fields as sample_noise_fields
 from atlas.generation.copperhead.chance import keyed as keyed_draws
 from atlas.generation.copperhead.products.street import (
@@ -50,7 +54,10 @@ from atlas.generation.copperhead.products.street import (
     Neighborhood,
     StreetLink,
 )
+from atlas.generation.copperhead.products.urban import CityGround
 from atlas.generation.copperhead.spatial import Geometry, polygons
+
+from .siting import demand_for_area, ward_for_area
 
 # Geometric sampling and frontage thresholds.
 FRONTAGE_SAMPLE_STEP_M = 3.5
@@ -708,11 +715,14 @@ class AreaParcelContext:
         controls: LocalHoldingsControls,
         profile: ParcelProfile,
         seed: int,
+        *,
+        ground: CityGround | None = None,
     ) -> None:
         self.area = area
         self.controls = controls
         self.profile = profile
         self.seed = seed
+        self.ground = ground
         self._area_m2 = float(area.geometry.area)
         self._focal = _representative_xy(area.geometry)
         if area.district_id is not None:
@@ -727,6 +737,8 @@ class AreaParcelContext:
         area: Neighborhood,
         controls: LocalHoldingsControls,
         seed: int,
+        *,
+        ground: CityGround | None = None,
     ) -> AreaParcelContext:
         """Resolve `ParcelProfile` and construct deterministic samplers for `area`."""
         parcel_ctx = ParcelContext(
@@ -743,7 +755,7 @@ class AreaParcelContext:
             glacier_regime=area.glacier_regime,
         )
         profile = ParcelProfile.resolve(parcel_ctx, controls)
-        return cls(area=area, controls=controls, profile=profile, seed=seed)
+        return cls(area=area, controls=controls, profile=profile, seed=seed, ground=ground)
 
     def area_boundary(self) -> Geometry:
         """Return the outer boundary geometry of this neighborhood."""
@@ -800,37 +812,36 @@ class AreaParcelContext:
 
     def site_for(
         self,
+        measured: MeasuredParcel,
         street_kind: StreetKind,
         local_intensity: float,
         *,
-        corner: bool,
-        square_facing: bool,
         interior_court: bool,
-    ) -> HoldingSite:
-        """Construct the catalogue `HoldingSite` for one parcel without Law-of-Demeter chains."""
-        demand = self.area.demand
+    ) -> ParcelSite:
+        """Construct the catalogue `ParcelSite` for one parcel without Law-of-Demeter chains."""
         cover = (self.area.working_land_cover or "arable") if self.area.is_working_land else None
-        return HoldingSite(
-            role=self.area.role,
-            social=self.area.social,
-            practised_crafts=self.area.practised_crafts,
-            traits=self.area.traits,
-            morphology=self.area.morphology,
-            use_mixing=self.area.posture.use_mixing,
-            housing_demand=demand.housing,
-            work_demand=demand.work,
-            trade_demand=demand.trade,
-            civic_demand=demand.civic,
-            green_demand=demand.green,
-            street_kind=street_kind,
-            corner=corner,
-            square_facing=square_facing,
-            interior_court=interior_court,
-            is_district=self.area.district_id is not None,
-            local_intensity=local_intensity,
-            gardens_control=self.controls.gardens,
-            commons_control=self.controls.commons,
-            working_land_cover=cover,
+        sg = (
+            self.ground.site_ground(measured.entry, self._focal)
+            if self.ground is not None
+            else TYPICAL_SITE_GROUND
+        )
+        return ParcelSite(
+            ground=sg,
+            frontage=ParcelFrontage(
+                street_kind=street_kind,
+                frontage_m=measured.frontage_m,
+                depth_m=measured.depth_m,
+                corner=measured.corner,
+                square_facing=measured.square_facing,
+                interior_court=interior_court,
+                working_land_cover=cover,
+            ),
+            demand=demand_for_area(
+                self.area,
+                gardens_control=self.controls.gardens,
+                commons_control=self.controls.commons,
+            ),
+            ward=ward_for_area(self.area, local_intensity=local_intensity),
         )
 
     def roll_unit(self, purpose: str, tag: str) -> float:
@@ -1851,7 +1862,9 @@ def _backfill_standalone_working_land(
     for poly_idx, poly in enumerate(candidates):
         cover = _standalone_backfill_cover(ctx, plan.face_idx, poly_idx)
         working_area = replace(ctx.area, is_working_land=True, working_land_cover=cover)
-        working_ctx = AreaParcelContext(working_area, ctx.controls, ctx.profile, ctx.seed)
+        working_ctx = AreaParcelContext(
+            working_area, ctx.controls, ctx.profile, ctx.seed, ground=ctx.ground
+        )
         pieces = _partition_working_land(
             working_ctx,
             streets,
@@ -2113,10 +2126,9 @@ def _build_holdings_batch(
         measured = measured_list[idx]
         lot_id = ctx.lot_identity(spec.face_idx, spec.lot_idx, route.id)
         site = ctx.site_for(
+            measured,
             route.kind,
             float(intensities.item(idx)),
-            corner=measured.corner,
-            square_facing=measured.square_facing,
             interior_court=spec.seed.interior_court,
         )
         use_kind = allocate_holding_use(ctx.seed, ctx.lot_key(lot_id), site)

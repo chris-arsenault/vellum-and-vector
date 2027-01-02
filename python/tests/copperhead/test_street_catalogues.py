@@ -28,14 +28,16 @@ from atlas.generation.copperhead.catalogues.street import (
     MONUMENT_PRECINCT_PLANS,
     PREMISES,
     SERVICES,
+    SET_PIECES,
     STREET_TIERS,
     TRADES,
     BuildingFunction,
     BuiltHabit,
     CityMorphology,
+    CompoundForm,
+    DemandMix,
     DistrictFieldInputs,
     GrainContext,
-    HoldingSite,
     HoldingUse,
     LocalHoldingsControls,
     LocalWorksControls,
@@ -43,23 +45,21 @@ from atlas.generation.copperhead.catalogues.street import (
     NuisanceProfile,
     Occupation,
     ParcelContext,
+    ParcelFrontage,
     ParcelProfile,
+    ParcelSite,
+    ParcelWard,
     PrecinctLayout,
     PremisesControls,
     PremisesKind,
-    PremisesSite,
     RoofComposition,
-    RoofHabitat,
     ServiceKind,
-    ServiceSite,
-    SignatureGround,
-    SiteBiophysics,
+    SetPieceKind,
     SiteCivics,
     SquareForm,
     StreetKind,
     StreetLayoutControls,
     SubstrateRegime,
-    TradeSite,
     TradeSpecialty,
     UrbanFieldPoint,
     allocate_holding_use,
@@ -79,13 +79,20 @@ from atlas.generation.copperhead.catalogues.street import (
     service_catchment_m,
     service_site_affinity,
     service_spec,
+    set_piece_for_hotspot,
+    set_piece_spec,
     street_tier_spec,
     trade_spec,
 )
-from atlas.generation.copperhead.catalogues.urban.destinations import CompoundFootprint
+from atlas.generation.copperhead.catalogues.urban.destinations import (
+    CompoundFootprint,
+    HotspotKind,
+)
 from atlas.generation.copperhead.catalogues.urban.districts import (
     DistrictTrait,
     EconomicRole,
+    MagicTrace,
+    SiteGround,
     SocialCharacter,
 )
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
@@ -332,37 +339,45 @@ def test_city_morphologies_and_continuous_grain_profile() -> None:
     assert {spec.key for spec in CITY_MORPHOLOGIES} == set(CityMorphology)
     assert len(SquareForm) == 7
 
-    steep_site = MorphologySite(biophysics=SiteBiophysics(slope=0.22))
+    steep_site = MorphologySite(ground=SiteGround(slope=0.22))
     assert city_morphology_spec(CityMorphology.TERRACED_CASCADE).eligibility_weight(
         steep_site
     ) > city_morphology_spec(CityMorphology.IMPERIAL_GRID).eligibility_weight(steep_site)
 
-    water_site = MorphologySite(biophysics=SiteBiophysics(shore_share=0.65, wetness=0.55))
+    water_site = MorphologySite(
+        ground=SiteGround(sea=0.70, wetness=0.55),
+        shore_share=0.65,
+    )
     assert city_morphology_spec(CityMorphology.CANAL_ARCHIPELAGO).eligibility_weight(
         water_site
     ) > city_morphology_spec(CityMorphology.ORGANIC_WEB).eligibility_weight(water_site)
 
     hallowed_site = MorphologySite(
+        ground=SiteGround(sanctity=0.85, magic=MagicTrace(hallowed=0.85)),
         civics=SiteCivics(
             civic_order=CivicOrder.THEOCRACY,
             posture=civic_order_spec(CivicOrder.THEOCRACY).posture,
             sanctity=0.85,
             practised_crafts=(Craft.HALLOWED,),
             hallowed_interior=True,
-        )
+        ),
     )
     assert city_morphology_spec(CityMorphology.RADIAL_SANCTUM).eligibility_weight(
         hallowed_site
     ) > city_morphology_spec(CityMorphology.ORGANIC_WEB).eligibility_weight(hallowed_site)
 
-    forest_site = MorphologySite(biophysics=SiteBiophysics(woodland=0.88))
+    forest_site = MorphologySite(ground=SiteGround(woodland=0.88))
     assert city_morphology_spec(CityMorphology.SYLVAN_GROVE).eligibility_weight(forest_site) > 2.0
     assert city_morphology_spec(CityMorphology.CANOPY_SPANS).eligibility_weight(forest_site) > 0.5
     assert (
         city_morphology_spec(CityMorphology.CANOPY_SPANS).substrate is SubstrateRegime.NODE_AND_SPAN
     )
 
-    islet_site = MorphologySite(biophysics=SiteBiophysics(islet_share=0.70, waterfall_pull=0.85))
+    islet_site = MorphologySite(
+        ground=SiteGround(scarp=0.70, mill_head=0.85),
+        islet_share=0.70,
+        waterfall_pull=0.85,
+    )
     assert city_morphology_spec(CityMorphology.CITADEL_ISLETS).eligibility_weight(
         islet_site
     ) > city_morphology_spec(CityMorphology.ORGANIC_WEB).eligibility_weight(islet_site)
@@ -449,8 +464,14 @@ def test_holdings_catalogue_square_penalty_and_parcel_profile() -> None:
     assert holding_use_for_land("orchard") is HoldingUse.ORCHARD
     assert holding_use_for_land("arable") is HoldingUse.FIELD
 
-    lane_site = HoldingSite(street_kind=StreetKind.LANE, square_facing=False, work_demand=0.8)
-    square_site = HoldingSite(street_kind=StreetKind.STREET, square_facing=True, work_demand=0.8)
+    lane_site = ParcelSite(
+        frontage=ParcelFrontage(street_kind=StreetKind.LANE, square_facing=False),
+        demand=DemandMix(work=0.8),
+    )
+    square_site = ParcelSite(
+        frontage=ParcelFrontage(street_kind=StreetKind.STREET, square_facing=True),
+        demand=DemandMix(work=0.8),
+    )
     wy = holding_use_spec(HoldingUse.WORK_YARD)
     assert wy.weight(square_site) < wy.weight(lane_site)
 
@@ -491,14 +512,21 @@ def test_holdings_catalogue_square_penalty_and_parcel_profile() -> None:
     assert subglacial_parcel.max_gap_share < estate_parcel.max_gap_share
 
     assert (
-        allocate_holding_use(TEST_SEED, 1, HoldingSite(working_land_cover="orchard"))
+        allocate_holding_use(
+            TEST_SEED,
+            1,
+            ParcelSite(frontage=ParcelFrontage(working_land_cover="orchard")),
+        )
         is HoldingUse.ORCHARD
     )
     assert (
         allocate_holding_use(
             TEST_SEED,
             2,
-            HoldingSite(interior_court=True, social=SocialCharacter.ESTATES),
+            ParcelSite(
+                frontage=ParcelFrontage(interior_court=True),
+                ward=ParcelWard(social=SocialCharacter.ESTATES),
+            ),
         )
         is HoldingUse.GARDEN
     )
@@ -506,7 +534,10 @@ def test_holdings_catalogue_square_penalty_and_parcel_profile() -> None:
         allocate_holding_use(
             TEST_SEED,
             3,
-            HoldingSite(interior_court=True, social=SocialCharacter.TENEMENTS),
+            ParcelSite(
+                frontage=ParcelFrontage(interior_court=True),
+                ward=ParcelWard(social=SocialCharacter.TENEMENTS),
+            ),
         )
         is HoldingUse.COURT
     )
@@ -528,56 +559,74 @@ def test_trades_22_specialties_directional_nuisance_and_compatible_fallback() ->
     assert tanner.nuisance.stigma > 0.7
     assert NuisanceProfile(smoke=1.0).total() > 0.2
 
-    downwind_site = TradeSite(
-        allowed=(Occupation.WORKSHOP,),
-        downwind=0.9,
-        standing=0.65,
-        standing_segregation=0.8,
+    downwind_site = ParcelSite(
+        ground=SiteGround(wind_alignment=0.9),
+        frontage=ParcelFrontage(lot_standing=0.65, local_standing=0.65),
+        ward=ParcelWard(allowed_occupations=(Occupation.WORKSHOP,), standing_segregation=0.8),
     )
-    upwind_site = TradeSite(
-        allowed=(Occupation.WORKSHOP,),
-        downwind=-0.9,
-        standing=0.65,
-        standing_segregation=0.8,
+    upwind_site = ParcelSite(
+        ground=SiteGround(wind_alignment=-0.9),
+        frontage=ParcelFrontage(lot_standing=0.65, local_standing=0.65),
+        ward=ParcelWard(allowed_occupations=(Occupation.WORKSHOP,), standing_segregation=0.8),
     )
     assert smith.site_weight(downwind_site) > smith.site_weight(upwind_site)
 
-    downstream_site = TradeSite(
-        allowed=(Occupation.WORKSHOP,),
-        downstream=0.9,
-        standing=0.65,
-        standing_segregation=0.8,
+    downstream_site = ParcelSite(
+        ground=SiteGround(downstream=0.9),
+        frontage=ParcelFrontage(lot_standing=0.65, local_standing=0.65),
+        ward=ParcelWard(allowed_occupations=(Occupation.WORKSHOP,), standing_segregation=0.8),
     )
-    upstream_site = TradeSite(
-        allowed=(Occupation.WORKSHOP,),
-        downstream=-0.9,
-        standing=0.65,
-        standing_segregation=0.8,
+    upstream_site = ParcelSite(
+        ground=SiteGround(downstream=-0.9),
+        frontage=ParcelFrontage(lot_standing=0.65, local_standing=0.65),
+        ward=ParcelWard(allowed_occupations=(Occupation.WORKSHOP,), standing_segregation=0.8),
     )
     assert tanner.site_weight(downstream_site) > tanner.site_weight(upstream_site)
 
-    no_magic_sigs = draw_signature_trades(TEST_SEED, 10, SignatureGround(), count=3)
+    no_magic_sigs = draw_signature_trades(TEST_SEED, 10, ParcelSite(), count=3)
     assert len(no_magic_sigs) == 3
     assert all(trade_spec(t).craft is None for t in no_magic_sigs)
 
     fire_sigs = draw_signature_trades(
         TEST_SEED,
         11,
-        SignatureGround(practised_crafts=(Craft.FIRE,), morphology=CityMorphology.ORGANIC_WEB),
+        ParcelSite(
+            ground=SiteGround(magic=MagicTrace(fire=0.85)),
+            ward=ParcelWard(practised_crafts=(Craft.FIRE,), morphology=CityMorphology.ORGANIC_WEB),
+        ),
         count=3,
     )
     assert TradeSpecialty.FIRE_FORGE in fire_sigs
 
     for occ in (Occupation.WORKSHOP, Occupation.WAREHOUSE, Occupation.INN, Occupation.SHOP):
-        drawn = draw_trade_for_site(TEST_SEED, 77, TradeSite(allowed=(occ,)))
+        drawn = draw_trade_for_site(
+            TEST_SEED,
+            77,
+            ParcelSite(
+                ground=SiteGround(sea=0.45),
+                ward=ParcelWard(allowed_occupations=(occ,)),
+            ),
+        )
         assert drawn is not None
         assert trade_spec(drawn).occupation is occ
     # Mundane institution-only site never falls back to a craft-gated magic trade.
-    assert draw_trade_for_site(TEST_SEED, 78, TradeSite(allowed=(Occupation.INSTITUTION,))) is None
+    assert (
+        draw_trade_for_site(
+            TEST_SEED,
+            78,
+            ParcelSite(ward=ParcelWard(allowed_occupations=(Occupation.INSTITUTION,))),
+        )
+        is None
+    )
     hallowed_inst = draw_trade_for_site(
         TEST_SEED,
         79,
-        TradeSite(allowed=(Occupation.INSTITUTION,), practised_crafts=(Craft.HALLOWED,)),
+        ParcelSite(
+            ward=ParcelWard(
+                allowed_occupations=(Occupation.INSTITUTION,),
+                practised_crafts=(Craft.HALLOWED,),
+            )
+        ),
     )
     assert hallowed_inst is TradeSpecialty.HALLOWED_SCRIPTORIUM
 
@@ -605,65 +654,81 @@ def test_premises_multi_roof_lot_minimums_and_monument_precincts() -> None:
 
     assert (
         resolve_roof_composition(
-            cottage, BuiltHabit(round_plan=True), RoofHabitat(dense_urban=False)
+            cottage,
+            ParcelSite(ward=ParcelWard(dense_urban=False, built=BuiltHabit(round_plan=True))),
         )
         is RoofComposition.ROUNDHOUSE
     )
     assert (
         resolve_roof_composition(
-            cottage, BuiltHabit(grouping="longhouse"), RoofHabitat(dense_urban=False)
+            cottage,
+            ParcelSite(ward=ParcelWard(dense_urban=False, built=BuiltHabit(grouping="longhouse"))),
         )
         is RoofComposition.LONGHOUSE
     )
     assert (
         resolve_roof_composition(
             cottage,
-            BuiltHabit(grouping="compound"),
-            RoofHabitat(dense_urban=False, lot_frontage_m=12.0),
+            ParcelSite(
+                frontage=ParcelFrontage(frontage_m=12.0),
+                ward=ParcelWard(dense_urban=False, built=BuiltHabit(grouping="compound")),
+            ),
         )
         is RoofComposition.COMPOUND_3WING
     )
     assert (
         resolve_roof_composition(
             townhouse,
-            BuiltHabit(),
-            RoofHabitat(dense_urban=True, glacier_regime=GlacierRegime.SUBGLACIAL),
+            ParcelSite(ward=ParcelWard(dense_urban=True, glacier_regime=GlacierRegime.SUBGLACIAL)),
         )
         is RoofComposition.SUBGLACIAL_VAULT
     )
     assert (
-        resolve_roof_composition(warehouse, BuiltHabit(), RoofHabitat(water_edge=True))
+        resolve_roof_composition(
+            warehouse,
+            ParcelSite(frontage=ParcelFrontage(water_edge=True)),
+        )
         is RoofComposition.WATER_EDGE
     )
     assert (
         resolve_roof_composition(
             courtyard,
-            BuiltHabit(),
-            RoofHabitat(dense_urban=True, lot_frontage_m=14.0, lot_depth_m=18.0),
+            ParcelSite(
+                frontage=ParcelFrontage(frontage_m=14.0, depth_m=18.0),
+                ward=ParcelWard(dense_urban=True),
+            ),
         )
         is RoofComposition.COURTYARD_4WING
     )
     assert (
         resolve_roof_composition(
-            townhouse, BuiltHabit(), RoofHabitat(dense_urban=True, corner=True, lot_depth_m=16.0)
+            townhouse,
+            ParcelSite(
+                frontage=ParcelFrontage(corner=True, depth_m=16.0),
+                ward=ParcelWard(dense_urban=True),
+            ),
         )
         is RoofComposition.L_WING
     )
     assert (
-        resolve_roof_composition(townhouse, BuiltHabit(), RoofHabitat(dense_urban=True))
+        resolve_roof_composition(
+            townhouse,
+            ParcelSite(ward=ParcelWard(dense_urban=True)),
+        )
         is RoofComposition.ATTACHED_ROW
     )
 
     controls = PremisesControls()
-    cramped_estate = PremisesSite(
-        holding_use=HoldingUse.DWELLING,
-        frontage_m=6.0,
-        depth_m=8.0,
-        area_m2=48.0,
-        lot_standing=0.95,
-        local_standing=0.95,
-        social=SocialCharacter.ESTATES,
-        dense_urban=True,
+    cramped_estate = ParcelSite(
+        frontage=ParcelFrontage(
+            holding_use=HoldingUse.DWELLING,
+            frontage_m=6.0,
+            depth_m=8.0,
+            area_m2=48.0,
+            lot_standing=0.95,
+            local_standing=0.95,
+        ),
+        ward=ParcelWard(social=SocialCharacter.ESTATES, dense_urban=True),
     )
     choice = select_premises(TEST_SEED, 12, cramped_estate, controls)
     assert choice is not None
@@ -672,34 +737,49 @@ def test_premises_multi_roof_lot_minimums_and_monument_precincts() -> None:
     assert choice.building_function is BuildingFunction.RESIDENTIAL
     assert choice.use_tag == "house"
 
-    grand_estate = PremisesSite(
-        holding_use=HoldingUse.DWELLING,
-        frontage_m=18.0,
-        depth_m=24.0,
-        area_m2=432.0,
-        lot_standing=0.90,
-        local_standing=0.85,
-        social=SocialCharacter.ESTATES,
-        dense_urban=True,
+    grand_estate = ParcelSite(
+        frontage=ParcelFrontage(
+            holding_use=HoldingUse.DWELLING,
+            frontage_m=18.0,
+            depth_m=24.0,
+            area_m2=432.0,
+            lot_standing=0.90,
+            local_standing=0.85,
+        ),
+        ward=ParcelWard(social=SocialCharacter.ESTATES, dense_urban=True),
     )
     manor_choice = select_premises(TEST_SEED, 13, grand_estate, controls)
     assert manor_choice is not None
     assert manor_choice.premises_kind is PremisesKind.MANOR
 
     assert (
-        select_premises(TEST_SEED, 14, PremisesSite(HoldingUse.GARDEN, 12.0, 14.0, 168.0), controls)
+        select_premises(
+            TEST_SEED,
+            14,
+            ParcelSite(
+                frontage=ParcelFrontage(
+                    holding_use=HoldingUse.GARDEN,
+                    frontage_m=12.0,
+                    depth_m=14.0,
+                    area_m2=168.0,
+                )
+            ),
+            controls,
+        )
         is None
     )
 
     # Narrow trading lot that fits SHOPFRONT (4.2m/24m2) but NOT TAVERN_INN (6.0m/50m2):
     # never pairs SHOPFRONT with TAVERN, and forced INN returns None.
-    narrow_trading = PremisesSite(
-        holding_use=HoldingUse.TRADING,
-        frontage_m=4.6,
-        depth_m=8.0,
-        area_m2=36.8,
-        square_facing=True,
-        signatures=(TradeSpecialty.TAVERN,),
+    narrow_trading = ParcelSite(
+        frontage=ParcelFrontage(
+            holding_use=HoldingUse.TRADING,
+            frontage_m=4.6,
+            depth_m=8.0,
+            area_m2=36.8,
+            square_facing=True,
+        ),
+        ward=ParcelWard(signatures=(TradeSpecialty.TAVERN,)),
     )
     for idx in range(20):
         narrow_choice = select_premises(TEST_SEED, 200 + idx, narrow_trading, controls)
@@ -753,12 +833,12 @@ def test_services_catalogue_hamlet_restraint_and_craft_gating() -> None:
 
     market_sq = service_site_affinity(
         ServiceKind.MARKET,
-        ServiceSite(holding_use=HoldingUse.TRADING, square_facing=True),
+        ParcelSite(frontage=ParcelFrontage(holding_use=HoldingUse.TRADING, square_facing=True)),
         controls,
     )
     market_side = service_site_affinity(
         ServiceKind.MARKET,
-        ServiceSite(holding_use=HoldingUse.TRADING, square_facing=False),
+        ParcelSite(frontage=ParcelFrontage(holding_use=HoldingUse.TRADING, square_facing=False)),
         controls,
     )
     assert market_sq > market_side
@@ -1145,15 +1225,238 @@ def test_role_fabric_trait_fabric_and_patrician_estates_balance() -> None:
     )
     # Estate blocks remain walkable villa blocks (not 1.9x superblocks) and stay predominantly buildable.
     assert estate_fields.block_scale_mult() <= 1.36
-    estate_site = HoldingSite(
-        role=EconomicRole.HOUSEHOLDS,
-        social=SocialCharacter.ESTATES,
-        housing_demand=0.55,
-        green_demand=0.85,
-        civic_demand=0.35,
-        local_intensity=0.42,
+    estate_site = ParcelSite(
+        demand=DemandMix(housing=0.55, green=0.85, civic=0.35),
+        ward=ParcelWard(
+            role=EconomicRole.HOUSEHOLDS,
+            social=SocialCharacter.ESTATES,
+            local_intensity=0.42,
+        ),
     )
     dwelling_w = holding_use_spec(HoldingUse.DWELLING).weight(estate_site)
     garden_w = holding_use_spec(HoldingUse.GARDEN).weight(estate_site)
     common_w = holding_use_spec(HoldingUse.COMMON).weight(estate_site)
     assert dwelling_w > (garden_w + common_w) * 1.8
+
+
+def test_trade_prevalence_pyramid_and_water_requirement() -> None:
+    """Inland wards forbid shipwrights; daily provisions outweigh rare luxury specialists."""
+    all_occs = (Occupation.SHOP, Occupation.WORKSHOP, Occupation.INN, Occupation.WAREHOUSE)
+    inland_shop_site = ParcelSite(
+        ground=SiteGround(sea=0.0, river=0.0),
+        frontage=ParcelFrontage(lot_standing=0.50, local_standing=0.50, water_edge=False),
+        ward=ParcelWard(allowed_occupations=all_occs),
+    )
+    water_shop_site = ParcelSite(
+        ground=SiteGround(sea=0.65, river=0.40),
+        frontage=ParcelFrontage(lot_standing=0.50, local_standing=0.50, water_edge=True),
+        ward=ParcelWard(allowed_occupations=all_occs),
+    )
+    assert trade_spec(TradeSpecialty.SHIPWRIGHT).site_weight(inland_shop_site) == 0.0
+    assert trade_spec(TradeSpecialty.SHIPWRIGHT).site_weight(water_shop_site) > 0.5
+
+    inland_sigs = draw_signature_trades(
+        TEST_SEED,
+        771,
+        ParcelSite(
+            ground=SiteGround(sea=0.0, river=0.0),
+            frontage=ParcelFrontage(water_edge=False),
+            ward=ParcelWard(economies=("timber", "fishing")),
+        ),
+    )
+    assert TradeSpecialty.SHIPWRIGHT not in inland_sigs
+
+    baker_w = trade_spec(TradeSpecialty.BAKER).site_weight(inland_shop_site)
+    tavern_w = trade_spec(TradeSpecialty.TAVERN).site_weight(inland_shop_site)
+    prov_w = trade_spec(TradeSpecialty.PROVISIONER).site_weight(inland_shop_site)
+    jeweler_w = trade_spec(TradeSpecialty.JEWELER).site_weight(inland_shop_site)
+    book_w = trade_spec(TradeSpecialty.BOOKSELLER).site_weight(inland_shop_site)
+    assert baker_w > jeweler_w * 4.0
+    assert tavern_w > book_w * 2.2
+    assert prov_w > book_w * 3.5
+
+    # Ordinary residential lane lots favor DWELLING over small-lot CIVIC institutional flood.
+    lane_site = ParcelSite(
+        frontage=ParcelFrontage(street_kind=StreetKind.LANE),
+        demand=DemandMix(housing=0.65, trade=0.45, work=0.40, civic=0.35),
+        ward=ParcelWard(role=EconomicRole.HOUSEHOLDS, social=SocialCharacter.GUILD),
+    )
+    assert (
+        holding_use_spec(HoldingUse.DWELLING).weight(lane_site)
+        > holding_use_spec(HoldingUse.CIVIC).weight(lane_site) * 10.0
+    )
+
+
+def test_polymorphic_set_piece_compounds_and_haunted_grand_hotel() -> None:
+    """All 8 DM set-piece compounds score domain sites and resolve Haunted Grand Hotels."""
+    assert len(SET_PIECES) == 8
+    assert {s.key for s in SET_PIECES} == set(SetPieceKind)
+    assert {s.form for s in SET_PIECES} == set(CompoundForm)
+
+    assert set_piece_for_hotspot(HotspotKind.SCRIPTORIUM) == set_piece_spec(SetPieceKind.UNIVERSITY)
+    assert set_piece_for_hotspot(HotspotKind.GRAND_INN) == set_piece_spec(SetPieceKind.GRAND_HOTEL)
+    assert set_piece_for_hotspot(HotspotKind.FOUNDRY) == set_piece_spec(
+        SetPieceKind.INDUSTRIAL_YARD
+    )
+    assert set_piece_for_hotspot(HotspotKind.OASIS_CISTERN) == set_piece_spec(
+        SetPieceKind.WATERWORKS
+    )
+    assert set_piece_for_hotspot(HotspotKind.MARKET_HALL) == set_piece_spec(
+        SetPieceKind.MARKET_EXCHANGE
+    )
+    assert set_piece_for_hotspot(HotspotKind.GUILD_HALL) == set_piece_spec(SetPieceKind.GUILD_SYNOD)
+
+    eerie_site = ParcelSite(
+        ground=SiteGround(
+            wind_alignment=0.70,
+            downstream=0.55,
+            magic=MagicTrace(veil=0.65),
+            danger=0.55,
+            law=0.25,
+        ),
+        frontage=ParcelFrontage(
+            area_m2=6_400.0,
+            inscribed_r_m=28.0,
+            edge_share=0.65,
+            lot_standing=0.30,
+            local_standing=0.30,
+            on_avenue=True,
+        ),
+        demand=DemandMix(density=0.72, trade=0.55),
+        ward=ParcelWard(
+            role=EconomicRole.MARKET,
+            social=SocialCharacter.TENEMENTS,
+            traits=(DistrictTrait.RUINS, DistrictTrait.VEIL),
+            population=8_000,
+            local_intensity=0.72,
+            era=0.88,
+            civic_reach=0.40,
+        ),
+    )
+    prosperous_site = ParcelSite(
+        ground=SiteGround(wind_alignment=0.10, downstream=-0.10, arrivals=0.75, law=0.85),
+        frontage=ParcelFrontage(
+            area_m2=6_400.0,
+            inscribed_r_m=28.0,
+            edge_share=0.25,
+            lot_standing=0.88,
+            local_standing=0.88,
+            square_facing=True,
+            on_avenue=True,
+        ),
+        demand=DemandMix(density=0.45, trade=0.65),
+        ward=ParcelWard(
+            role=EconomicRole.MARKET,
+            social=SocialCharacter.ESTATES,
+            population=8_000,
+            local_intensity=0.45,
+            era=0.18,
+            civic_reach=0.82,
+        ),
+    )
+
+    hotel_spec = set_piece_spec(SetPieceKind.GRAND_HOTEL)
+    haunted = hotel_spec.resolve_outcome("Blackwood", eerie_site, 0.35)
+    grand = hotel_spec.resolve_outcome("Aurelia", prosperous_site, 0.75)
+    assert haunted.use_tag == "haunted-grand-hotel"
+    assert haunted.is_ruined_or_haunted
+    assert 0.0 < haunted.condition_override < 0.35
+    assert grand.use_tag == "grand-hotel"
+    assert not grand.is_ruined_or_haunted
+
+    landfill_spec = set_piece_spec(SetPieceKind.LANDFILL_MIDDEN)
+    assert landfill_spec.site_score(eerie_site) > 1.0
+    assert landfill_spec.site_score(prosperous_site) == 0.0
+
+    waterworks_spec = set_piece_spec(SetPieceKind.WATERWORKS)
+    assert waterworks_spec.site_score(eerie_site) == 0.0
+    wet_site = ParcelSite(
+        ground=SiteGround(river=0.85, spring=0.80, mill_head=0.45),
+        frontage=ParcelFrontage(area_m2=6_000.0, inscribed_r_m=26.0),
+        ward=eerie_site.ward,
+    )
+    assert waterworks_spec.site_score(wet_site) > 1.5
+
+
+def test_m1_m4_site_ground_drives_relief_hydrology_earth_and_magic_across_m6() -> None:
+    """Hilltop prominence, valley drainage, sea vs river, earth resources & magic tracers drive M6."""
+    hilltop_lot = ParcelSite(
+        ground=SiteGround(prominence=0.85, scarp=0.55),
+        frontage=ParcelFrontage(
+            holding_use=HoldingUse.DWELLING,
+            frontage_m=20.0,
+            depth_m=26.0,
+            area_m2=520.0,
+            lot_standing=0.68,
+            local_standing=0.68,
+        ),
+        ward=ParcelWard(dense_urban=True, population=6_000),
+    )
+    valley_lot = ParcelSite(
+        ground=SiteGround(prominence=-0.75, downstream=0.75, wetness=0.45),
+        frontage=ParcelFrontage(
+            holding_use=HoldingUse.DWELLING,
+            frontage_m=20.0,
+            depth_m=26.0,
+            area_m2=520.0,
+            lot_standing=0.48,
+            local_standing=0.48,
+        ),
+        ward=ParcelWard(dense_urban=True, population=6_000),
+    )
+    assert premises_spec(PremisesKind.MANOR).weight(hilltop_lot) > premises_spec(
+        PremisesKind.MANOR
+    ).weight(valley_lot)
+    assert premises_spec(PremisesKind.ROW_TENEMENT).weight(valley_lot) > premises_spec(
+        PremisesKind.ROW_TENEMENT
+    ).weight(hilltop_lot)
+    hilltop_block = ParcelSite(
+        ground=SiteGround(prominence=0.85),
+        frontage=ParcelFrontage(
+            area_m2=6_400.0, inscribed_r_m=28.0, lot_standing=0.72, local_standing=0.72
+        ),
+        ward=ParcelWard(population=6_000),
+    )
+    valley_block = ParcelSite(
+        ground=SiteGround(prominence=-0.75),
+        frontage=ParcelFrontage(
+            area_m2=6_400.0, inscribed_r_m=28.0, lot_standing=0.72, local_standing=0.72
+        ),
+        ward=ParcelWard(population=6_000),
+    )
+    assert set_piece_spec(SetPieceKind.UNIVERSITY).site_score(hilltop_block) > set_piece_spec(
+        SetPieceKind.UNIVERSITY
+    ).site_score(valley_block)
+
+    # Sea harbor vs inland millstream river differentiation.
+    sea_yard = ParcelSite(
+        ground=SiteGround(sea=0.85, river=0.10, mill_head=0.0),
+        frontage=ParcelFrontage(area_m2=6_800.0, inscribed_r_m=26.0, water_edge=True),
+        ward=ParcelWard(role=EconomicRole.WORKSHOPS, population=5_000),
+    )
+    river_mill_yard = ParcelSite(
+        ground=SiteGround(sea=0.0, river=0.85, mill_head=0.75),
+        frontage=ParcelFrontage(area_m2=6_800.0, inscribed_r_m=26.0, water_edge=False),
+        ward=ParcelWard(role=EconomicRole.WORKSHOPS, population=5_000),
+    )
+    yard_spec = set_piece_spec(SetPieceKind.INDUSTRIAL_YARD)
+    assert yard_spec.resolve_outcome("Oakhaven", sea_yard, 0.25).use_tag == "shipyard-drydock"
+    assert (
+        yard_spec.resolve_outcome("Oakhaven", river_mill_yard, 0.25).use_tag
+        == "watermill-industrial-yard"
+    )
+
+    # Earth resources (metal / clay) and live magic tracers lift matching trades without charter flags.
+    ore_site = ParcelSite(ground=SiteGround(metal=0.90, stone=0.20, clay=0.10))
+    clay_site = ParcelSite(ground=SiteGround(metal=0.05, stone=0.20, clay=0.90))
+    assert trade_spec(TradeSpecialty.SMITH).site_weight(ore_site) > trade_spec(
+        TradeSpecialty.SMITH
+    ).site_weight(clay_site)
+    assert trade_spec(TradeSpecialty.POTTER).site_weight(clay_site) > trade_spec(
+        TradeSpecialty.POTTER
+    ).site_weight(ore_site)
+
+    live_fire_site = ParcelSite(ground=SiteGround(magic=MagicTrace(fire=0.75)))
+    mundane_site = ParcelSite(ground=SiteGround())
+    assert trade_spec(TradeSpecialty.FIRE_FORGE).site_weight(live_fire_site) > 0.5
+    assert trade_spec(TradeSpecialty.FIRE_FORGE).site_weight(mundane_site) == 0.0

@@ -20,11 +20,13 @@ from uuid import UUID
 
 from atlas.generation.copperhead.arrays import key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
-from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.selection import Entry, unit
 from atlas.generation.copperhead.catalogues.urban.districts import (
     DEFAULT_ROLE_FABRIC,
+    TYPICAL_SITE_GROUND,
     DistrictTrait,
     EconomicRole,
+    SiteGround,
     SocialCharacter,
     SocialGrain,
     combined_trait_fabric,
@@ -61,6 +63,7 @@ RADIAL_STEEP_SLOPE_MAX = 0.18
 GRID_STEEP_SLOPE_MAX = 0.15
 CANAL_WATER_MIN = 0.12
 CANAL_ARID_MIN = 0.55
+CRAFT_TRACE_ELIGIBLE_MIN = 0.35
 CANAL_ARID_WET_MIN = 0.15
 CANAL_SLOPE_MAX = 0.14
 SYLVAN_CANOPY_MIN = 0.30
@@ -404,38 +407,42 @@ DEFAULT_URBAN_FIELD = UrbanFieldPoint()
 
 
 @dataclass(frozen=True)
-class SiteBiophysics:
-    """Biophysical substrate, biome, slope, and water cues for city paradigm selection."""
-
-    woodland: float = 0.15
-    fungal: float = 0.0
-    aridity: float = 0.20
-    wetness: float = 0.10
-    shore_share: float = 0.0
-    slope: float = 0.04
-    islet_share: float = 0.0
-    waterfall_pull: float = 0.0
-
-
-@dataclass(frozen=True)
 class SiteCivics:
     """Governance, sanctity, and magical cues for city paradigm selection."""
 
     civic_order: CivicOrder = CivicOrder.COUNCIL_OF_ELDERS
+    """City governance order from the city charter."""
     posture: OrderPosture = DEFAULT_ORDER_POSTURE
+    """Continuous spatial governance posture."""
     sanctity: float = 0.0
+    """City-wide Hallowed ground sanctity [0, 1]."""
     practised_crafts: tuple[Craft, ...] = ()
+    """Magical crafts institutionalized by the city charter."""
     hallowed_interior: bool = False
+    """Whether a Hallowed sanctuary anchors the city interior."""
     glacier_regime: GlacierRegime = GlacierRegime.NONE
+    """Active glacier settlement regime."""
     has_veil: bool = False
+    """Whether a Veil opening or Veil craft touches the city."""
 
 
 @dataclass(frozen=True)
 class MorphologySite:
-    """Composed biophysical and civic site context for resolving a city's `CityMorphology`."""
+    """Unified `SiteGround` + island/cascade topology and civic context for `CityMorphology`."""
 
-    biophysics: SiteBiophysics = SiteBiophysics()
+    ground: SiteGround = TYPICAL_SITE_GROUND
+    """Unified M1-M4 terrain, hydrology, woodland, fungal, climate and magic ground."""
+    shore_share: float = 0.0
+    """Fraction of buildable city cells lying within direct waterfront reach [0, 1]."""
+    islet_share: float = 0.0
+    """Degree to which water and steep scarps split dry ground into multiple islets [0, 1]."""
+    waterfall_pull: float = 0.0
+    """Combined scarp, gorge and cascade brink intensity [0, 1]."""
     civics: SiteCivics = SiteCivics()
+    """City governance order, posture, sanctity and practised crafts."""
+
+
+TYPICAL_MORPHOLOGY_SITE = MorphologySite()
 
 
 @dataclass(frozen=True)
@@ -720,12 +727,10 @@ class MorphologyGrammar:
 
 
 @dataclass(frozen=True, kw_only=True)
-class CityMorphologySpec:
+class CityMorphologySpec(Entry):
     """Polymorphic specification of one city-scale organizing paradigm."""
 
     key: CityMorphology
-    name: str
-    about: str
     grammar: MorphologyGrammar
     base_pull: float = MORPHOLOGY_FLOOR
 
@@ -836,15 +841,21 @@ class RadialSanctumSpec(CityMorphologySpec):
 
     @override
     def eligibility_weight(self, site: MorphologySite) -> float:
-        bio, civ = site.biophysics, site.civics
-        w = self.base_pull + 1.85 * civ.sanctity + 1.25 * civ.posture.citadel_focus
+        g, civ = site.ground, site.civics
+        sanctity = max(civ.sanctity, g.sanctity, g.magic.hallowed)
+        w = (
+            self.base_pull
+            + 1.85 * sanctity
+            + 1.25 * civ.posture.citadel_focus
+            + 0.35 * max(0.0, g.prominence)
+        )
         if civ.hallowed_interior or Craft.HALLOWED in civ.practised_crafts:
             w += 1.65
-        if Craft.AURORA in civ.practised_crafts:
+        if Craft.AURORA in civ.practised_crafts or g.magic.aurora >= CRAFT_TRACE_ELIGIBLE_MIN:
             w += 0.75
         if civ.civic_order in (CivicOrder.PRINCELY_SEAT, CivicOrder.AUTOCRACY):
             w += 0.85
-        if bio.slope > RADIAL_STEEP_SLOPE_MAX:
+        if g.slope > RADIAL_STEEP_SLOPE_MAX:
             w *= 0.45
         return max(MORPHOLOGY_FLOOR, w)
 
@@ -855,8 +866,8 @@ class ImperialGridSpec(CityMorphologySpec):
 
     @override
     def eligibility_weight(self, site: MorphologySite) -> float:
-        bio, civ = site.biophysics, site.civics
-        w = self.base_pull + 1.95 * civ.posture.planned_order
+        g, civ = site.ground, site.civics
+        w = self.base_pull + 1.95 * civ.posture.planned_order + 0.30 * g.law
         if civ.civic_order in (
             CivicOrder.AUTOCRACY,
             CivicOrder.PRINCELY_SEAT,
@@ -864,7 +875,7 @@ class ImperialGridSpec(CityMorphologySpec):
             CivicOrder.SLAVE_HOLDING,
         ):
             w += 0.90
-        if bio.slope > GRID_STEEP_SLOPE_MAX:
+        if g.slope > GRID_STEEP_SLOPE_MAX:
             w *= 0.35
         return max(MORPHOLOGY_FLOOR, w)
 
@@ -896,9 +907,9 @@ class TerracedCascadeSpec(CityMorphologySpec):
 
     @override
     def eligibility_weight(self, site: MorphologySite) -> float:
-        bio, civ = site.biophysics, site.civics
-        slope_excess = max(0.0, bio.slope - 0.08)
-        w = self.base_pull + 14.0 * slope_excess + 0.85 * bio.waterfall_pull
+        g, civ = site.ground, site.civics
+        slope_excess = max(0.0, g.slope - 0.08)
+        w = self.base_pull + 14.0 * slope_excess + 0.95 * g.scarp + 0.85 * site.waterfall_pull
         if civ.glacier_regime is GlacierRegime.SUBGLACIAL:
             w += 0.90
         return max(MORPHOLOGY_FLOOR, w)
@@ -910,16 +921,20 @@ class CanalArchipelagoSpec(CityMorphologySpec):
 
     @override
     def eligibility_weight(self, site: MorphologySite) -> float:
-        bio, civ = site.biophysics, site.civics
-        water_signal = max(bio.shore_share, bio.wetness)
-        if water_signal < CANAL_WATER_MIN and Craft.PRESSURE not in civ.practised_crafts:
+        g, civ = site.ground, site.civics
+        shore = max(site.shore_share, 0.75 * max(g.sea, g.river))
+        water_signal = max(shore, g.wetness)
+        has_pressure = (
+            Craft.PRESSURE in civ.practised_crafts or g.magic.pressure >= CRAFT_TRACE_ELIGIBLE_MIN
+        )
+        if water_signal < CANAL_WATER_MIN and not has_pressure:
             return MORPHOLOGY_FLOOR
-        w = self.base_pull + 2.40 * bio.shore_share + 2.10 * bio.wetness
-        if Craft.PRESSURE in civ.practised_crafts:
+        w = self.base_pull + 2.40 * shore + 2.10 * g.wetness
+        if has_pressure:
             w += 1.45
-        if bio.aridity > CANAL_ARID_MIN and bio.wetness > CANAL_ARID_WET_MIN:
+        if g.aridity > CANAL_ARID_MIN and g.wetness > CANAL_ARID_WET_MIN:
             w += 1.10
-        if bio.slope > CANAL_SLOPE_MAX:
+        if g.slope > CANAL_SLOPE_MAX:
             w *= 0.25
         return max(MORPHOLOGY_FLOOR, w)
 
@@ -930,12 +945,15 @@ class SylvanGroveSpec(CityMorphologySpec):
 
     @override
     def eligibility_weight(self, site: MorphologySite) -> float:
-        bio, civ = site.biophysics, site.civics
-        canopy = max(bio.woodland, bio.fungal)
-        if canopy < SYLVAN_CANOPY_MIN and Craft.GREENWOOD not in civ.practised_crafts:
+        g, civ = site.ground, site.civics
+        canopy = max(g.woodland, g.fungal)
+        has_green = (
+            Craft.GREENWOOD in civ.practised_crafts or g.magic.greenwood >= CRAFT_TRACE_ELIGIBLE_MIN
+        )
+        if canopy < SYLVAN_CANOPY_MIN and not has_green:
             return MORPHOLOGY_FLOOR
-        w = self.base_pull + 2.85 * bio.woodland + 2.60 * bio.fungal
-        if Craft.GREENWOOD in civ.practised_crafts:
+        w = self.base_pull + 2.85 * g.woodland + 2.60 * g.fungal
+        if has_green:
             w += 1.60
         return max(MORPHOLOGY_FLOOR, w)
 
@@ -946,16 +964,15 @@ class CanopySpansSpec(CityMorphologySpec):
 
     @override
     def eligibility_weight(self, site: MorphologySite) -> float:
-        bio, civ = site.biophysics, site.civics
-        canopy = max(bio.woodland, bio.fungal)
-        if canopy < CANOPY_SPAN_MIN and Craft.GREENWOOD not in civ.practised_crafts:
-            return 0.0
-        w = (
-            self.base_pull
-            + 1.35 * max(0.0, bio.woodland - 0.35)
-            + 1.95 * max(0.0, bio.fungal - 0.28)
+        g, civ = site.ground, site.civics
+        canopy = max(g.woodland, g.fungal)
+        has_green = (
+            Craft.GREENWOOD in civ.practised_crafts or g.magic.greenwood >= CRAFT_TRACE_ELIGIBLE_MIN
         )
-        if Craft.GREENWOOD in civ.practised_crafts:
+        if canopy < CANOPY_SPAN_MIN and not has_green:
+            return 0.0
+        w = self.base_pull + 1.35 * max(0.0, g.woodland - 0.35) + 1.95 * max(0.0, g.fungal - 0.28)
+        if has_green:
             w += 1.35
         return max(MORPHOLOGY_FLOOR, w)
 
@@ -966,13 +983,14 @@ class CitadelIsletsSpec(CityMorphologySpec):
 
     @override
     def eligibility_weight(self, site: MorphologySite) -> float:
-        bio, civ = site.biophysics, site.civics
-        if bio.islet_share < ISLET_SHARE_MIN and bio.waterfall_pull < WATERFALL_PULL_MIN:
+        g, civ = site.ground, site.civics
+        waterfall = max(site.waterfall_pull, 0.85 * g.scarp * max(g.river, g.mill_head))
+        if site.islet_share < ISLET_SHARE_MIN and waterfall < WATERFALL_PULL_MIN:
             return 0.0
         w = (
             self.base_pull
-            + 2.60 * bio.islet_share
-            + 3.20 * bio.waterfall_pull
+            + 2.60 * site.islet_share
+            + 3.20 * waterfall
             + 0.90 * civ.posture.fortification
         )
         return max(MORPHOLOGY_FLOOR, w)
@@ -984,10 +1002,10 @@ class CourtyardWarrenSpec(CityMorphologySpec):
 
     @override
     def eligibility_weight(self, site: MorphologySite) -> float:
-        bio = site.biophysics
-        if bio.aridity < COURTYARD_ARIDITY_MIN:
+        g = site.ground
+        if g.aridity < COURTYARD_ARIDITY_MIN:
             return MORPHOLOGY_FLOOR
-        return max(MORPHOLOGY_FLOOR, self.base_pull + 3.10 * max(0.0, bio.aridity - 0.30))
+        return max(MORPHOLOGY_FLOOR, self.base_pull + 3.10 * max(0.0, g.aridity - 0.30))
 
 
 CITY_MORPHOLOGIES: tuple[CityMorphologySpec, ...] = (
@@ -1248,6 +1266,7 @@ __all__ = [
     "DEFAULT_URBAN_FIELD",
     "DEFAULT_WALL_PROFILE",
     "STANDALONE_GRAIN",
+    "TYPICAL_MORPHOLOGY_SITE",
     "CanalArchipelagoSpec",
     "CanopySpansSpec",
     "CitadelIsletsSpec",
@@ -1270,7 +1289,6 @@ __all__ = [
     "PlatformProfile",
     "RadialSanctumSpec",
     "RoofBias",
-    "SiteBiophysics",
     "SiteCivics",
     "SquareForm",
     "SubstrateRegime",

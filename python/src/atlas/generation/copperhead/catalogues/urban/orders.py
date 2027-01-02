@@ -9,7 +9,7 @@ from enum import StrEnum
 
 from atlas.contracts import Record
 from atlas.generation.copperhead.catalogues.realms import PolityForm
-from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.selection import Entry, unit
 
 CIVIC_BASE_WEIGHT = 0.08
 POLITY_FORM_BONUS = 0.85
@@ -178,7 +178,7 @@ TYPICAL_CIVIC_GROUND = CivicGround()
 
 
 @dataclass(frozen=True, kw_only=True)
-class CivicOrderSpec:
+class CivicOrderSpec(Entry):
     """One authored civic order with its spatial posture and continuous M1-M4 weights."""
 
     key: CivicOrder

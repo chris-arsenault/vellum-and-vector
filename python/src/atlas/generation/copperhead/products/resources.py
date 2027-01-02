@@ -4,7 +4,11 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from atlas.generation.copperhead.arrays import XY, Field
-from atlas.generation.copperhead.catalogues.resources.sources import SOURCES, Source
+from atlas.generation.copperhead.catalogues.resources.sources import (
+    SOURCES,
+    EarthCraftShares,
+    Source,
+)
 from atlas.generation.copperhead.spatial import Geometry
 from atlas.generation.copperhead.subjects import Family, Subject
 
@@ -22,6 +26,11 @@ class Origin:
     @property
     def source(self) -> Source:
         return SOURCES[self.material]
+
+    @property
+    def earth(self) -> EarthCraftShares:
+        """Urban craft material shares `(stone, clay, metal)` [0, 1] offered by this origin."""
+        return self.source.earth
 
 
 @dataclass(frozen=True)

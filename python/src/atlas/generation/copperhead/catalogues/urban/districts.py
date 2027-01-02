@@ -10,7 +10,7 @@ from math import pi, sqrt
 from math import pow as fpow
 
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
-from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.selection import Entry, unit
 from atlas.generation.copperhead.catalogues.urban.orders import (
     CivicOrder,
     OrderPosture,
@@ -133,21 +133,118 @@ class DistrictTrait(StrEnum):
 
 
 @dataclass(frozen=True)
-class SiteGround:
-    """Local physical exposure and land cover at a candidate district site."""
+class MagicTrace:
+    """Live spatial intensity [0, 1] of each of the seven magical media at a local site."""
 
-    arrivals: float = 0.40
-    """Closeness to incoming regional highways, river landings or gates [0, 1]."""
+    fire: float = 0.0
+    """Geothermal Fire vents, veins and ember energy [0, 1]."""
+    aurora: float = 0.0
+    """Incident and crystal-retained Aurora light [0, 1]."""
+    pressure: float = 0.0
+    """Ambient Pressure rays and coastal barometric fronts [0, 1]."""
+    greenwood: float = 0.0
+    """Living Greenwood canopy and root vitality [0, 1]."""
+    salt: float = 0.0
+    """Surface Salt crusts, brine pans and evaporites [0, 1]."""
+    veil: float = 0.0
+    """Local Veil tear thinning and portal proximity [0, 1]."""
+    hallowed: float = 0.0
+    """Still Hallowed ground sanctity [0, 1]."""
+
+    def as_pairs(self) -> tuple[tuple[Craft, float], ...]:
+        """Return `(Craft, intensity)` pairs across all seven magical media."""
+        return (
+            (Craft.FIRE, self.fire),
+            (Craft.AURORA, self.aurora),
+            (Craft.PRESSURE, self.pressure),
+            (Craft.GREENWOOD, self.greenwood),
+            (Craft.SALT, self.salt),
+            (Craft.VEIL, self.veil),
+            (Craft.HALLOWED, self.hallowed),
+        )
+
+    def strength(self, craft: Craft) -> float:
+        """Return the local spatial intensity [0, 1] of `craft`."""
+        return next((val for item, val in self.as_pairs() if item is craft), 0.0)
+
+    @classmethod
+    def from_pairs(cls, pairs: tuple[tuple[Craft, float], ...]) -> "MagicTrace":
+        """Construct a schema-clean `MagicTrace` from `(Craft, strength)` pairs."""
+        by_craft = dict(pairs)
+        return cls(
+            fire=unit(by_craft.get(Craft.FIRE, 0.0)),
+            aurora=unit(by_craft.get(Craft.AURORA, 0.0)),
+            pressure=unit(by_craft.get(Craft.PRESSURE, 0.0)),
+            greenwood=unit(by_craft.get(Craft.GREENWOOD, 0.0)),
+            salt=unit(by_craft.get(Craft.SALT, 0.0)),
+            veil=unit(by_craft.get(Craft.VEIL, 0.0)),
+            hallowed=unit(by_craft.get(Craft.HALLOWED, 0.0)),
+        )
+
+
+TYPICAL_MAGIC_TRACE = MagicTrace()
+
+
+@dataclass(frozen=True)
+class SiteGround:
+    """Unified physical, hydrological, geological, magical and civilization ground at `(x, y)`."""
+
+    prominence: float = 0.0
+    """Relative topographic elevation within the settlement window (-1 valley hollow to +1 hilltop crest)."""
+    slope: float = 0.03
+    """Local terrain grade (rise over run)."""
+    scarp: float = 0.0
+    """Defensive bluff, cliff or steep outcrop rim exposure [0, 1]."""
     wind_alignment: float = 0.0
-    """Alignment along prevailing wind from the city core (-1 upwind to +1 downwind)."""
+    """Alignment along prevailing wind from the settled core (-1 upwind to +1 downwind)."""
+    sea: float = 0.0
+    """Ocean or tidal estuary harbor reach and coastal shelter [0, 1]."""
+    river: float = 0.0
+    """Perennial navigable river frontage scaled by channel discharge [0, 1]."""
+    mill_head: float = 0.0
+    """Nearby dropping perennial river or cascade waterpower head [0, 1]."""
+    downstream: float = 0.0
+    """Drainage gradient position (-1 clean upstream intake to +1 downstream outfall)."""
+    spring: float = 0.0
+    """Potable spring or aquifer head proximity [0, 1]."""
     wetness: float = 0.10
-    """Floodplain or wetland exposure [0, 1]."""
+    """Floodplain, marsh or wetland inundation exposure [0, 1]."""
     fertility: float = 0.50
-    """Local soil fertility [0, 1]."""
+    """Local arable soil fertility [0, 1]."""
     woodland: float = 0.20
-    """Woody canopy closure [0, 1]."""
+    """Woody forest canopy closure [0, 1]."""
+    fungal: float = 0.0
+    """Giant-mushroom forest or mycelium biomass [0, 1]."""
+    stone: float = 0.30
+    """Accessible building stone and durable bedrock [0, 1]."""
+    clay: float = 0.25
+    """Accessible brick and pottery clay [0, 1]."""
+    metal: float = 0.0
+    """Accessible metal and mineral ore veins [0, 1]."""
+    aridity: float = 0.25
+    """Climate dryness index from humid (0) to arid desert (1)."""
+    warmth_c: float = 14.0
+    """Mean annual air temperature in degrees Celsius."""
+    sanctity: float = 0.10
+    """Local Hallowed sanctuary and pilgrimage standing [0, 1]."""
+    magic: MagicTrace = TYPICAL_MAGIC_TRACE
+    """Live local intensities [0, 1] of the seven magical media."""
     hazard: float = 0.10
-    """Geological, wildlife or raw-magic hazard [0, 1]."""
+    """Combined wildlife, geological and raw-magic instability hazard [0, 1]."""
+    arrivals: float = 0.40
+    """Closeness to incoming regional highways, river landings or city gates [0, 1]."""
+    flow: float = 0.25
+    """Country-to-town travel and freight flow intensity from Civilization [0, 1]."""
+    law: float = 0.60
+    """Reach of realm officers and civic writ from Civilization [0, 1]."""
+    danger: float = 0.15
+    """Banditry and frontier security peril from Civilization [0, 1]."""
+    contact: float = 0.25
+    """Traveller custom and cross-cultural contact from Civilization [0, 1]."""
+    bazaar_industrial: float = 0.30
+    """Merchant demand for ore, metal, timber, stone and craft goods [0, 1]."""
+    bazaar_food: float = 0.35
+    """Merchant demand for grain, fish, salt, livestock and provisions [0, 1]."""
 
     @property
     def downwind(self) -> float:
@@ -158,22 +255,7 @@ class SiteGround:
         return max(0.0, -self.wind_alignment)
 
 
-@dataclass(frozen=True)
-class ClimateMagicGround:
-    """Local climate extremes, sanctity, fungal cover and magical craft strengths."""
-
-    aridity: float = 0.25
-    """Climate dryness index from humid (0) to arid desert (1)."""
-    sanctity: float = 0.10
-    """Local Hallowed ground and pilgrimage intensity [0, 1]."""
-    fungal: float = 0.0
-    """Giant-mushroom forest or mycelium canopy intensity [0, 1]."""
-    crafts: tuple[tuple[Craft, float], ...] = ()
-    """Local strength [0, 1] of each magical craft medium present at this site."""
-
-    def craft_strength(self, craft: Craft) -> float:
-        """Return the local intensity [0, 1] of `craft` at this site."""
-        return next((value for item, value in self.crafts if item is craft), 0.0)
+TYPICAL_SITE_GROUND = SiteGround()
 
 
 @dataclass(frozen=True)
@@ -227,12 +309,10 @@ class DistrictHistory:
 
 @dataclass(frozen=True)
 class DistrictGround:
-    """Composed site, climate, magic, civic economy and history inputs for district weighing."""
+    """Composed site, civic economy, governance posture and history inputs for district weighing."""
 
-    site: SiteGround = SiteGround()
-    """Local physical exposure, wind alignment, soils and hazards."""
-    climate: ClimateMagicGround = ClimateMagicGround()
-    """Local aridity, sanctity, fungal cover and magical craft media."""
+    site: SiteGround = TYPICAL_SITE_GROUND
+    """Unified physical, hydrological, earth, magical and civilization ground at this ward."""
     economy: CivicEconomyGround = CivicEconomyGround()
     """City-wide trade specialization, prosperity, cultural contact and density."""
     civic_order: CivicOrder = CivicOrder.COUNCIL_OF_ELDERS
@@ -268,28 +348,32 @@ class RoleFabric:
     """Declarative M6 street, lot and economic-pull signature of an `EconomicRole`."""
 
     frontage_mult: float = 1.0
+    """Multiplier on street frontage width for parcels in this district role."""
     depth_mult: float = 1.0
+    """Multiplier on parcel depth from the street edge."""
     courtyard_bias: float = 0.0
+    """Additive shift toward enclosed courtyard and quadrangle buildings."""
     market_pull: float = 0.30
+    """Baseline draw toward commercial shops, arcades and exchanges [0, 1]."""
     craft_pull: float = 0.20
+    """Baseline draw toward artisan workshops, kilns and guild production [0, 1]."""
     freight_pull: float = 0.15
+    """Baseline draw toward warehouses, cart yards and wharf storage [0, 1]."""
     civic_pull: float = 0.20
+    """Baseline draw toward temples, halls, academies and public institutions [0, 1]."""
     garden_pull: float = 0.10
+    """Baseline draw toward orchards, kitchen plots and planted open ground [0, 1]."""
 
 
 DEFAULT_ROLE_FABRIC = RoleFabric()
 
 
 @dataclass(frozen=True, kw_only=True)
-class EconomicRoleSpec:
+class EconomicRoleSpec(Entry):
     """One authored district economic role with its demand delta and site weights."""
 
     key: EconomicRole
     """Serialized catalogue key for this economic role."""
-    name: str
-    """Human-readable economic role title."""
-    about: str
-    """What this district contributes to the city's livelihood."""
     delta: DemandDelta
     """Additive demand shift applied to districts carrying this role."""
     fabric: RoleFabric = DEFAULT_ROLE_FABRIC
@@ -299,11 +383,25 @@ class EconomicRoleSpec:
     arrivals_weight: float = 0.0
     """Contribution of proximity to regional approach ways."""
     industrial_weight: float = 0.0
-    """Contribution of city-wide craft, ore and timber trade."""
+    """Contribution of city-wide and bazaar craft, ore and timber trade."""
     food_weight: float = 0.0
-    """Contribution of city-wide food and agricultural trade."""
+    """Contribution of city-wide and bazaar food and agricultural trade."""
     port_weight: float = 0.0
     """Contribution of harbor or navigable river waterfront."""
+    sea_weight: float = 0.0
+    """Contribution of direct sea or tidal estuary reach."""
+    river_weight: float = 0.0
+    """Contribution of perennial navigable river reach."""
+    mill_head_weight: float = 0.0
+    """Contribution of dropping river or cascade waterpower head."""
+    earth_weight: float = 0.0
+    """Contribution of accessible local stone, clay or metal deposits."""
+    prominence_weight: float = 0.0
+    """Contribution of relative hilltop (+1) vs valley (-1) elevation."""
+    slope_penalty: float = 0.0
+    """Drag exerted by steep terrain grade against heavy cartage or market halls."""
+    flow_weight: float = 0.0
+    """Contribution of local Civilization travel and freight flow."""
     downwind_weight: float = 0.0
     """Contribution of lying downwind of the city core."""
     upwind_weight: float = 0.0
@@ -328,12 +426,22 @@ class EconomicRoleSpec:
         site = ground.site
         econ = ground.economy
         dryness = max(0.0, 1.0 - site.wetness)
+        ind_signal = 0.65 * econ.industrial + 0.35 * site.bazaar_industrial
+        food_signal = 0.65 * econ.food_trade + 0.35 * site.bazaar_food
+        earth_signal = max(site.stone, site.clay, site.metal)
+        slope_fit = 1.0 / (1.0 + max(0.0, self.slope_penalty) * max(0.0, site.slope))
         raw = (
             self.base_weight
             + self.arrivals_weight * site.arrivals
-            + self.industrial_weight * econ.industrial
-            + self.food_weight * econ.food_trade
+            + self.industrial_weight * ind_signal
+            + self.food_weight * food_signal
             + self.port_weight * econ.port_share
+            + self.sea_weight * site.sea
+            + self.river_weight * site.river
+            + self.mill_head_weight * site.mill_head
+            + self.earth_weight * earth_signal
+            + self.prominence_weight * site.prominence
+            + self.flow_weight * site.flow
             + self.downwind_weight * site.downwind
             + self.upwind_weight * site.upwind
             + self.wealth_weight * econ.wealth
@@ -341,9 +449,9 @@ class EconomicRoleSpec:
             + self.dryness_weight * dryness
             + self.fertility_weight * site.fertility
             + self.woodland_weight * site.woodland
-            + self.sanctity_weight * ground.climate.sanctity
+            + self.sanctity_weight * site.sanctity
             + self.hazard_weight * site.hazard
-        )
+        ) * slope_fit
         return max(ECONOMIC_ROLE_FLOOR, raw) / ground.history.role_repeat_divisor(self.key)
 
 
@@ -372,42 +480,57 @@ ECONOMIC_ROLES: tuple[EconomicRoleSpec, ...] = (
         delta=DemandDelta(trade=0.85, access=0.60, civic=0.25),
         fabric=MARKET_FABRIC,
         base_weight=0.65,
-        arrivals_weight=2.00,
+        arrivals_weight=1.90,
+        flow_weight=0.85,
         dryness_weight=0.35,
         wealth_weight=0.40,
+        slope_penalty=2.10,
     ),
     EconomicRoleSpec(
         key=EconomicRole.WORKSHOPS,
         name="Craft workshops",
-        about="Kilns, tanneries, looms and smithies concentrated downwind of residential quarters.",
+        about="Kilns, tanneries, looms and smithies concentrated downwind near waterpower and mineral earth.",
         delta=DemandDelta(work=0.90, access=0.35),
         fabric=WORKSHOPS_FABRIC,
         base_weight=0.55,
         industrial_weight=2.05,
+        mill_head_weight=1.35,
+        river_weight=0.45,
+        earth_weight=0.75,
+        prominence_weight=-0.35,
         downwind_weight=1.05,
         density_weight=0.25,
+        slope_penalty=1.20,
     ),
     EconomicRoleSpec(
         key=EconomicRole.FREIGHT,
         name="Freight hub",
-        about="Warehouses, cart yards, wharves and pack-animal depots handling bulk arrivals.",
+        about="Warehouses, cart yards, wharves and pack-animal depots handling bulk sea, river and road arrivals.",
         delta=DemandDelta(access=0.65, trade=0.50, work=0.55),
         fabric=FREIGHT_FABRIC,
         base_weight=0.20,
-        arrivals_weight=2.40,
-        port_weight=1.45,
+        arrivals_weight=2.20,
+        port_weight=1.25,
+        sea_weight=1.55,
+        river_weight=1.20,
+        flow_weight=0.65,
+        prominence_weight=-0.50,
         industrial_weight=0.40,
+        slope_penalty=2.80,
     ),
     EconomicRoleSpec(
         key=EconomicRole.PROVISION,
         name="Food provision",
-        about="Granaries, mills, orchards, stockyards and produce markets anchored on fertile ground.",
+        about="Granaries, mills, orchards, stockyards and produce markets anchored on fertile ground and rivers.",
         delta=DemandDelta(work=0.65, green=0.25, access=0.40),
         fabric=PROVISION_FABRIC,
         base_weight=0.45,
-        food_weight=1.90,
+        food_weight=1.95,
         fertility_weight=1.25,
+        river_weight=0.40,
+        mill_head_weight=0.65,
         woodland_weight=0.30,
+        slope_penalty=1.40,
     ),
     EconomicRoleSpec(
         key=EconomicRole.HOUSEHOLDS,
@@ -419,18 +542,22 @@ ECONOMIC_ROLES: tuple[EconomicRoleSpec, ...] = (
         density_weight=0.85,
         dryness_weight=0.45,
         wealth_weight=0.35,
+        prominence_weight=0.20,
+        slope_penalty=0.75,
     ),
     EconomicRoleSpec(
         key=EconomicRole.LEARNED,
         name="Learned services",
-        about="Academies, chanceries, libraries and cloistered halls seeking quiet upwind ground.",
+        about="Academies, chanceries, libraries and cloistered halls seeking quiet upwind high ground.",
         delta=DemandDelta(civic=0.80, green=0.35, housing=0.20),
         fabric=LEARNED_FABRIC,
         base_weight=0.25,
         wealth_weight=1.55,
+        prominence_weight=0.85,
         upwind_weight=0.55,
         sanctity_weight=0.65,
         hazard_weight=-0.35,
+        slope_penalty=0.55,
     ),
 )
 
@@ -467,16 +594,22 @@ class SocialParcels:
     """Multiplier on lot width variation along a block face."""
 
 
+@dataclass(frozen=True)
+class RoleAffinity:
+    """Coherence multiplier coupling a `SocialCharacter` with a district's `EconomicRole`."""
+
+    role: EconomicRole
+    """District economic role matched by this affinity."""
+    multiplier: float
+    """Multiplicative coherence factor applied when the district holds `role`."""
+
+
 @dataclass(frozen=True, kw_only=True)
-class SocialCharacterSpec:
+class SocialCharacterSpec(Entry):
     """One authored district social character with demand, street grain and weighing curves."""
 
     key: SocialCharacter
     """Serialized catalogue key for this social character."""
-    name: str
-    """Human-readable social character title."""
-    about: str
-    """Who inhabits this district and how they hold its land."""
     delta: DemandDelta
     """Additive demand shift contributed by this social character."""
     grain: SocialGrain
@@ -491,10 +624,18 @@ class SocialCharacterSpec:
     """Contribution of urban density."""
     wealth_weight: float = 0.0
     """Contribution of city wealth (positive favors elites; negative favors crowded poor)."""
+    prominence_weight: float = 0.0
+    """Contribution of hilltop (+1) vs low valley (-1) elevation prominence."""
+    scarp_weight: float = 0.0
+    """Contribution of elevated bluff or defensive rim exposure."""
+    downstream_weight: float = 0.0
+    """Contribution of downstream drainage basin position."""
+    law_weight: float = 0.0
+    """Contribution of local Civilization law reach."""
     contact_weight: float = 0.0
-    """Contribution of multi-cultural contact and diaspora presence."""
+    """Contribution of multi-cultural contact and traveller custom."""
     arrivals_weight: float = 0.0
-    """Contribution of proximity to incoming trade routes."""
+    """Contribution of proximity to incoming trade routes and harbors."""
     industrial_weight: float = 0.0
     """Contribution of craft and workshop specialization."""
     food_weight: float = 0.0
@@ -517,7 +658,7 @@ class SocialCharacterSpec:
     """Posture response to mixed-use frontage habits."""
     citadel_weight: float = 0.0
     """Posture response to ruling citadel focus."""
-    role_affinities: tuple[tuple[EconomicRole, float], ...] = ()
+    role_affinities: tuple[RoleAffinity, ...] = ()
     """Coherence multipliers coupling this social character with a district's economic role."""
 
     def weight(self, ground: DistrictGround, role: EconomicRole | None = None) -> float:
@@ -525,14 +666,20 @@ class SocialCharacterSpec:
         site = ground.site
         econ = ground.economy
         posture = ground.posture
+        contact_signal = max(econ.contact, 0.70 * site.contact)
+        arrival_signal = max(site.arrivals, 0.65 * max(site.sea, site.river))
         site_draw = (
             self.base_weight
             + self.density_weight * econ.density
             + self.wealth_weight * econ.wealth
-            + self.contact_weight * econ.contact
-            + self.arrivals_weight * site.arrivals
-            + self.industrial_weight * econ.industrial
-            + self.food_weight * econ.food_trade
+            + self.prominence_weight * site.prominence
+            + self.scarp_weight * site.scarp
+            + self.downstream_weight * max(0.0, site.downstream)
+            + self.law_weight * site.law
+            + self.contact_weight * contact_signal
+            + self.arrivals_weight * arrival_signal
+            + self.industrial_weight * (0.65 * econ.industrial + 0.35 * site.bazaar_industrial)
+            + self.food_weight * (0.65 * econ.food_trade + 0.35 * site.bazaar_food)
             + self.upwind_weight * site.upwind
             + self.wetness_weight * site.wetness
             + self.hazard_weight * site.hazard
@@ -549,7 +696,7 @@ class SocialCharacterSpec:
         )
         order_mult = PREFERRED_ORDER_MULT if ground.civic_order in self.preferred_orders else 1.0
         role_mult = (
-            next((m for candidate, m in self.role_affinities if candidate is role), 1.0)
+            next((item.multiplier for item in self.role_affinities if item.role is role), 1.0)
             if role is not None
             else 1.0
         )
@@ -561,7 +708,7 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
     SocialCharacterSpec(
         key=SocialCharacter.TENEMENTS,
         name="Crowded tenements",
-        about="Dense multi-story dwellings and packed alleys sheltering laborers near works and margins.",
+        about="Dense multi-story dwellings and packed alleys sheltering laborers in low valleys near works.",
         delta=DemandDelta(housing=0.65, density=0.30, permeability=-0.20),
         grain=SocialGrain(density=0.12, span=0.84, alley=0.86, dead_end=0.0),
         parcels=SocialParcels(frontage=0.70, depth=0.85, standing=0.22, gap=0.05, court=0.65),
@@ -569,22 +716,24 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
         preferred_orders=(CivicOrder.SLAVE_HOLDING, CivicOrder.AUTOCRACY),
         density_weight=1.05,
         wealth_weight=-0.85,
+        prominence_weight=-1.05,
+        downstream_weight=0.55,
         wetness_weight=0.75,
         hazard_weight=0.65,
         segregation_weight=0.80,
         wealth_spread_weight=-0.95,
         role_affinities=(
-            (EconomicRole.HOUSEHOLDS, 1.15),
-            (EconomicRole.FREIGHT, 1.25),
-            (EconomicRole.WORKSHOPS, 1.20),
-            (EconomicRole.MARKET, 1.05),
-            (EconomicRole.LEARNED, 0.45),
+            RoleAffinity(EconomicRole.HOUSEHOLDS, 1.15),
+            RoleAffinity(EconomicRole.FREIGHT, 1.25),
+            RoleAffinity(EconomicRole.WORKSHOPS, 1.20),
+            RoleAffinity(EconomicRole.MARKET, 1.05),
+            RoleAffinity(EconomicRole.LEARNED, 0.45),
         ),
     ),
     SocialCharacterSpec(
         key=SocialCharacter.ESTATES,
         name="Patrician estates",
-        about="Walled garden compounds and elevated mansions occupying clean upwind, flood-free ridges.",
+        about="Walled garden compounds and elevated mansions occupying clean upwind, flood-free hilltops.",
         delta=DemandDelta(housing=0.35, green=0.55, density=-0.30, permeability=-0.32),
         grain=SocialGrain(density=-0.18, span=1.28, alley=1.28, dead_end=0.08),
         parcels=SocialParcels(frontage=1.75, depth=1.48, standing=0.84, gap=0.48, court=0.20),
@@ -595,6 +744,9 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
             CivicOrder.SLAVE_HOLDING,
         ),
         wealth_weight=1.45,
+        prominence_weight=1.35,
+        scarp_weight=0.50,
+        law_weight=0.55,
         upwind_weight=0.80,
         wetness_weight=-1.10,
         hazard_weight=-1.20,
@@ -602,12 +754,12 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
         wealth_spread_weight=-0.70,
         citadel_weight=0.65,
         role_affinities=(
-            (EconomicRole.HOUSEHOLDS, 1.45),
-            (EconomicRole.LEARNED, 1.40),
-            (EconomicRole.PROVISION, 1.05),
-            (EconomicRole.MARKET, 0.35),
-            (EconomicRole.WORKSHOPS, 0.10),
-            (EconomicRole.FREIGHT, 0.08),
+            RoleAffinity(EconomicRole.HOUSEHOLDS, 1.45),
+            RoleAffinity(EconomicRole.LEARNED, 1.40),
+            RoleAffinity(EconomicRole.PROVISION, 1.05),
+            RoleAffinity(EconomicRole.MARKET, 0.35),
+            RoleAffinity(EconomicRole.WORKSHOPS, 0.10),
+            RoleAffinity(EconomicRole.FREIGHT, 0.08),
         ),
     ),
     SocialCharacterSpec(
@@ -626,12 +778,13 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
         ),
         industrial_weight=1.05,
         wealth_weight=0.95,
+        law_weight=0.35,
         use_mixing_weight=0.65,
         role_affinities=(
-            (EconomicRole.WORKSHOPS, 1.35),
-            (EconomicRole.MARKET, 1.25),
-            (EconomicRole.LEARNED, 1.15),
-            (EconomicRole.HOUSEHOLDS, 1.05),
+            RoleAffinity(EconomicRole.WORKSHOPS, 1.35),
+            RoleAffinity(EconomicRole.MARKET, 1.25),
+            RoleAffinity(EconomicRole.LEARNED, 1.15),
+            RoleAffinity(EconomicRole.HOUSEHOLDS, 1.05),
         ),
     ),
     SocialCharacterSpec(
@@ -646,7 +799,7 @@ SOCIAL_CHARACTERS: tuple[SocialCharacterSpec, ...] = (
         base_weight=0.20,
         preferred_orders=(CivicOrder.MERCHANT_COUNCIL, CivicOrder.DEMOCRACY),
         contact_weight=3.40,
-        arrivals_weight=1.00,
+        arrivals_weight=1.05,
         wetness_weight=0.50,
         hazard_weight=0.45,
         use_mixing_weight=0.45,
@@ -691,15 +844,11 @@ DEFAULT_TRAIT_FABRIC = TraitFabric()
 
 
 @dataclass(frozen=True, kw_only=True)
-class DistrictTraitSpec:
+class DistrictTraitSpec(Entry):
     """One authored distinguishing district trait with demand delta and continuous eligibility."""
 
     key: DistrictTrait
     """Serialized catalogue key for this district trait."""
-    name: str
-    """Human-readable district trait title."""
-    about: str
-    """What distinguishes a district bearing this trait."""
     delta: DemandDelta
     """Additive demand shift contributed by this trait."""
     fabric: TraitFabric = DEFAULT_TRAIT_FABRIC
@@ -712,6 +861,12 @@ class DistrictTraitSpec:
     """Contribution of Hallowed sanctity."""
     wetness_weight: float = 0.0
     """Contribution of flood/wetland exposure."""
+    spring_weight: float = 0.0
+    """Contribution of potable spring or aquifer proximity."""
+    scarp_weight: float = 0.0
+    """Contribution of elevated bluff or defensive rim exposure."""
+    prominence_weight: float = 0.0
+    """Contribution of elevated hilltop prominence."""
     aridity_weight: float = 0.0
     """Contribution of desert/arid climate."""
     fungal_weight: float = 0.0
@@ -738,28 +893,32 @@ class DistrictTraitSpec:
     def weight(self, ground: DistrictGround) -> float:
         """Score how strongly local ground, climate and magic evoke this trait."""
         site = ground.site
-        clim = ground.climate
-        if self.min_wetness > 0.0 and site.wetness < self.min_wetness:
+        if (
+            (self.min_wetness > 0.0 and site.wetness < self.min_wetness)
+            or (self.min_aridity > 0.0 and site.aridity < self.min_aridity)
+            or (self.min_fungal > 0.0 and site.fungal < self.min_fungal)
+        ):
             return 0.0
-        if self.min_aridity > 0.0 and clim.aridity < self.min_aridity:
-            return 0.0
-        if self.min_fungal > 0.0 and clim.fungal < self.min_fungal:
-            return 0.0
-        craft_signal = clim.craft_strength(self.craft) if self.craft is not None else 0.0
+        craft_signal = site.magic.strength(self.craft) if self.craft is not None else 0.0
         if self.craft is not None and craft_signal <= 0.0 and self.sanctity_weight <= 0.0:
+            return 0.0
+        if self.craft is Craft.HALLOWED and craft_signal <= 0.0 and site.sanctity <= 0.0:
             return 0.0
         score = (
             self.base_weight
             + CRAFT_TRAIT_SCALE * craft_signal
-            + self.sanctity_weight * clim.sanctity
+            + self.sanctity_weight * site.sanctity
             + self.wetness_weight * site.wetness
-            + self.aridity_weight * clim.aridity
-            + self.fungal_weight * clim.fungal
+            + self.spring_weight * site.spring
+            + self.scarp_weight * site.scarp
+            + self.prominence_weight * max(0.0, site.prominence)
+            + self.aridity_weight * site.aridity
+            + self.fungal_weight * site.fungal
             + self.fertility_weight * site.fertility
             + self.woodland_weight * site.woodland
-            + self.hazard_weight * site.hazard
+            + self.hazard_weight * max(site.hazard, site.danger)
             + self.wealth_weight * ground.economy.wealth
-            + self.contact_weight * ground.economy.contact
+            + self.contact_weight * max(ground.economy.contact, site.contact)
             + self.fortification_weight * ground.posture.fortification
         )
         return max(0.0, score)
@@ -847,6 +1006,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         about="Public fountain courts, bathhouses and shaded conduits fed by an unfailing aquifer.",
         delta=DemandDelta(green=0.16, civic=0.20),
         fabric=TraitFabric(garden_gap=0.08, standing_shift=0.06, courtyard_bias=0.16),
+        spring_weight=2.20,
         fertility_weight=0.55,
         aridity_weight=0.45,
     ),
@@ -860,6 +1020,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         ),
         wealth_weight=0.30,
         hazard_weight=0.55,
+        scarp_weight=0.35,
     ),
     DistrictTraitSpec(
         key=DistrictTrait.OLD_WALL,
@@ -868,6 +1029,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         delta=DemandDelta(permeability=-0.15, green=0.15, density=0.08),
         fabric=TraitFabric(density_shift=0.05, order_shift=0.08, courtyard_bias=0.10),
         fortification_weight=0.75,
+        scarp_weight=0.65,
     ),
     DistrictTraitSpec(
         key=DistrictTrait.RESIDENT,
@@ -877,6 +1039,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         fabric=TraitFabric(standing_shift=0.16, courtyard_bias=0.14),
         wealth_weight=0.55,
         contact_weight=0.45,
+        prominence_weight=0.55,
     ),
     DistrictTraitSpec(
         key=DistrictTrait.ROOKERY,
@@ -886,6 +1049,7 @@ DISTRICT_TRAITS: tuple[DistrictTraitSpec, ...] = (
         fabric=TraitFabric(density_shift=-0.04, garden_gap=0.16, occupancy_mult=0.90),
         woodland_weight=0.65,
         hazard_weight=0.75,
+        scarp_weight=0.55,
     ),
     DistrictTraitSpec(
         key=DistrictTrait.OASIS_CANAL,

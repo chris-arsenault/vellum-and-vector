@@ -1,11 +1,15 @@
 """Immutable M5 Urban products and O(1) ground samplers shared across urban phases."""
 
-from dataclasses import dataclass
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from math import exp, hypot, isfinite
 from math import pow as fpow
+from typing import override
 from uuid import UUID
 
+import numpy as np
 from shapely import Point
 
 from atlas.contracts import Record
@@ -29,10 +33,10 @@ from atlas.generation.copperhead.catalogues.urban.destinations import (
     DestinationKind,
 )
 from atlas.generation.copperhead.catalogues.urban.districts import (
-    ClimateMagicGround,
     DemandDelta,
     DistrictTrait,
     EconomicRole,
+    MagicTrace,
     SiteGround,
     SocialCharacter,
     district_trait_spec,
@@ -68,6 +72,11 @@ MIN_DEMAND_DENSITY = 0.08
 MIN_DEMAND_PERMEABILITY = 0.05
 MIN_WIND_SPEED = 1e-9
 APPROACH_DECAY_M = 450.0
+SEA_REACH_DECAY_M = 180.0
+RIVER_REACH_DECAY_M = 240.0
+SPRING_REACH_DECAY_M = 110.0
+CASCADE_REACH_DECAY_M = 140.0
+FLOW_HALF_SATURATION = 45.0
 
 
 def _bilinear(grid: Grid, field: Field, xy: XY) -> float:
@@ -166,34 +175,17 @@ class DistrictMix:
         return total
 
 
-@dataclass(frozen=True)
-class DemandSite:
-    """Local climate and ecology values modulating urban density and garden demand."""
-
-    aridity: float = 0.25
-    mean_temp_c: float = 14.0
-    wetness: float = 0.10
-    woodland: float = 0.20
-    fertility: float = 0.50
-
-    def compactness(self) -> float:
-        """Climate-driven compactness pull in cold or arid countries [0, 1]."""
-        cold = unit((COLD_COMPACT_BASE_C - self.mean_temp_c) / COLD_COMPACT_SPAN_C)
-        arid = unit((self.aridity - ARID_COMPACT_BASE) / ARID_COMPACT_SPAN)
-        return max(cold, arid)
-
-    def green_multiplier(self) -> float:
-        """Climate appetite multiplier for open garden and common ground."""
-        cold = unit((COLD_COMPACT_BASE_C - self.mean_temp_c) / COLD_COMPACT_SPAN_C)
-        arid = unit((self.aridity - ARID_COMPACT_BASE) / ARID_COMPACT_SPAN)
-        return min(1.15, max(0.25, 1.0 - 0.55 * arid - 0.35 * cold))
-
-    def verdancy(self) -> float:
-        """Lush valley growth signal [0, 1] from fertile soil, woodland canopy and low aridity."""
-        fertile = unit((self.fertility - 0.50) / 0.40)
-        canopy = unit((self.woodland - 0.15) / 0.55)
-        humid = unit(1.0 - self.aridity)
-        return fertile * (0.45 + 0.55 * canopy) * humid * self.green_multiplier()
+def _site_climate_pulls(site: SiteGround) -> tuple[float, float, float]:
+    """Return `(compactness, green_multiplier, verdancy)` derived directly from `SiteGround`."""
+    cold = unit((COLD_COMPACT_BASE_C - site.warmth_c) / COLD_COMPACT_SPAN_C)
+    arid = unit((site.aridity - ARID_COMPACT_BASE) / ARID_COMPACT_SPAN)
+    compactness = max(cold, arid)
+    green_mult = min(1.15, max(0.25, 1.0 - 0.55 * arid - 0.35 * cold))
+    fertile = unit((site.fertility - 0.50) / 0.40)
+    canopy = unit((site.woodland - 0.15) / 0.55)
+    humid = unit(1.0 - site.aridity)
+    verdancy = fertile * (0.45 + 0.55 * canopy) * humid * green_mult
+    return compactness, green_mult, verdancy
 
 
 @dataclass(frozen=True)
@@ -209,7 +201,7 @@ class Demand:
     density: float = 0.5
     permeability: float = 0.5
 
-    def with_delta(self, delta: DemandDelta) -> "Demand":
+    def with_delta(self, delta: DemandDelta) -> Demand:
         """Return a new Demand shifted by `delta`."""
         return Demand(
             housing=self.housing + delta.housing,
@@ -227,12 +219,12 @@ class Demand:
         cls,
         mix: DistrictMix,
         charter: CityCharter,
-        site: DemandSite,
+        site: SiteGround,
         controls: CityProgramControls,
-    ) -> "Demand":
-        """Compose baseline district demand from role, character, traits, charter and climate."""
+    ) -> Demand:
+        """Compose baseline district demand from role, character, traits, charter and `SiteGround`."""
         effective_mix = unit(0.65 * controls.use_mix + 0.35 * charter.posture.use_mixing)
-        verdant = site.verdancy()
+        compactness, green_mult, verdant = _site_climate_pulls(site)
         base = cls(
             housing=0.25 + 0.25 * effective_mix,
             work=0.10 * effective_mix,
@@ -240,14 +232,11 @@ class Demand:
             civic=0.08,
             green=0.10,
             access=0.35,
-            density=(
-                controls.density + 0.08 * site.compactness() - 0.12 * site.wetness - 0.10 * verdant
-            ),
+            density=(controls.density + 0.08 * compactness - 0.12 * site.wetness - 0.10 * verdant),
             permeability=0.55,
         ).with_delta(mix.total_delta())
         civic_bonus = 0.06 if charter.has_craft() else 0.0
         work_bonus = 0.04 if charter.has_craft() else 0.0
-        green_mult = site.green_multiplier()
         green_raw = (
             base.green * green_mult * controls.green_share
             + 0.12 * site.woodland * green_mult
@@ -265,7 +254,7 @@ class Demand:
             permeability=min(1.0, max(MIN_DEMAND_PERMEABILITY, base.permeability)),
         )
 
-    def at_site(self, frontage: float, built: float, wet: float, grade: float) -> "Demand":
+    def at_site(self, frontage: float, built: float, wet: float, grade: float) -> Demand:
         """Modulate demand at a specific tract by frontage access, built cover, wetness and slope."""
         dry = (1.0 - unit(wet)) / (1.0 + 3.0 * abs(grade))
         access_mod = 0.2 + 0.8 * unit(frontage)
@@ -388,6 +377,13 @@ class CityTerrain:
     ice_thickness_m: Field | None = None
     glacier_regime: GlacierRegime = GlacierRegime.NONE
     storm_exposure: Field | None = None
+    river_distance_m: Field | None = None
+    navigable_water_distance_m: Field | None = None
+    river_power: Field | None = None
+    mill_head: Field | None = None
+    prominence: Field | None = None
+    scarp: Field | None = None
+    downstream: Field | None = None
 
     @property
     def step_m(self) -> float:
@@ -429,6 +425,68 @@ class CityTerrain:
             else 0.0
         )
 
+    def river_distance(self, xy: XY) -> float:
+        """Bilinear distance (m) to nearest perennial river at `xy`."""
+        field = (
+            self.river_distance_m if self.river_distance_m is not None else self.water_distance_m
+        )
+        return _bilinear(self.grid, field, xy)
+
+    def navigable_water_distance(self, xy: XY) -> float:
+        """Bilinear distance (m) to boat-navigable sea, lake, canal or wide river at `xy`."""
+        field = (
+            self.navigable_water_distance_m
+            if self.navigable_water_distance_m is not None
+            else self.ocean_distance_m
+        )
+        return _bilinear(self.grid, field, xy)
+
+    def sample_river_power(self, xy: XY) -> float:
+        """Bilinear perennial river discharge capacity [0, 1] at `xy`."""
+        return _bilinear(self.grid, self.river_power, xy) if self.river_power is not None else 0.0
+
+    def sample_mill_head(self, xy: XY) -> float:
+        """Bilinear river/cascade waterpower head [0, 1] at `xy`."""
+        return _bilinear(self.grid, self.mill_head, xy) if self.mill_head is not None else 0.0
+
+    def sample_prominence(self, xy: XY) -> float:
+        """Bilinear relative elevation prominence [-1, 1] within the settlement window."""
+        return _bilinear(self.grid, self.prominence, xy) if self.prominence is not None else 0.0
+
+    def sample_scarp(self, xy: XY) -> float:
+        """Bilinear bluff/scarp defensive rim exposure [0, 1] at `xy`."""
+        return _bilinear(self.grid, self.scarp, xy) if self.scarp is not None else 0.0
+
+    def sample_downstream(self, xy: XY) -> float:
+        """Bilinear drainage position [-1, 1] (-1 upstream intake to +1 downstream outfall)."""
+        return _bilinear(self.grid, self.downstream, xy) if self.downstream is not None else 0.0
+
+    def with_heights(self, height: Field) -> CityTerrain:
+        """Return a copy with graded elevation `height` matching `self.grid`."""
+        expected = (len(self.grid.y), len(self.grid.x))
+        if height.shape != expected:
+            return self
+        return replace(self, height=height)
+
+    def with_carved_water(self, in_carved: Mask, carved_distance_m: Field) -> CityTerrain:
+        """Return a copy incorporating newly carved navigable canal/harbor basins."""
+        expected = (len(self.grid.y), len(self.grid.x))
+        if in_carved.shape != expected or carved_distance_m.shape != expected:
+            return self
+        nav_dist = (
+            np.minimum(self.navigable_water_distance_m, carved_distance_m)
+            if self.navigable_water_distance_m is not None
+            else carved_distance_m
+        )
+        return replace(
+            self,
+            dry_mask=np.asarray(self.dry_mask & ~in_carved, dtype=bool),
+            water_distance_m=np.asarray(
+                np.minimum(self.water_distance_m, carved_distance_m), dtype=np.float64
+            ),
+            navigable_water_distance_m=np.asarray(nav_dist, dtype=np.float64),
+        )
+
 
 @dataclass(frozen=True)
 class CityEnvironment:
@@ -443,6 +501,9 @@ class CityEnvironment:
     mean_temp_c: Field
     wind_xy: XY
     fungal: Field | None = None
+    stone: Field | None = None
+    clay: Field | None = None
+    metal: Field | None = None
 
     def sample_fertility(self, xy: XY) -> float:
         """Bilinear soil fertility [0, 1] at `xy`."""
@@ -472,15 +533,17 @@ class CityEnvironment:
         """Bilinear giant-mushroom canopy strength [0, 1] at `xy`, or zero when absent."""
         return _bilinear(self.grid, self.fungal, xy) if self.fungal is not None else 0.0
 
-    def demand_site(self, xy: XY) -> DemandSite:
-        """Sample all climate and ecological inputs needed by `Demand.compose`."""
-        return DemandSite(
-            aridity=self.sample_aridity(xy),
-            mean_temp_c=self.sample_temp_c(xy),
-            wetness=self.sample_wetness(xy),
-            woodland=self.sample_woodland(xy),
-            fertility=self.sample_fertility(xy),
-        )
+    def sample_stone(self, xy: XY) -> float:
+        """Bilinear workable building stone and durable bedrock [0, 1] at `xy`."""
+        return _bilinear(self.grid, self.stone, xy) if self.stone is not None else 0.30
+
+    def sample_clay(self, xy: XY) -> float:
+        """Bilinear brick and pottery clay availability [0, 1] at `xy`."""
+        return _bilinear(self.grid, self.clay, xy) if self.clay is not None else 0.25
+
+    def sample_metal(self, xy: XY) -> float:
+        """Bilinear exposed metal/mineral ore proximity [0, 1] at `xy`."""
+        return _bilinear(self.grid, self.metal, xy) if self.metal is not None else 0.0
 
     def wind_alignment(self, origin: XY, point: XY) -> float:
         """Cosine alignment [-1, 1] of `point - origin` along prevailing wind (`+1` downwind)."""
@@ -506,6 +569,9 @@ class CityCivicFields:
     craft_fields: tuple[tuple[Craft, Field], ...] = ()
     ley_axis_rad: Field | None = None
     pressure_flux_xy: tuple[Field, Field] | None = None
+    contact: Field | None = None
+    bazaar_industrial: Field | None = None
+    bazaar_food: Field | None = None
 
     def road_distance(self, xy: XY) -> float:
         """Bilinear distance (m) to nearest incoming regional road at `xy`."""
@@ -549,6 +615,22 @@ class CityCivicFields:
             return (0.0, 0.0)
         fx, fy = self.pressure_flux_xy
         return (_bilinear(self.grid, fx, xy), _bilinear(self.grid, fy, xy))
+
+    def contact_at(self, xy: XY) -> float:
+        """Bilinear Civilization traveller contact and roadside custom [0, 1] at `xy`."""
+        return _bilinear(self.grid, self.contact, xy) if self.contact is not None else 0.25
+
+    def bazaar_industrial_at(self, xy: XY) -> float:
+        """Bilinear merchant demand [0, 1] for ore, timber, stone and craft goods at `xy`."""
+        return (
+            _bilinear(self.grid, self.bazaar_industrial, xy)
+            if self.bazaar_industrial is not None
+            else 0.30
+        )
+
+    def bazaar_food_at(self, xy: XY) -> float:
+        """Bilinear merchant demand [0, 1] for grain, fish, salt and provisions at `xy`."""
+        return _bilinear(self.grid, self.bazaar_food, xy) if self.bazaar_food is not None else 0.35
 
 
 @dataclass(frozen=True)
@@ -609,7 +691,93 @@ class CityWonder:
         return exp(-((dist / self.influence_m) ** 2))
 
 
-@dataclass(frozen=True)
+def _field_eq(left: Field | None, right: Field | None) -> bool:
+    if left is None or right is None:
+        return left is right
+    return left.shape == right.shape and np.array_equal(left, right, equal_nan=True)
+
+
+def _grid_eq(left: Grid, right: Grid) -> bool:
+    return left.step == right.step and _field_eq(left.x, right.x) and _field_eq(left.y, right.y)
+
+
+def _terrain_eq(left: CityTerrain, right: CityTerrain) -> bool:
+    if not _grid_eq(left.grid, right.grid) or left.glacier_regime is not right.glacier_regime:
+        return False
+    if left.dry_mask.shape != right.dry_mask.shape or not np.array_equal(
+        left.dry_mask, right.dry_mask
+    ):
+        return False
+    pairs: tuple[tuple[Field | None, Field | None], ...] = (
+        (left.height, right.height),
+        (left.slope, right.slope),
+        (left.water_distance_m, right.water_distance_m),
+        (left.ocean_distance_m, right.ocean_distance_m),
+        (left.ice_thickness_m, right.ice_thickness_m),
+        (left.storm_exposure, right.storm_exposure),
+        (left.river_distance_m, right.river_distance_m),
+        (left.navigable_water_distance_m, right.navigable_water_distance_m),
+        (left.river_power, right.river_power),
+        (left.mill_head, right.mill_head),
+        (left.prominence, right.prominence),
+        (left.scarp, right.scarp),
+        (left.downstream, right.downstream),
+    )
+    return all(_field_eq(a, b) for a, b in pairs)
+
+
+def _env_eq(left: CityEnvironment, right: CityEnvironment) -> bool:
+    if not _grid_eq(left.grid, right.grid) or left.wind_xy != right.wind_xy:
+        return False
+    pairs: tuple[tuple[Field | None, Field | None], ...] = (
+        (left.fertility, right.fertility),
+        (left.wetness, right.wetness),
+        (left.woodland, right.woodland),
+        (left.hazard, right.hazard),
+        (left.aridity, right.aridity),
+        (left.mean_temp_c, right.mean_temp_c),
+        (left.fungal, right.fungal),
+        (left.stone, right.stone),
+        (left.clay, right.clay),
+        (left.metal, right.metal),
+    )
+    return all(_field_eq(a, b) for a, b in pairs)
+
+
+def _civic_eq(left: CityCivicFields, right: CityCivicFields) -> bool:
+    if not _grid_eq(left.grid, right.grid) or len(left.craft_fields) != len(right.craft_fields):
+        return False
+    if any(
+        ca is not cb or not _field_eq(fa, fb)
+        for (ca, fa), (cb, fb) in zip(left.craft_fields, right.craft_fields, strict=True)
+    ):
+        return False
+    if (left.pressure_flux_xy is None) != (right.pressure_flux_xy is None):
+        return False
+    if (
+        left.pressure_flux_xy is not None
+        and right.pressure_flux_xy is not None
+        and (
+            not _field_eq(left.pressure_flux_xy[0], right.pressure_flux_xy[0])
+            or not _field_eq(left.pressure_flux_xy[1], right.pressure_flux_xy[1])
+        )
+    ):
+        return False
+    pairs: tuple[tuple[Field | None, Field | None], ...] = (
+        (left.road_distance_m, right.road_distance_m),
+        (left.flow, right.flow),
+        (left.law, right.law),
+        (left.danger, right.danger),
+        (left.sanctity, right.sanctity),
+        (left.ley_axis_rad, right.ley_axis_rad),
+        (left.contact, right.contact),
+        (left.bazaar_industrial, right.bazaar_industrial),
+        (left.bazaar_food, right.bazaar_food),
+    )
+    return all(_field_eq(a, b) for a, b in pairs)
+
+
+@dataclass(frozen=True, eq=False)
 class CityGround:
     """Pre-sampled physical, ecological, civic and approach context for one city.
 
@@ -631,6 +799,50 @@ class CityGround:
     cascade_points: tuple[XY, ...] = ()
     meltwater_points: tuple[XY, ...] = ()
     wonders: tuple[CityWonder, ...] = ()
+
+    @override
+    def __hash__(self) -> int:
+        msg = "unhashable type: 'CityGround'"
+        raise TypeError(msg)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, CityGround):
+            return NotImplemented
+        scalar_left = (
+            self.settlement_id,
+            self.approaches,
+            self.water_polygons,
+            self.neighbor_exclusions,
+            self.selection_bounds,
+            self.encounters,
+            self.hard_exclusions,
+            self.preserved_groves,
+            self.spring_points,
+            self.cascade_points,
+            self.meltwater_points,
+            self.wonders,
+        )
+        scalar_right = (
+            other.settlement_id,
+            other.approaches,
+            other.water_polygons,
+            other.neighbor_exclusions,
+            other.selection_bounds,
+            other.encounters,
+            other.hard_exclusions,
+            other.preserved_groves,
+            other.spring_points,
+            other.cascade_points,
+            other.meltwater_points,
+            other.wonders,
+        )
+        return (
+            scalar_left == scalar_right
+            and _terrain_eq(self.terrain, other.terrain)
+            and _env_eq(self.environment, other.environment)
+            and _civic_eq(self.civic, other.civic)
+        )
 
     @property
     def grid(self) -> Grid:
@@ -662,6 +874,18 @@ class CityGround:
 
     def ocean_distance(self, xy: XY) -> float:
         return self.terrain.ocean_distance(xy)
+
+    def river_distance(self, xy: XY) -> float:
+        return self.terrain.river_distance(xy)
+
+    def navigable_water_distance(self, xy: XY) -> float:
+        return self.terrain.navigable_water_distance(xy)
+
+    def sample_prominence(self, xy: XY) -> float:
+        return self.terrain.sample_prominence(xy)
+
+    def sample_mill_head(self, xy: XY) -> float:
+        return self.terrain.sample_mill_head(xy)
 
     def sample_ice_thickness(self, xy: XY) -> float:
         return self.terrain.sample_ice_thickness(xy)
@@ -733,25 +957,33 @@ class CityGround:
         """True when at least one site encounter anchors city walls naturally."""
         return any(item.anchors_walls for item in self.encounters)
 
-    def demand_site(self, xy: XY) -> DemandSite:
-        return self.environment.demand_site(xy)
-
     def wind_alignment(self, origin: XY, point: XY) -> float:
         return self.environment.wind_alignment(origin, point)
 
-    def climate_magic(self, xy: XY) -> ClimateMagicGround:
-        """Sample climate extremes, sanctity, fungal cover and magical crafts at `xy`."""
-        return ClimateMagicGround(
-            aridity=self.sample_aridity(xy),
-            sanctity=self.sanctity_at(xy),
-            fungal=self.sample_fungal(xy),
-            crafts=self.craft_strengths_at(xy),
-        )
+    def with_heights(self, height: Field) -> CityGround:
+        """Return a copy with updated feathered-graded terrain elevations."""
+        return replace(self, terrain=self.terrain.with_heights(height))
 
-    def site_ground(self, point: XY, core: XY) -> SiteGround:
-        """Assemble local district site exposure at `point` relative to `core`."""
+    def with_carved_water(self, in_carved: Mask, carved_distance_m: Field) -> CityGround:
+        """Return a copy incorporating newly carved navigable canal/harbor basins."""
+        return replace(self, terrain=self.terrain.with_carved_water(in_carved, carved_distance_m))
+
+    def site_ground(self, point: XY, core: XY | None = None) -> SiteGround:
+        """Assemble unified M1-M4 terrain, hydrology, earth, magic and civilization ground at `point`."""
+        ref_core: XY = (
+            core
+            if core is not None
+            else (
+                0.5 * (float(self.grid.x.item(0)) + float(self.grid.x.item(-1))),
+                0.5 * (float(self.grid.y.item(0)) + float(self.grid.y.item(-1))),
+            )
+        )
         road_dist = self.road_distance(point)
-        arrivals = 1.0 / (1.0 + max(0.0, road_dist) / APPROACH_DECAY_M)
+        road_pull = 1.0 / (1.0 + max(0.0, road_dist) / APPROACH_DECAY_M)
+        raw_flow = max(0.0, self.flow_at(point))
+        flow_norm = raw_flow / (raw_flow + FLOW_HALF_SATURATION)
+        arrivals = unit(max(road_pull, 0.75 * flow_norm))
+
         point_geom = Point(point[0], point[1])
         encounter_hazard = max(
             (
@@ -761,16 +993,76 @@ class CityGround:
             ),
             default=0.0,
         )
-        hazard = max(self.environment.sample_hazard(point), self.danger_at(point), encounter_hazard)
+        danger = unit(self.danger_at(point))
+        hazard = unit(max(self.environment.sample_hazard(point), danger, encounter_hazard))
         dry_bonus = 0.0 if self.is_dry(point) else 0.5
         wetness = unit(max(self.environment.sample_wetness(point), dry_bonus))
+
+        ocean_d = max(0.0, self.ocean_distance(point))
+        storm = unit(self.sample_storm_exposure(point))
+        sea = unit(exp(-ocean_d / SEA_REACH_DECAY_M) * (1.0 - 0.35 * storm))
+
+        river_d = max(0.0, self.river_distance(point))
+        river_reach = exp(-river_d / RIVER_REACH_DECAY_M)
+        river = (
+            unit((0.45 + 0.55 * self.terrain.sample_river_power(point)) * river_reach)
+            if self.terrain.river_power is not None
+            else unit(river_reach)
+        )
+
+        spring = (
+            unit(
+                max(
+                    exp(-hypot(point[0] - sx, point[1] - sy) / SPRING_REACH_DECAY_M)
+                    for sx, sy in self.spring_points
+                )
+            )
+            if self.spring_points
+            else 0.0
+        )
+        cascade_head = (
+            max(
+                exp(-hypot(point[0] - cx, point[1] - cy) / CASCADE_REACH_DECAY_M)
+                for cx, cy in self.cascade_points
+            )
+            if self.cascade_points
+            else 0.0
+        )
+        mill_head = unit(max(self.sample_mill_head(point), 0.85 * cascade_head))
+
+        sanctity = unit(self.sanctity_at(point))
+        craft_pairs = self.craft_strengths_at(point)
+        magic = MagicTrace.from_pairs((*craft_pairs, (Craft.HALLOWED, sanctity)))
+
         return SiteGround(
-            arrivals=arrivals,
-            wind_alignment=self.wind_alignment(core, point),
+            prominence=max(-1.0, min(1.0, self.sample_prominence(point))),
+            slope=max(0.0, self.sample_slope(point)),
+            scarp=unit(self.terrain.sample_scarp(point)),
+            wind_alignment=self.wind_alignment(ref_core, point),
+            sea=sea,
+            river=river,
+            mill_head=mill_head,
+            downstream=max(-1.0, min(1.0, self.terrain.sample_downstream(point))),
+            spring=spring,
             wetness=wetness,
-            fertility=self.environment.sample_fertility(point),
-            woodland=self.environment.sample_woodland(point),
-            hazard=unit(hazard),
+            fertility=unit(self.environment.sample_fertility(point)),
+            woodland=unit(self.environment.sample_woodland(point)),
+            fungal=unit(self.sample_fungal(point)),
+            stone=unit(self.environment.sample_stone(point)),
+            clay=unit(self.environment.sample_clay(point)),
+            metal=unit(self.environment.sample_metal(point)),
+            aridity=unit(self.sample_aridity(point)),
+            warmth_c=self.sample_temp_c(point),
+            sanctity=sanctity,
+            magic=magic,
+            hazard=hazard,
+            arrivals=arrivals,
+            flow=unit(flow_norm),
+            law=unit(self.law_at(point)),
+            danger=danger,
+            contact=unit(self.civic.contact_at(point)),
+            bazaar_industrial=unit(self.civic.bazaar_industrial_at(point)),
+            bazaar_food=unit(self.civic.bazaar_food_at(point)),
         )
 
 
@@ -1094,7 +1386,8 @@ class CityLayout:
         return tuple(
             work.geometry
             for work in self.works
-            if work.kind is WorkKind.PARK and _geometry_primarily_within(work.geometry, shape)
+            if work.kind is WorkKind.PARK
+            and _geometry_primarily_within(work.geometry, shape, area_share=0.85)
         )
 
     def summary_of(self, settlement_id: UUID) -> Record:

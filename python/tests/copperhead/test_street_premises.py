@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from math import cos, hypot, pi, sin, sqrt
 from time import perf_counter
@@ -32,9 +33,13 @@ from atlas.generation.copperhead.catalogues.street.premises import (
     RoofComposition,
     premises_spec,
 )
+from atlas.generation.copperhead.catalogues.street.site import (
+    ParcelFrontage,
+    ParcelSite,
+    ParcelWard,
+)
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind
 from atlas.generation.copperhead.catalogues.street.trades import (
-    TradeSite,
     TradeSpecialty,
     trade_spec,
 )
@@ -45,6 +50,7 @@ from atlas.generation.copperhead.catalogues.urban.destinations import (
 )
 from atlas.generation.copperhead.catalogues.urban.districts import (
     EconomicRole,
+    SiteGround,
     SocialCharacter,
 )
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
@@ -67,7 +73,7 @@ from atlas.generation.copperhead.processes.street.ground import (
 )
 from atlas.generation.copperhead.processes.street.holdings import generate_holdings
 from atlas.generation.copperhead.processes.street.precincts import build_monument_precincts
-from atlas.generation.copperhead.processes.street.premises import PremisesContext, generate_premises
+from atlas.generation.copperhead.processes.street.premises import generate_premises
 from atlas.generation.copperhead.processes.street.siting import (
     GRADE_FOUNDATION_SLOPE,
     MAX_BUILDING_SLOPE,
@@ -97,12 +103,17 @@ from atlas.generation.copperhead.products.street import (
     StreetLink,
 )
 from atlas.generation.copperhead.products.urban import (
+    CityCivicFields,
     CityDestination,
+    CityEnvironment,
+    CityGround,
+    CityTerrain,
     CityWonder,
     CityWork,
     Demand,
     WorkKind,
 )
+from atlas.generation.copperhead.scale import Bounds
 from atlas.generation.copperhead.spatial import Geometry, coords
 
 SEED = 42061
@@ -114,6 +125,57 @@ def _flat_height(_xy: XY) -> float:
 
 def _clear_woodland(_xy: XY) -> float:
     return 0.1
+
+
+def _synth_ground(
+    *,
+    height_fn: Callable[[XY], float] = _flat_height,
+    woodland_fn: Callable[[XY], float] = _clear_woodland,
+    wonders: tuple[CityWonder, ...] = (),
+    bounds: Bounds = (-400.0, -400.0, 900.0, 900.0),
+) -> CityGround:
+    grid = Grid.cover(bounds, 10.0)
+    xs = [float(x) for x in grid.x]
+    ys = [float(y) for y in grid.y]
+    shape = (len(ys), len(xs))
+    heights = np.array([[height_fn((x, y)) for x in xs] for y in ys], dtype=np.float64)
+    woods = np.array([[woodland_fn((x, y)) for x in xs] for y in ys], dtype=np.float64)
+    zeros = np.zeros(shape, dtype=np.float64)
+    far = np.full(shape, 999.0, dtype=np.float64)
+    terrain = CityTerrain(
+        grid=grid,
+        height=np.asarray(heights, dtype=np.float64),
+        slope=zeros,
+        dry_mask=np.ones(shape, dtype=bool),
+        water_distance_m=far,
+        ocean_distance_m=far,
+    )
+    env = CityEnvironment(
+        grid=grid,
+        fertility=np.full(shape, 0.5, dtype=np.float64),
+        wetness=zeros,
+        woodland=np.asarray(woods, dtype=np.float64),
+        hazard=zeros,
+        aridity=np.full(shape, 0.3, dtype=np.float64),
+        mean_temp_c=np.full(shape, 14.0, dtype=np.float64),
+        wind_xy=(1.0, 0.0),
+    )
+    civic = CityCivicFields(
+        grid=grid,
+        road_distance_m=np.full(shape, 25.0, dtype=np.float64),
+        flow=np.full(shape, 0.35, dtype=np.float64),
+        law=np.full(shape, 0.65, dtype=np.float64),
+        danger=np.full(shape, 0.15, dtype=np.float64),
+        sanctity=zeros,
+    )
+    return CityGround(
+        settlement_id=identity(SEED, "synth-ground"),
+        terrain=terrain,
+        environment=env,
+        civic=civic,
+        selection_bounds=bounds,
+        wonders=wonders,
+    )
 
 
 def _rect(x0: float, y0: float, x1: float, y1: float) -> Polygon:
@@ -283,7 +345,6 @@ def test_dense_urban_occupancy_and_strict_roof_containment() -> None:
         Holdings(lots=tuple(lots)),
         PremisesControls(),
         SEED,
-        context=PremisesContext(height_fn=_flat_height, woodland_fn=_clear_woodland),
     )
 
     lots_by_id = {lot.id: lot for lot in lots}
@@ -328,8 +389,10 @@ def test_street_fields_one_hop_propagation_and_directional_nuisance() -> None:
     )
     fields.record(l0.id, jeweler_choice, segregation=0.80)
 
-    assert dict(fields.street_trades(l0.id))[TradeSpecialty.JEWELER] == 1.0
-    assert dict(fields.street_trades(l1.id))[TradeSpecialty.JEWELER] == 0.35
+    trades_l0 = {item.trade: item.peers for item in fields.street_trades(l0.id)}
+    trades_l1 = {item.trade: item.peers for item in fields.street_trades(l1.id)}
+    assert trades_l0[TradeSpecialty.JEWELER] == 1.0
+    assert trades_l1[TradeSpecialty.JEWELER] == 0.35
     assert fields.street_trades(l2.id) == ()
     assert fields.local_standing(l0.id, 0.50, 0.80) > fields.local_standing(l1.id, 0.50, 0.80)
     assert fields.local_standing(l1.id, 0.50, 0.80) > fields.local_standing(l2.id, 0.50, 0.80)
@@ -366,21 +429,27 @@ def test_street_fields_one_hop_propagation_and_directional_nuisance() -> None:
 
     smith = trade_spec(TradeSpecialty.SMITH)
     tanner = trade_spec(TradeSpecialty.TANNER)
-    dw_site = TradeSite(allowed=(Occupation.WORKSHOP,), standing=0.45, downwind=exp_dw.downwind)
-    uw_site = TradeSite(allowed=(Occupation.WORKSHOP,), standing=0.45, downwind=exp_uw.downwind)
+    dw_site = ParcelSite(
+        ground=SiteGround(wind_alignment=exp_dw.downwind),
+        frontage=ParcelFrontage(lot_standing=0.45, local_standing=0.45),
+        ward=ParcelWard(allowed_occupations=(Occupation.WORKSHOP,)),
+    )
+    uw_site = ParcelSite(
+        ground=SiteGround(wind_alignment=exp_uw.downwind),
+        frontage=ParcelFrontage(lot_standing=0.45, local_standing=0.45),
+        ward=ParcelWard(allowed_occupations=(Occupation.WORKSHOP,)),
+    )
     assert smith.site_weight(dw_site) > smith.site_weight(uw_site) * 1.8
 
-    ds_low = TradeSite(
-        allowed=(Occupation.WORKSHOP,),
-        standing=0.25,
-        standing_segregation=0.80,
-        downstream=exp_ds.downstream,
+    ds_low = ParcelSite(
+        ground=SiteGround(downstream=exp_ds.downstream),
+        frontage=ParcelFrontage(lot_standing=0.25, local_standing=0.25),
+        ward=ParcelWard(allowed_occupations=(Occupation.WORKSHOP,), standing_segregation=0.80),
     )
-    us_high = TradeSite(
-        allowed=(Occupation.WORKSHOP,),
-        standing=0.82,
-        standing_segregation=0.80,
-        downstream=exp_us.downstream,
+    us_high = ParcelSite(
+        ground=SiteGround(downstream=exp_us.downstream),
+        frontage=ParcelFrontage(lot_standing=0.82, local_standing=0.82),
+        ward=ParcelWard(allowed_occupations=(Occupation.WORKSHOP,), standing_segregation=0.80),
     )
     assert tanner.site_weight(ds_low) > tanner.site_weight(us_high) * 3.0
 
@@ -554,13 +623,16 @@ def test_farmstead_outbuilding_and_always_on_foundations_and_slope_rejection() -
         )
         for i in range(4)
     )
-    network = AccessNetwork(links=(link,), areas=(area_ctx,))
+    network = AccessNetwork(
+        links=(link,),
+        areas=(area_ctx,),
+        ground=_synth_ground(height_fn=terrain_height, woodland_fn=dense_woods),
+    )
     result = generate_premises(
         network,
         Holdings(lots=(*farm_lots, cliff_lot)),
         PremisesControls(),
         SEED,
-        context=PremisesContext(height_fn=terrain_height, woodland_fn=dense_woods),
     )
 
     assert all(b.lot_id != cliff_lot.id for b in result.buildings)
@@ -615,12 +687,10 @@ def test_monument_precincts_standing_construction_and_ruined() -> None:
             destination_id=wid,
         )
         blds, _ = build_monument_precincts(
-            network,
-            PremisesContext(
-                height_fn=_flat_height,
-                woodland_fn=_clear_woodland,
+            replace(
+                network,
+                ground=_synth_ground(wonders=(wonder,)),
                 monument_works=(work,),
-                wonders=(wonder,),
             ),
             SEED,
         )
@@ -674,13 +744,7 @@ def test_monument_precincts_standing_construction_and_ruined() -> None:
         destination_id=dest_id,
     )
     major_blds, _ = build_monument_precincts(
-        network,
-        PremisesContext(
-            height_fn=_flat_height,
-            woodland_fn=_clear_woodland,
-            monument_works=(res_work,),
-            major_destinations=(dest,),
-        ),
+        replace(network, monument_works=(res_work,), destinations=(dest,)),
         SEED,
     )
     assert len(major_blds) >= 3
@@ -726,7 +790,6 @@ def test_mixed_use_capacity_hamlet_pacing_and_cultural_names() -> None:
         Holdings(lots=hamlet_lots),
         PremisesControls(),
         SEED,
-        context=PremisesContext(height_fn=_flat_height, woodland_fn=_clear_woodland),
     )
     assert 1 <= len(hamlet_premises.buildings) <= tiny_hamlet.population
 
@@ -751,7 +814,6 @@ def test_mixed_use_capacity_hamlet_pacing_and_cultural_names() -> None:
         Holdings(lots=named_lots),
         PremisesControls(),
         SEED,
-        context=PremisesContext(height_fn=_flat_height, woodland_fn=_clear_woodland),
     )
     civic_blds = [b for b in named_res.buildings if b.occupation is Occupation.INSTITUTION]
     house_blds = [b for b in named_res.buildings if b.occupation is Occupation.HOUSE]
@@ -995,12 +1057,10 @@ def test_non_convex_m5_monuments_and_annular_ring_have_main_and_zero_overlaps() 
                 destination_id=wid,
             )
             blds, _ = build_monument_precincts(
-                network,
-                PremisesContext(
-                    height_fn=_flat_height,
-                    woodland_fn=_clear_woodland,
+                replace(
+                    network,
+                    ground=_synth_ground(wonders=(wonder,)),
                     monument_works=(work,),
-                    wonders=(wonder,),
                 ),
                 SEED,
             )
@@ -1037,16 +1097,14 @@ def test_precinct_through_generate_premises_addressing_and_east_west_orientation
         destination_id=wid,
     )
     res = generate_premises(
-        network,
+        replace(
+            network,
+            ground=_synth_ground(wonders=(wonder,)),
+            monument_works=(work,),
+        ),
         Holdings(),
         PremisesControls(),
         SEED,
-        context=PremisesContext(
-            height_fn=_flat_height,
-            woodland_fn=_clear_woodland,
-            monument_works=(work,),
-            wonders=(wonder,),
-        ),
     )
 
     assert len(res.buildings) >= 4
@@ -1205,7 +1263,6 @@ def test_multipolygon_site_grade_t_junction_addressing_and_zero_pop() -> None:
         Holdings(lots=(ghost_lot,)),
         PremisesControls(),
         SEED,
-        context=PremisesContext(height_fn=_flat_height, woodland_fn=_clear_woodland),
     )
     assert len(ghost_res.buildings) == 1
     assert ghost_res.buildings[0].occupants == 0
@@ -1239,12 +1296,10 @@ def test_large_wonder_precinct_builds_unified_monumental_ensemble_with_open_cour
             destination_id=wid,
         )
         blds, _ = build_monument_precincts(
-            network,
-            PremisesContext(
-                height_fn=_flat_height,
-                woodland_fn=_clear_woodland,
+            replace(
+                network,
+                ground=_synth_ground(wonders=(wonder,)),
                 monument_works=(work,),
-                wonders=(wonder,),
             ),
             SEED,
         )
@@ -1510,7 +1565,6 @@ def test_dense_urban_trapezoidal_block_coverage_and_200_lot_performance() -> Non
         Holdings(lots=tuple(lots)),
         PremisesControls(),
         SEED,
-        context=PremisesContext(height_fn=_flat_height, woodland_fn=_clear_woodland),
     )
     elapsed_s = perf_counter() - t0
     assert elapsed_s < 2.0, f"200-lot synthetic district took {elapsed_s:.3f}s"
@@ -1952,16 +2006,14 @@ def test_refined_wonder_districts_full_pipeline_centerpieces_and_supporting_quar
         net = generate_access_network(sctx, StreetLayoutControls(), SEED)
         holdings = generate_holdings(net, LocalHoldingsControls(), SEED)
         premises = generate_premises(
-            net,
+            replace(
+                net,
+                ground=_synth_ground(wonders=(wonder,), bounds=(-100.0, -100.0, 1200.0, 1200.0)),
+                monument_works=(work,),
+            ),
             holdings,
             PremisesControls(),
             SEED,
-            context=PremisesContext(
-                height_fn=_flat_height,
-                woodland_fn=_clear_woodland,
-                monument_works=(work,),
-                wonders=(wonder,),
-            ),
         )
         cp = area_ctx.centerpiece_geometry
         assert cp is not None
@@ -2028,17 +2080,15 @@ def test_local_reservation_major_work_keeps_compound_alongside_refined_wonder() 
     )
     holdings = generate_holdings(combined_net, LocalHoldingsControls(), SEED)
     premises = generate_premises(
-        combined_net,
+        replace(
+            combined_net,
+            ground=_synth_ground(wonders=(wonder,), bounds=(-100.0, -100.0, 1200.0, 1200.0)),
+            monument_works=(wonder_work, res_work),
+            destinations=(res_dest,),
+        ),
         holdings,
         PremisesControls(),
         SEED,
-        context=PremisesContext(
-            height_fn=_flat_height,
-            woodland_fn=_clear_woodland,
-            monument_works=(wonder_work, res_work),
-            wonders=(wonder,),
-            major_destinations=(res_dest,),
-        ),
     )
     exchange_blds = [b for b in premises.buildings if b.monument_id == res_id]
     assert len(exchange_blds) >= 3
@@ -2082,7 +2132,6 @@ def test_precomputed_rural_homesteads_not_throttled_by_rural_pace_budget() -> No
         Holdings(lots=net.precomputed_holdings),
         PremisesControls(),
         SEED,
-        context=PremisesContext(height_fn=_flat_height, woodland_fn=_clear_woodland),
     )
     occupied_lots = {b.lot_id for b in premises.buildings}
     homestead_ids = {lot.id for lot in homestead_lots}

@@ -1,7 +1,7 @@
 """City program synthesis: non-radial ward seeding and strict 3-way destination siting."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import atan2, exp, hypot, isfinite, log1p, pi, sqrt
 from math import pow as fpow
 
@@ -23,20 +23,20 @@ from atlas.generation.copperhead.catalogues.urban.destinations import (
     URBAN_WORKS,
     CompletionState,
     CompoundFootprint,
+    DestinationGround,
     DestinationKind,
-    HotspotGround,
     HotspotKind,
     HotspotSpec,
     UrbanSitePreference,
     UrbanWorkKind,
     UrbanWorkSpec,
-    WorkGround,
     expected_major_works,
 )
 from atlas.generation.copperhead.catalogues.urban.districts import (
     DistrictHistory,
     DistrictTrait,
     EconomicRole,
+    SiteGround,
     SocialCharacter,
     district_trait_spec,
     expected_ward_count,
@@ -48,10 +48,9 @@ from atlas.generation.copperhead.catalogues.urban.encounters import (
     GlacierRegime,
 )
 from atlas.generation.copperhead.catalogues.urban.orders import civic_order_spec
-from atlas.generation.copperhead.chance import fields, keyed, ranked
+from atlas.generation.copperhead.chance import keyed, ranked
 from atlas.generation.copperhead.processes.urban.charter import (
     APPROACH_TRAFFIC_HALF_SCALE,
-    FLOW_HALF_SCALE,
     CitySocietyContext,
     DistrictContext,
     characterize_district,
@@ -78,12 +77,6 @@ FALLBACK_SUBGRID_DIVISIONS = 10
 CROWD_MIN_GAP_RATIO = 0.45
 CROWD_PENALTY_MULT = 0.30
 CROWD_EXPONENT = 0.62
-NOISE_WAVELENGTH_RATIO = 0.42
-NOISE_OCTAVES = 3
-NOISE_STRENGTH = 0.38
-NOISE_MIN_FACTOR = 0.35
-WATER_ACCESS_REACH_RATIO = 0.60
-APPROACH_ACCESS_REACH_RATIO = 0.65
 WATER_PRESENCE_REACH_RATIO = 0.70
 SANCTITY_WARD_PULL = 0.65
 SLOPE_WARD_DRAG = 4.0
@@ -128,8 +121,8 @@ HOTSPOT_RELAX_REACH_RATIO = 1.35
 HOTSPOT_SECOND_CHANCE = 0.45
 OASIS_CISTERN_TRAIT_BOOST = 2.20
 APPROACH_HOTSPOT_BOOST = 1.15
-HIGH_GROUND_JITTER = 18.0
-DEFAULT_SITE_JITTER = 110.0
+HIGH_GROUND_JITTER = 10.0
+DEFAULT_SITE_JITTER = 18.0
 
 # Authentic monumental precinct radius mapping: r_precinct = base + slope * wonder.radius_m.
 WONDER_PRECINCT_BASE_R_M = 65.0
@@ -141,6 +134,7 @@ WONDER_MONUMENT_AREA_MAX_MULT = 1.15
 ENCOUNTER_SITE_REACH_RATIO = 0.65
 ENCOUNTER_MIN_PROX_WEIGHT = 0.05
 SPRING_HOTSPOT_PROX_MIN = 0.40
+OASIS_WATER_SIGNAL_MIN = 0.12
 GROVE_PARK_REACH_RATIO = 0.35
 SPRING_PARK_REACH_RATIO = 0.50
 CASCADE_PARK_REACH_RATIO = 0.72
@@ -196,68 +190,6 @@ COMPASS_PREFIXES: tuple[str, ...] = (
 
 def _seed_u64(seed: int) -> int:
     return seed & SEED_MASK
-
-
-@dataclass(frozen=True)
-class _SitePhysical:
-    """Topographic coordinates, elevation, slope, body margin and water proximity."""
-
-    xy: XY
-    height: float
-    slope: float
-    margin: float
-    water_dist: float
-
-    def distance_to(self, other: XY) -> float:
-        return hypot(self.xy[0] - other[0], self.xy[1] - other[1])
-
-    def slope_fit(self) -> float:
-        return 1.0 / (1.0 + SLOPE_WARD_DRAG * self.slope)
-
-    def water_bonus(self, reach: float) -> float:
-        return max(0.0, 1.0 - self.water_dist / (WATER_ACCESS_REACH_RATIO * max(reach, 1.0)))
-
-
-@dataclass(frozen=True)
-class _SiteExposure:
-    """Local ecological wetness, woodland, fertility, hazard and climate at one site."""
-
-    wetness: float
-    woodland: float
-    fertility: float
-    hazard: float
-    aridity: float
-    temp_c: float
-
-    def hazard_penalty(self) -> float:
-        return 120.0 * self.hazard + 80.0 * self.wetness
-
-    def ground_fit(self) -> float:
-        return 1.0 / (1.0 + WETNESS_WARD_DRAG * self.wetness + HAZARD_WARD_DRAG * self.hazard)
-
-    def park_ecology_score(self) -> float:
-        return (
-            0.90 * self.woodland + 0.45 * self.wetness + 0.40 * self.fertility - 0.60 * self.hazard
-        )
-
-
-@dataclass(frozen=True)
-class _SiteAccess:
-    """Approach distances, travel flow and Hallowed sanctity at one interior site."""
-
-    approach_dist: float
-    caravan_dist: float
-    water_approach_dist: float
-    flow: float
-    sanctity: float
-
-    def approach_bonus(self, reach: float) -> float:
-        return 0.48 * max(
-            0.0, 1.0 - self.approach_dist / (APPROACH_ACCESS_REACH_RATIO * max(reach, 1.0))
-        )
-
-    def road_pull(self) -> float:
-        return 250.0 / (1.0 + self.approach_dist / 120.0)
 
 
 @dataclass(frozen=True)
@@ -402,34 +334,45 @@ class _SiteFilter:
 
 @dataclass(frozen=True)
 class _CandidateSite:
-    """One validated dry interior point inside `CityBody` with cohesive siting evaluators."""
+    """One validated dry interior point inside `CityBody` backed directly by `SiteGround`."""
 
-    physical: _SitePhysical
-    exposure: _SiteExposure
-    access: _SiteAccess
+    xy: XY
+    height: float
+    margin: float
+    water_dist: float
+    caravan_dist: float
+    site: SiteGround
     encounters: _SiteEncounters
-    noise: float
     site_key: int
 
-    @property
-    def xy(self) -> XY:
-        return self.physical.xy
+    def distance_to(self, other: XY) -> float:
+        return hypot(self.xy[0] - other[0], self.xy[1] - other[1])
 
-    def ward_suitability(self, water_gain: float, max_flow: float, reach: float) -> float:
-        """Evaluate non-radial ward nucleus suitability on this dry interior site."""
-        water_term = water_gain * self.physical.water_bonus(reach)
-        approach_term = self.access.approach_bonus(reach)
-        flow_term = 0.35 * (self.access.flow / max_flow) if max_flow > 0.0 else 0.0
-        sanctity_term = SANCTITY_WARD_PULL * self.access.sanctity
-        seating = 0.35 + 0.65 * min(1.0, self.physical.margin / 0.75)
-        noise_mod = max(NOISE_MIN_FACTOR, 1.0 + NOISE_STRENGTH * self.noise)
+    def hazard_penalty(self) -> float:
+        return 120.0 * self.site.hazard + 80.0 * self.site.wetness
+
+    def ward_suitability(self, water_gain: float, reach: float) -> float:
+        """Evaluate terrain, hydrology, road-flow, magic and encounter ward nucleus suitability."""
+        site = self.site
+        arid_thirst = water_gain + 1.25 * site.aridity
+        reach_water = max(
+            0.0, 1.0 - self.water_dist / ((0.65 + 0.35 * site.aridity) * max(reach, 1.0))
+        )
+        water_term = arid_thirst * max(site.sea, site.river, reach_water, 0.75 * site.spring)
+        approach_term = 0.52 * site.arrivals
+        flow_term = 0.38 * site.flow
+        sanctity_term = SANCTITY_WARD_PULL * site.sanctity
+        relief_term = 1.0 + 0.22 * abs(site.prominence)
+        seating = 0.35 + 0.65 * min(1.0, self.margin / 0.75)
+        slope_fit = 1.0 / (1.0 + SLOPE_WARD_DRAG * site.slope)
+        ground_fit = 1.0 / (1.0 + WETNESS_WARD_DRAG * site.wetness + HAZARD_WARD_DRAG * site.hazard)
         return (
             seating
+            * relief_term
             * (1.0 + water_term + approach_term + flow_term + sanctity_term)
-            * self.physical.slope_fit()
-            * self.exposure.ground_fit()
+            * slope_fit
+            * ground_fit
             * self.encounters.ward_factor()
-            * noise_mod
         )
 
     def score_preference(self, pref: UrbanSitePreference, ctx: _SiteScoreContext) -> float:
@@ -442,47 +385,62 @@ class _CandidateSite:
         )
 
     def score_high_ground(self, ctx: _SiteScoreContext) -> float:
-        relief = self.physical.height - ctx.mean_height
+        relief = self.height - ctx.mean_height
         return (
-            relief + 15.0 * min(0.6, self.physical.margin) - 0.25 * self.exposure.hazard_penalty()
+            relief
+            + 95.0 * self.site.prominence
+            + 65.0 * self.site.scarp
+            + 15.0 * min(0.6, self.margin)
+            - 0.25 * self.hazard_penalty()
         )
 
     def score_waterfront(self, ctx: _SiteScoreContext) -> float:
-        best_water = min(self.physical.water_dist, self.access.water_approach_dist)
-        if isfinite(best_water):
-            return -best_water - 40.0 * self.exposure.hazard
-        return -self.physical.distance_to(ctx.anchor)
+        if isfinite(self.water_dist):
+            return (
+                -self.water_dist
+                + 140.0 * max(self.site.sea, self.site.river)
+                - 40.0 * self.site.hazard
+            )
+        return -self.distance_to(ctx.anchor)
 
     def score_central(self, ctx: _SiteScoreContext) -> float:
         return (
-            -self.physical.distance_to(ctx.anchor)
-            + 120.0 * min(0.5, self.physical.margin)
-            + 90.0 * saturate(self.access.flow, FLOW_HALF_SCALE)
-            - self.exposure.hazard_penalty()
+            -self.distance_to(ctx.anchor)
+            + 120.0 * min(0.5, self.margin)
+            + 95.0 * self.site.flow
+            + 45.0 * self.site.arrivals
+            - self.hazard_penalty()
         )
 
     def score_edge(self, ctx: _SiteScoreContext) -> float:
         return (
-            self.access.road_pull()
-            - abs(self.physical.margin - 0.25) * 300.0
-            - 0.20 * self.physical.distance_to(ctx.anchor)
-            - self.exposure.hazard_penalty()
+            250.0 * self.site.arrivals
+            + 65.0 * self.site.downwind
+            - abs(self.margin - 0.25) * 300.0
+            - 0.20 * self.distance_to(ctx.anchor)
+            - self.hazard_penalty()
         )
 
     def score_sacred(self, ctx: _SiteScoreContext) -> float:
-        relief_bonus = max(0.0, self.physical.height - ctx.mean_height) * 0.6
+        relief_bonus = max(0.0, self.height - ctx.mean_height) * 0.6 + 65.0 * max(
+            0.0, self.site.prominence
+        )
         return (
-            480.0 * self.access.sanctity
+            480.0 * self.site.sanctity
             + relief_bonus
-            + 55.0 * min(0.6, self.physical.margin)
-            - 0.70 * self.exposure.hazard_penalty()
+            + 55.0 * min(0.6, self.margin)
+            - 0.70 * self.hazard_penalty()
         )
 
     def score_approach(self, ctx: _SiteScoreContext) -> float:
-        use_caravan = ctx.prefer_caravan and isfinite(self.access.caravan_dist)
-        target_dist = self.access.caravan_dist if use_caravan else self.access.approach_dist
-        flow_norm = saturate(self.access.flow, FLOW_HALF_SCALE)
-        return -target_dist + 80.0 * flow_norm - 0.85 * self.exposure.hazard_penalty()
+        if ctx.prefer_caravan and isfinite(self.caravan_dist):
+            return -self.caravan_dist + 95.0 * self.site.flow - 0.85 * self.hazard_penalty()
+        return (
+            280.0 * self.site.arrivals
+            + 95.0 * self.site.flow
+            - 0.25 * self.distance_to(ctx.anchor)
+            - 0.85 * self.hazard_penalty()
+        )
 
     def park_score(
         self,
@@ -493,18 +451,26 @@ class _CandidateSite:
         """Score this site as an off-center grove, oasis, overlook, woodland or hillside park."""
         mean_h, span_h = height_stats
         reach, radius = scale_pair
-        rel_dist = self.physical.distance_to(body_center) / max(radius, 1.0)
+        site = self.site
+        rel_dist = self.distance_to(body_center) / max(radius, 1.0)
         off_center_band = 0.55 * (1.0 - abs(rel_dist - 0.62))
-        water_bonus = 0.85 * max(0.0, 1.0 - self.physical.water_dist / (0.65 * max(reach, 1.0)))
-        hillside = 0.55 * min(
-            1.0, abs(self.physical.height - mean_h) / max(15.0, span_h)
-        ) + 0.35 * min(1.0, self.physical.slope / 0.18)
+        water_bonus = 0.85 * max(
+            site.sea,
+            site.river,
+            1.0 - self.water_dist / (0.65 * max(reach, 1.0)),
+        )
+        hillside = 0.55 * min(1.0, abs(self.height - mean_h) / max(15.0, span_h)) + 0.35 * min(
+            1.0, site.slope / 0.18
+        )
+        ecology = (
+            0.90 * site.woodland + 0.45 * site.wetness + 0.40 * site.fertility - 0.60 * site.hazard
+        )
         return (
-            self.exposure.park_ecology_score()
+            ecology
             + self.encounters.park_bonus()
             + water_bonus
             + hillside
-            + 0.45 * min(0.85, self.physical.margin)
+            + 0.45 * min(0.85, self.margin)
             + off_center_band
         )
 
@@ -513,17 +479,17 @@ class _CandidateSite:
         reserve_label = self.encounters.encounter_park_label()
         if reserve_label is not None:
             return reserve_label
-        if self.physical.water_dist < PARK_WATER_LABEL_RATIO * max(reach, 1.0):
+        if self.water_dist < PARK_WATER_LABEL_RATIO * max(reach, 1.0):
             return (
                 "waterfront-promenade" if slot > 0 else "city-common",
                 "off-center waterfront green",
             )
-        if self.exposure.woodland >= PARK_WOODLAND_LABEL_MIN:
+        if self.site.woodland >= PARK_WOODLAND_LABEL_MIN:
             return (
                 "woodland-park" if slot > 0 else "city-common",
                 "off-center woodland reserve",
             )
-        if self.physical.slope >= PARK_HILLSIDE_SLOPE_MIN:
+        if self.site.slope >= PARK_HILLSIDE_SLOPE_MIN:
             return (
                 "hillside-terrace" if slot > 0 else "city-common",
                 "off-center hillside common",
@@ -628,8 +594,7 @@ class _SiteSurvey:
             return ()
         supports = society.site_supports()
         water_gain = 0.45 + 0.55 * max(supports.harbor, supports.river)
-        max_flow = max((c.access.flow for c in self.sites), default=0.0)
-        base_scores = tuple(c.ward_suitability(water_gain, max_flow, reach) for c in self.sites)
+        base_scores = tuple(c.ward_suitability(water_gain, reach) for c in self.sites)
         jitter = keyed(_seed_u64(seed), "urban.ward_pick", self.site_keys(), target)
 
         picked_points: list[XY] = []
@@ -645,16 +610,16 @@ class _SiteSurvey:
                     continue
                 j_val = float(jitter.item(idx, slot))
                 if not picked_points:
-                    val = base_scores[idx] * (0.80 + 0.40 * j_val)
+                    val = base_scores[idx] * (0.90 + 0.20 * j_val)
                 else:
-                    nearest = min(cand.physical.distance_to(pt) for pt in picked_points)
+                    nearest = min(cand.distance_to(pt) for pt in picked_points)
                     if nearest < min_gap:
                         crowd = (
                             fpow(nearest / max(min_gap, EPSILON_DIST_M), 2.0) * CROWD_PENALTY_MULT
                         )
                     else:
                         crowd = fpow(nearest / reach_safe, CROWD_EXPONENT)
-                    val = crowd * base_scores[idx] * (0.78 + 0.44 * j_val)
+                    val = crowd * base_scores[idx] * (0.88 + 0.24 * j_val)
                 if val > best_val:
                     best_val = val
                     best_idx = idx
@@ -704,12 +669,12 @@ class _SiteSurvey:
         for idx, cand in enumerate(self.sites):
             if (
                 not cand.encounters.bypasses_core_clear()
-                and cand.physical.distance_to(self.body_center) < core_clear
+                and cand.distance_to(self.body_center) < core_clear
             ):
                 continue
             if not site_filter.allows(cand.xy):
                 continue
-            score = cand.park_score(self.body_center, height_stats, scale_pair) + 0.48 * float(
+            score = cand.park_score(self.body_center, height_stats, scale_pair) + 0.18 * float(
                 jitter_col.item(idx)
             )
             if score > best_score:
@@ -721,7 +686,7 @@ class _SiteSurvey:
         """Return the surveyed encounter signals at the interior site nearest to `center`."""
         if not self.sites:
             return _SiteEncounters()
-        nearest = min(self.sites, key=lambda cand: cand.physical.distance_to(center))
+        nearest = min(self.sites, key=lambda cand: cand.distance_to(center))
         return nearest.encounters
 
 
@@ -763,7 +728,7 @@ class _DestinationPlanner:
         hotspots = self._site_hotspots(districts, (*wonders, *major_works, *parks))
         return (*wonders, *major_works, *parks, *hotspots)
 
-    def _work_weight(self, spec: UrbanWorkSpec, work_ground: WorkGround) -> float:
+    def _work_weight(self, spec: UrbanWorkSpec, work_ground: DestinationGround) -> float:
         base = spec.weight(work_ground)
         if base <= 0.0:
             return 0.0
@@ -824,14 +789,32 @@ class _DestinationPlanner:
         )
         supports = self.society.site_supports()
         climate = self.survey.climate
-        work_ground = WorkGround(
-            civic_order=self.charter.civic_order,
-            has_water=self.has_city_water(),
-            practises_craft=self.charter.has_craft(),
+        core_site = self.ground.site_ground(self.survey.core, self.survey.core)
+        has_water = self.has_city_water()
+        peak_sea = max(
+            (c.site.sea for c in self.survey.sites),
+            default=0.0,
+        )
+        peak_river = max(
+            (c.site.river for c in self.survey.sites),
+            default=0.0,
+        )
+        is_maritime = self.society.settlement.is_port() or supports.harbor >= WORK_HARBOR_MIN
+        city_site = replace(
+            core_site,
+            prominence=max((c.site.prominence for c in self.survey.sites), default=0.0),
+            scarp=max((c.site.scarp for c in self.survey.sites), default=0.0),
+            sea=max(peak_sea, 0.45 * supports.harbor if has_water and is_maritime else 0.0),
+            river=max(peak_river, 0.35 if has_water else 0.0),
             sanctity=unit(
                 max(climate.max_sanctity, supports.sanctuary, self.survey.encounters.sacred_pull)
             ),
             aridity=climate.mean_aridity,
+        )
+        work_ground = DestinationGround(
+            site=city_site,
+            civic_order=self.charter.civic_order,
+            practises_craft=self.charter.has_craft(),
             substrate_age=self.society.substrate_depth(),
             existing_works=suppressed,
         )
@@ -1034,23 +1017,31 @@ class _DestinationPlanner:
                 1.0, 0.45 + district.demand.trade + 0.25 * district.demand.work
             )
             target = 1 + (1 if u_count < second_odds else 0)
+            raw_site = self.ground.site_ground(district.center, self.survey.core)
             has_water = self.survey.connectivity.has_water and (
-                self.ground.water_distance(district.center) < 1.15 * self.reach
+                self.ground.navigable_water_distance(district.center) < 1.15 * self.reach
                 or settlement.is_port()
             )
             aridity = max(
-                self.ground.sample_aridity(district.center),
+                raw_site.aridity,
                 0.75 if DistrictTrait.OASIS_CANAL in district.traits else 0.0,
             )
             near_approach = self.ground.road_distance(district.center) < 0.65 * self.reach
             local_enc = self.survey.local_encounters(district.center)
-            h_ground = HotspotGround(
-                role=district.role,
-                has_water=has_water or local_enc.spring_prox >= SPRING_HOTSPOT_PROX_MIN,
-                practises_craft=self.charter.has_craft(),
-                sanctity=max(self.ground.sanctity_at(district.center), local_enc.sacred_pull),
+            ward_site = replace(
+                raw_site,
+                sea=max(raw_site.sea, 0.30 if settlement.is_port() and has_water else 0.0),
+                river=max(raw_site.river, 0.28 if has_water else 0.0),
+                spring=max(raw_site.spring, local_enc.spring_prox),
+                sanctity=unit(max(raw_site.sanctity, local_enc.sacred_pull)),
                 aridity=unit(aridity),
-                danger=max(self.ground.danger_at(district.center), local_enc.fortify_pull),
+                danger=unit(max(raw_site.danger, local_enc.fortify_pull)),
+            )
+            h_ground = DestinationGround(
+                site=ward_site,
+                civic_order=self.charter.civic_order,
+                role=district.role,
+                practises_craft=self.charter.has_craft(),
             )
             options = {
                 key(0, spec.key.value): (
@@ -1279,71 +1270,51 @@ def _survey_body_sites(
     ground: CityGround,
     body: CityBody,
     reach: float,
-    seed: int,
 ) -> _SiteSurvey:
-    """Evaluate terrain, ecology, civic fields and noise on dry points inside `body.geometry`."""
+    """Evaluate terrain, hydrology, ecology, magic and civilization on dry points in `body`."""
     points = _collect_interior_points(ground, body)
-    coords: Field = np.asarray(points, dtype=np.float64)
-    wavelength = max(ground.step_m * 2.5, body.characteristic_radius_m * NOISE_WAVELENGTH_RATIO)
-    noise_key = key(ground.settlement_id, f"ward-noise/{_seed_u64(seed)}")
-    noise_grid: Field = fields("urban.ward_siting", [noise_key], coords, wavelength, NOISE_OCTAVES)
-
+    n = len(points)
+    core: XY = (
+        sum(pt[0] for pt in points) / n,
+        sum(pt[1] for pt in points) / n,
+    )
     boundary = body.geometry.boundary
     reach_safe = max(reach, 1.0)
     candidates: list[_CandidateSite] = []
 
     for i, xy in enumerate(points):
-        app_dist, caravan_dist, water_app_dist = _approach_distances(ground, xy)
-        water_dist = min(ground.water_distance(xy), ground.ocean_distance(xy))
+        _, caravan_dist, water_app_dist = _approach_distances(ground, xy)
+        water_dist = min(
+            ground.navigable_water_distance(xy),
+            ground.water_distance(xy),
+            water_app_dist,
+        )
         margin = min(1.0, float(boundary.distance(Point(xy[0], xy[1]))) / reach_safe)
-        physical = _SitePhysical(
-            xy=xy,
-            height=ground.sample_height(xy),
-            slope=max(0.0, ground.sample_slope(xy)),
-            margin=margin,
-            water_dist=water_dist,
-        )
-        exposure = _SiteExposure(
-            wetness=unit(ground.sample_wetness(xy)),
-            woodland=unit(ground.sample_woodland(xy)),
-            fertility=unit(ground.sample_fertility(xy)),
-            hazard=unit(max(ground.sample_hazard(xy), ground.danger_at(xy))),
-            aridity=unit(ground.sample_aridity(xy)),
-            temp_c=ground.sample_temp_c(xy),
-        )
-        access = _SiteAccess(
-            approach_dist=app_dist,
-            caravan_dist=caravan_dist,
-            water_approach_dist=water_app_dist,
-            flow=max(0.0, ground.flow_at(xy)),
-            sanctity=unit(ground.sanctity_at(xy)),
-        )
         candidates.append(
             _CandidateSite(
-                physical=physical,
-                exposure=exposure,
-                access=access,
+                xy=xy,
+                height=ground.sample_height(xy),
+                margin=margin,
+                water_dist=water_dist,
+                caravan_dist=caravan_dist,
+                site=ground.site_ground(xy, core),
                 encounters=_site_encounters(ground, xy, reach_safe),
-                noise=float(noise_grid.item(0, i)),
                 site_key=key(ground.settlement_id, f"site/{i}"),
             )
         )
 
     centroid = body.geometry.centroid
     body_center = (float(centroid.x), float(centroid.y))
-    n = len(candidates)
-    mean_x = sum(c.xy[0] for c in candidates) / n
-    mean_y = sum(c.xy[1] for c in candidates) / n
-    heights = [c.physical.height for c in candidates]
+    heights = [c.height for c in candidates]
     mean_h = sum(heights) / n
     height_span = max(heights) - min(heights)
     climate = _SurveyClimate(
-        mean_aridity=sum(c.exposure.aridity for c in candidates) / n,
-        mean_temp_c=sum(c.exposure.temp_c for c in candidates) / n,
-        mean_woodland=sum(c.exposure.woodland for c in candidates) / n,
-        max_sanctity=max(c.access.sanctity for c in candidates),
+        mean_aridity=sum(c.site.aridity for c in candidates) / n,
+        mean_temp_c=sum(c.site.warmth_c for c in candidates) / n,
+        mean_woodland=sum(c.site.woodland for c in candidates) / n,
+        max_sanctity=max(c.site.sanctity for c in candidates),
     )
-    min_water = min(c.physical.water_dist for c in candidates)
+    min_water = min(c.water_dist for c in candidates)
     caravan_apps = [app for app in ground.approaches if app.way_kind in CARAVAN_WAY_KINDS]
     has_water = (
         bool(ground.water_polygons)
@@ -1362,7 +1333,7 @@ def _survey_body_sites(
         (
             max(0.0, c.encounters.working_pull)
             for c in candidates
-            if c.physical.water_dist < WATER_PRESENCE_REACH_RATIO * reach_safe
+            if c.water_dist < WATER_PRESENCE_REACH_RATIO * reach_safe
         ),
         default=0.0,
     )
@@ -1378,7 +1349,7 @@ def _survey_body_sites(
     )
     return _SiteSurvey(
         sites=tuple(candidates),
-        core=(mean_x, mean_y),
+        core=core,
         body_center=body_center,
         relief=(mean_h, height_span),
         climate=climate,
@@ -1432,7 +1403,7 @@ _HOTSPOT_ENCOUNTER_WEIGHT_BONUS: dict[HotspotKind, Callable[[_SiteEncounters], f
 
 def _hotspot_weight(
     spec: HotspotSpec,
-    hotspot_ground: HotspotGround,
+    hotspot_ground: DestinationGround,
     district: DistrictProgram,
     local_enc: _SiteEncounters,
     *,
@@ -1442,8 +1413,9 @@ def _hotspot_weight(
     if base <= 0.0:
         return 0.0
     if spec.key is HotspotKind.OASIS_CISTERN:
+        site = hotspot_ground.site
         has_oasis_water = (
-            hotspot_ground.has_water
+            max(site.sea, site.river, site.spring) >= OASIS_WATER_SIGNAL_MIN
             or local_enc.spring_prox >= SPRING_HOTSPOT_PROX_MIN
             or DistrictTrait.OASIS_CANAL in district.traits
             or DistrictTrait.SPRING in district.traits
@@ -1528,7 +1500,7 @@ def generate_city_program(
     target_wards = max(min_wards, round(expected))
     reach = ward_reach_m(body.area_m2, settlement.population, controls.catchment_scale)
 
-    survey = _survey_body_sites(ground, body, reach, seed)
+    survey = _survey_body_sites(ground, body, reach)
     charter = derive_charter(ground, society, controls, seed, body)
     pop_term = log1p(max(0, settlement.population) / DEV_POP_NORM) / log1p(DEV_POP_LOG_MAX)
     dev = unit(0.55 * society.city_wealth() + 0.45 * pop_term)

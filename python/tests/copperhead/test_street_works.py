@@ -2,19 +2,29 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from math import hypot, pi, sqrt
 from uuid import UUID
 
+import numpy as np
 import pytest
 from shapely import LineString, Point, Polygon, box
 
 from atlas.generation.copperhead.arrays import XY, identity
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.monuments import MonumentKind, MonumentState
+from atlas.generation.copperhead.catalogues.street.compounds import (
+    SetPieceKind,
+    set_piece_spec,
+)
 from atlas.generation.copperhead.catalogues.street.controls import LocalWorksControls
 from atlas.generation.copperhead.catalogues.street.holdings import HoldingUse
-from atlas.generation.copperhead.catalogues.street.morphology import CityMorphology, SquareForm
+from atlas.generation.copperhead.catalogues.street.morphology import (
+    CityMorphology,
+    ParkForm,
+    SquareForm,
+)
 from atlas.generation.copperhead.catalogues.street.premises import (
     Occupation,
     PremisesKind,
@@ -35,6 +45,11 @@ from atlas.generation.copperhead.catalogues.urban.districts import (
 )
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
 from atlas.generation.copperhead.catalogues.urban.orders import CivicOrder, OrderPosture
+from atlas.generation.copperhead.grid import Grid
+from atlas.generation.copperhead.processes.street.compounds import (
+    claim_set_piece_holdings,
+    realize_set_piece_compounds,
+)
 from atlas.generation.copperhead.processes.street.millrace import (
     MillraceGround,
     MillRiverReach,
@@ -42,8 +57,8 @@ from atlas.generation.copperhead.processes.street.millrace import (
     plan_millrace,
     split_reach_for_millraces,
 )
+from atlas.generation.copperhead.processes.street.parcels import StreetIndex
 from atlas.generation.copperhead.processes.street.works import (
-    LocalWorksContext,
     StreetFabric,
     generate_local_works,
 )
@@ -54,14 +69,26 @@ from atlas.generation.copperhead.products.street import (
     ChannelGradeProfile,
     Holding,
     Holdings,
+    HotspotAnchor,
     Millrace,
     Neighborhood,
     OpenSquare,
+    ParkReserve,
     Premises,
     RoofPart,
     StreetLink,
 )
-from atlas.generation.copperhead.products.urban import CityDestination, CityWonder, Demand
+from atlas.generation.copperhead.products.urban import (
+    CityCivicFields,
+    CityDestination,
+    CityEnvironment,
+    CityGround,
+    CityTerrain,
+    CityWonder,
+    Demand,
+)
+from atlas.generation.copperhead.scale import Bounds
+from atlas.generation.copperhead.spatial import Geometry
 
 SEED = 4201
 SETTLEMENT_ID = identity(SEED, "settlement")
@@ -82,6 +109,107 @@ class _DistrictSpec:
 
 
 DEFAULT_DISTRICT = _DistrictSpec()
+
+
+@dataclass(frozen=True)
+class _NetOverrides:
+    height_fn: Callable[[XY], float] | None = None
+    wonders: tuple[CityWonder, ...] = ()
+    river_reaches: tuple[MillRiverReach, ...] = ()
+    walls: tuple[Geometry, ...] = ()
+    gates: tuple[XY, ...] = ()
+    destinations: tuple[CityDestination, ...] = ()
+    park_geometries: tuple[Geometry, ...] = ()
+
+
+def _works_ground(
+    *,
+    height_fn: Callable[[XY], float] | None = None,
+    woodland_val: float = 0.1,
+    wonders: tuple[CityWonder, ...] = (),
+    springs: tuple[XY, ...] = (),
+) -> CityGround:
+    bounds: Bounds = (-80.0, -80.0, 620.0, 420.0)
+    grid = Grid.cover(bounds, 8.0)
+    xs = [float(x) for x in grid.x]
+    ys = [float(y) for y in grid.y]
+    shape = (len(ys), len(xs))
+    heights = (
+        np.array([[height_fn((x, y)) for x in xs] for y in ys], dtype=np.float64)
+        if height_fn is not None
+        else np.full(shape, 12.0, dtype=np.float64)
+    )
+    zeros = np.zeros(shape, dtype=np.float64)
+    far = np.full(shape, 999.0, dtype=np.float64)
+    terrain = CityTerrain(
+        grid=grid,
+        height=np.asarray(heights, dtype=np.float64),
+        slope=zeros,
+        dry_mask=np.ones(shape, dtype=bool),
+        water_distance_m=far,
+        ocean_distance_m=far,
+    )
+    env = CityEnvironment(
+        grid=grid,
+        fertility=np.full(shape, 0.5, dtype=np.float64),
+        wetness=zeros,
+        woodland=np.full(shape, woodland_val, dtype=np.float64),
+        hazard=zeros,
+        aridity=np.full(shape, 0.3, dtype=np.float64),
+        mean_temp_c=np.full(shape, 14.0, dtype=np.float64),
+        wind_xy=(1.0, 0.0),
+    )
+    civic = CityCivicFields(
+        grid=grid,
+        road_distance_m=np.full(shape, 25.0, dtype=np.float64),
+        flow=np.full(shape, 0.35, dtype=np.float64),
+        law=np.full(shape, 0.65, dtype=np.float64),
+        danger=np.full(shape, 0.15, dtype=np.float64),
+        sanctity=zeros,
+    )
+    return CityGround(
+        settlement_id=SETTLEMENT_ID,
+        terrain=terrain,
+        environment=env,
+        civic=civic,
+        selection_bounds=bounds,
+        spring_points=springs,
+        wonders=wonders,
+    )
+
+
+def _with_network_context(fabric: StreetFabric, ov: _NetOverrides) -> StreetFabric:
+    ground = (
+        _works_ground(height_fn=ov.height_fn, wonders=ov.wonders)
+        if (ov.height_fn is not None or ov.wonders)
+        else fabric.network.ground
+    )
+    parks = (
+        tuple(
+            ParkReserve(
+                id=identity(SEED, f"park/{i}"),
+                settlement_id=SETTLEMENT_ID,
+                name="Test Park",
+                geometry=geom,
+                park_form=ParkForm.WOODLAND_COMMON,
+            )
+            for i, geom in enumerate(ov.park_geometries)
+        )
+        if ov.park_geometries
+        else fabric.network.parks
+    )
+    return replace(
+        fabric,
+        network=replace(
+            fabric.network,
+            ground=ground,
+            river_reaches=ov.river_reaches,
+            walls=ov.walls,
+            gates=ov.gates,
+            destinations=ov.destinations,
+            parks=parks,
+        ),
+    )
 
 
 def _make_neighborhood(spec: _DistrictSpec = DEFAULT_DISTRICT) -> Neighborhood:
@@ -408,13 +536,16 @@ def test_hamlet_restraint_never_spawns_urban_facilities() -> None:
         )
     )
     controls = LocalWorksControls(coverage=0.80, walk_m=220.0, defenses=0.50)
-    context = LocalWorksContext(
-        gate_points=((15.0, 65.0),),
-        wall_geometries=(LineString(((5.0, 20.0), (5.0, 180.0))),),
-        height_fn=lambda xy: 20.0 - 0.05 * xy[1],
+    fabric = _with_network_context(
+        fabric,
+        _NetOverrides(
+            gates=((15.0, 65.0),),
+            walls=(LineString(((5.0, 20.0), (5.0, 180.0))),),
+            height_fn=lambda xy: 20.0 - 0.05 * xy[1],
+        ),
     )
 
-    works = generate_local_works(fabric, controls, SEED, context)
+    works = generate_local_works(fabric, controls, SEED)
     kinds = {site.service for site in works.sites}
 
     forbidden = {
@@ -433,13 +564,16 @@ def test_hamlet_restraint_never_spawns_urban_facilities() -> None:
 def test_dense_city_scaling_and_cultural_naming() -> None:
     fabric = _build_dense_city_fabric(_DistrictSpec(population=1400, density=0.80, wealth=0.72))
     controls = LocalWorksControls(coverage=0.85, civic=0.75, walk_m=220.0, defenses=0.65)
-    context = LocalWorksContext(
-        gate_points=((14.0, 62.0),),
-        wall_geometries=(LineString(((4.0, 20.0), (4.0, 200.0))),),
-        height_fn=lambda xy: 12.0 + 0.04 * abs(xy[1] - 145.0),
+    fabric = _with_network_context(
+        fabric,
+        _NetOverrides(
+            gates=((14.0, 62.0),),
+            walls=(LineString(((4.0, 20.0), (4.0, 200.0))),),
+            height_fn=lambda xy: 12.0 + 0.04 * abs(xy[1] - 145.0),
+        ),
     )
 
-    works = generate_local_works(fabric, controls, SEED, context)
+    works = generate_local_works(fabric, controls, SEED)
     by_kind = {site.service: site for site in works.sites}
 
     expected = {
@@ -534,12 +668,15 @@ def test_single_authority_indoor_points_and_non_circular_outdoor_polygons() -> N
         premises=Premises(buildings=(outbuilding, *fabric.premises.buildings)),
     )
     controls = LocalWorksControls(coverage=0.85, civic=0.75, walk_m=220.0, defenses=0.65)
-    context = LocalWorksContext(
-        gate_points=((14.0, 62.0),),
-        height_fn=lambda xy: 12.0 + 0.04 * abs(xy[1] - 145.0),
+    fabric_with_shed = _with_network_context(
+        fabric_with_shed,
+        _NetOverrides(
+            gates=((14.0, 62.0),),
+            height_fn=lambda xy: 12.0 + 0.04 * abs(xy[1] - 145.0),
+        ),
     )
 
-    works = generate_local_works(fabric_with_shed, controls, SEED, context)
+    works = generate_local_works(fabric_with_shed, controls, SEED)
     by_kind = {site.service: site for site in works.sites}
     lots_by_id = {lot.id: lot for lot in fabric.holdings.lots}
 
@@ -568,10 +705,10 @@ def test_single_authority_indoor_points_and_non_circular_outdoor_polygons() -> N
 def test_structured_parent_dedup_suppresses_matching_kinds_only() -> None:
     fabric = _build_dense_city_fabric(_DistrictSpec(population=1400, density=0.80, wealth=0.72))
     controls = LocalWorksControls(coverage=0.85, civic=0.75, walk_m=220.0, defenses=0.65)
-    base_context = LocalWorksContext(
-        gate_points=((14.0, 62.0),),
-        height_fn=lambda xy: 12.0 + 0.04 * abs(xy[1] - 145.0),
-    )
+    base_gates = ((14.0, 62.0),)
+
+    def base_height(xy: XY) -> float:
+        return 12.0 + 0.04 * abs(xy[1] - 145.0)
 
     dest_shrine = CityDestination(
         id=identity(SEED, "dest/shrine"),
@@ -607,14 +744,16 @@ def test_structured_parent_dedup_suppresses_matching_kinds_only() -> None:
         influence_m=250.0,
     )
     dedup_works = generate_local_works(
-        fabric,
+        _with_network_context(
+            fabric,
+            _NetOverrides(
+                gates=base_gates,
+                height_fn=base_height,
+                destinations=(dest_shrine, dest_library, dest_unrelated),
+            ),
+        ),
         controls,
         SEED,
-        LocalWorksContext(
-            gate_points=base_context.gate_points,
-            height_fn=base_context.height_fn,
-            parent_destinations=(dest_shrine, dest_library, dest_unrelated),
-        ),
     )
     dedup_kinds = {site.service for site in dedup_works.sites}
     assert ServiceKind.SHRINE not in dedup_kinds
@@ -631,14 +770,16 @@ def test_structured_parent_dedup_suppresses_matching_kinds_only() -> None:
         craft=Craft.HALLOWED,
     )
     wonder_works = generate_local_works(
-        fabric,
+        _with_network_context(
+            fabric,
+            _NetOverrides(
+                gates=base_gates,
+                height_fn=base_height,
+                wonders=(basilica,),
+            ),
+        ),
         controls,
         SEED,
-        LocalWorksContext(
-            gate_points=base_context.gate_points,
-            height_fn=base_context.height_fn,
-            wonders=(basilica,),
-        ),
     )
     wonder_kinds = {site.service for site in wonder_works.sites}
     assert ServiceKind.SHRINE not in wonder_kinds
@@ -748,13 +889,16 @@ def test_procedural_gravity_millrace_easement_routing_and_discharge_conservation
         holdings=Holdings(lots=tuple(lots)),
         premises=Premises(buildings=tuple(buildings)),
     )
-    context = LocalWorksContext(
-        river_reaches=(reach,),
-        height_fn=lambda xy: 18.0 - 3.0 * (xy[0] / 220.0) + 0.4,
+    fabric = _with_network_context(
+        fabric,
+        _NetOverrides(
+            river_reaches=(reach,),
+            height_fn=lambda xy: 18.0 - 3.0 * (xy[0] / 220.0) + 0.4,
+        ),
     )
     controls = LocalWorksControls(coverage=0.80, walk_m=220.0)
 
-    works = generate_local_works(fabric, controls, SEED, context)
+    works = generate_local_works(fabric, controls, SEED)
     mills = [site for site in works.sites if site.service is ServiceKind.MILL]
     assert len(mills) == 1
     assert len(works.millraces) == 1
@@ -882,13 +1026,16 @@ def test_source_river_polygon_in_access_water_still_allows_millrace_while_lake_b
         holdings=Holdings(lots=tuple(lots)),
         premises=Premises(buildings=tuple(buildings)),
     )
-    context = LocalWorksContext(
-        river_reaches=(reach,),
-        height_fn=lambda xy: 18.0 - 3.0 * (xy[0] / 220.0) + 0.4,
+    fabric = _with_network_context(
+        fabric,
+        _NetOverrides(
+            river_reaches=(reach,),
+            height_fn=lambda xy: 18.0 - 3.0 * (xy[0] / 220.0) + 0.4,
+        ),
     )
     controls = LocalWorksControls(coverage=0.80, walk_m=220.0)
 
-    works = generate_local_works(fabric, controls, SEED, context)
+    works = generate_local_works(fabric, controls, SEED)
     assert len(works.millraces) == 1
     assert any(site.service is ServiceKind.MILL for site in works.sites)
 
@@ -1096,10 +1243,9 @@ def test_flanking_private_lots_wheel_midpoint_and_millrace_outdoor_mutual_exclus
         premises=Premises(buildings=tuple(buildings)),
     )
     works = generate_local_works(
-        fabric,
+        _with_network_context(fabric, _NetOverrides(river_reaches=(reach,))),
         LocalWorksControls(coverage=0.80, walk_m=220.0),
         SEED,
-        LocalWorksContext(river_reaches=(reach,)),
     )
     for placed_race in works.millraces:
         for site in works.sites:
@@ -1127,15 +1273,17 @@ def test_park_geometries_and_wonder_destination_suppresses_city_work_dedup() -> 
     )
     park_poly = box(95.0, 60.0, 125.0, 90.0)
     works = generate_local_works(
-        fabric,
+        _with_network_context(
+            fabric,
+            _NetOverrides(
+                gates=((14.0, 62.0),),
+                destinations=(qanat_dest,),
+                park_geometries=(park_poly,),
+                height_fn=lambda xy: 12.0 + 0.04 * abs(xy[1] - 145.0),
+            ),
+        ),
         controls,
         SEED,
-        LocalWorksContext(
-            gate_points=((14.0, 62.0),),
-            parent_destinations=(qanat_dest,),
-            park_geometries=(park_poly,),
-            height_fn=lambda xy: 12.0 + 0.04 * abs(xy[1] - 145.0),
-        ),
     )
     kinds = {site.service for site in works.sites}
     assert ServiceKind.MEETING_GROUND not in kinds
@@ -1224,10 +1372,9 @@ def test_single_authority_invariant_for_built_mill_and_built_craft_ward() -> Non
         premises=Premises(buildings=tuple(buildings)),
     )
     works = generate_local_works(
-        fabric,
+        _with_network_context(fabric, _NetOverrides(river_reaches=(reach,))),
         LocalWorksControls(coverage=0.85, civic=0.75, walk_m=220.0),
         SEED,
-        LocalWorksContext(river_reaches=(reach,)),
     )
 
     # Every site placed on a lot that already has a building MUST be single-authority housed Point!
@@ -1250,3 +1397,192 @@ def test_single_authority_invariant_for_built_mill_and_built_craft_ward() -> Non
     assert not any(
         s.lot_id == shop_civic_lot.id and s.service is ServiceKind.CRAFT_WARD for s in works.sites
     )
+
+
+def _build_all_set_piece_lots(
+    area_item: Neighborhood,
+    avenue: StreetLink,
+    hotspot_id: UUID,
+) -> list[Holding]:
+    explicit_lots: list[Holding] = []
+    for idx, kind in enumerate(SetPieceKind):
+        col = idx % 4
+        row = idx // 4
+        x0 = 15.0 + col * 120.0
+        y0 = 18.0 + row * 120.0
+        spec = set_piece_spec(kind)
+        explicit_lots.append(
+            Holding(
+                id=identity(SEED, f"explicit-sp/{kind.value}"),
+                area_id=area_item.id,
+                settlement_id=SETTLEMENT_ID,
+                district_id=DISTRICT_ID,
+                geometry=box(x0, y0, x0 + 84.0, y0 + 78.0),
+                use_kind=spec.holding_use,
+                street_id=avenue.id,
+                published_way_id=WAY_ID,
+                entry=(x0 + 42.0, y0),
+                bearing=(1.0, 0.0),
+                inward=(0.0, 1.0),
+                frontage_m=84.0,
+                depth_m=78.0,
+                corner=True,
+                standing=0.62,
+                set_piece=kind,
+                set_piece_id=hotspot_id if kind is SetPieceKind.UNIVERSITY else None,
+                set_piece_name="Grand Collegium" if kind is SetPieceKind.UNIVERSITY else "",
+            )
+        )
+    return explicit_lots
+
+
+def test_set_piece_compounds_claim_and_realize_all_archetypes() -> None:
+    """All 8 DM set-pieces claim whole blocks, anchor M5 hotspots, and build disjoint campuses."""
+    base_area = _make_neighborhood(_DistrictSpec(population=9_500, density=0.76, wealth=0.65))
+    hotspot_id = identity(SEED, "hotspot/collegium")
+    area_with_hotspot = replace(
+        base_area,
+        geometry=box(0.0, 0.0, 520.0, 340.0),
+        hotspots=(
+            HotspotAnchor(
+                id=hotspot_id,
+                kind=HotspotKind.SCRIPTORIUM,
+                point=(55.0, 55.0),
+                name="Grand Collegium",
+            ),
+        ),
+        springs=((280.0, 55.0),),
+    )
+    avenue = _make_link(
+        "sp-avenue",
+        (identity(SEED, "sp/n0"), identity(SEED, "sp/n1")),
+        ((0.0, 10.0), (520.0, 10.0)),
+    )
+    block_faces = [box(15.0 + idx * 115.0, 16.0, 105.0 + idx * 115.0, 96.0) for idx in range(4)]
+    claim_net = AccessNetwork(
+        links=(avenue,),
+        areas=(area_with_hotspot,),
+        ground=_works_ground(height_fn=lambda _xy: 15.0, springs=((280.0, 55.0),)),
+    )
+    claimed_lots, remaining_faces = claim_set_piece_holdings(
+        claim_net,
+        area_with_hotspot,
+        block_faces,
+        StreetIndex((avenue,), ()),
+        SEED,
+    )
+    assert len(claimed_lots) >= 2
+    assert len(remaining_faces) < len(block_faces)
+    assert any(
+        lot.set_piece is SetPieceKind.UNIVERSITY and lot.set_piece_name == "Grand Collegium"
+        for lot in claimed_lots
+    )
+
+    explicit_lots = _build_all_set_piece_lots(area_with_hotspot, avenue, hotspot_id)
+    network = AccessNetwork(
+        links=(avenue,),
+        areas=(area_with_hotspot,),
+        ground=_works_ground(height_fn=lambda xy: 22.0 - 0.025 * xy[0], woodland_val=0.2),
+    )
+    realized = realize_set_piece_compounds(network, explicit_lots, SEED)
+
+    assert len(realized.plots) == len(SetPieceKind)
+    assert len(realized.waters) == 2  # Twin Waterworks settling & cistern pools
+    assert len(realized.objects) >= 8
+
+    for sp_lot in explicit_lots:
+        lot_blds = [b for b in realized.buildings if b.lot_id == sp_lot.id]
+        assert len(lot_blds) >= 2, f"{sp_lot.set_piece} must emit multi-building campus"
+        primaries = [b for b in lot_blds if b.name_status == "proper"]
+        assert len(primaries) == 1
+        if sp_lot.set_piece is SetPieceKind.UNIVERSITY:
+            assert primaries[0].name == "Grand Collegium"
+        for i, b_a in enumerate(lot_blds):
+            assert sp_lot.geometry.buffer(1.0).covers(b_a.geometry)
+            for b_b in lot_blds[i + 1 :]:
+                assert float(b_a.geometry.intersection(b_b.geometry).area) < 0.5
+
+
+def test_pinned_river_mill_weir_and_set_piece_landmarks() -> None:
+    """Set-pieces register single-authority landmarks; pinned rivers site mills, millraces & weirs."""
+    base_area = _make_neighborhood(_DistrictSpec(population=9_500, density=0.76, wealth=0.65))
+    hotspot_id = identity(SEED, "hotspot/collegium")
+    area_item = replace(base_area, geometry=box(0.0, -30.0, 520.0, 340.0))
+    avenue = _make_link(
+        "sp-avenue",
+        (identity(SEED, "sp/n0"), identity(SEED, "sp/n1")),
+        ((0.0, 10.0), (520.0, 10.0)),
+    )
+    explicit_lots = _build_all_set_piece_lots(area_item, avenue, hotspot_id)
+    slope_ground = _works_ground(height_fn=lambda xy: 22.0 - 0.025 * xy[0], woodland_val=0.2)
+    network = AccessNetwork(links=(avenue,), areas=(area_item,), ground=slope_ground)
+    realized = realize_set_piece_compounds(network, explicit_lots, SEED)
+
+    pinned_reach = MillRiverReach(
+        id=identity(SEED, "pinned-river"),
+        geometry=LineString([(0.0, -28.0), (520.0, -28.0)]),
+        discharge_m3s=8.5,
+        width_m=8.0,
+        stages_m=(20.0, 12.0),
+        pinned=True,
+    )
+    assert pinned_reach.is_millable()
+
+    mill_lot = _make_lot(
+        "pinned-mill-lot", avenue.id, (240.0, -10.0, 262.0, 8.0), HoldingUse.WORK_YARD
+    )
+    mill_bld = _make_building(
+        "pinned-mill-bld",
+        mill_lot,
+        (PremisesKind.ARTISAN_WORKSHOP, Occupation.WORKSHOP),
+        occupants=8,
+    )
+    home_lots = [
+        _make_lot(
+            f"sp-home-{i}",
+            avenue.id,
+            (370.0 + i * 13.0, -8.0, 380.0 + i * 13.0, 8.0),
+            HoldingUse.DWELLING,
+        )
+        for i in range(10)
+    ]
+    home_blds = [
+        _make_building(
+            f"sp-home-bld-{i}", hl, (PremisesKind.TOWNHOUSE, Occupation.HOUSE), occupants=32
+        )
+        for i, hl in enumerate(home_lots)
+    ]
+    fabric = StreetFabric(
+        network=replace(network, river_reaches=(pinned_reach,)),
+        holdings=Holdings(lots=(*explicit_lots, mill_lot, *home_lots)),
+        premises=Premises(
+            buildings=(*realized.buildings, mill_bld, *home_blds),
+            foundations=realized.foundations,
+            compound_plots=realized.plots,
+            compound_waters=realized.waters,
+            compound_objects=realized.objects,
+        ),
+    )
+    works = generate_local_works(
+        fabric,
+        LocalWorksControls(coverage=0.85, civic=0.75, walk_m=240.0),
+        SEED,
+    )
+
+    sp_lot_ids = {lot.id for lot in explicit_lots}
+    sp_facilities = [s for s in works.sites if s.lot_id in sp_lot_ids]
+    assert len(sp_facilities) == len(SetPieceKind)
+    assert {s.landmark_kind for s in sp_facilities} == {
+        "academy",
+        "sanitation",
+        "waystation",
+        "public-workshop",
+        "well",
+        "market",
+        "temple",
+    }
+
+    mills = [s for s in works.sites if s.service is ServiceKind.MILL]
+    assert len(mills) == 1
+    assert len(works.millraces) == 1
+    assert len(works.weirs) >= 1

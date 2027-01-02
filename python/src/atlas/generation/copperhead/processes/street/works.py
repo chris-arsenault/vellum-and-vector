@@ -8,10 +8,11 @@ gravity-fed millraces.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from math import hypot, sqrt
+from types import MappingProxyType
 from typing import override
 from uuid import UUID
 
@@ -25,17 +26,24 @@ from shapely.ops import nearest_points
 from atlas.generation.copperhead.arrays import XY, Field, identity, key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.monuments import MonumentKind, monument_spec
+from atlas.generation.copperhead.catalogues.street.compounds import (
+    SetPieceKind,
+    set_piece_spec,
+)
 from atlas.generation.copperhead.catalogues.street.controls import LocalWorksControls
 from atlas.generation.copperhead.catalogues.street.holdings import HoldingUse
 from atlas.generation.copperhead.catalogues.street.premises import Occupation, PremisesKind
 from atlas.generation.copperhead.catalogues.street.services import (
     SERVICES,
     ServiceKind,
-    ServiceSite,
     evidenced_local_craft,
     service_catchment_m,
     service_site_affinity,
     service_spec,
+)
+from atlas.generation.copperhead.catalogues.street.site import (
+    ParcelFrontage,
+    ParcelSite,
 )
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind
 from atlas.generation.copperhead.catalogues.urban.destinations import (
@@ -43,6 +51,7 @@ from atlas.generation.copperhead.catalogues.urban.destinations import (
     HotspotKind,
     UrbanWorkKind,
 )
+from atlas.generation.copperhead.catalogues.urban.districts import SiteGround
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.products.street import (
     AccessNetwork,
@@ -52,22 +61,29 @@ from atlas.generation.copperhead.products.street import (
     Holdings,
     LocalWorks,
     Millrace,
+    MillRiverReach,
     Neighborhood,
     Premises,
     StreetLink,
+    WeirWork,
 )
-from atlas.generation.copperhead.products.urban import CityDestination, CityWonder, Demand
-from atlas.generation.copperhead.spatial import Geometry
+from atlas.generation.copperhead.products.urban import (
+    CityDestination,
+    CityGround,
+    CityWonder,
+    Demand,
+)
+from atlas.generation.copperhead.spatial import Geometry, centroid_xy
 
 from .millrace import (
     MAX_MILL_BANK_DISTANCE_M,
     MillraceGround,
     MillraceObstacleIndex,
-    MillRiverReach,
     MillSiteTarget,
     largest_polygon,
     plan_millrace,
 )
+from .siting import demand_for_area, sample_network_site_ground, ward_for_area
 
 # Continuous siting, hygiene, spacing and geometry calibration constants.
 MIN_EDGE_LENGTH_M = 0.5
@@ -104,8 +120,10 @@ QUALITY_SCALE_BASE = 0.75
 QUALITY_SCALE_SLOPE = 0.35
 MAX_NAME_RETRIES = 4
 MILL_BANK_BONUS_M = 20.0
+FLAT_SANITATION_MIN_DENSITY = 0.52
+WEIR_TANGENT_EPS = 1e-6
+WATERWORKS_WEIR_REACH_M = 125.0
 
-type HeightSampler = Callable[[XY], float]
 type NativeNameRow = tuple[str, str, str | None, str | None, list[tuple[str, float]]]
 
 PUBLIC_HOLDING_USES: frozenset[HoldingUse] = frozenset(
@@ -164,28 +182,6 @@ class StreetFabric:
             if existing is None or _replaces_primary(existing, building):
                 primary[building.lot_id] = building
         return primary
-
-
-@dataclass(frozen=True)
-class LocalWorksContext:
-    """Optional upstream hydrology, fortifications, M5 destinations, wonders and terrain context."""
-
-    springs: tuple[XY, ...] = ()
-    cascades: tuple[XY, ...] = ()
-    river_reaches: tuple[MillRiverReach, ...] = ()
-    wall_geometries: tuple[Geometry, ...] = ()
-    gate_points: tuple[XY, ...] = ()
-    parent_destinations: tuple[CityDestination, ...] = ()
-    wonders: tuple[CityWonder, ...] = ()
-    park_geometries: tuple[Geometry, ...] = ()
-    height_fn: HeightSampler | None = None
-
-    def height_at(self, point: XY) -> float:
-        """Sample terrain elevation (m) at `point`, defaulting to `0.0` when unprovided."""
-        return self.height_fn(point) if self.height_fn is not None else 0.0
-
-
-DEFAULT_WORKS_CONTEXT = LocalWorksContext()
 
 
 def _parse_enum[E: StrEnum](enum_cls: type[E], value: str) -> E | None:
@@ -306,7 +302,7 @@ class _DrainageIndex:
     def __init__(
         self,
         buildings: tuple[Building, ...],
-        context: LocalWorksContext,
+        ground: CityGround | None,
         reach_m: float,
     ) -> None:
         occupied = [b for b in buildings if b.occupants > 0]
@@ -314,11 +310,11 @@ class _DrainageIndex:
             STRtree([Point(b.entrance[0], b.entrance[1]) for b in occupied]) if occupied else None
         )
         self._heights: Field = np.asarray(
-            [context.height_at(b.entrance) for b in occupied],
+            [ground.sample_height(b.entrance) if ground is not None else 0.0 for b in occupied],
             dtype=np.float64,
         )
         self._reach_m = reach_m
-        self._context = context
+        self._ground = ground
 
     def has_uphill_drainage(self, entry: XY) -> bool:
         """True when occupied buildings within sanitation catchment drain downhill to `entry`."""
@@ -329,9 +325,9 @@ class _DrainageIndex:
         )
         if len(hit_idxs) == 0:
             return False
-        if self._context.height_fn is None:
+        if self._ground is None:
             return True
-        lot_z = self._context.height_at(entry)
+        lot_z = self._ground.sample_height(entry)
         idx_arr = np.asarray(hit_idxs, dtype=np.int64)
         return bool(np.any(self._heights[idx_arr] > lot_z + DRAINAGE_DROP_M))
 
@@ -339,12 +335,12 @@ class _DrainageIndex:
 class _ParentCoverageIndex:
     """Structured M5 destination, wonder and park deduplication index."""
 
-    def __init__(self, context: LocalWorksContext) -> None:
+    def __init__(self, network: AccessNetwork) -> None:
         self._destinations = tuple(
-            _ParsedDestination.from_destination(dest) for dest in context.parent_destinations
+            _ParsedDestination.from_destination(dest) for dest in network.destinations
         )
-        self._wonders = context.wonders
-        self._parks = _ProximityIndex(context.park_geometries)
+        self._wonders = network.ground.wonders if network.ground is not None else ()
+        self._parks = _ProximityIndex([park.geometry for park in network.parks])
 
     def is_duplicated(self, rule: _ParentDedupRule, entry: XY, reach_m: float) -> bool:
         """True when an inherited M5 destination, wonder or park already covers `entry`."""
@@ -367,6 +363,17 @@ class _ParentCoverageIndex:
         return rule.parks and self._parks.distance_to_xy(entry) < reach_m * DEDUP_PARK_SHARE
 
 
+def _network_springs(network: AccessNetwork) -> tuple[XY, ...]:
+    pts: dict[XY, None] = {}
+    if network.ground is not None:
+        for pt in network.ground.spring_points:
+            pts[pt] = None
+    for area_item in network.areas:
+        for pt in area_item.springs:
+            pts[pt] = None
+    return tuple(pts)
+
+
 @dataclass(frozen=True)
 class _WorksEnvironment:
     """Pre-built spatial indices shared read-only across offer scoring and allocation."""
@@ -386,20 +393,22 @@ class _WorksEnvironment:
     def build(
         cls,
         fabric: StreetFabric,
-        context: LocalWorksContext,
         sanitation_reach_m: float,
     ) -> _WorksEnvironment:
-        millable_reaches = tuple(r for r in context.river_reaches if r.is_millable())
-        ground, index = _build_millrace_ground(fabric, context)
+        network = fabric.network
+        cg = network.ground
+        millable_reaches = tuple(r for r in network.river_reaches if r.is_millable())
+        ground, index = _build_millrace_ground(fabric)
+        cascades = cg.cascade_points if cg is not None else ()
         return cls(
-            reaches=_ReachIndex(context.river_reaches),
+            reaches=_ReachIndex(network.river_reaches),
             millable=_ReachIndex(millable_reaches),
-            springs=_ProximityIndex.from_points(context.springs),
-            cascades=_ProximityIndex.from_points(context.cascades),
-            walls=_ProximityIndex(context.wall_geometries),
-            gates=_ProximityIndex.from_points(context.gate_points),
-            drainage=_DrainageIndex(fabric.premises.buildings, context, sanitation_reach_m),
-            parent_coverage=_ParentCoverageIndex(context),
+            springs=_ProximityIndex.from_points(_network_springs(network)),
+            cascades=_ProximityIndex.from_points(cascades),
+            walls=_ProximityIndex(network.walls),
+            gates=_ProximityIndex.from_points(network.gates),
+            drainage=_DrainageIndex(fabric.premises.buildings, cg, sanitation_reach_m),
+            parent_coverage=_ParentCoverageIndex(network),
             millrace_ground=ground,
             millrace_index=index,
         )
@@ -407,7 +416,6 @@ class _WorksEnvironment:
 
 def _build_millrace_ground(
     fabric: StreetFabric,
-    context: LocalWorksContext,
 ) -> tuple[MillraceGround, MillraceObstacleIndex]:
     """Compile private blockers (excluding public commons/courts/squares) for millrace routing."""
     owned_blockers: list[tuple[Geometry, UUID | None]] = [
@@ -421,11 +429,12 @@ def _build_millrace_ground(
             owned_blockers.append((lot.geometry, lot.id))
     owned_blockers.extend((bld.geometry, bld.lot_id) for bld in fabric.premises.buildings)
 
+    cg = fabric.network.ground
     ground = MillraceGround(
         private_blockers=tuple(item[0] for item in owned_blockers),
         easement_commons=tuple(easements),
         water_polygons=fabric.network.water,
-        height_fn=context.height_fn,
+        height_fn=cg.sample_height if cg is not None else None,
     )
     index = MillraceObstacleIndex.from_owned_blockers(owned_blockers, fabric.network.water)
     return (ground, index)
@@ -597,17 +606,25 @@ class _CandidateLot:
     controls: LocalWorksControls
     local_craft: Craft | None
 
-    def site_profile(self) -> ServiceSite:
-        """Build the catalogue `ServiceSite` value for affinity scoring."""
-        return ServiceSite(
-            holding_use=self.lot.use_kind,
-            square_facing=self.lot.square_facing,
-            corner=self.lot.corner,
-            premises_kind=self.building.premises_kind if self.building is not None else None,
-            civic_order=self.area.civic_order,
-            posture=self.area.posture,
-            social=self.area.social,
-            traits=self.area.traits,
+    def site_profile(self, site_ground: SiteGround, *, water_edge: bool = False) -> ParcelSite:
+        """Build the catalogue `ParcelSite` value for affinity scoring."""
+        return ParcelSite(
+            ground=site_ground,
+            frontage=ParcelFrontage(
+                holding_use=self.lot.use_kind,
+                premises_kind=(self.building.premises_kind if self.building is not None else None),
+                street_kind=self.route.kind,
+                frontage_m=self.lot.frontage_m,
+                depth_m=self.lot.depth_m,
+                area_m2=self.lot.area_m2(),
+                lot_standing=self.lot.standing,
+                local_standing=self.lot.standing,
+                corner=self.lot.corner,
+                square_facing=self.lot.square_facing,
+                water_edge=water_edge,
+            ),
+            demand=demand_for_area(self.area, civic_control=self.controls.civic),
+            ward=ward_for_area(self.area),
         )
 
     def near_area_boundary(self) -> bool:
@@ -923,18 +940,27 @@ class _SanitationPolicy(_ServicePolicy):
 
     @override
     def propose(self, candidate: _CandidateLot, env: _WorksEnvironment) -> _Proposal | None:
-        if candidate.building is not None or candidate.lot.use_kind not in SANITATION_HOLDING_USES:
+        lot = candidate.lot
+        bld = candidate.building
+        if lot.use_kind not in SANITATION_HOLDING_USES:
             return None
-        spring_clear = env.springs.distance_to(candidate.lot.geometry) > SANITATION_SPRING_CLEAR_M
-        nearest_reach = env.reaches.nearest_bank(
-            Point(candidate.lot.entry[0], candidate.lot.entry[1])
-        )
+        if bld is not None and bld.occupation not in (Occupation.WAREHOUSE, Occupation.INSTITUTION):
+            return None
+        spring_clear = env.springs.distance_to(lot.geometry) > SANITATION_SPRING_CLEAR_M
+        nearest_reach = env.reaches.nearest_bank(Point(lot.entry[0], lot.entry[1]))
         river_clear = nearest_reach is None or nearest_reach[1] > SANITATION_RIVER_CLEAR_M
         if not (spring_clear and river_clear):
             return None
-        if not env.drainage.has_uphill_drainage(candidate.lot.entry):
+        has_drain = env.drainage.has_uphill_drainage(lot.entry)
+        if not has_drain and candidate.demand.density < FLAT_SANITATION_MIN_DENSITY:
             return None
-        return _Proposal(base_score=0.90 + candidate.demand.density)
+        drain_lift = 0.30 if has_drain else 0.0
+        open_lift = 0.25 if bld is None else 0.0
+        return _Proposal(base_score=0.65 + candidate.demand.density + drain_lift + open_lift)
+
+    @override
+    def can_house_building(self, building: Building) -> bool:
+        return building.occupation in (Occupation.WAREHOUSE, Occupation.INSTITUTION)
 
 
 @dataclass(frozen=True)
@@ -1156,6 +1182,9 @@ def _generate_offers(
 
     lot_keys = [key(lot.id, "street.works.lot") for lot in lots]
     jitters = keyed(seed, "street.works.jitter", lot_keys, len(SERVICE_POLICIES))
+    network = fabric.network
+    cg = network.ground
+    area_centers = {aid: centroid_xy(a.geometry) for aid, a in areas.items()}
 
     offers: list[_Offer] = []
     for lot_idx, lot in enumerate(lots):
@@ -1164,7 +1193,8 @@ def _generate_offers(
         if area is None or route is None:
             continue
         building = primary_buildings.get(lot.id)
-        local_craft = evidenced_local_craft(area.practised_crafts, area.traits)
+        live_pairs = cg.craft_strengths_at(lot.entry) if cg is not None else ()
+        local_craft = evidenced_local_craft(area.practised_crafts, area.traits, live_pairs)
         candidate = _CandidateLot(
             lot=lot,
             area=area,
@@ -1175,7 +1205,10 @@ def _generate_offers(
             controls=controls,
             local_craft=local_craft,
         )
-        site_profile = candidate.site_profile()
+        sg, water_edge = sample_network_site_ground(
+            network, area, lot.entry, area_centers[area.id], lot_geom=lot.geometry
+        )
+        site_profile = candidate.site_profile(sg, water_edge=water_edge)
         for pol_idx, policy in enumerate(SERVICE_POLICIES):
             spec = service_spec(policy.service)
             if not spec.is_eligible(
@@ -1206,6 +1239,49 @@ def _generate_offers(
     return offers
 
 
+_SETPIECE_SERVICES: MappingProxyType[SetPieceKind, ServiceKind] = MappingProxyType(
+    {
+        SetPieceKind.UNIVERSITY: ServiceKind.SCHOOL,
+        SetPieceKind.HOSPITAL: ServiceKind.SANITATION,
+        SetPieceKind.GRAND_HOTEL: ServiceKind.MARKET,
+        SetPieceKind.INDUSTRIAL_YARD: ServiceKind.PUBLIC_WORKSHOP,
+        SetPieceKind.LANDFILL_MIDDEN: ServiceKind.SANITATION,
+        SetPieceKind.WATERWORKS: ServiceKind.WELL,
+        SetPieceKind.MARKET_EXCHANGE: ServiceKind.MARKET,
+        SetPieceKind.GUILD_SYNOD: ServiceKind.SHRINE,
+    }
+)
+
+
+def _weir_bar_at(
+    reach: MillRiverReach, point: XY, facility_id: UUID, label: str
+) -> WeirWork | None:
+    proj_s = float(reach.geometry.project(Point(point[0], point[1]), normalized=True))
+    s_lo = max(0.0, proj_s - 0.02)
+    s_hi = min(1.0, proj_s + 0.02)
+    p0 = reach.geometry.interpolate(s_lo, normalized=True)
+    p1 = reach.geometry.interpolate(s_hi, normalized=True)
+    p_mid = reach.geometry.interpolate(proj_s, normalized=True)
+    dx = float(p1.x - p0.x)
+    dy = float(p1.y - p0.y)
+    t_len = hypot(dx, dy)
+    if t_len <= WEIR_TANGENT_EPS:
+        return None
+    nx, ny = -dy / t_len, dx / t_len
+    half_span = max(4.5, 0.5 * reach.width_m + 2.0)
+    mx, my = float(p_mid.x), float(p_mid.y)
+    bar = LineString(
+        [(mx - half_span * nx, my - half_span * ny), (mx + half_span * nx, my + half_span * ny)]
+    )
+    return WeirWork(
+        id=identity(facility_id, "weir"),
+        facility_id=facility_id,
+        geometry=bar,
+        width_m=2.5,
+        name=label,
+    )
+
+
 class _WorksAllocator:
     """Greedy priority allocator enforcing spacing, dedup, catchments, geometry & millraces."""
 
@@ -1224,8 +1300,59 @@ class _WorksAllocator:
         self._served: set[tuple[ServiceKind, UUID]] = set()
         self._placed_entries: dict[ServiceKind, list[XY]] = {}
         self._sites: list[tuple[Facility, _ServicePolicy, Neighborhood]] = []
+        self._compound_facilities: list[Facility] = []
         self._millraces: list[Millrace] = []
         self._millrace_beds: list[Geometry] = []
+        self._weirs: list[WeirWork] = []
+
+    def register_set_pieces(self, fabric: StreetFabric) -> None:
+        """Register whole-block DM set-piece compounds as single-authority landmark facilities."""
+        areas = fabric.areas_by_id()
+        primaries = fabric.primary_buildings_by_lot()
+        for lot in fabric.holdings.lots:
+            if lot.set_piece is None:
+                continue
+            area_ctx = areas.get(lot.area_id)
+            primary = primaries.get(lot.id)
+            if area_ctx is None or primary is None:
+                continue
+            spec = set_piece_spec(lot.set_piece)
+            svc = _SETPIECE_SERVICES[lot.set_piece]
+            reach_m = max(260.0, service_catchment_m(svc, self._controls.walk_m) * 1.25)
+            users = tuple(bld_id for bld_id, _ in self._graph.reachable_buildings(lot, reach_m))
+            for bld_id in users:
+                self._served.add((svc, bld_id))
+            self._taken_lots.add(lot.id)
+            self._placed_entries.setdefault(svc, []).append(lot.entry)
+            fac_id = identity(lot.id, f"setpiece.landmark/{spec.key.value}")
+            craft = evidenced_local_craft(area_ctx.practised_crafts, area_ctx.traits)
+            self._compound_facilities.append(
+                Facility(
+                    id=fac_id,
+                    service=svc,
+                    lot_id=lot.id,
+                    route_id=lot.street_id,
+                    published_way_id=lot.published_way_id,
+                    geometry=primary.geometry,
+                    entry=primary.entrance,
+                    premises_id=primary.id,
+                    evidence_id=lot.set_piece_id,
+                    craft=craft if lot.set_piece is SetPieceKind.GUILD_SYNOD else None,
+                    service_users=users,
+                    walk_m=reach_m,
+                    condition=primary.condition,
+                    name=primary.name,
+                    name_status="named",
+                    landmark_kind=spec.landmark_kind,
+                    landmark_group=spec.landmark_group,
+                )
+            )
+            if lot.set_piece is SetPieceKind.WATERWORKS:
+                near = self._env.reaches.nearest_bank(lot.geometry)
+                if near is not None and near[1] <= WATERWORKS_WEIR_REACH_M:
+                    weir = _weir_bar_at(near[0], lot.entry, fac_id, f"{primary.name} Weir")
+                    if weir is not None:
+                        self._weirs.append(weir)
 
     def _is_too_close(self, kind: ServiceKind, entry: XY, spacing_m: float) -> bool:
         return any(
@@ -1329,6 +1456,13 @@ class _WorksAllocator:
             self._millraces.append(race)
             self._millrace_beds.append(race.bed)
             self._env.millrace_index.add_dynamic_blocker(race.bed)
+            reach_match = next(
+                (r for r in self._env.reaches.reaches if r.id == race.reach_id), None
+            )
+            if reach_match is not None:
+                weir = _weir_bar_at(reach_match, race.intake, facility_id, "Millrace Weir")
+                if weir is not None:
+                    self._weirs.append(weir)
 
         self._record_site(offer, facility_id, (geom, entry, premises_id), (users, reach_m))
 
@@ -1367,7 +1501,11 @@ class _WorksAllocator:
     def finalize(self) -> LocalWorks:
         """Apply cultural naming in one native batch and return the frozen `LocalWorks` product."""
         named_sites = _apply_cultural_names(self._sites, self._seed)
-        return LocalWorks(sites=named_sites, millraces=tuple(self._millraces))
+        return LocalWorks(
+            sites=(*self._compound_facilities, *named_sites),
+            millraces=tuple(self._millraces),
+            weirs=tuple(self._weirs),
+        )
 
 
 def _voice_row(
@@ -1454,7 +1592,6 @@ def generate_local_works(
     fabric: StreetFabric,
     controls: LocalWorksControls,
     seed: int,
-    context: LocalWorksContext = DEFAULT_WORKS_CONTEXT,
 ) -> LocalWorks:
     """Site local civic services, catchments and procedural gravity millraces for M6 Streets."""
     if controls.coverage <= 0.0 or not fabric.holdings.lots:
@@ -1464,10 +1601,13 @@ def generate_local_works(
     sanitation_reach_m = service_catchment_m(ServiceKind.SANITATION, controls.walk_m)
 
     graph = _StreetGraph(fabric.network.links, fabric.premises.buildings, max_reach_m)
-    env = _WorksEnvironment.build(fabric, context, sanitation_reach_m)
+    env = _WorksEnvironment.build(fabric, sanitation_reach_m)
     offers = _generate_offers(fabric, controls, env, seed)
 
     allocator = _WorksAllocator(graph, env, controls, seed)
+    allocator.register_set_pieces(fabric)
     for offer in offers:
+        if offer.lot.set_piece is not None:
+            continue
         allocator.accept(offer)
     return allocator.finalize()

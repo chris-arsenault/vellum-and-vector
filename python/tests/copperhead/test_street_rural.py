@@ -39,7 +39,6 @@ from atlas.generation.copperhead.processes.street.rural import (
     plan_rural_settlement,
     resolve_rural_morphology,
 )
-from atlas.generation.copperhead.processes.street.siting import PremisesContext
 from atlas.generation.copperhead.products.street import (
     AccessNetwork,
     Holding,
@@ -846,7 +845,6 @@ def test_generate_premises_end_to_end_compatibility() -> None:
         holdings,
         PremisesControls(),
         SEED,
-        context=PremisesContext(height_fn=terrain.height_at, woodland_fn=lambda _xy: 0.2),
     )
 
     assert len(premises.buildings) >= int(len(plan.homestead_holdings) * 0.85)

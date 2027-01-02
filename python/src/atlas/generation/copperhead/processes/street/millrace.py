@@ -21,13 +21,16 @@ from shapely.ops import nearest_points, substring
 
 from atlas.generation.copperhead.arrays import XY, identity, key
 from atlas.generation.copperhead.chance import keyed
-from atlas.generation.copperhead.products.street import Millrace
+from atlas.generation.copperhead.products.street import (
+    MIN_HEAD_DROP_M,
+    MIN_NATURAL_DROP_M,
+    Millrace,
+    MillRiverReach,
+)
 from atlas.generation.copperhead.spatial import Geometry, polygons
 
 # Physical hydraulic & excavation constraints for gravity millraces.
-MIN_MILL_DISCHARGE_M3S = 0.8
-MIN_REACH_LENGTH_M = 5.0
-MIN_HEAD_DROP_M = 0.6
+WEIR_IMPOUND_HEAD_M = 0.48
 HEAD_DROP_SAFETY_FACTOR = 1.06
 MAX_MILL_BANK_DISTANCE_M = 80.0
 MIN_WHEEL_CLEARANCE_M = 0.5
@@ -35,7 +38,7 @@ SOURCE_BANK_TOL_M = 1.0
 INTERIOR_TRIM_EPS = 0.02
 MIN_END_MARGIN_M = 1.0
 MIN_CHANNEL_LEN_M = 5.0
-MAX_CHANNEL_LEN_M = 180.0
+MAX_CHANNEL_LEN_M = 240.0
 SMOOTH_BEND_THRESHOLD_M = 18.0
 SMOOTH_TANGENT_SHARE = 0.22
 MAX_SMOOTH_TANGENT_M = 8.0
@@ -45,7 +48,7 @@ FLOW_WIDTH_DIVISOR = 0.65
 MIN_MILLRACE_WIDTH_M = 0.7
 GROUND_SAMPLE_STEP_M = 3.0
 MIN_GROUND_CUT_M = -0.95
-MAX_GROUND_CUT_M = 2.5
+MAX_GROUND_CUT_M = 4.2
 STATION_TOL_M = 0.25
 MIN_SPLIT_SPAN = 1e-4
 MIN_BYPASS_DISCHARGE_M3S = 1e-6
@@ -59,46 +62,6 @@ SINGLE_MILL_SEGMENTS = 3
 EASEMENT_SEARCH_PAD_M = 12.0
 
 type HeightSampler = Callable[[XY], float]
-
-
-@dataclass(frozen=True)
-class MillRiverReach:
-    """One perennial or seasonal river reach available for gravity millrace diversion."""
-
-    id: UUID
-    geometry: LineString
-    discharge_m3s: float
-    width_m: float
-    stages_m: tuple[float, float] = (0.0, 0.0)
-    downstream_id: UUID | None = None
-    perennial: bool = True
-    pinned: bool = False
-
-    def length_m(self) -> float:
-        """Arc length (m) of this river reach centreline."""
-        return float(self.geometry.length)
-
-    def water_level_at(self, s: float) -> float:
-        """Water surface elevation (m) at normalized station `s` in `[0.0, 1.0]`."""
-        t = min(1.0, max(0.0, s))
-        return self.stages_m[0] + (self.stages_m[1] - self.stages_m[0]) * t
-
-    def total_drop_m(self) -> float:
-        """Total elevation drop (m) from upstream start to downstream end."""
-        return self.stages_m[0] - self.stages_m[1]
-
-    def slope(self) -> float:
-        """Average water-surface grade (m/m) along this reach."""
-        length = self.length_m()
-        return self.total_drop_m() / length if length > 0.0 else 0.0
-
-    def is_millable(self) -> bool:
-        """True when perennial discharge, length, and head drop can drive a millrace."""
-        if not self.perennial or self.pinned:
-            return False
-        if self.discharge_m3s < MIN_MILL_DISCHARGE_M3S:
-            return False
-        return self.length_m() >= MIN_REACH_LENGTH_M and self.total_drop_m() >= MIN_HEAD_DROP_M
 
 
 @dataclass(frozen=True)
@@ -393,10 +356,15 @@ def _candidate_station_pairs(
     """Generate deterministic `(f_intake, f_tail)` gravity-head candidate pairs around `f_wheel`."""
     length = reach.length_m()
     drop = reach.total_drop_m()
-    if length <= 0.0 or drop < MIN_HEAD_DROP_M:
+    req_natural_drop = (
+        max(MIN_NATURAL_DROP_M, MIN_HEAD_DROP_M - WEIR_IMPOUND_HEAD_M)
+        if reach.pinned
+        else MIN_HEAD_DROP_M
+    )
+    if length <= 0.0 or drop < req_natural_drop:
         return ()
     margin = MIN_END_MARGIN_M / length
-    min_df = (MIN_HEAD_DROP_M / drop) * HEAD_DROP_SAFETY_FACTOR
+    min_df = min(0.45, (req_natural_drop / drop) * HEAD_DROP_SAFETY_FACTOR)
     if 1.0 - 2.0 * margin < min_df:
         return ()
 
@@ -418,8 +386,9 @@ def _candidate_station_pairs(
             f_in = max(margin, f_in - 0.5 * deficit)
             f_out = min(1.0 - margin, f_out + 0.5 * deficit)
         head_drop = reach.water_level_at(f_in) - reach.water_level_at(f_out)
+        impound_bonus = WEIR_IMPOUND_HEAD_M if reach.pinned else 0.0
         in_bounds = margin <= f_in < f_wheel < f_out <= 1.0 - margin
-        if in_bounds and head_drop >= MIN_HEAD_DROP_M:
+        if in_bounds and (head_drop + impound_bonus) >= MIN_HEAD_DROP_M:
             valid.append((f_in, f_out))
     return tuple(valid)
 

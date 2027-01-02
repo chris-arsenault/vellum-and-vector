@@ -271,16 +271,23 @@ class _WorkSpec:
     describe: _WorkExtra
     replaced_by_streets: bool = False
 
-    def build(self, work: CityWork, destinations: dict[UUID, CityDestination]) -> Mark:
+    def build(
+        self,
+        work: CityWork,
+        destinations: dict[UUID, CityDestination],
+        *,
+        point_only: bool = False,
+    ) -> Mark:
         extra_attrs, extra_links = self.describe(work, destinations)
         attrs: Record = {"settlement": str(work.settlement_id), **extra_attrs}
         links = (("Settlement", work.settlement_id), *extra_links)
+        geom = work.geometry.centroid if point_only else work.geometry
         return Mark(
             work.id,
             self.layer,
             self.kind,
             self.group,
-            work.geometry,
+            geom,
             attrs,
             causes=work.causes[:6],
             links=links,
@@ -297,7 +304,7 @@ _WORK_SPECS: dict[WorkKind, _WorkSpec] = {
     ),
     WorkKind.WALL: _WorkSpec("structures", "cityWall", "Fortifications", _wall_extra),
     WorkKind.GATE: _WorkSpec("structures", "cityGate", "Fortifications", _linear_extra),
-    WorkKind.PARK: _WorkSpec("plots", "park", "Open spaces", _park_extra),
+    WorkKind.PARK: _WorkSpec("plots", "park", "Open spaces", _park_extra, replaced_by_streets=True),
     WorkKind.CANAL: _WorkSpec(
         "waterworks", "canal", "Waterways", _linear_extra, replaced_by_streets=True
     ),
@@ -395,7 +402,11 @@ def _layout_marks(
         spec = _WORK_SPECS[work.kind]
         if has_streets and spec.replaced_by_streets:
             continue
-        yield spec.build(work, destinations_by_id)
+        yield spec.build(
+            work,
+            destinations_by_id,
+            point_only=(has_streets and work.kind is WorkKind.MONUMENT),
+        )
 
 
 def _program_marks(program: CityProgram, materialized_dests: set[UUID]) -> Iterator[Mark]:

@@ -20,6 +20,7 @@ from atlas.generation.copperhead.catalogues.monuments import (
     MonumentShape,
     MonumentState,
 )
+from atlas.generation.copperhead.catalogues.street.compounds import SetPieceKind
 from atlas.generation.copperhead.catalogues.street.holdings import (
     DEFAULT_BUILT_HABIT,
     BuiltHabit,
@@ -41,6 +42,7 @@ from atlas.generation.copperhead.catalogues.street.premises import (
 from atlas.generation.copperhead.catalogues.street.services import ServiceKind
 from atlas.generation.copperhead.catalogues.street.tiers import StreetKind
 from atlas.generation.copperhead.catalogues.street.trades import TradeSpecialty
+from atlas.generation.copperhead.catalogues.urban.destinations import HotspotKind
 from atlas.generation.copperhead.catalogues.urban.districts import (
     DistrictTrait,
     EconomicRole,
@@ -49,11 +51,20 @@ from atlas.generation.copperhead.catalogues.urban.districts import (
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
 from atlas.generation.copperhead.catalogues.urban.orders import CivicOrder, OrderPosture
 from atlas.generation.copperhead.products.cultures.traits import BuiltProfile, LanguageProfile
-from atlas.generation.copperhead.products.urban import Demand
+from atlas.generation.copperhead.products.urban import (
+    CityDestination,
+    CityGround,
+    CityWork,
+    Demand,
+)
 from atlas.generation.copperhead.spatial import Geometry
 
 CHANNEL_BED_DROP_M = 0.65
 MIN_POLYLINE_POINTS = 2
+MIN_MILL_DISCHARGE_M3S = 0.8
+MIN_REACH_LENGTH_M = 5.0
+MIN_HEAD_DROP_M = 0.6
+MIN_NATURAL_DROP_M = 0.12
 
 
 @dataclass(frozen=True)
@@ -170,6 +181,16 @@ class LocalGrading:
 
 
 @dataclass(frozen=True)
+class HotspotAnchor:
+    """Inherited M5 `CityDestination` hotspot anchored inside an M6 neighborhood."""
+
+    id: UUID
+    kind: HotspotKind
+    point: XY
+    name: str = ""
+
+
+@dataclass(frozen=True)
 class Neighborhood:
     """One district tract or standalone settlement area planned at street scale."""
 
@@ -210,6 +231,8 @@ class Neighborhood:
     monument_shape: MonumentShape | None = None
     monument_state: MonumentState | None = None
     centerpiece_geometry: Geometry | None = None
+    hotspots: tuple[HotspotAnchor, ...] = ()
+    springs: tuple[XY, ...] = ()
 
     def built_habit(self) -> BuiltHabit:
         """Project `self.built` (`People.built`) onto the tier-1 `BuiltHabit` value."""
@@ -347,6 +370,47 @@ class ParkFeature:
 
 
 @dataclass(frozen=True)
+class MillRiverReach:
+    """One perennial or seasonal river reach available for gravity millrace diversion."""
+
+    id: UUID
+    geometry: LineString
+    discharge_m3s: float
+    width_m: float
+    stages_m: tuple[float, float] = (0.0, 0.0)
+    downstream_id: UUID | None = None
+    perennial: bool = True
+    pinned: bool = False
+
+    def length_m(self) -> float:
+        """Arc length (m) of this river reach centreline."""
+        return float(self.geometry.length)
+
+    def water_level_at(self, s: float) -> float:
+        """Water surface elevation (m) at normalized station `s` in `[0.0, 1.0]`."""
+        t = min(1.0, max(0.0, s))
+        return self.stages_m[0] + (self.stages_m[1] - self.stages_m[0]) * t
+
+    def total_drop_m(self) -> float:
+        """Total elevation drop (m) from upstream start to downstream end."""
+        return self.stages_m[0] - self.stages_m[1]
+
+    def slope(self) -> float:
+        """Average water-surface grade (m/m) along this reach."""
+        length = self.length_m()
+        return self.total_drop_m() / length if length > 0.0 else 0.0
+
+    def is_millable(self) -> bool:
+        """True when perennial discharge, length, and weir-assisted head can drive a millrace."""
+        if not self.perennial:
+            return False
+        if self.discharge_m3s < MIN_MILL_DISCHARGE_M3S:
+            return False
+        min_drop = MIN_NATURAL_DROP_M if self.pinned else MIN_HEAD_DROP_M
+        return self.length_m() >= MIN_REACH_LENGTH_M and self.total_drop_m() >= min_drop
+
+
+@dataclass(frozen=True)
 class AccessNetwork:
     """Realized `street-layout` product: planar streets, crossings, squares and road grades."""
 
@@ -371,6 +435,18 @@ class AccessNetwork:
     """Precomputed homestead and working-land holdings produced by the rural settlement engine."""
     precomputed_area_ids: frozenset[UUID] = frozenset()
     """Neighborhood IDs whose holdings are already realized in `precomputed_holdings`."""
+    ground: CityGround | None = None
+    """Window-wide M1-M4 `CityGround` carried across `local-holdings`, `premises` and `local-works`."""
+    monument_works: tuple[CityWork, ...] = ()
+    """Inherited M5 monument and reservation works intersecting the street window."""
+    destinations: tuple[CityDestination, ...] = ()
+    """Inherited M5 city destinations for precinct matching and service deduplication."""
+    walls: tuple[Geometry, ...] = ()
+    """Inherited M5 defensive wall geometries for gate/wall watchhouse siting."""
+    gates: tuple[XY, ...] = ()
+    """Inherited M5 gate passage centers."""
+    river_reaches: tuple[MillRiverReach, ...] = ()
+    """Resolved river reaches intersecting the street window for watermills and millraces."""
 
     def grade_operations(self) -> LocalGrading:
         """Causal roadbed grades contributed by this access network."""
@@ -400,6 +476,9 @@ class Holding:
     standing: float = 0.50
     is_working_land: bool = False
     worked_by_farmstead_id: UUID | None = None
+    set_piece: SetPieceKind | None = None
+    set_piece_id: UUID | None = None
+    set_piece_name: str = ""
 
     def area_m2(self) -> float:
         """Measured planar area (m2) of this parcel."""
@@ -480,11 +559,28 @@ class Foundation:
 
 
 @dataclass(frozen=True)
+class CompoundPlot:
+    """Interior courtyard, physic garden, industrial yard or landfill apron of a set-piece."""
+
+    id: UUID
+    area_id: UUID
+    settlement_id: UUID
+    district_id: UUID | None
+    kind: str
+    group: str
+    geometry: Geometry
+    name: str = ""
+
+
+@dataclass(frozen=True)
 class Premises:
-    """Realized `premises` product: sited buildings and causal foundation pads."""
+    """Realized `premises` product: sited buildings, set-piece grounds and foundation pads."""
 
     buildings: tuple[Building, ...] = ()
     foundations: tuple[Foundation, ...] = ()
+    compound_plots: tuple[CompoundPlot, ...] = ()
+    compound_waters: tuple[CanalBasin, ...] = ()
+    compound_objects: tuple[ParkFeature, ...] = ()
 
     def grade_operations(self) -> LocalGrading:
         """Causal foundation pad grades contributed by realized buildings."""
@@ -517,6 +613,8 @@ class Facility:
     condition: float = 0.75
     name: str = ""
     name_status: str = "label"
+    landmark_kind: str = ""
+    landmark_group: str = ""
 
     def published_geometry(self) -> Geometry:
         """Return a point marker when housed in an existing building, else its own geometry."""
@@ -557,11 +655,23 @@ class Millrace:
 
 
 @dataclass(frozen=True)
+class WeirWork:
+    """Physical river or canal intake weir anchoring a watermill or municipal waterworks."""
+
+    id: UUID
+    facility_id: UUID
+    geometry: Geometry
+    width_m: float
+    name: str = "Intake Weir"
+
+
+@dataclass(frozen=True)
 class LocalWorks:
-    """Realized `local-works` product: civic service sites and procedural gravity millraces."""
+    """Realized `local-works` product: civic service sites, weirs and gravity millraces."""
 
     sites: tuple[Facility, ...] = ()
     millraces: tuple[Millrace, ...] = ()
+    weirs: tuple[WeirWork, ...] = ()
 
     def grade_operations(self) -> LocalGrading:
         """Causal channel-excavation grades contributed by procedural millraces."""

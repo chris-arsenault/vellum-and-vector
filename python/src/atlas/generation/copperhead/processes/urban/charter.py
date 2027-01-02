@@ -13,13 +13,11 @@ from shapely import Point
 from atlas.generation.copperhead.arrays import XY, Mask, key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.realms import PolityForm, WayKind
-from atlas.generation.copperhead.catalogues.resources.sources import SOURCES, Lode
 from atlas.generation.copperhead.catalogues.selection import unit
 from atlas.generation.copperhead.catalogues.settlements import SettlementRole, SiteSupports
 from atlas.generation.copperhead.catalogues.street.morphology import (
     CityMorphology,
     MorphologySite,
-    SiteBiophysics,
     SiteCivics,
     city_morphology_spec,
     resolve_city_morphology,
@@ -31,12 +29,12 @@ from atlas.generation.copperhead.catalogues.urban.districts import (
     FUNGAL_CANOPY_THRESHOLD,
     ZERO_DELTA,
     CivicEconomyGround,
-    ClimateMagicGround,
     DemandDelta,
     DistrictGround,
     DistrictHistory,
     DistrictTrait,
     EconomicRole,
+    MagicTrace,
     SiteGround,
     SocialCharacter,
     district_trait_spec,
@@ -58,6 +56,12 @@ from atlas.generation.copperhead.catalogues.urban.orders import (
     civic_order_spec,
 )
 from atlas.generation.copperhead.chance import keyed, ranked
+from atlas.generation.copperhead.processes.urban.ground import (
+    FOOD_BAZAAR_GOODS as FOOD_GOODS,
+)
+from atlas.generation.copperhead.processes.urban.ground import (
+    INDUSTRIAL_BAZAAR_GOODS as INDUSTRIAL_GOODS,
+)
 from atlas.generation.copperhead.products.cultures.people import Cultures, Ending, People
 from atlas.generation.copperhead.products.cultures.traits import (
     BuiltProfile,
@@ -146,6 +150,7 @@ SANCTITY_STRONG_THRESHOLD = 0.50
 TRAIT_DIMINISHING_STEP = 0.85
 MAX_REASONABLE_TRAIT_LOAD = 4
 SPRING_ARIDITY_MIN = 0.30
+SPRING_SIGNAL_MIN = 0.25
 LOCAL_WATER_REACH_RATIO = 0.85
 ROOKERY_HAZARD_MIN = 0.32
 ROOKERY_WOODLAND_MIN = 0.25
@@ -284,98 +289,6 @@ GUARD_DEMAND_DELTA: dict[HouseGuard, DemandDelta] = {
 WATER_WAY_KINDS: frozenset[WayKind] = frozenset(
     {WayKind.COASTAL_LANE, WayKind.OCEAN_LANE, WayKind.RIVERWAY}
 )
-
-# Commodity classification derived directly from M3 SOURCES and M3 trade/market goods.
-NON_INDUSTRIAL_SOURCES: frozenset[str] = frozenset(
-    {"salt", "spices", "edible fungi", "healing fungi", "medicinal plants"}
-)
-EXTRA_INDUSTRIAL_GOODS: frozenset[str] = frozenset(
-    {
-        "timber",
-        "hardwood",
-        "straight timber",
-        "sandalwood",
-        "ironwood",
-        "greenwood timber",
-        "resin",
-        "dye plants",
-        "fibres",
-        "peat",
-        "pearl shell",
-        "dye shell",
-        "coral",
-        "ember resin",
-        "aurora crystal",
-        "spore reagents",
-        "veil reagents",
-        "storm glass",
-        "cloth",
-        "shipbuilding",
-        "arms",
-        "tools",
-        "leather",
-        "glass",
-        "pottery",
-        "stonework",
-        "guild-crafts",
-        "smelting",
-        "ore",
-        "metal",
-        "bronze",
-        "steel",
-        "reagents",
-        "artifice",
-        "wards",
-        "myco-timber",
-        "spore-dyes",
-        "dyes",
-        "stone",
-    }
-)
-EXTRA_FOOD_GOODS: frozenset[str] = frozenset(
-    {
-        "grain",
-        "livestock",
-        "salted fish",
-        "dates & salt",
-        "salt",
-        "spices",
-        "edible fungi",
-        "healing fungi",
-        "medicinal plants",
-        "roots",
-        "wheat",
-        "barley",
-        "rice",
-        "fish",
-        "salt-fish",
-        "cattle",
-        "wool",
-        "dairy",
-        "orchards",
-        "fruit",
-        "wine",
-        "dates",
-        "food",
-        "meat",
-        "herbs",
-        "ferments",
-        "venison",
-        "provisions",
-    }
-)
-
-
-def _build_commodity_sets() -> tuple[frozenset[str], frozenset[str]]:
-    industrial: set[str] = set(EXTRA_INDUSTRIAL_GOODS)
-    for name, src in SOURCES.items():
-        lower = name.lower()
-        if isinstance(src, Lode) and lower not in NON_INDUSTRIAL_SOURCES:
-            industrial.add(lower)
-    return frozenset(industrial), EXTRA_FOOD_GOODS
-
-
-INDUSTRIAL_GOODS, FOOD_GOODS = _build_commodity_sets()
 
 ROLE_INDUSTRIAL_BONUS: dict[SettlementRole, float] = {
     SettlementRole.MINING: 0.45,
@@ -1361,22 +1274,28 @@ def _resolve_charter_morphology(
         if major_islets >= ISLET_MIN_COMPONENTS
         else 0.0
     )
+    core_xy = dry_ground_core(ground)
+    core_site = ground.site_ground(core_xy, core_xy)
+    scarp = float(np.mean(terr.scarp[mask])) if terr.scarp is not None and dry_count else 0.0
     crafts = tuple(item.craft for item in practised_crafts)
     has_veil = (
-        Craft.VEIL in crafts
-        or ground.craft_strength(Craft.VEIL, dry_ground_core(ground)) >= VEIL_MORPHOLOGY_MIN
+        Craft.VEIL in crafts or ground.craft_strength(Craft.VEIL, core_xy) >= VEIL_MORPHOLOGY_MIN
+    )
+    morph_ground = replace(
+        core_site,
+        woodland=unit(woodland),
+        fungal=unit(fungal),
+        aridity=unit(aridity),
+        wetness=unit(wetness),
+        slope=max(0.0, slope),
+        scarp=unit(scarp),
+        sanctity=unit(sanctity),
     )
     site = MorphologySite(
-        biophysics=SiteBiophysics(
-            woodland=unit(woodland),
-            fungal=unit(fungal),
-            aridity=unit(aridity),
-            wetness=unit(wetness),
-            shore_share=unit(shore_share),
-            slope=max(0.0, slope),
-            islet_share=islet_share,
-            waterfall_pull=unit(scarp_water_pull),
-        ),
+        ground=morph_ground,
+        shore_share=unit(shore_share),
+        islet_share=islet_share,
+        waterfall_pull=unit(scarp_water_pull),
         civics=SiteCivics(
             civic_order=order,
             posture=posture,
@@ -1503,13 +1422,13 @@ def _refused_crafts(peoples: tuple[tuple[People, float], ...]) -> frozenset[Craf
     return frozenset(refused)
 
 
-def _local_site_and_climate(
+def _local_site_ground(
     context: DistrictContext,
     center: XY,
     core: XY,
     refused: frozenset[Craft],
     local_pulls: _EncounterPulls,
-) -> tuple[SiteGround, ClimateMagicGround, float, float]:
+) -> tuple[SiteGround, float, float]:
     ground = context.ground
     charter = context.charter
     raw_site = ground.site_ground(center, core)
@@ -1518,19 +1437,11 @@ def _local_site_and_climate(
     arrivals = unit(max(raw_site.arrivals, app_pull, 0.75 * flow_norm))
     civic_pulls = local_pulls.civic
     fertility = unit(raw_site.fertility + ENCOUNTER_GARDEN_FERTILITY_GAIN * civic_pulls.garden)
-    site = SiteGround(
-        arrivals=arrivals,
-        wind_alignment=raw_site.wind_alignment,
-        wetness=raw_site.wetness,
-        fertility=fertility,
-        woodland=raw_site.woodland,
-        hazard=raw_site.hazard,
-    )
-    raw_climate = ground.climate_magic(center)
+
     boosted_crafts: list[tuple[Craft, float]] = []
-    present = dict(raw_climate.crafts)
+    present = dict(raw_site.magic.as_pairs())
     subglacial = ground.glacier_regime() is GlacierRegime.SUBGLACIAL
-    effective_sanctity = unit(max(raw_climate.sanctity, 0.85 * max(0.0, civic_pulls.sacred)))
+    effective_sanctity = unit(max(raw_site.sanctity, 0.85 * max(0.0, civic_pulls.sacred)))
     for craft in Craft:
         local_val = max(present.get(craft, 0.0), _craft_pull(local_pulls, craft))
         if craft is Craft.HALLOWED:
@@ -1545,13 +1456,16 @@ def _local_site_and_climate(
             boosted_crafts.append((craft, effective))
         elif charter_str >= CRAFT_CHARTER_CARRY_MIN:
             boosted_crafts.append((craft, unit(0.35 * charter_str)))
-    climate = ClimateMagicGround(
-        aridity=raw_climate.aridity,
+
+    site = replace(
+        raw_site,
+        arrivals=arrivals,
+        fertility=fertility,
         sanctity=effective_sanctity,
-        fungal=max(raw_climate.fungal, local_pulls.fungal),
-        crafts=tuple(boosted_crafts),
+        fungal=unit(max(raw_site.fungal, local_pulls.fungal)),
+        magic=MagicTrace.from_pairs(tuple(boosted_crafts)),
     )
-    return site, climate, app_ind, app_food
+    return site, app_ind, app_food
 
 
 def _build_economy_ground(
@@ -1610,15 +1524,15 @@ def _build_economy_ground(
 
 
 def _collect_magic_trait_evidence(
-    climate: ClimateMagicGround,
+    site: SiteGround,
     charter: CityCharter,
     refused: frozenset[Craft],
 ) -> list[_TraitEvidence]:
     out: list[_TraitEvidence] = []
     for craft in Craft:
-        strength = climate.craft_strength(craft)
+        strength = site.magic.strength(craft)
         if craft is Craft.HALLOWED:
-            strength = max(strength, climate.sanctity)
+            strength = max(strength, site.sanctity)
         if craft in refused and strength < EXTREME_ENCROACHMENT_MIN:
             continue
         if charter.craft_strength(craft) > 0.0:
@@ -1637,23 +1551,25 @@ def _collect_magic_trait_evidence(
 def _collect_environment_traits(
     context: DistrictContext,
     site: SiteGround,
-    climate: ClimateMagicGround,
     center: XY,
     local_pulls: _EncounterPulls,
 ) -> list[_TraitEvidence]:
     ground = context.ground
     supports = context.society.site_supports()
     water_d = ground.water_distance(center)
-    local_water_reach_m = LOCAL_WATER_REACH_RATIO * _radial_reference_m(context)
+    ref_radius_m = _radial_reference_m(context)
+    local_water_reach_m = LOCAL_WATER_REACH_RATIO * ref_radius_m
+    canal_water_reach_m = (LOCAL_WATER_REACH_RATIO + 0.40 * site.aridity) * ref_radius_m
     spring_d = (
         min(hypot(center[0] - px, center[1] - py) for px, py in ground.spring_points)
         if ground.spring_points
         else float("inf")
     )
-    has_spring_here = spring_d <= local_water_reach_m
+    has_spring_here = spring_d <= local_water_reach_m or site.spring >= SPRING_SIGNAL_MIN
     has_local_water = water_d <= local_water_reach_m or has_spring_here
+    has_canal_water = water_d <= canal_water_reach_m or has_spring_here
     has_oasis_aquifer = supports.oasis >= OASIS_SUPPORT_MIN and (
-        bool(ground.water_polygons) or has_local_water or context.society.is_oasis_settlement()
+        bool(ground.water_polygons) or has_canal_water or context.society.is_oasis_settlement()
     )
     out: list[_TraitEvidence] = []
 
@@ -1662,28 +1578,28 @@ def _collect_environment_traits(
             _TraitEvidence(DistrictTrait.FLOOD, unit(site.wetness * 1.15), "floodplain exposure")
         )
     if has_spring_here or (
-        climate.aridity >= SPRING_ARIDITY_MIN and (has_local_water or has_oasis_aquifer)
+        site.aridity >= SPRING_ARIDITY_MIN and (has_local_water or has_oasis_aquifer)
     ):
-        spring_prox = max(0.0, 1.0 - spring_d / max(local_water_reach_m, 1.0))
+        spring_prox = max(site.spring, 1.0 - spring_d / max(local_water_reach_m, 1.0))
         spring_str = unit(
             max(
                 0.75 * spring_prox,
-                0.45 * site.fertility + 0.35 * climate.aridity + 0.35 * supports.oasis,
+                0.45 * site.fertility + 0.35 * site.aridity + 0.35 * supports.oasis,
             )
         )
         if spring_str >= TRAIT_MIN_EVIDENCE:
             out.append(_TraitEvidence(DistrictTrait.SPRING, spring_str, "reliable aquifer spring"))
-    if climate.aridity >= ARID_OASIS_THRESHOLD and (has_local_water or has_oasis_aquifer):
+    if site.aridity >= ARID_OASIS_THRESHOLD and (has_canal_water or has_oasis_aquifer):
         near_d = min(water_d, spring_d)
-        water_prox = max(0.0, 1.0 - near_d / max(local_water_reach_m, 1.0))
+        water_prox = max(0.0, 1.0 - near_d / max(canal_water_reach_m, 1.0))
         water_evidence = max(water_prox, supports.oasis if has_oasis_aquifer else 0.0)
         oasis_str = unit(
-            (0.55 * climate.aridity + 0.45 * water_evidence) * (0.45 + 0.55 * water_evidence)
+            (0.55 * site.aridity + 0.45 * water_evidence) * (0.45 + 0.55 * water_evidence)
         )
         if oasis_str >= TRAIT_MIN_EVIDENCE:
             out.append(_TraitEvidence(DistrictTrait.OASIS_CANAL, oasis_str, "arid oasis canals"))
-    if climate.fungal >= FUNGAL_CANOPY_THRESHOLD or supports.fungal >= FUNGAL_SUPPORT_MIN:
-        fungal_str = unit(max(climate.fungal, 0.85 * supports.fungal))
+    if site.fungal >= FUNGAL_CANOPY_THRESHOLD or supports.fungal >= FUNGAL_SUPPORT_MIN:
+        fungal_str = unit(max(site.fungal, 0.85 * supports.fungal))
         out.append(_TraitEvidence(DistrictTrait.FUNGAL_CANOPY, fungal_str, "giant fungal canopy"))
     if local_pulls.wildlife >= TRAIT_MIN_EVIDENCE or (
         site.hazard >= ROOKERY_HAZARD_MIN
@@ -1887,15 +1803,12 @@ def characterize_district(
 
     local_reach = ENCOUNTER_LOCAL_REACH_SHARE * _radial_reference_m(context)
     local_pulls = _local_encounter_pulls(ground, center, local_reach)
-    site, climate, app_ind, app_food = _local_site_and_climate(
-        context, center, core, refused, local_pulls
-    )
+    site, app_ind, app_food = _local_site_ground(context, center, core, refused, local_pulls)
     economy = _build_economy_ground(
         context, center, (app_ind, app_food), built_delta.density, local_pulls
     )
     district_ground = DistrictGround(
         site=site,
-        climate=climate,
         economy=economy,
         civic_order=charter.civic_order,
         posture=charter.posture,
@@ -1931,14 +1844,14 @@ def characterize_district(
         0
     ]
 
-    evidence = _collect_magic_trait_evidence(climate, charter, refused)
-    evidence.extend(_collect_environment_traits(context, site, climate, center, local_pulls))
+    evidence = _collect_magic_trait_evidence(site, charter, refused)
+    evidence.extend(_collect_environment_traits(context, site, center, local_pulls))
     evidence.extend(_collect_historic_traits(context, site, center, core, local_pulls))
     evidence.extend(w_traits)
     traits, trait_causes = _select_district_traits(evidence, district_uid, seed, history)
 
     mix = DistrictMix(role=role, social=social, traits=traits)
-    composed = Demand.compose(mix, charter, ground.demand_site(center), controls)
+    composed = Demand.compose(mix, charter, site, controls)
     demand = _apply_cultural_demand(_apply_cultural_demand(composed, built_delta), w_delta)
 
     role_name = economic_role_spec(role).name

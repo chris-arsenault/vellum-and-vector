@@ -8,14 +8,13 @@ to parametric multi-part precinct layouts.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from types import MappingProxyType
 
 from atlas.generation.copperhead.arrays import key
-from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.monuments import MonumentShape
-from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.selection import Entry, unit
 from atlas.generation.copperhead.catalogues.urban.destinations import CompoundFootprint
 from atlas.generation.copperhead.catalogues.urban.districts import DistrictTrait, SocialCharacter
 from atlas.generation.copperhead.catalogues.urban.encounters import GlacierRegime
@@ -23,15 +22,18 @@ from atlas.generation.copperhead.catalogues.urban.orders import CivicOrder
 from atlas.generation.copperhead.chance import ranked
 
 from .controls import PremisesControls
-from .holdings import DEFAULT_BUILT_HABIT, BuiltHabit, HoldingUse
-from .trades import (
-    TRADES,
+from .holdings import HoldingUse
+from .site import (
     BuildingFunction,
     Occupation,
-    TradeSite,
+    ParcelSite,
+    PremisesKind,
     TradeSpecialty,
-    draw_trade_for_site,
     occupation_function,
+)
+from .trades import (
+    TRADES,
+    draw_trade_for_site,
     trade_spec,
 )
 
@@ -44,7 +46,6 @@ COMPOUND_MIN_FRONTAGE_M = 9.0
 LWING_MIN_DEPTH_M = 14.0
 UWING_MIN_TIER = 3
 UWING_MIN_FRONTAGE_M = 9.0
-PRIME_CORNER_STANDING = 0.56
 OPEN_ESTATE_MANOR_STANDING = 0.62
 OPEN_COURTYARD_STANDING = 0.58
 DENSE_MANOR_STANDING = 0.72
@@ -57,30 +58,9 @@ TENEMENT_MIN_HEIGHT = 0.30
 GRAND_INN_MIN_STANDING = 0.50
 COUNTING_HOUSE_MIN_STANDING = 0.58
 FOUNDRY_MIN_AREA_M2 = 135.0
-
-
-class PremisesKind(StrEnum):
-    """Nineteen TTRPG building archetypes mapped onto `Occupation` and `RoofComposition`."""
-
-    COTTAGE = "cottage"
-    FARMHOUSE = "farmhouse"
-    TOWNHOUSE = "townhouse"
-    ROW_TENEMENT = "row-tenement"
-    COURTYARD_HOUSE = "courtyard-house"
-    MANOR = "manor"
-    OUTBUILDING = "outbuilding"
-    SHOPFRONT = "shopfront"
-    COUNTING_HOUSE = "counting-house"
-    ARTISAN_WORKSHOP = "artisan-workshop"
-    FOUNDRY = "foundry"
-    STOREHOUSE = "storehouse"
-    TAVERN_INN = "tavern-inn"
-    GRAND_INN = "grand-inn"
-    SHRINE_HALL = "shrine-hall"
-    GUILDHALL = "guildhall"
-    CIVIC_HALL = "civic-hall"
-    ACADEMY_HALL = "academy-hall"
-    CRAFT_SANCTUARY = "craft-sanctuary"
+HILLTOP_MANOR_PROMINENCE = 0.45
+VALLEY_TENEMENT_PROMINENCE = -0.45
+ACTIVE_MAGIC_INSTITUTION_MIN = 0.22
 
 
 class RoofComposition(StrEnum):
@@ -302,110 +282,158 @@ def compound_precinct_plan(footprint: CompoundFootprint) -> MonumentPrecinctPlan
     return COMPOUND_PRECINCT_PLANS[footprint]
 
 
-@dataclass(frozen=True)
-class RoofHabitat:
-    """Physical lot and settlement habitat signals governing multi-roof form."""
-
-    dense_urban: bool = True
-    corner: bool = False
-    water_edge: bool = False
-    glacier_regime: GlacierRegime = GlacierRegime.NONE
-    lot_frontage_m: float = 10.0
-    lot_depth_m: float = 20.0
-
-
-@dataclass(frozen=True)
-class InstitutionGround:
-    """Site and civic context weighed when choosing an institution archetype on a civic lot."""
-
-    prime: bool = False
-    standing: float = 0.50
-    lot_area_m2: float = 120.0
-    lot_frontage_m: float = 10.0
-    civic_order: CivicOrder = CivicOrder.COUNCIL_OF_ELDERS
-    social: SocialCharacter | None = SocialCharacter.GUILD
-    traits: tuple[DistrictTrait, ...] = ()
-    practised_crafts: tuple[Craft, ...] = ()
-
-
 @dataclass(frozen=True, kw_only=True)
 class InstitutionRules:
     """Declarative eligibility and weighing rules for civic institution premises."""
 
     favored_weight: float = 0.0
+    """Selection weight when civic order, traits or lot conditions match."""
     base_weight: float = 0.0
+    """Baseline selection weight on non-matching civic lots."""
     orders: tuple[CivicOrder, ...] = ()
+    """Civic orders that strongly favor this institution."""
     socials: tuple[SocialCharacter, ...] = ()
+    """District social characters that favor this institution."""
     traits: tuple[DistrictTrait, ...] = ()
+    """District traits that favor this institution."""
     prime_lot: bool = False
+    """Whether prime square/corner lots favor this institution."""
     practised_craft: bool = False
+    """Whether an active or practised magical craft is required."""
     min_standing: float = 0.0
+    """Minimum household standing required for favored status."""
     min_area_m2: float = 0.0
+    """Minimum parcel area (m2) required for favored status."""
 
-    def _matches_civic(self, ground: InstitutionGround) -> bool:
-        if ground.civic_order in self.orders:
+    def _matches_civic(self, site: ParcelSite) -> bool:
+        ward = site.ward
+        if ward.civic_order in self.orders:
             return True
-        if ground.social is not None and ground.social in self.socials:
+        if ward.social is not None and ward.social in self.socials:
             return True
-        return any(trait in self.traits for trait in ground.traits)
+        return ward.has_any_trait(self.traits)
 
-    def _matches_site(self, ground: InstitutionGround) -> bool:
-        if self.prime_lot and ground.prime:
-            return True
-        if self.practised_craft and bool(ground.practised_crafts):
+    def _matches_site(self, site: ParcelSite) -> bool:
+        front = site.frontage
+        has_magic = site.peak_magic() >= ACTIVE_MAGIC_INSTITUTION_MIN
+        if self.practised_craft:
+            return has_magic
+        if self.prime_lot and front.is_prime:
             return True
         return (
             self.min_area_m2 > 0.0
-            and ground.standing >= self.min_standing
-            and ground.lot_area_m2 >= self.min_area_m2
+            and front.effective_standing >= self.min_standing
+            and front.area_m2 >= self.min_area_m2
         )
 
-    def weight(self, ground: InstitutionGround) -> float:
-        """Return institution selection weight on `ground` (0 for non-institutions)."""
+    def weight(self, site: ParcelSite) -> float:
+        """Return institution selection weight on `site` (0 for non-institutions)."""
         if self.favored_weight <= 0.0 and self.base_weight <= 0.0:
             return 0.0
-        if self._matches_civic(ground) or self._matches_site(ground):
-            return self.favored_weight
-        return self.base_weight
+        if self.practised_craft and site.peak_magic() < ACTIVE_MAGIC_INSTITUTION_MIN:
+            return 0.0
+        g = site.ground
+        base = (
+            self.favored_weight
+            if (self._matches_civic(site) or self._matches_site(site))
+            else self.base_weight
+        )
+        hill_lift = 1.0 + 0.35 * max(0.0, g.prominence) + 0.30 * g.sanctity
+        return max(0.0, base * hill_lift)
 
 
 NO_INSTITUTION_RULES = InstitutionRules()
 
 
 @dataclass(frozen=True, kw_only=True)
-class PremisesSpec:
+class PremisesSpec(Entry):
     """Authoritative architectural, lot-size, height and standing specification for one premises."""
 
     key: PremisesKind
-    name: str
-    about: str
+    """Serialized catalogue key for this premises archetype."""
     published_as: str
+    """Published feature tag on the `buildings` layer."""
     occupation: Occupation
+    """Published building occupation."""
     building_function: BuildingFunction
+    """Frontend roof-colouring functional group."""
     use_tag: str
+    """Default functional use tag when no specialized trade is assigned."""
     default_roof: RoofComposition
+    """Baseline multi-roof architectural composition."""
     tier: int
+    """Architectural scale tier from 1 (modest) to 3 (monumental/manorial)."""
     depth_share: float
+    """Target built roof depth as a fraction of parcel depth."""
     residential_share: float
+    """Fraction of floor space devoted to household residence [0, 1]."""
     standing_delta: float
+    """Regard shift propagated to neighboring street frontage."""
     min_frontage_m: float
+    """Minimum parcel street frontage width (m) required."""
     min_area_m2: float
+    """Minimum parcel area (m2) required."""
     min_floors: int
+    """Minimum storey count."""
     max_floors: int
+    """Maximum storey count."""
     row_capable: bool = False
+    """Whether this archetype forms continuous party-wall rows in dense wards."""
     courtyard_wings: int = 0
+    """Number of perimeter wings when built around an interior courtyard."""
     compound_wings: int = 0
+    """Number of detached/linked wings when built as a multi-building compound."""
+    prominence_weight: float = 0.0
+    """Suitability response to hilltop (+1) vs low valley (-1) elevation prominence."""
     institution: InstitutionRules = NO_INSTITUTION_RULES
+    """Civic institution weighing rules when sited on a civic lot."""
 
     def fits_lot(self, frontage_m: float, area_m2: float) -> bool:
         """True when a parcel satisfies this premises' minimum frontage and area."""
         return frontage_m >= self.min_frontage_m and area_m2 >= self.min_area_m2
 
-    def institution_weight(self, ground: InstitutionGround) -> float:
+    def institution_weight(self, site: ParcelSite) -> float:
         """Evaluate institution siting weight while enforcing lot frontage and area floors."""
-        if not self.fits_lot(ground.lot_frontage_m, ground.lot_area_m2):
+        front = site.frontage
+        if not self.fits_lot(front.frontage_m, front.area_m2):
             return 0.0
-        return self.institution.weight(ground)
+        return self.institution.weight(site)
+
+    def _occupation_multiplier(self, site: ParcelSite) -> float:
+        front = site.frontage
+        g = site.ground
+        dem = site.demand
+        if self.occupation is Occupation.HOUSE:
+            mult = 0.65 + 1.10 * dem.housing
+            return (
+                mult * 0.15
+                if self.key is PremisesKind.FARMHOUSE and site.ward.is_district
+                else mult
+            )
+        if self.occupation is Occupation.SHOP:
+            return (0.45 + 1.25 * dem.trade) * (1.35 if front.is_prime else 0.85)
+        if self.occupation is Occupation.INN:
+            return (0.35 + 1.15 * max(g.arrivals, g.flow, g.contact)) * (
+                1.45 if front.square_or_corner else 0.70
+            )
+        if self.occupation is Occupation.WORKSHOP:
+            earth_fire = max(g.metal, g.clay, g.stone, g.mill_head, g.magic.fire)
+            return (0.45 + 1.15 * dem.work) * (0.75 + 0.85 * earth_fire)
+        freight = max(g.sea, g.river, g.arrivals, g.bazaar_industrial, g.bazaar_food)
+        return (0.35 + 0.95 * dem.work) * (0.70 + 0.90 * freight)
+
+    def weight(self, site: ParcelSite) -> float:
+        """Evaluate continuous parcel, relief, water, earth and magic suitability for `site`."""
+        front = site.frontage
+        if not self.fits_lot(front.frontage_m, front.area_m2):
+            return 0.0
+        if self.occupation is Occupation.INSTITUTION:
+            return self.institution_weight(site)
+        standing = front.effective_standing
+        tier_target = 0.25 * (self.tier - 1)
+        standing_fit = max(0.15, 1.15 - abs(standing - (0.28 + tier_target)))
+        relief_mult = max(0.25, 1.0 + self.prominence_weight * site.ground.prominence)
+        return max(0.0, standing_fit * relief_mult * self._occupation_multiplier(site))
 
 
 _PREMISES_ROWS: tuple[
@@ -648,6 +676,19 @@ _PREMISES_ROWS: tuple[
     ),
 )
 
+_PROMINENCE_BY_PREMISES: MappingProxyType[PremisesKind, float] = MappingProxyType(
+    {
+        PremisesKind.ROW_TENEMENT: -0.95,
+        PremisesKind.FOUNDRY: -0.45,
+        PremisesKind.STOREHOUSE: -0.30,
+        PremisesKind.COURTYARD_HOUSE: 0.55,
+        PremisesKind.MANOR: 1.15,
+        PremisesKind.SHRINE_HALL: 0.55,
+        PremisesKind.CIVIC_HALL: 0.40,
+        PremisesKind.ACADEMY_HALL: 0.80,
+    }
+)
+
 PREMISES: tuple[PremisesSpec, ...] = tuple(
     PremisesSpec(
         key=row[0],
@@ -669,6 +710,7 @@ PREMISES: tuple[PremisesSpec, ...] = tuple(
         row_capable=row[7][0],
         courtyard_wings=row[7][1],
         compound_wings=row[7][2],
+        prominence_weight=_PROMINENCE_BY_PREMISES.get(row[0], 0.0),
         institution=row[8],
     )
     for row in _PREMISES_ROWS
@@ -706,18 +748,19 @@ NOMADIC_ROUND_MAX_TIER = 2
 
 def _habitat_roof_override(
     spec: PremisesSpec,
-    built: BuiltHabit,
-    habitat: RoofHabitat,
+    site: ParcelSite,
 ) -> RoofComposition | None:
-    if habitat.glacier_regime is GlacierRegime.SUBGLACIAL:
+    ward = site.ward
+    built = ward.built
+    if ward.glacier_regime is GlacierRegime.SUBGLACIAL:
         return RoofComposition.SUBGLACIAL_VAULT
-    if habitat.water_edge and spec.occupation in (
+    if site.frontage.water_edge and spec.occupation in (
         Occupation.WAREHOUSE,
         Occupation.WORKSHOP,
         Occupation.SHOP,
     ):
         return RoofComposition.WATER_EDGE
-    if built.round_plan and not habitat.dense_urban:
+    if built.round_plan and not ward.dense_urban:
         if built.portable_walls and spec.tier <= NOMADIC_ROUND_MAX_TIER:
             return RoofComposition.ROUNDHOUSE
         if spec.occupation is Occupation.HOUSE and spec.tier <= 1:
@@ -725,120 +768,52 @@ def _habitat_roof_override(
     return None
 
 
-def _dense_row_roof(spec: PremisesSpec, habitat: RoofHabitat) -> RoofComposition:
-    if habitat.corner and habitat.lot_depth_m >= LWING_MIN_DEPTH_M:
+def _dense_row_roof(spec: PremisesSpec, site: ParcelSite) -> RoofComposition:
+    front = site.frontage
+    if front.corner and front.depth_m >= LWING_MIN_DEPTH_M:
         return RoofComposition.L_WING
-    if spec.tier >= UWING_MIN_TIER and habitat.lot_frontage_m >= UWING_MIN_FRONTAGE_M:
+    if spec.tier >= UWING_MIN_TIER and front.frontage_m >= UWING_MIN_FRONTAGE_M:
         return RoofComposition.U_WING
     return RoofComposition.ATTACHED_ROW
 
 
 def _wing_or_row_roof(
     spec: PremisesSpec,
-    built: BuiltHabit,
-    habitat: RoofHabitat,
+    site: ParcelSite,
 ) -> RoofComposition:
+    front = site.frontage
+    ward = site.ward
+    built = ward.built
     if (
         spec.courtyard_wings >= COURTYARD_MIN_WINGS
-        and habitat.lot_frontage_m >= COURTYARD_MIN_FRONTAGE_M
-        and habitat.lot_depth_m >= COURTYARD_MIN_DEPTH_M
+        and front.frontage_m >= COURTYARD_MIN_FRONTAGE_M
+        and front.depth_m >= COURTYARD_MIN_DEPTH_M
     ):
         return RoofComposition.COURTYARD_4WING
     if spec.compound_wings >= COMPOUND_MIN_WINGS or (
-        built.is_compound
-        and not habitat.dense_urban
-        and habitat.lot_frontage_m >= COMPOUND_MIN_FRONTAGE_M
+        built.is_compound and not ward.dense_urban and front.frontage_m >= COMPOUND_MIN_FRONTAGE_M
     ):
         return RoofComposition.COMPOUND_3WING
-    if built.is_longhouse and (not habitat.dense_urban or spec.occupation is Occupation.WAREHOUSE):
+    if built.is_longhouse and (not ward.dense_urban or spec.occupation is Occupation.WAREHOUSE):
         return RoofComposition.LONGHOUSE
-    if habitat.dense_urban and spec.row_capable:
-        return _dense_row_roof(spec, habitat)
+    if ward.dense_urban and spec.row_capable:
+        return _dense_row_roof(spec, site)
     return (
         RoofComposition.DETACHED
-        if spec.default_roof is RoofComposition.ATTACHED_ROW and not habitat.dense_urban
+        if spec.default_roof is RoofComposition.ATTACHED_ROW and not ward.dense_urban
         else spec.default_roof
     )
 
 
 def resolve_roof_composition(
     spec: PremisesSpec,
-    built: BuiltHabit,
-    habitat: RoofHabitat,
+    site: ParcelSite,
 ) -> RoofComposition:
-    """Resolve multi-roof architectural composition from `PremisesSpec`, `People.built` & habitat."""
-    override = _habitat_roof_override(spec, built, habitat)
+    """Resolve multi-roof architectural composition from `PremisesSpec` and `ParcelSite`."""
+    override = _habitat_roof_override(spec, site)
     if override is not None:
         return override
-    return _wing_or_row_roof(spec, built, habitat)
-
-
-@dataclass(frozen=True)
-class PremisesSite:
-    """Site, neighborhood and dynamic street-field inputs for selecting one lot's premises."""
-
-    holding_use: HoldingUse
-    frontage_m: float
-    depth_m: float
-    area_m2: float
-    corner: bool = False
-    square_facing: bool = False
-    lot_standing: float = 0.50
-    local_standing: float = 0.50
-    civic_order: CivicOrder = CivicOrder.COUNCIL_OF_ELDERS
-    social: SocialCharacter | None = SocialCharacter.GUILD
-    traits: tuple[DistrictTrait, ...] = ()
-    practised_crafts: tuple[Craft, ...] = ()
-    density_demand: float = 0.55
-    standing_segregation: float = 0.50
-    street_trades: tuple[tuple[TradeSpecialty, float], ...] = ()
-    signatures: tuple[TradeSpecialty, ...] = ()
-    economies: tuple[str, ...] = ()
-    anchor: bool = False
-    dense_urban: bool = True
-    water_edge: bool = False
-    glacier_regime: GlacierRegime = GlacierRegime.NONE
-    built: BuiltHabit = DEFAULT_BUILT_HABIT
-    downwind: float = 0.0
-    downstream: float = 0.0
-
-    @property
-    def effective_standing(self) -> float:
-        return min(0.98, max(0.02, 0.55 * self.lot_standing + 0.45 * self.local_standing))
-
-    @property
-    def is_prime(self) -> bool:
-        return (
-            self.anchor
-            or self.square_facing
-            or (self.corner and self.effective_standing >= PRIME_CORNER_STANDING)
-        )
-
-    def roof_habitat(self) -> RoofHabitat:
-        return RoofHabitat(
-            dense_urban=self.dense_urban,
-            corner=self.corner,
-            water_edge=self.water_edge,
-            glacier_regime=self.glacier_regime,
-            lot_frontage_m=self.frontage_m,
-            lot_depth_m=self.depth_m,
-        )
-
-    def trade_site(self, allowed: tuple[Occupation, ...], clustering: float) -> TradeSite:
-        return TradeSite(
-            allowed=allowed,
-            standing=self.effective_standing,
-            clustering=clustering,
-            practised_crafts=self.practised_crafts,
-            traits=self.traits,
-            signatures=self.signatures,
-            economies=self.economies,
-            street_trades=self.street_trades,
-            standing_segregation=self.standing_segregation,
-            square_or_corner=self.square_facing or self.corner,
-            downwind=self.downwind,
-            downstream=self.downstream,
-        )
+    return _wing_or_row_roof(spec, site)
 
 
 @dataclass(frozen=True)
@@ -857,17 +832,17 @@ class PremisesChoice:
 
 def _build_choice(
     kind: PremisesKind,
-    site: PremisesSite,
+    site: ParcelSite,
     controls: PremisesControls,
     trade: TradeSpecialty | None = None,
 ) -> PremisesChoice:
     spec = premises_spec(kind)
-    roof = resolve_roof_composition(spec, site.built, site.roof_habitat())
+    roof = resolve_roof_composition(spec, site)
     floors = resolve_floors(
         spec,
         controls.height,
-        site.effective_standing,
-        dense_urban=site.dense_urban,
+        site.frontage.effective_standing,
+        dense_urban=site.ward.dense_urban,
     )
     return PremisesChoice(
         premises_kind=kind,
@@ -881,37 +856,63 @@ def _build_choice(
     )
 
 
+def _with_allowed_trades(
+    site: ParcelSite,
+    allowed: tuple[Occupation, ...],
+    clustering: float,
+) -> ParcelSite:
+    return replace(
+        site,
+        ward=replace(site.ward, allowed_occupations=allowed, clustering=clustering),
+    )
+
+
 def _first_fitting(
     candidates: tuple[PremisesKind, ...],
-    site: PremisesSite,
+    site: ParcelSite,
 ) -> PremisesKind | None:
+    front = site.frontage
     for candidate in candidates:
-        if premises_spec(candidate).fits_lot(site.frontage_m, site.area_m2):
+        if premises_spec(candidate).fits_lot(front.frontage_m, front.area_m2):
             return candidate
     return None
 
 
 def _best_fitting(
     candidates: tuple[PremisesKind, ...],
-    site: PremisesSite,
+    site: ParcelSite,
     fallback: PremisesKind,
 ) -> PremisesKind:
     matched = _first_fitting(candidates, site)
     return matched if matched is not None else fallback
 
 
+def _favours_tenement(site: ParcelSite, standing: float, controls: PremisesControls) -> bool:
+    """True when dense or low-valley urban fabric and vertical build height warrant tenements."""
+    if controls.height < TENEMENT_MIN_HEIGHT:
+        return False
+    if site.ward.social is SocialCharacter.TENEMENTS:
+        return True
+    if site.ground.prominence <= VALLEY_TENEMENT_PROMINENCE:
+        return True
+    return site.demand.density >= TENEMENT_MIN_DENSITY or standing < TENEMENT_MAX_STANDING
+
+
 def _select_residential(
     seed: int,
     lot_key: int,
-    site: PremisesSite,
+    site: ParcelSite,
     controls: PremisesControls,
 ) -> PremisesChoice:
     del seed, lot_key
-    standing = site.effective_standing
-    if not site.dense_urban:
+    front = site.frontage
+    ward = site.ward
+    prominence = site.ground.prominence
+    standing = unit(front.effective_standing + 0.14 * prominence)
+    if not ward.dense_urban:
         order: list[PremisesKind] = []
-        if site.social is SocialCharacter.ESTATES and (
-            standing >= OPEN_ESTATE_MANOR_STANDING or site.is_prime
+        if (ward.social is SocialCharacter.ESTATES or prominence >= HILLTOP_MANOR_PROMINENCE) and (
+            standing >= OPEN_ESTATE_MANOR_STANDING or front.is_prime
         ):
             order.append(PremisesKind.MANOR)
         if standing >= OPEN_COURTYARD_STANDING:
@@ -922,18 +923,15 @@ def _select_residential(
 
     order = []
     if standing >= DENSE_MANOR_STANDING or (
-        site.social is SocialCharacter.ESTATES and standing >= DENSE_ESTATE_MANOR_STANDING
+        (ward.social is SocialCharacter.ESTATES or prominence >= HILLTOP_MANOR_PROMINENCE)
+        and standing >= DENSE_ESTATE_MANOR_STANDING
     ):
         order.append(PremisesKind.MANOR)
     if standing >= DENSE_COURTYARD_STANDING or (
-        site.is_prime and standing >= PRIME_COURTYARD_STANDING
+        front.is_prime and standing >= PRIME_COURTYARD_STANDING
     ):
         order.append(PremisesKind.COURTYARD_HOUSE)
-    if (
-        site.social is SocialCharacter.TENEMENTS
-        or site.density_demand >= TENEMENT_MIN_DENSITY
-        or standing < TENEMENT_MAX_STANDING
-    ) and controls.height >= TENEMENT_MIN_HEIGHT:
+    if _favours_tenement(site, standing, controls):
         order.append(PremisesKind.ROW_TENEMENT)
     order.extend((PremisesKind.TOWNHOUSE, PremisesKind.COTTAGE))
     kind = _best_fitting(tuple(order), site, PremisesKind.COTTAGE)
@@ -943,15 +941,18 @@ def _select_residential(
 def _select_commercial(
     seed: int,
     lot_key: int,
-    site: PremisesSite,
+    site: ParcelSite,
     controls: PremisesControls,
     allowed: tuple[Occupation, ...] = (Occupation.SHOP, Occupation.INN),
 ) -> PremisesChoice | None:
-    trade = draw_trade_for_site(seed, lot_key, site.trade_site(allowed, controls.trade_clustering))
+    front = site.frontage
+    trade = draw_trade_for_site(
+        seed, lot_key, _with_allowed_trades(site, allowed, controls.trade_clustering)
+    )
     if trade is TradeSpecialty.TAVERN:
         inn_candidates = (
             (PremisesKind.GRAND_INN, PremisesKind.TAVERN_INN)
-            if site.is_prime and site.effective_standing >= GRAND_INN_MIN_STANDING
+            if front.is_prime and front.effective_standing >= GRAND_INN_MIN_STANDING
             else (PremisesKind.TAVERN_INN,)
         )
         inn_kind = _first_fitting(inn_candidates, site)
@@ -960,11 +961,13 @@ def _select_commercial(
         if Occupation.SHOP not in allowed:
             return None
         trade = draw_trade_for_site(
-            seed, lot_key, site.trade_site((Occupation.SHOP,), controls.trade_clustering)
+            seed,
+            lot_key,
+            _with_allowed_trades(site, (Occupation.SHOP,), controls.trade_clustering),
         )
     shop_candidates = (
         (PremisesKind.COUNTING_HOUSE, PremisesKind.SHOPFRONT)
-        if site.is_prime and site.effective_standing >= COUNTING_HOUSE_MIN_STANDING
+        if front.is_prime and front.effective_standing >= COUNTING_HOUSE_MIN_STANDING
         else (PremisesKind.SHOPFRONT,)
     )
     shop_kind = _first_fitting(shop_candidates, site)
@@ -976,11 +979,14 @@ def _select_commercial(
 def _select_workyard(
     seed: int,
     lot_key: int,
-    site: PremisesSite,
+    site: ParcelSite,
     controls: PremisesControls,
     allowed: tuple[Occupation, ...] = (Occupation.WORKSHOP, Occupation.WAREHOUSE),
 ) -> PremisesChoice | None:
-    trade = draw_trade_for_site(seed, lot_key, site.trade_site(allowed, controls.trade_clustering))
+    front = site.frontage
+    trade = draw_trade_for_site(
+        seed, lot_key, _with_allowed_trades(site, allowed, controls.trade_clustering)
+    )
     if trade is not None and trade_spec(trade).occupation is Occupation.WAREHOUSE:
         kind = _best_fitting(
             (PremisesKind.STOREHOUSE, PremisesKind.OUTBUILDING), site, PremisesKind.OUTBUILDING
@@ -993,7 +999,7 @@ def _select_workyard(
     )
     order = (
         (PremisesKind.FOUNDRY, PremisesKind.ARTISAN_WORKSHOP)
-        if heavy and (site.is_prime or site.area_m2 >= FOUNDRY_MIN_AREA_M2)
+        if heavy and (front.is_prime or front.area_m2 >= FOUNDRY_MIN_AREA_M2)
         else (PremisesKind.ARTISAN_WORKSHOP,)
     )
     return _build_choice(
@@ -1004,21 +1010,11 @@ def _select_workyard(
 def _select_civic(
     seed: int,
     lot_key: int,
-    site: PremisesSite,
+    site: ParcelSite,
     controls: PremisesControls,
 ) -> PremisesChoice:
-    ground = InstitutionGround(
-        prime=site.is_prime,
-        standing=site.effective_standing,
-        lot_area_m2=site.area_m2,
-        lot_frontage_m=site.frontage_m,
-        civic_order=site.civic_order,
-        social=site.social,
-        traits=site.traits,
-        practised_crafts=site.practised_crafts,
-    )
     options = {
-        key(0, spec.key.value): (spec.key, spec.institution_weight(ground)) for spec in PREMISES
+        key(0, spec.key.value): (spec.key, spec.institution_weight(site)) for spec in PREMISES
     }
     ordered = ranked(seed, "street.institution", [(lot_key, options)])
     kind = (
@@ -1029,24 +1025,23 @@ def _select_civic(
         )
     )
     trade: TradeSpecialty | None = None
-    if kind is PremisesKind.CRAFT_SANCTUARY and site.practised_crafts:
-        trade = next(
-            (
-                spec.key
-                for spec in TRADES
-                if spec.occupation is Occupation.INSTITUTION
-                and spec.craft is not None
-                and spec.craft in site.practised_crafts
-            ),
-            None,
-        )
+    if kind is PremisesKind.CRAFT_SANCTUARY:
+        candidates = [
+            (spec.key, site.craft_strength(spec.craft))
+            for spec in TRADES
+            if spec.occupation is Occupation.INSTITUTION
+            and spec.craft is not None
+            and site.craft_open(spec.craft)
+        ]
+        if candidates:
+            trade = max(candidates, key=lambda pair: pair[1])[0]
     return _build_choice(kind, site, controls, trade)
 
 
 def _select_farmstead(
     seed: int,
     lot_key: int,
-    site: PremisesSite,
+    site: ParcelSite,
     controls: PremisesControls,
 ) -> PremisesChoice:
     del seed, lot_key
@@ -1055,30 +1050,30 @@ def _select_farmstead(
 
 
 def _select_shop(
-    seed: int, lot_key: int, site: PremisesSite, controls: PremisesControls
+    seed: int, lot_key: int, site: ParcelSite, controls: PremisesControls
 ) -> PremisesChoice | None:
     return _select_commercial(seed, lot_key, site, controls, (Occupation.SHOP,))
 
 
 def _select_inn(
-    seed: int, lot_key: int, site: PremisesSite, controls: PremisesControls
+    seed: int, lot_key: int, site: ParcelSite, controls: PremisesControls
 ) -> PremisesChoice | None:
     return _select_commercial(seed, lot_key, site, controls, (Occupation.INN,))
 
 
 def _select_workshop(
-    seed: int, lot_key: int, site: PremisesSite, controls: PremisesControls
+    seed: int, lot_key: int, site: ParcelSite, controls: PremisesControls
 ) -> PremisesChoice | None:
     return _select_workyard(seed, lot_key, site, controls, (Occupation.WORKSHOP,))
 
 
 def _select_warehouse(
-    seed: int, lot_key: int, site: PremisesSite, controls: PremisesControls
+    seed: int, lot_key: int, site: ParcelSite, controls: PremisesControls
 ) -> PremisesChoice | None:
     return _select_workyard(seed, lot_key, site, controls, (Occupation.WAREHOUSE,))
 
 
-type _PremisesSelector = Callable[[int, int, PremisesSite, PremisesControls], PremisesChoice | None]
+type _PremisesSelector = Callable[[int, int, ParcelSite, PremisesControls], PremisesChoice | None]
 
 _OCCUPATION_SELECTORS: MappingProxyType[Occupation, _PremisesSelector] = MappingProxyType(
     {
@@ -1105,14 +1100,14 @@ _HOLDING_SELECTORS: MappingProxyType[HoldingUse, _PremisesSelector] = MappingPro
 def select_premises(
     seed: int,
     lot_key: int,
-    site: PremisesSite,
+    site: ParcelSite,
     controls: PremisesControls,
     forced_occupation: Occupation | None = None,
 ) -> PremisesChoice | None:
     """Select premises archetype, trade specialty and multi-roof composition for `site`."""
     if forced_occupation is not None:
         return _OCCUPATION_SELECTORS[forced_occupation](seed, lot_key, site, controls)
-    selector = _HOLDING_SELECTORS.get(site.holding_use)
+    selector = _HOLDING_SELECTORS.get(site.frontage.holding_use)
     if selector is None:
         return None
     return selector(seed, lot_key, site, controls)

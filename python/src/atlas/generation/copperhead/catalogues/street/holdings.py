@@ -8,13 +8,11 @@ encounters, and fixes V2's missing `square_weight` penalty on `WORK_YARD`.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
-from math import sqrt
 from types import MappingProxyType
 
 from atlas.generation.copperhead.arrays import key
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
-from atlas.generation.copperhead.catalogues.selection import unit
+from atlas.generation.copperhead.catalogues.selection import Entry, unit
 from atlas.generation.copperhead.catalogues.urban.districts import (
     DEFAULT_ROLE_FABRIC,
     DistrictTrait,
@@ -36,6 +34,17 @@ from .morphology import (
     UrbanFieldPoint,
     city_morphology_spec,
 )
+from .site import (
+    DEFAULT_BUILT_HABIT,
+    DENSE_URBAN_INTENSITY,
+    REF_FLOOR_M2,
+    TYPICAL_PARCEL_SITE,
+    BuiltHabit,
+    HoldingUse,
+    MorphologyBias,
+    ParcelSite,
+    SocialBias,
+)
 from .tiers import StreetKind, street_tier_spec
 
 # Physical parcel thresholds shared across holding subdivision.
@@ -43,12 +52,10 @@ MIN_FACE_AREA_M2 = 28.0
 MIN_SLIVER_AREA_M2 = 24.0
 FRONTAGE_TOUCH_TOL_M = 1.6
 SQUARE_FRONTAGE_TOL_M = 10.5
-DENSE_URBAN_INTENSITY = 0.56
 TRADE_INTENSITY_BASE = 0.32
 TRADE_INTENSITY_PER = 0.90
 TRADE_INTENSITY_MOST = 1.15
 GROVE_GARDEN_GAP_MIN = 0.28
-REF_FLOOR_M2 = 64.0
 
 STANDALONE_PARCELS = SocialParcels(
     frontage=1.32,
@@ -58,23 +65,6 @@ STANDALONE_PARCELS = SocialParcels(
     court=0.12,
     diversity=1.0,
 )
-
-
-class HoldingUse(StrEnum):
-    """Eleven holding uses matching `catalogue.json` `plots` feature kinds."""
-
-    DWELLING = "house-lot"
-    WORK_YARD = "work-yard"
-    TRADING = "trading-lot"
-    CIVIC = "civic-lot"
-    COURT = "court"
-    GARDEN = "garden"
-    COMMON = "common"
-    FIELD = "field"
-    PASTURE = "pasture"
-    ORCHARD = "orchard"
-    FARMSTEAD = "farmstead"
-
 
 WORKING_LAND_BY_COVER: MappingProxyType[str, HoldingUse] = MappingProxyType(
     {
@@ -98,35 +88,6 @@ WORKING_LAND_BY_COVER: MappingProxyType[str, HoldingUse] = MappingProxyType(
 def holding_use_for_land(land_kind: str) -> HoldingUse:
     """Map a working-land cover tag to its `HoldingUse` (defaults to `FIELD`)."""
     return WORKING_LAND_BY_COVER.get(land_kind, HoldingUse.FIELD)
-
-
-@dataclass(frozen=True)
-class BuiltHabit:
-    """Domain-value summary of `People.built` passed into street catalogues without product deps."""
-
-    walls: str = "timber"
-    round_plan: bool = False
-    portable_walls: bool = False
-    grouping: str = "nuclear"
-    floor_m2: float = REF_FLOOR_M2
-
-    @property
-    def footprint_scale(self) -> float:
-        """Continuous linear lot-width scale from cultural typical house floor area."""
-        return sqrt(max(16.0, self.floor_m2) / REF_FLOOR_M2)
-
-    @property
-    def is_compound(self) -> bool:
-        """True when households organize into multi-structure walled compounds."""
-        return self.grouping == "compound"
-
-    @property
-    def is_longhouse(self) -> bool:
-        """True when households inhabit extended communal longhouses."""
-        return self.grouping == "longhouse"
-
-
-DEFAULT_BUILT_HABIT = BuiltHabit()
 
 
 @dataclass(frozen=True)
@@ -250,57 +211,19 @@ class ParcelProfile:
 
 @dataclass(frozen=True)
 class UseLift:
-    """Multiplicative holding-use lift triggered once when any listed craft or trait is present."""
+    """Multiplicative holding-use lift triggered once when any listed craft or trait is active."""
 
     crafts: tuple[Craft, ...] = ()
+    """Magical crafts that activate this lift when practised or live at the lot."""
     traits: tuple[DistrictTrait, ...] = ()
+    """District traits that activate this lift."""
     factor: float = 1.0
+    """Multiplicative weight factor applied when matched."""
 
-    def applies(
-        self,
-        practised_crafts: tuple[Craft, ...],
-        traits: tuple[DistrictTrait, ...],
-    ) -> bool:
-        return any(c in self.crafts for c in practised_crafts) or any(
-            t in self.traits for t in traits
+    def applies(self, site: ParcelSite) -> bool:
+        return any(site.craft_open(c) for c in self.crafts) or any(
+            t in self.traits for t in site.ward.traits
         )
-
-
-@dataclass(frozen=True)
-class HoldingSite:
-    """Evaluated site, street-frontage and demand context for one candidate parcel."""
-
-    role: EconomicRole | None = None
-    social: SocialCharacter | None = SocialCharacter.GUILD
-    practised_crafts: tuple[Craft, ...] = ()
-    traits: tuple[DistrictTrait, ...] = ()
-    morphology: CityMorphology = CityMorphology.ORGANIC_WEB
-    use_mixing: float = 0.65
-    housing_demand: float = 0.45
-    work_demand: float = 0.30
-    trade_demand: float = 0.35
-    civic_demand: float = 0.25
-    green_demand: float = 0.20
-    street_kind: StreetKind = StreetKind.STREET
-    corner: bool = False
-    square_facing: bool = False
-    interior_court: bool = False
-    is_district: bool = True
-    local_intensity: float = 0.60
-    fertility: float = 0.45
-    woodland: float = 0.15
-    gardens_control: float = 0.32
-    commons_control: float = 0.26
-    working_land_cover: str | None = None
-
-    @property
-    def dense_urban(self) -> bool:
-        return self.is_district and self.local_intensity >= DENSE_URBAN_INTENSITY
-
-    @property
-    def trade_intensity(self) -> float:
-        raw = TRADE_INTENSITY_BASE + TRADE_INTENSITY_PER * self.local_intensity
-        return min(TRADE_INTENSITY_MOST, max(TRADE_INTENSITY_BASE, raw))
 
 
 @dataclass(frozen=True)
@@ -308,143 +231,220 @@ class OpenGroundPull:
     """Open-space control and ecological fertility/woodland pull for gardens and commons."""
 
     gardens_control_w: float = 0.0
+    """Weight on `demand.gardens_control`."""
     commons_control_w: float = 0.0
+    """Weight on `demand.commons_control`."""
     fertility_w: float = 0.0
+    """Weight on `ground.fertility`."""
     woodland_w: float = 0.0
+    """Weight on `ground.woodland`."""
 
-    def evaluate(self, site: HoldingSite) -> float:
+    def evaluate(self, site: ParcelSite) -> float:
         if self.gardens_control_w <= 0.0 and self.commons_control_w <= 0.0:
             return 1.0
         raw = (
-            self.gardens_control_w * site.gardens_control
-            + self.commons_control_w * site.commons_control
-            + self.fertility_w * site.fertility
-            + self.woodland_w * site.woodland
+            self.gardens_control_w * site.demand.gardens_control
+            + self.commons_control_w * site.demand.commons_control
+            + self.fertility_w * max(site.ground.fertility, 0.75 * site.ground.spring)
+            + self.woodland_w * max(site.ground.woodland, site.ground.fungal)
         )
-        fab = economic_role_spec(site.role).fabric if site.role is not None else DEFAULT_ROLE_FABRIC
+        role = site.ward.role
+        fab = economic_role_spec(role).fabric if role is not None else DEFAULT_ROLE_FABRIC
         return max(0.0, raw * (0.70 + 1.80 * fab.garden_pull))
 
 
 NO_OPEN_PULL = OpenGroundPull()
 
 
+def _trade_intensity(local_intensity: float) -> float:
+    raw = TRADE_INTENSITY_BASE + TRADE_INTENSITY_PER * local_intensity
+    return min(TRADE_INTENSITY_MOST, max(TRADE_INTENSITY_BASE, raw))
+
+
 @dataclass(frozen=True, kw_only=True)
-class HoldingUseSpec:
+class HoldingUseSpec(Entry):
     """Authoritative declaration and continuous weight curve for one `HoldingUse`."""
 
     key: HoldingUse
-    name: str
-    about: str
+    """Serialized catalogue key for this holding use."""
     feature_kind: str
+    """Published `catalogue.json` `plots` feature kind."""
     is_working_land: bool = False
+    """True for rural arable, pasture, orchard and farmstead uses."""
     buildable: bool = True
-    # Demand channel multipliers (data-driven, zero tag switches).
+    """True when primary premises buildings may be sited on this holding use."""
     housing_w: float = 0.0
+    """Weight on local housing demand."""
     work_w: float = 0.0
+    """Weight on local workshop and work-yard demand."""
     trade_w: float = 0.0
+    """Weight on local commercial trade demand."""
     civic_w: float = 0.0
+    """Weight on local civic institution demand."""
     green_w: float = 0.0
+    """Weight on local garden and open green demand."""
     with_local_intensity: bool = False
+    """Whether to scale demand by local urban crowding intensity."""
     open_ground: OpenGroundPull = NO_OPEN_PULL
-    # Frontage multipliers.
+    """Ecological and open-space control pull for gardens and commons."""
+    prominence_w: float = 0.0
+    """Additive site multiplier shift from hilltop (+1) vs valley (-1) prominence."""
+    waterpower_w: float = 0.0
+    """Additive site multiplier shift from river/sea frontage, mill-head and earth deposits."""
+    transit_w: float = 0.0
+    """Additive site multiplier shift from regional arrivals, flow and traveller contact."""
+    sanctity_w: float = 0.0
+    """Additive site multiplier shift from Hallowed sanctity and Civilization law."""
+    slope_drag: float = 0.0
+    """Drag exerted by steep terrain grade against heavy yards and commercial halls."""
     square_weight: float = 1.0
+    """Frontage multiplier when facing a public square."""
     main_corner_weight: float = 1.0
+    """Frontage multiplier on collector street corners."""
     corner_weight: float = 1.0
+    """Frontage multiplier on ordinary lane corners."""
     principal_weight: float = 1.0
+    """Frontage multiplier along principal thoroughfares."""
     lane_weight: float = 1.0
+    """Frontage multiplier along secondary lanes."""
     alley_weight: float = 1.0
+    """Frontage multiplier along narrow interior alleys."""
     dense_weight: float = 1.0
+    """Frontage multiplier inside dense urban districts."""
     not_dense_weight: float = 1.0
+    """Frontage multiplier in diffuse suburbs and standalone settlements."""
     default_frontage_weight: float = 1.0
+    """Default frontage multiplier when no specialized frontage rule matches."""
     principal_mixing_bonus: float = 0.0
+    """Extra principal-street frontage bonus per unit of `use_mixing`."""
     with_trade_intensity: bool = False
-    # Social, craft, trait and style biases.
-    socials: tuple[tuple[SocialCharacter, float], ...] = ()
+    """Whether prime commercial frontages scale with urban trade intensity."""
+    socials: tuple[SocialBias, ...] = ()
+    """Multipliers keyed by district `SocialCharacter`."""
     unsocial: float = 1.0
+    """Fallback multiplier when `ward.social` is None (standalone settlements)."""
     lifts: tuple[UseLift, ...] = ()
-    morphologies: tuple[tuple[CityMorphology, float], ...] = ()
+    """Craft and district-trait multiplicative lifts."""
+    morphologies: tuple[MorphologyBias, ...] = ()
+    """Multipliers keyed by `CityMorphology`."""
 
-    def _frontage_multiplier(self, site: HoldingSite) -> float:
-        is_main_corner = site.corner and street_tier_spec(site.street_kind).is_collector
+    def _frontage_multiplier(self, site: ParcelSite) -> float:
+        front = site.frontage
+        ward = site.ward
+        dense_urban = ward.is_district and ward.local_intensity >= DENSE_URBAN_INTENSITY
+        trade_int = _trade_intensity(ward.local_intensity)
+        is_main_corner = front.corner and street_tier_spec(front.street_kind).is_collector
         rules: tuple[tuple[bool, float, bool], ...] = (
-            (site.square_facing and self.square_weight != 1.0, self.square_weight, False),
+            (front.square_facing and self.square_weight != 1.0, self.square_weight, False),
             (
                 is_main_corner and self.main_corner_weight != 1.0,
                 self.main_corner_weight,
                 self.with_trade_intensity,
             ),
-            (site.corner and self.corner_weight != 1.0, self.corner_weight, False),
+            (front.corner and self.corner_weight != 1.0, self.corner_weight, False),
             (
-                site.street_kind is StreetKind.ALLEY and self.alley_weight != 1.0,
+                front.street_kind is StreetKind.ALLEY and self.alley_weight != 1.0,
                 self.alley_weight,
                 False,
             ),
             (
-                site.street_kind is StreetKind.PRINCIPAL
+                front.street_kind is StreetKind.PRINCIPAL
                 and (self.principal_weight != 1.0 or self.principal_mixing_bonus != 0.0),
-                self.principal_weight + self.principal_mixing_bonus * site.use_mixing,
+                self.principal_weight + self.principal_mixing_bonus * ward.use_mixing,
                 self.with_trade_intensity,
             ),
             (
-                site.street_kind is StreetKind.LANE and self.lane_weight != 1.0,
+                front.street_kind is StreetKind.LANE and self.lane_weight != 1.0,
                 self.lane_weight,
                 False,
             ),
-            (site.dense_urban and self.dense_weight != 1.0, self.dense_weight, False),
-            (not site.dense_urban and self.not_dense_weight != 1.0, self.not_dense_weight, False),
+            (dense_urban and self.dense_weight != 1.0, self.dense_weight, False),
+            (not dense_urban and self.not_dense_weight != 1.0, self.not_dense_weight, False),
         )
         for matched, mult, scale_trade in rules:
             if matched:
-                return mult * site.trade_intensity if scale_trade else mult
+                return mult * trade_int if scale_trade else mult
         mult = self.default_frontage_weight
-        return mult * site.trade_intensity if self.with_trade_intensity else mult
+        return mult * trade_int if self.with_trade_intensity else mult
 
-    def bias(self, site: HoldingSite) -> float:
-        """Social, craft/trait lift and street-style bias for this holding use."""
+    def _ground_multiplier(self, site: ParcelSite) -> float:
+        g = site.ground
+        earth_work = max(
+            g.mill_head,
+            0.75 * max(g.sea, g.river),
+            0.65 * max(g.metal, g.clay, g.stone),
+            0.65 * g.bazaar_industrial,
+            0.55 * g.downwind,
+        )
+        transit = max(g.arrivals, g.flow, g.contact, 0.70 * g.bazaar_food)
+        sacred_law = 0.65 * g.sanctity + 0.35 * g.law
+        raw = (
+            1.0
+            + self.prominence_w * g.prominence
+            + self.waterpower_w * (earth_work - 0.30)
+            + self.transit_w * (transit - 0.35)
+            + self.sanctity_w * (sacred_law - 0.28)
+        )
+        slope_fit = 1.0 / (1.0 + max(0.0, self.slope_drag) * max(0.0, g.slope))
+        return max(0.25, raw) * slope_fit
+
+    def bias(self, site: ParcelSite) -> float:
+        """Social, craft/trait lift and street-morphology bias for this holding use."""
+        social = site.ward.social
         social_mult = (
-            next((v for k, v in self.socials if k is site.social), 1.0)
-            if site.social is not None
+            next((b.multiplier for b in self.socials if b.social is social), 1.0)
+            if social is not None
             else self.unsocial
         )
         lift_mult = 1.0
         for lift in self.lifts:
-            if lift.applies(site.practised_crafts, site.traits):
+            if lift.applies(site):
                 lift_mult *= lift.factor
-        morph_mult = next((v for k, v in self.morphologies if k is site.morphology), 1.0)
+        morph_mult = next(
+            (b.value for b in self.morphologies if b.morphology is site.ward.morphology), 1.0
+        )
         return social_mult * lift_mult * morph_mult
 
-    def weight(self, site: HoldingSite) -> float:
+    def weight(self, site: ParcelSite) -> float:
         """Evaluate urban holding-use selection weight on `site`."""
         if self.is_working_land:
             return 0.0
+        dem = site.demand
+        ward = site.ward
+        eff_work = (
+            max(dem.work, 0.24 + 0.16 * ward.local_intensity) if ward.is_district else dem.work
+        )
+        eff_trade = (
+            max(dem.trade, 0.30 + 0.22 * ward.local_intensity) if ward.is_district else dem.trade
+        )
         demand = (
-            self.housing_w * site.housing_demand
-            + self.work_w * site.work_demand
-            + self.trade_w * site.trade_demand
-            + self.civic_w * site.civic_demand
-            + self.green_w * site.green_demand
+            self.housing_w * dem.housing
+            + self.work_w * eff_work
+            + self.trade_w * eff_trade
+            + self.civic_w * dem.civic
+            + self.green_w * dem.green
         )
         if demand <= 0.0:
             return 0.0
         if self.with_local_intensity:
-            demand *= site.local_intensity
-        demand *= self.open_ground.evaluate(site)
+            demand *= ward.local_intensity
+        demand *= self.open_ground.evaluate(site) * self._ground_multiplier(site)
         return max(0.0, demand * self._frontage_multiplier(site) * self.bias(site))
 
 
-_GARDEN_SOCIALS: tuple[tuple[SocialCharacter, float], ...] = (
-    (SocialCharacter.TENEMENTS, 0.20),
-    (SocialCharacter.ESTATES, 0.62),
-    (SocialCharacter.GUILD, 0.55),
-    (SocialCharacter.NEWCOMERS, 0.45),
-    (SocialCharacter.FREE_COMMONS, 1.15),
+_GARDEN_SOCIALS: tuple[SocialBias, ...] = (
+    SocialBias(SocialCharacter.TENEMENTS, 0.20),
+    SocialBias(SocialCharacter.ESTATES, 0.62),
+    SocialBias(SocialCharacter.GUILD, 0.55),
+    SocialBias(SocialCharacter.NEWCOMERS, 0.45),
+    SocialBias(SocialCharacter.FREE_COMMONS, 1.15),
 )
-_COMMON_SOCIALS: tuple[tuple[SocialCharacter, float], ...] = (
-    (SocialCharacter.TENEMENTS, 0.25),
-    (SocialCharacter.ESTATES, 0.38),
-    (SocialCharacter.GUILD, 0.50),
-    (SocialCharacter.NEWCOMERS, 0.40),
-    (SocialCharacter.FREE_COMMONS, 1.20),
+_COMMON_SOCIALS: tuple[SocialBias, ...] = (
+    SocialBias(SocialCharacter.TENEMENTS, 0.25),
+    SocialBias(SocialCharacter.ESTATES, 0.38),
+    SocialBias(SocialCharacter.GUILD, 0.50),
+    SocialBias(SocialCharacter.NEWCOMERS, 0.40),
+    SocialBias(SocialCharacter.FREE_COMMONS, 1.20),
 )
 _GARDEN_LIFTS = (
     UseLift(crafts=(Craft.GREENWOOD,), traits=(DistrictTrait.GREENWOOD,), factor=1.55),
@@ -462,91 +462,105 @@ HOLDING_USES: tuple[HoldingUseSpec, ...] = (
         name="House lot",
         about="Residential plot housing cottages, townhouses, row tenements or courtyard houses.",
         feature_kind="house-lot",
-        housing_w=1.0,
-        square_weight=0.72,
-        alley_weight=1.35,
+        housing_w=2.45,
+        slope_drag=0.55,
+        square_weight=0.55,
+        lane_weight=1.35,
+        alley_weight=1.60,
         not_dense_weight=1.45,
         socials=(
-            (SocialCharacter.TENEMENTS, 1.45),
-            (SocialCharacter.ESTATES, 1.15),
-            (SocialCharacter.GUILD, 0.95),
-            (SocialCharacter.NEWCOMERS, 1.25),
-            (SocialCharacter.FREE_COMMONS, 1.05),
+            SocialBias(SocialCharacter.TENEMENTS, 1.50),
+            SocialBias(SocialCharacter.ESTATES, 1.25),
+            SocialBias(SocialCharacter.GUILD, 1.05),
+            SocialBias(SocialCharacter.NEWCOMERS, 1.30),
+            SocialBias(SocialCharacter.FREE_COMMONS, 1.15),
         ),
-        unsocial=1.30,
+        unsocial=1.35,
         lifts=(UseLift(traits=(DistrictTrait.FLOOD,), factor=0.78),),
     ),
     HoldingUseSpec(
         key=HoldingUse.WORK_YARD,
         name="Work yard",
-        about="Craft workshop, foundry, kiln or storehouse plot preferring side lanes over squares.",
+        about="Craft workshop, foundry, kiln or storehouse plot preferring low valleys, waterpower and side lanes.",
         feature_kind="work-yard",
-        work_w=1.0,
-        # Real square penalty (fixes V2's accidental 1.0 where work yards crowded plazas).
-        square_weight=0.35,
-        alley_weight=1.20,
-        lane_weight=1.20,
+        work_w=0.68,
+        prominence_w=-0.22,
+        waterpower_w=0.55,
+        slope_drag=1.35,
+        square_weight=0.28,
+        alley_weight=1.10,
+        lane_weight=1.12,
+        default_frontage_weight=0.82,
         socials=(
-            (SocialCharacter.TENEMENTS, 0.85),
-            (SocialCharacter.ESTATES, 0.35),
-            (SocialCharacter.GUILD, 1.45),
-            (SocialCharacter.NEWCOMERS, 1.15),
-            (SocialCharacter.FREE_COMMONS, 0.90),
+            SocialBias(SocialCharacter.TENEMENTS, 0.72),
+            SocialBias(SocialCharacter.ESTATES, 0.28),
+            SocialBias(SocialCharacter.GUILD, 1.28),
+            SocialBias(SocialCharacter.NEWCOMERS, 1.00),
+            SocialBias(SocialCharacter.FREE_COMMONS, 0.80),
         ),
-        unsocial=0.90,
+        unsocial=0.82,
         lifts=(
             UseLift(
                 crafts=(Craft.FIRE,),
                 traits=(DistrictTrait.FIRE_HEARTH, DistrictTrait.PRESSURE_VAULT),
-                factor=1.45,
+                factor=1.35,
             ),
         ),
-        morphologies=((CityMorphology.CANAL_ARCHIPELAGO, 1.25),),
+        morphologies=(MorphologyBias(CityMorphology.CANAL_ARCHIPELAGO, 1.12),),
     ),
     HoldingUseSpec(
         key=HoldingUse.TRADING,
         name="Trading lot",
-        about="Commercial shopfront, tavern or counting-house plot drawn to squares and corners.",
+        about="Commercial shopfront, tavern or counting-house plot drawn to squares, gates and corners.",
         feature_kind="trading-lot",
-        trade_w=1.0,
-        square_weight=2.35,
-        main_corner_weight=1.55,
-        principal_weight=1.15,
+        trade_w=0.82,
+        transit_w=0.48,
+        slope_drag=1.45,
+        square_weight=2.65,
+        main_corner_weight=1.75,
+        principal_weight=1.35,
         principal_mixing_bonus=0.35,
-        alley_weight=0.28,
-        default_frontage_weight=0.72,
+        lane_weight=0.55,
+        alley_weight=0.22,
+        default_frontage_weight=0.58,
         with_trade_intensity=True,
         socials=(
-            (SocialCharacter.TENEMENTS, 0.90),
-            (SocialCharacter.ESTATES, 0.45),
-            (SocialCharacter.GUILD, 1.30),
-            (SocialCharacter.NEWCOMERS, 1.15),
-            (SocialCharacter.FREE_COMMONS, 0.95),
+            SocialBias(SocialCharacter.TENEMENTS, 0.82),
+            SocialBias(SocialCharacter.ESTATES, 0.38),
+            SocialBias(SocialCharacter.GUILD, 1.22),
+            SocialBias(SocialCharacter.NEWCOMERS, 1.05),
+            SocialBias(SocialCharacter.FREE_COMMONS, 0.88),
         ),
-        unsocial=0.85,
+        unsocial=0.80,
     ),
     HoldingUseSpec(
         key=HoldingUse.CIVIC,
         name="Civic lot",
-        about="Public institution plot housing shrines, guildhalls, academies or civic halls.",
+        about="Public institution plot housing shrines, guildhalls, academies or civic halls on prominent ground.",
         feature_kind="civic-lot",
-        civic_w=0.65,
-        square_weight=2.10,
-        corner_weight=1.25,
-        alley_weight=0.35,
+        civic_w=0.10,
+        prominence_w=0.42,
+        sanctity_w=0.65,
+        slope_drag=0.65,
+        square_weight=3.20,
+        main_corner_weight=1.65,
+        corner_weight=1.15,
+        lane_weight=0.12,
+        alley_weight=0.05,
+        default_frontage_weight=0.22,
         socials=(
-            (SocialCharacter.TENEMENTS, 0.65),
-            (SocialCharacter.ESTATES, 0.90),
-            (SocialCharacter.GUILD, 1.15),
-            (SocialCharacter.NEWCOMERS, 0.70),
-            (SocialCharacter.FREE_COMMONS, 1.15),
+            SocialBias(SocialCharacter.TENEMENTS, 0.55),
+            SocialBias(SocialCharacter.ESTATES, 0.85),
+            SocialBias(SocialCharacter.GUILD, 1.05),
+            SocialBias(SocialCharacter.NEWCOMERS, 0.65),
+            SocialBias(SocialCharacter.FREE_COMMONS, 1.00),
         ),
-        unsocial=0.85,
+        unsocial=0.75,
         lifts=(
             UseLift(
                 crafts=(Craft.HALLOWED,),
                 traits=(DistrictTrait.HALLOWED_SANCTUARY, DistrictTrait.AURORA_SPIRE),
-                factor=1.55,
+                factor=1.45,
             ),
         ),
     ),
@@ -562,11 +576,11 @@ HOLDING_USES: tuple[HoldingUseSpec, ...] = (
         main_corner_weight=0.04,
         dense_weight=0.14,
         socials=(
-            (SocialCharacter.TENEMENTS, 1.50),
-            (SocialCharacter.ESTATES, 0.45),
-            (SocialCharacter.GUILD, 0.90),
-            (SocialCharacter.NEWCOMERS, 0.95),
-            (SocialCharacter.FREE_COMMONS, 0.75),
+            SocialBias(SocialCharacter.TENEMENTS, 1.50),
+            SocialBias(SocialCharacter.ESTATES, 0.45),
+            SocialBias(SocialCharacter.GUILD, 0.90),
+            SocialBias(SocialCharacter.NEWCOMERS, 0.95),
+            SocialBias(SocialCharacter.FREE_COMMONS, 0.75),
         ),
         unsocial=0.30,
     ),
@@ -644,22 +658,47 @@ def holding_use_spec(use: HoldingUse) -> HoldingUseSpec:
     return HOLDING_USE_BY_KEY[use]
 
 
-def allocate_holding_use(seed: int, lot_key: int, site: HoldingSite) -> HoldingUse:
-    """Allocate a parcel's `HoldingUse` via `atlas_native.weighted_ranks`.
-
-    Working-land tracts receive the use of their land cover; interior courts become `GARDEN`
-    in estates or grove-weaving areas and `COURT` elsewhere; all other lots draw weighted by
-    `HoldingUseSpec.weight`.
-    """
-    if site.working_land_cover is not None:
-        return holding_use_for_land(site.working_land_cover)
-    if site.interior_court:
+def allocate_holding_use(seed: int, lot_key: int, site: ParcelSite) -> HoldingUse:
+    """Allocate a parcel's `HoldingUse` via `atlas_native.weighted_ranks`."""
+    cover = site.frontage.working_land_cover
+    if cover is not None:
+        return holding_use_for_land(cover)
+    if site.frontage.interior_court:
         if (
-            site.social is SocialCharacter.ESTATES
-            or city_morphology_spec(site.morphology).open_space.garden_gap >= GROVE_GARDEN_GAP_MIN
+            site.ward.social is SocialCharacter.ESTATES
+            or city_morphology_spec(site.ward.morphology).open_space.garden_gap
+            >= GROVE_GARDEN_GAP_MIN
         ):
             return HoldingUse.GARDEN
         return HoldingUse.COURT
     options = {key(0, spec.key.value): (spec.key, spec.weight(site)) for spec in HOLDING_USES}
     ordered = ranked(seed, "street.holding_use", [(lot_key, options)])
     return ordered[0][0] if ordered and ordered[0] else HoldingUse.DWELLING
+
+
+__all__ = [
+    "DEFAULT_BUILT_HABIT",
+    "DENSE_URBAN_INTENSITY",
+    "FRONTAGE_TOUCH_TOL_M",
+    "HOLDING_USES",
+    "HOLDING_USE_BY_KEY",
+    "MIN_FACE_AREA_M2",
+    "MIN_SLIVER_AREA_M2",
+    "REF_FLOOR_M2",
+    "SQUARE_FRONTAGE_TOL_M",
+    "STANDALONE_PARCELS",
+    "TYPICAL_PARCEL_SITE",
+    "BuiltHabit",
+    "HoldingUse",
+    "HoldingUseSpec",
+    "MorphologyBias",
+    "OpenGroundPull",
+    "ParcelContext",
+    "ParcelProfile",
+    "ParcelSite",
+    "SocialBias",
+    "UseLift",
+    "allocate_holding_use",
+    "holding_use_for_land",
+    "holding_use_spec",
+]

@@ -31,9 +31,8 @@ from atlas.generation.copperhead.catalogues.urban import (
     SOCIAL_CHARACTERS,
     SPRING_PROFILES,
     TYPICAL_CIVIC_GROUND,
+    TYPICAL_DESTINATION_GROUND,
     TYPICAL_DISTRICT_GROUND,
-    TYPICAL_HOTSPOT_GROUND,
-    TYPICAL_WORK_GROUND,
     URBAN_WORKS,
     VALLEY_PROFILES,
     WILDLIFE_PROFILES,
@@ -44,9 +43,9 @@ from atlas.generation.copperhead.catalogues.urban import (
     CivicGround,
     CivicModifier,
     CivicOrder,
-    ClimateMagicGround,
     CompletionState,
     CompoundFootprint,
+    DestinationGround,
     DestinationKind,
     DistrictGround,
     DistrictHistory,
@@ -54,15 +53,14 @@ from atlas.generation.copperhead.catalogues.urban import (
     EconomicRole,
     EncounterProfile,
     GlacierRegime,
-    HotspotGround,
     HotspotKind,
+    MagicTrace,
     OrderPosture,
     SiteGround,
     SocialCharacter,
     UnhandledUrbanEncounterError,
     UrbanWorkKind,
     WayModifier,
-    WorkGround,
     blend_postures,
     cascade_profile,
     civic_order_spec,
@@ -108,7 +106,6 @@ from atlas.generation.copperhead.products.urban import (
     CityTract,
     CityWork,
     Demand,
-    DemandSite,
     District,
     DistrictMix,
     DistrictProgram,
@@ -311,8 +308,13 @@ def test_economic_roles_respond_monotonically_to_wind_trade_and_diversity() -> N
     assert fertile_food.role_scores()[0][0] is EconomicRole.PROVISION
 
     quiet_learned = DistrictGround(
-        site=SiteGround(arrivals=0.1, wind_alignment=-0.9, hazard=0.0),
-        climate=ClimateMagicGround(sanctity=0.9),
+        site=SiteGround(
+            arrivals=0.1,
+            prominence=0.85,
+            wind_alignment=-0.9,
+            sanctity=0.9,
+            hazard=0.0,
+        ),
         economy=CivicEconomyGround(wealth=0.95, industrial=0.0, food_trade=0.1, density=0.2),
     )
     assert quiet_learned.role_scores()[0][0] is EconomicRole.LEARNED
@@ -354,12 +356,16 @@ def test_social_characters_and_all_sixteen_district_traits_respond_to_causes() -
     assert upwind_rich.social_scores()[0][0] is SocialCharacter.ESTATES
     assert wet_poor.social_scores()[0][0] is SocialCharacter.TENEMENTS
 
+    # Hilltop prominence drives ESTATES while low valley prominence drives TENEMENTS.
+    hilltop = DistrictGround(site=SiteGround(prominence=0.9, scarp=0.6))
+    valley = DistrictGround(site=SiteGround(prominence=-0.9, downstream=0.8))
+    assert estates.weight(hilltop) > estates.weight(valley)
+    assert tenements.weight(valley) > tenements.weight(hilltop)
+
     # Hallowed ground drives HallowedSanctuary trait.
     hallowed_trait = district_trait_spec(DistrictTrait.HALLOWED_SANCTUARY)
-    low_sanctity = DistrictGround(climate=ClimateMagicGround(sanctity=0.0))
-    high_sanctity = DistrictGround(
-        climate=ClimateMagicGround(sanctity=0.95, crafts=((Craft.HALLOWED, 0.8),))
-    )
+    low_sanctity = DistrictGround(site=SiteGround(sanctity=0.0))
+    high_sanctity = DistrictGround(site=SiteGround(sanctity=0.95, magic=MagicTrace(hallowed=0.8)))
     assert hallowed_trait.weight(high_sanctity) > hallowed_trait.weight(low_sanctity)
     assert high_sanctity.trait_scores()[0][0] is DistrictTrait.HALLOWED_SANCTUARY
 
@@ -367,18 +373,20 @@ def test_social_characters_and_all_sixteen_district_traits_respond_to_causes() -
     oasis_spec = district_trait_spec(DistrictTrait.OASIS_CANAL)
     fungal_spec = district_trait_spec(DistrictTrait.FUNGAL_CANOPY)
     assert oasis_spec.weight(TYPICAL_DISTRICT_GROUND) == 0.0
-    assert oasis_spec.weight(DistrictGround(climate=ClimateMagicGround(aridity=0.85))) > 1.5
+    assert oasis_spec.weight(DistrictGround(site=SiteGround(aridity=0.85))) > 1.5
     assert fungal_spec.weight(TYPICAL_DISTRICT_GROUND) == 0.0
-    assert fungal_spec.weight(DistrictGround(climate=ClimateMagicGround(fungal=0.80))) > 1.5
+    assert fungal_spec.weight(DistrictGround(site=SiteGround(fungal=0.80))) > 1.5
 
     # Every non-Hallowed craft trait is zero when absent and positive when present.
     for craft in Craft:
         trait = trait_for_craft(craft)
         spec = district_trait_spec(trait)
-        present = DistrictGround(climate=ClimateMagicGround(crafts=((craft, 0.75),)))
+        present = DistrictGround(
+            site=SiteGround(sanctity=0.0, magic=MagicTrace.from_pairs(((craft, 0.75),)))
+        )
         assert spec.weight(present) > 0.0
         if craft is not Craft.HALLOWED:
-            assert spec.weight(DistrictGround(climate=ClimateMagicGround(crafts=()))) == 0.0
+            assert spec.weight(DistrictGround(site=SiteGround(sanctity=0.0))) == 0.0
 
 
 def test_ward_reach_scales_smoothly_without_fixed_metre_clamps() -> None:
@@ -431,34 +439,43 @@ def test_destinations_and_expected_major_works_are_smooth_and_gated() -> None:
     wharf = hotspot_spec(HotspotKind.WHARF)
     craft_spot = hotspot_spec(HotspotKind.CRAFT_SANCTUM)
 
-    dry_mundane = WorkGround(has_water=False, practises_craft=False, sanctity=0.0)
-    wet_hallowed = WorkGround(
+    dry_mundane = DestinationGround(
+        site=SiteGround(sea=0.0, river=0.0, sanctity=0.0),
+        practises_craft=False,
+    )
+    wet_hallowed = DestinationGround(
+        site=SiteGround(sea=0.85, river=0.45, sanctity=0.95),
         civic_order=CivicOrder.THEOCRACY,
-        has_water=True,
         practises_craft=True,
-        sanctity=0.95,
     )
     assert harbor.weight(dry_mundane) == 0.0
     assert harbor.weight(wet_hallowed) > 0.0
     assert sanctum.weight(dry_mundane) == 0.0
     assert sanctum.weight(wet_hallowed) > sanctum.weight(
-        WorkGround(has_water=True, practises_craft=True, sanctity=0.0)
+        DestinationGround(site=SiteGround(sea=0.85, sanctity=0.0), practises_craft=True)
     )
     assert cathedral.weight(wet_hallowed) > cathedral.weight(dry_mundane)
-    assert cathedral.weight(WorkGround(existing_works=(UrbanWorkKind.CATHEDRAL,))) == 0.0
+    assert cathedral.weight(DestinationGround(existing_works=(UrbanWorkKind.CATHEDRAL,))) == 0.0
 
-    arid_work = WorkGround(aridity=0.95)
+    arid_work = DestinationGround(site=SiteGround(aridity=0.95, arrivals=0.9))
     assert urban_work_spec(UrbanWorkKind.CARAVANSERAI).weight(arid_work) > urban_work_spec(
         UrbanWorkKind.CARAVANSERAI
-    ).weight(TYPICAL_WORK_GROUND)
+    ).weight(TYPICAL_DESTINATION_GROUND)
 
-    assert wharf.weight(HotspotGround(has_water=False)) == 0.0
-    assert wharf.weight(HotspotGround(role=EconomicRole.FREIGHT, has_water=True)) > 2.0
-    assert craft_spot.weight(HotspotGround(practises_craft=False)) == 0.0
-    assert craft_spot.weight(HotspotGround(role=EconomicRole.LEARNED, practises_craft=True)) > 3.0
+    assert wharf.weight(DestinationGround(site=SiteGround(sea=0.0, river=0.0))) == 0.0
+    assert (
+        wharf.weight(
+            DestinationGround(site=SiteGround(sea=0.80, river=0.50), role=EconomicRole.FREIGHT)
+        )
+        > 2.0
+    )
+    assert craft_spot.weight(DestinationGround(practises_craft=False)) == 0.0
+    assert (
+        craft_spot.weight(DestinationGround(role=EconomicRole.LEARNED, practises_craft=True)) > 3.0
+    )
     assert hotspot_spec(HotspotKind.OASIS_CISTERN).weight(
-        HotspotGround(aridity=0.95)
-    ) > hotspot_spec(HotspotKind.OASIS_CISTERN).weight(TYPICAL_HOTSPOT_GROUND)
+        DestinationGround(site=SiteGround(aridity=0.95, spring=0.8))
+    ) > hotspot_spec(HotspotKind.OASIS_CISTERN).weight(TYPICAL_DESTINATION_GROUND)
 
     # Smooth expected_major_works (zero step plateaus).
     counts = [
@@ -500,7 +517,7 @@ def test_demand_maps_cleanly_to_all_six_frontend_ground_use_labels() -> None:
         practised_crafts=(CityCraft(craft=Craft.HALLOWED, strength=0.7, cause="sanctuary"),),
     )
     controls = CityProgramControls()
-    mild_site = DemandSite(aridity=0.2, mean_temp_c=16.0, wetness=0.05, woodland=0.3, fertility=0.6)
+    mild_site = SiteGround(aridity=0.2, warmth_c=16.0, wetness=0.05, woodland=0.3, fertility=0.6)
 
     crowded = Demand.compose(
         DistrictMix(EconomicRole.HOUSEHOLDS, SocialCharacter.TENEMENTS),
@@ -548,7 +565,7 @@ def test_demand_maps_cleanly_to_all_six_frontend_ground_use_labels() -> None:
             (DistrictTrait.GREENWOOD,),
         ),
         charter,
-        DemandSite(aridity=0.1, mean_temp_c=16.0, wetness=0.1, woodland=0.85, fertility=0.85),
+        SiteGround(aridity=0.1, warmth_c=16.0, wetness=0.1, woodland=0.85, fertility=0.85),
         CityProgramControls(green_share=1.5),
     ).at_site(frontage=0.1, built=0.05, wet=0.6, grade=0.15)
 
@@ -607,11 +624,11 @@ def test_city_ground_o1_sampling() -> None:
     assert isclose(ground.wind_alignment((200.0, 200.0), (100.0, 200.0)), -1.0, abs_tol=1e-9)
     assert isclose(ground.wind_alignment((200.0, 200.0), (200.0, 250.0)), 0.0, abs_tol=1e-9)
 
-    cm = ground.climate_magic((350.0, 150.0))
-    assert isclose(cm.aridity, 0.20, abs_tol=1e-9)
-    assert isclose(cm.fungal, 0.50, abs_tol=1e-9)
-    assert isclose(cm.sanctity, 0.50, abs_tol=1e-9)
-    assert isclose(cm.craft_strength(Craft.FIRE), 350.0 / 500.0, abs_tol=1e-9)
+    sg_mid = ground.site_ground((350.0, 150.0), (200.0, 150.0))
+    assert isclose(sg_mid.aridity, 0.20, abs_tol=1e-9)
+    assert isclose(sg_mid.fungal, 0.50, abs_tol=1e-9)
+    assert isclose(sg_mid.sanctity, 0.50, abs_tol=1e-9)
+    assert isclose(sg_mid.magic.fire, 350.0 / 500.0, abs_tol=1e-9)
 
     no_fungal_env = CityEnvironment(
         grid=ground.grid,
@@ -778,7 +795,7 @@ def test_urban_catalogues_are_table_and_weighing_compatible() -> None:
             group="towns",
             rows=URBAN_WORKS,
             key=UrbanWorkKind,
-            odds=Weighing(TYPICAL_WORK_GROUND, lambda item, g: item.weight(g)),
+            odds=Weighing(TYPICAL_DESTINATION_GROUND, lambda item, g: item.weight(g)),
         ),
         Table(
             id="urbanHotspots",
@@ -787,7 +804,7 @@ def test_urban_catalogues_are_table_and_weighing_compatible() -> None:
             group="towns",
             rows=HOTSPOTS,
             key=HotspotKind,
-            odds=Weighing(TYPICAL_HOTSPOT_GROUND, lambda item, g: item.weight(g)),
+            odds=Weighing(TYPICAL_DESTINATION_GROUND, lambda item, g: item.weight(g)),
         ),
     )
     for table in tables:
@@ -1135,9 +1152,9 @@ def test_demand_calibration_distinguishes_verdant_valleys_compact_cores_and_fron
     market_mix = DistrictMix(EconomicRole.MARKET, SocialCharacter.GUILD)
 
     # Verdant fertile valley -> Garden housing on residential lots & Common ground on open margins.
-    verdant_valley = DemandSite(
+    verdant_valley = SiteGround(
         aridity=0.12,
-        mean_temp_c=16.0,
+        warmth_c=16.0,
         wetness=0.05,
         woodland=0.45,
         fertility=0.85,
@@ -1151,9 +1168,9 @@ def test_demand_calibration_distinguishes_verdant_valleys_compact_cores_and_fron
     )
 
     # Cold/arid compact core -> Crowded housing even at default density controls.
-    cold_arid = DemandSite(
+    cold_arid = SiteGround(
         aridity=0.80,
-        mean_temp_c=-4.0,
+        warmth_c=-4.0,
         wetness=0.0,
         woodland=0.05,
         fertility=0.20,

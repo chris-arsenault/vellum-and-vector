@@ -152,9 +152,15 @@ def _resolve_hex_size(vocab: Vocabulary, place: Place, local_kind: str) -> HexSi
 
 
 def _clean_multipolygon(geom: Geometry) -> Geometry:
+    if geom.is_empty:
+        return geom
     if isinstance(geom, geo.MultiPolygon):
-        return area(geo.union_all(list(geom.geoms), grid_size=1e-5))
-    return geom
+        valid = area(geo.union_all(list(geom.geoms), grid_size=1e-6))
+        return area(valid.intersection(valid, grid_size=1e-6)) if not valid.is_empty else valid
+    if isinstance(geom, geo.Polygon):
+        valid = area(geom)
+        return area(valid.intersection(valid, grid_size=1e-6)) if not valid.is_empty else valid
+    return geom.intersection(geom, grid_size=1e-6)
 
 
 def _clip_marks(w: World) -> list[_ClippedMark]:

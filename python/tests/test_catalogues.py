@@ -5,7 +5,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import RECORD
 from atlas.generation.catalogues import catalogues, query
-from atlas.generation.copperhead.catalogues import realms, settlements
+from atlas.generation.copperhead.catalogues import realms, settlements, street, urban
 from atlas.generation.copperhead.catalogues.cultures import domains
 from atlas.generation.copperhead.catalogues.kinds import CoastKind
 from atlas.generation.materials.crust import Crust
@@ -237,3 +237,100 @@ def test_civilization_catalogue_odds_respond_to_inputs() -> None:
         {**polity_base, "commerce": 0.95, "maritimeShare": 0.9, "sanctity": 0.0},
     )
     assert league["merchant-league"] > league["theocratic-domain"]
+
+
+def test_urban_and_street_catalogues_and_odds() -> None:
+    """All 13 M5 urban and M6 street tables register under `towns` and respond to `SiteGround`."""
+    listings = {c.id: c for c in catalogues()}
+    expected_tables = {
+        "civicOrders": list(urban.CivicOrder),
+        "districtRoles": list(urban.EconomicRole),
+        "socialCharacters": list(urban.SocialCharacter),
+        "districtTraits": list(urban.DistrictTrait),
+        "urbanWorks": list(urban.UrbanWorkKind),
+        "urbanHotspots": list(urban.HotspotKind),
+        "cityMorphologies": list(street.CityMorphology),
+        "streetTiers": list(street.StreetKind),
+        "holdingUses": list(street.HoldingUse),
+        "premisesKinds": list(street.PremisesKind),
+        "setPieceCompounds": list(street.SetPieceKind),
+        "tradeSpecialties": list(street.TradeSpecialty),
+        "localServices": list(street.ServiceKind),
+    }
+    for table_id, expected_keys in expected_tables.items():
+        assert table_id in listings
+        assert listings[table_id].group == "towns"
+        assert [item.id for item in listings[table_id].items] == expected_keys
+
+    def typical(catalogue_id: str) -> tuple[str, dict[str, JsonValue]]:
+        (entry,) = listings[catalogue_id].weighed_by
+        return entry.id, RECORD.validate_python(entry.typical)
+
+    # M5 urbanWorks: sea harbor vs inland river differentiation
+    work_in, work_base = typical("urbanWorks")
+    work_site = RECORD.validate_python(work_base["site"])
+    inland_river = weighed(
+        "urbanWorks",
+        work_in,
+        {**work_base, "site": {**work_site, "sea": 0.0, "river": 0.85}},
+    )
+    maritime_coast = weighed(
+        "urbanWorks",
+        work_in,
+        {**work_base, "site": {**work_site, "sea": 0.90, "river": 0.10}},
+    )
+    assert inland_river["grand-harbor"] == 0.0
+    assert maritime_coast["grand-harbor"] > 0.0
+
+    # M5 socialCharacters: hilltop prominence lifts estates, low valley lifts tenements
+    soc_in, soc_base = typical("socialCharacters")
+    soc_site = RECORD.validate_python(soc_base["site"])
+    hilltop_soc = weighed(
+        "socialCharacters",
+        soc_in,
+        {**soc_base, "site": {**soc_site, "prominence": 0.90}},
+    )
+    valley_soc = weighed(
+        "socialCharacters",
+        soc_in,
+        {**soc_base, "site": {**soc_site, "prominence": -0.85, "downstream": 0.70}},
+    )
+    assert hilltop_soc[urban.SocialCharacter.ESTATES] > valley_soc[urban.SocialCharacter.ESTATES]
+    assert (
+        valley_soc[urban.SocialCharacter.TENEMENTS] > hilltop_soc[urban.SocialCharacter.TENEMENTS]
+    )
+
+    # M6 tradeSpecialties: earth metal/clay & live magic tracers shift odds
+    tr_in, tr_base = typical("tradeSpecialties")
+    tr_ground = RECORD.validate_python(tr_base["ground"])
+    tr_magic = RECORD.validate_python(tr_ground["magic"])
+    ore_fire = weighed(
+        "tradeSpecialties",
+        tr_in,
+        {
+            **tr_base,
+            "ground": {
+                **tr_ground,
+                "metal": 0.95,
+                "clay": 0.05,
+                "magic": {**tr_magic, "fire": 0.85},
+            },
+        },
+    )
+    clay_mundane = weighed(
+        "tradeSpecialties",
+        tr_in,
+        {
+            **tr_base,
+            "ground": {
+                **tr_ground,
+                "metal": 0.05,
+                "clay": 0.95,
+                "magic": {**tr_magic, "fire": 0.0},
+            },
+        },
+    )
+    assert ore_fire["smith"] > clay_mundane["smith"]
+    assert ore_fire["fire-forge"] > 0.0
+    assert clay_mundane["fire-forge"] == 0.0
+    assert clay_mundane["potter"] > ore_fire["potter"]

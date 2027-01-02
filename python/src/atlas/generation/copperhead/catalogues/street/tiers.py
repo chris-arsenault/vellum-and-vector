@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
+from atlas.generation.copperhead.catalogues.selection import Entry
+
 # Physical street-scale limits shared across street layout, crossings, and grading.
 DEFAULT_BASE_WIDTH_M = 5.5
 MIN_CARRIAGEWAY_M = 1.2
@@ -35,15 +37,11 @@ class StreetKind(StrEnum):
 
 
 @dataclass(frozen=True, kw_only=True)
-class StreetTierSpec:
+class StreetTierSpec(Entry):
     """Authoritative physical and publication properties of one street tier."""
 
     key: StreetKind
     """Serialized catalogue key for this street tier."""
-    name: str
-    """Human-readable tier title."""
-    about: str
-    """Role this tier plays in town circulation."""
     rank: int
     """Hierarchy rank from 0 (widest arterial) to 4 (country track)."""
     width_share: float

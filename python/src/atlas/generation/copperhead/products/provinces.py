@@ -53,6 +53,13 @@ class Substrate:
     def crust(self) -> Indices:
         return self.samples.crust.reshape(self.surface.heights.shape)
 
+    def sample_rock(self, x: Field, y: Field, *, wraps: bool = False) -> Indices:
+        """Sample nearest bedrock catalogue index at `(x, y)`."""
+        if self.samples.rock.size != self.surface.heights.size:
+            fill = int(self.samples.rock.item(0)) if self.samples.rock.size > 0 else 0
+            return np.full(x.shape, fill, dtype=np.int64)
+        return self.surface.grid.nearest(self.rock, x, y, wraps=wraps)
+
 
 @dataclass(frozen=True)
 class Edge:

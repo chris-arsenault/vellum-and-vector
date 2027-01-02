@@ -17,6 +17,7 @@ from atlas.generation.copperhead.products.street import (
     AccessNetwork,
     Building,
     CanalBasin,
+    CompoundPlot,
     Facility,
     Holding,
     Holdings,
@@ -29,6 +30,7 @@ from atlas.generation.copperhead.products.street import (
     Premises,
     StreetCrossing,
     StreetLink,
+    WeirWork,
 )
 from atlas.generation.copperhead.spatial import area
 from atlas.maps.features import Entity
@@ -145,6 +147,8 @@ def _holding_mark(lot: Holding) -> Mark:
     if lot.worked_by_farmstead_id is not None:
         attrs["workedBy"] = str(lot.worked_by_farmstead_id)
         links.append(("Worked by", lot.worked_by_farmstead_id))
+    if lot.set_piece is not None:
+        attrs["setPiece"] = lot.set_piece.value
     return Mark(
         lot.id,
         "plots",
@@ -199,7 +203,8 @@ def _building_mark(bld: Building, areas_by_id: dict[UUID, Neighborhood]) -> Mark
 
 
 def _facility_mark(fac: Facility) -> Mark:
-    group = "Sites" if fac.service is ServiceKind.MILL else "Local services"
+    kind = fac.landmark_kind or fac.service.value
+    group = fac.landmark_group or ("Sites" if fac.service is ServiceKind.MILL else "Local services")
     attrs: Record = {
         "craft": fac.craft.value if fac.craft is not None else None,
         "serviceUsers": len(fac.service_users),
@@ -217,12 +222,56 @@ def _facility_mark(fac: Facility) -> Mark:
     return Mark(
         fac.id,
         "landmarks",
-        fac.service.value,
+        kind,
         group,
         fac.published_geometry(),
         attrs,
         links=tuple(links),
         name=fac.name,
+    )
+
+
+def _compound_plot_mark(cp: CompoundPlot) -> Mark:
+    attrs: Record = {
+        "name": cp.name,
+        "nameStatus": "label",
+    }
+    if cp.kind == "square":
+        attrs["publicSurface"] = "paving"
+    links: list[tuple[str, UUID]] = [("Settlement", cp.settlement_id)]
+    if cp.district_id is not None:
+        attrs["district"] = str(cp.district_id)
+        links.append(("District", cp.district_id))
+    return Mark(
+        cp.id,
+        "plots",
+        cp.kind,
+        cp.group,
+        cp.geometry,
+        attrs,
+        links=tuple(links),
+        name=cp.name,
+    )
+
+
+def _weir_mark(weir: WeirWork) -> Mark:
+    fp = area(weir.geometry.buffer(max(1.25, 0.5 * weir.width_m), cap_style="flat"))
+    poly = fp if not fp.is_empty else area(weir.geometry.buffer(1.25))
+    attrs: Record = {
+        "widthM": round(weir.width_m, 2),
+        "facility": str(weir.facility_id),
+        "nameStatus": "label",
+    }
+    return Mark(
+        weir.id,
+        "landmarks",
+        "dam",
+        "Sites",
+        poly,
+        attrs,
+        links=(("Serves", weir.facility_id),),
+        name=weir.name,
+        footprint=poly,
     )
 
 
@@ -325,6 +374,8 @@ def _works_marks(works: LocalWorks) -> Iterator[Mark]:
         yield _facility_mark(fac)
     for race in works.millraces:
         yield _millrace_mark(race)
+    for weir in works.weirs:
+        yield _weir_mark(weir)
 
 
 def street_marks(w: World) -> Iterator[Mark]:
@@ -338,7 +389,10 @@ def street_marks(w: World) -> Iterator[Mark]:
     if holdings := w.find(Holdings):
         yield from (_holding_mark(lot) for lot in holdings.lots)
     if premises := w.find(Premises):
+        yield from (_compound_plot_mark(cp) for cp in premises.compound_plots)
+        yield from (_canal_mark(basin) for basin in premises.compound_waters)
         yield from (_building_mark(bld, areas_by_id) for bld in premises.buildings)
+        yield from (_park_object_mark(obj) for obj in premises.compound_objects)
     if works := w.find(LocalWorks):
         yield from _works_marks(works)
 

@@ -11,7 +11,7 @@ from shapely import LineString, MultiPolygon, Polygon
 from shapely.affinity import translate
 from shapely.geometry.base import BaseGeometry as Geometry
 
-from .arrays import Field
+from .arrays import XY, Field
 from .scale import Scale
 
 DIRECT_PATH_POINTS = 33
@@ -112,6 +112,12 @@ class Refinement:
 
 def coords(g: Geometry) -> Field:
     return np.asarray(geo.get_coordinates(g), dtype=np.float64)
+
+
+def centroid_xy(g: Geometry) -> XY:
+    """Return the planar centroid `(x, y)` coordinates of `g`."""
+    pt = g.centroid
+    return (float(pt.x), float(pt.y))
 
 
 def parts(items: Iterable[object]) -> list[Geometry]:

@@ -2973,13 +2973,19 @@ def _carve_archipelago_waters(
     gx, gy = field.grid.points()
     canal_union = union([wb.geometry for wb in extra_water_bodies])
     geo.prepare(canal_union)
-    new_dry = urban_ground.terrain.dry_mask & ~np.asarray(
-        geo.contains_xy(canal_union, gx, gy), dtype=bool
-    )
+    in_carved = np.asarray(geo.contains_xy(canal_union, gx, gy), dtype=bool)
+    new_dry = urban_ground.terrain.dry_mask & ~in_carved
     updated_terrain = replace(urban_ground.terrain, dry_mask=new_dry)
+    updated_cg = urban_ground.city_ground
+    if updated_cg is not None:
+        carved_dist = (
+            np.asarray(ndi.distance_transform_edt(~in_carved), dtype=np.float64) * field.grid.step
+        )
+        updated_cg = updated_cg.with_carved_water(in_carved, carved_dist)
     updated = replace(
         urban_ground,
         terrain=updated_terrain,
+        city_ground=updated_cg,
         waters=(*urban_ground.waters, *extra_water_bodies),
         carved_waters=(*urban_ground.carved_waters, *extra_canals),
     )
@@ -3218,6 +3224,19 @@ def generate_access_network(
         preserved_square_ids=rural.square_ids | frozenset(sq.id for sq in park_res.squares),
     )
 
+    window_cg = ground.city_ground
+    if window_cg is not None and extra_canals:
+        gx, gy = window_cg.grid.points()
+        canal_union = union(c.geometry for c in extra_canals)
+        geo.prepare(canal_union)
+        in_carved = np.asarray(geo.contains_xy(canal_union, gx, gy), dtype=bool)
+        carved_dist = (
+            np.asarray(ndi.distance_transform_edt(~in_carved), dtype=np.float64)
+            * window_cg.grid.step
+        )
+        window_cg = window_cg.with_carved_water(in_carved, carved_dist)
+    gate_centers = ground.layout_gate_points or tuple(g.center for g in ground.gates)
+
     return AccessNetwork(
         links=named_links,
         crossings=(*urban_crossings, *rural.crossings),
@@ -3237,4 +3256,10 @@ def generate_access_network(
         park_objects=park_res.objects,
         precomputed_holdings=(*span_holdings, *rural.holdings),
         precomputed_area_ids=span_area_ids | rural.area_ids,
+        ground=window_cg,
+        monument_works=ground.monument_works,
+        destinations=ground.destinations,
+        walls=ground.walls,
+        gates=gate_centers,
+        river_reaches=ground.river_reaches,
     )

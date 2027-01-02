@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from math import atan2, hypot, pi, radians, sqrt
+from math import atan2, exp, hypot, pi, radians, sqrt
 from math import pow as fpow
 from uuid import UUID
 
@@ -14,10 +14,12 @@ from scipy import ndimage as ndi
 from shapely import LineString, Point, Polygon, box
 from shapely.ops import nearest_points
 
-from atlas.generation.copperhead.arrays import XY, Field, Mask
+from atlas.generation.copperhead.arrays import XY, Field, Indices, Mask
 from atlas.generation.copperhead.catalogues.cultures.land import Craft
 from atlas.generation.copperhead.catalogues.ecosystems import EVERY
+from atlas.generation.copperhead.catalogues.geography import ROCK_KEYS
 from atlas.generation.copperhead.catalogues.realms import WayKind
+from atlas.generation.copperhead.catalogues.resources.sources import SOURCES, Lode
 from atlas.generation.copperhead.catalogues.urban.controls import BODY_MAX_EXTENT_MULT
 from atlas.generation.copperhead.catalogues.urban.districts import REF_CITY_RADIUS_M
 from atlas.generation.copperhead.families.settlements import urban_diameter_m
@@ -73,6 +75,7 @@ from atlas.generation.copperhead.spatial import (
     union,
 )
 from atlas.generation.copperhead.subjects import Subject
+from atlas.generation.materials.rock import ROCKS
 
 from .encounters import (
     EncounterSurveys,
@@ -111,6 +114,120 @@ FUNGAL_DOMINANT_FLOOR = 0.55
 TREE_DOMINANT_FLOOR = 0.35
 MIN_PAIR_POINTS = 2
 DRY_RIVER_REGIME = "dry"
+NAVIGABLE_RIVER_WIDTH_M = 6.0
+NAVIGABLE_RIVER_DISCHARGE = 2.5
+NAVIGABLE_LAKE_AREA_M2 = 3_200.0
+RELIEF_MIN_HALF_SPAN_M = 14.0
+LOCAL_RIDGE_RADIUS_M = 110.0
+RIVER_POWER_HALF_DISCHARGE = 30.0
+MILL_DISCHARGE_HALF = 8.0
+MILL_GRADIENT_HALF = 0.0022
+CASCADE_DROP_HALF_M = 4.0
+RIVER_POWER_DECAY_M = 240.0
+MILL_HEAD_DECAY_M = 180.0
+CASCADE_HEAD_DECAY_M = 160.0
+DOWNSTREAM_RIVER_DECAY_M = 360.0
+RESOURCE_HALO_DECAY_M = 320.0
+MIN_RESOURCE_HALO_GAIN = 0.05
+APPROACH_BAZAAR_DECAY_M = 320.0
+APPROACH_TRAFFIC_HALF = 35.0
+BAZAAR_DEMAND_HALF = 1.15
+
+_ROCK_HARDNESS: Field = np.array([ROCKS[k].hardness for k in ROCK_KEYS] + [0.35], dtype=np.float64)
+_ROCK_FINE_TEXTURE: Field = np.array(
+    [1.0 - ROCKS[k].weathered_texture for k in ROCK_KEYS] + [0.35], dtype=np.float64
+)
+
+_NON_INDUSTRIAL_LODES: frozenset[str] = frozenset(
+    {"salt", "spices", "edible fungi", "healing fungi", "medicinal plants"}
+)
+_BASE_INDUSTRIAL_GOODS: frozenset[str] = frozenset(
+    {
+        "timber",
+        "hardwood",
+        "straight timber",
+        "sandalwood",
+        "ironwood",
+        "greenwood timber",
+        "resin",
+        "dye plants",
+        "fibres",
+        "peat",
+        "pearl shell",
+        "dye shell",
+        "coral",
+        "ember resin",
+        "aurora crystal",
+        "spore reagents",
+        "veil reagents",
+        "storm glass",
+        "cloth",
+        "shipbuilding",
+        "arms",
+        "tools",
+        "leather",
+        "glass",
+        "pottery",
+        "stonework",
+        "guild-crafts",
+        "smelting",
+        "ore",
+        "metal",
+        "bronze",
+        "steel",
+        "reagents",
+        "artifice",
+        "wards",
+        "myco-timber",
+        "spore-dyes",
+        "dyes",
+        "stone",
+        "building stone",
+        "clay",
+    }
+)
+FOOD_BAZAAR_GOODS: frozenset[str] = frozenset(
+    {
+        "grain",
+        "livestock",
+        "salted fish",
+        "dates & salt",
+        "salt",
+        "spices",
+        "edible fungi",
+        "healing fungi",
+        "medicinal plants",
+        "roots",
+        "wheat",
+        "barley",
+        "rice",
+        "fish",
+        "salt-fish",
+        "cattle",
+        "wool",
+        "dairy",
+        "orchards",
+        "fruit",
+        "wine",
+        "dates",
+        "food",
+        "meat",
+        "herbs",
+        "ferments",
+        "venison",
+        "provisions",
+    }
+)
+INDUSTRIAL_BAZAAR_GOODS: frozenset[str] = frozenset(
+    {
+        *_BASE_INDUSTRIAL_GOODS,
+        *(
+            name.lower()
+            for name, src in SOURCES.items()
+            if isinstance(src, Lode) and name.lower() not in _NON_INDUSTRIAL_LODES
+        ),
+    }
+)
 
 _INCIDENT_ONLY_WAY_KINDS: frozenset[WayKind] = frozenset(
     {WayKind.COASTAL_LANE, WayKind.OCEAN_LANE, WayKind.VEIL_CROSSING}
@@ -246,14 +363,14 @@ class CitySocialInputs:
         self,
         frame: WindowFrame,
         selection_box: Polygon,
-        civic_magic: _CivicMagic,
+        civic_magic: CivicMagicFields,
         far_m: float,
     ) -> tuple[tuple[CityApproach, ...], CityCivicFields, tuple[Geometry, ...]]:
         """Assemble consolidated approaches, civic fields and neighbor footprints for one city."""
-        approaches, overland_lines = _extract_approaches(
+        approaches = extract_window_approaches(
             self.ways, frame.settlement, frame.char_radius_m, frame.grid_box, selection_box
         )
-        civic = _build_civic(frame.grid, overland_lines, self.civilization, civic_magic, far_m)
+        civic = build_window_civic(frame.grid, self.civilization, civic_magic, far_m, approaches)
         neighbors = _collect_neighbors(
             self.other_settlements(frame.settlement.id),
             self.neighbor_bodies,
@@ -504,6 +621,245 @@ def _sample_heights(
     return raw
 
 
+@dataclass(frozen=True)
+class _HydrologyFields:
+    """Typed river/navigable distance, power, mill-head and drainage-position grids."""
+
+    river_distance_m: Field
+    navigable_water_distance_m: Field
+    river_power: Field
+    mill_head: Field
+    river_station: Field
+    has_rivers: bool
+
+
+@dataclass(frozen=True)
+class _ReachStampCanvas:
+    """Scratch accumulators on `grid` for river power, watermill head and reach station."""
+
+    grid: Grid
+    power: Field
+    head: Field
+    station_sum: Field
+    station_weight: Field
+
+    @classmethod
+    def zeros(cls, grid: Grid) -> _ReachStampCanvas:
+        shape = (len(grid.y), len(grid.x))
+        return cls(
+            grid=grid,
+            power=np.zeros(shape, dtype=np.float64),
+            head=np.zeros(shape, dtype=np.float64),
+            station_sum=np.zeros(shape, dtype=np.float64),
+            station_weight=np.zeros(shape, dtype=np.float64),
+        )
+
+    def stamp(self, geom: Geometry, power: float, head: float) -> None:
+        """Rasterize one river reach's power, head and upstream-to-downstream station."""
+        fine = geo.segmentize(geom, 0.5 * self.grid.step)
+        pts = coords(fine)
+        if not len(pts):
+            return
+        row_count, col_count = len(self.grid.y), len(self.grid.x)
+        x0 = float(self.grid.x.item(0))
+        y0 = float(self.grid.y.item(0))
+        cols: Indices = np.asarray(np.rint((pts[:, 0] - x0) / self.grid.step), dtype=np.int64)
+        rows: Indices = np.asarray(np.rint((pts[:, 1] - y0) / self.grid.step), dtype=np.int64)
+        stations = (
+            np.linspace(-1.0, 1.0, len(pts), dtype=np.float64)
+            if len(pts) >= MIN_PAIR_POINTS
+            else np.zeros(len(pts), dtype=np.float64)
+        )
+        inside: Mask = (rows >= 0) & (rows < row_count) & (cols >= 0) & (cols < col_count)
+        if not bool(inside.any()):
+            return
+        v_rows, v_cols = rows[inside], cols[inside]
+        np.maximum.at(self.power, (v_rows, v_cols), power)
+        np.maximum.at(self.head, (v_rows, v_cols), head)
+        weight = max(power, 0.15)
+        np.add.at(self.station_sum, (v_rows, v_cols), stations[inside] * weight)
+        np.add.at(self.station_weight, (v_rows, v_cols), weight)
+
+
+def _collect_mouth_and_lake_geometries(
+    water: Water,
+    grid_box: Polygon,
+    canvas: _ReachStampCanvas,
+) -> tuple[list[Geometry], list[Geometry]]:
+    """Collect delta-arm and large-lake navigable/river geometries inside `grid_box`."""
+    river_geoms: list[Geometry] = []
+    nav_geoms: list[Geometry] = [
+        poly
+        for lake_subj in water.lakes.resolved
+        if not lake_subj.geometry.is_empty
+        and float(lake_subj.geometry.area) >= NAVIGABLE_LAKE_AREA_M2
+        and lake_subj.geometry.intersects(grid_box)
+        for poly in polygons(area(lake_subj.geometry.intersection(grid_box)))
+    ]
+    for mouth_subj in water.mouths.resolved:
+        for arm in mouth_subj.domain.arms:
+            if not arm.channel.is_empty and arm.channel.intersects(grid_box):
+                arm_polys = polygons(area(arm.channel.intersection(grid_box)))
+                river_geoms.extend(arm_polys)
+                nav_geoms.extend(arm_polys)
+            if not arm.line.is_empty and arm.line.intersects(grid_box):
+                clipped_arm = arm.line.intersection(grid_box)
+                if not clipped_arm.is_empty:
+                    river_geoms.append(clipped_arm)
+                    nav_geoms.append(clipped_arm)
+                    canvas.stamp(clipped_arm, power=0.55, head=0.10)
+    return river_geoms, nav_geoms
+
+
+def _collect_typed_water_geometries(
+    water: Water,
+    grid_box: Polygon,
+    canvas: _ReachStampCanvas,
+) -> tuple[list[Geometry], list[Geometry]]:
+    """Collect river and navigable water geometries while stamping reach power and head."""
+    river_geoms, nav_geoms = _collect_mouth_and_lake_geometries(water, grid_box, canvas)
+    for river_subj in water.rivers.resolved:
+        domain = river_subj.domain
+        geom = river_subj.geometry
+        if domain.regime == DRY_RIVER_REGIME or geom.is_empty or not geom.intersects(grid_box):
+            continue
+        clipped = geom.intersection(grid_box)
+        if clipped.is_empty:
+            continue
+        river_geoms.append(clipped)
+        width_m, _ = domain.dimensions
+        discharge = max(0.0, float(domain.discharge))
+        grad = max(0.0, float(domain.gradient))
+        canvas.stamp(
+            clipped,
+            power=discharge / (discharge + RIVER_POWER_HALF_DISCHARGE),
+            head=(discharge / (discharge + MILL_DISCHARGE_HALF))
+            * (grad / (grad + MILL_GRADIENT_HALF)),
+        )
+        is_nav = width_m >= NAVIGABLE_RIVER_WIDTH_M or discharge >= NAVIGABLE_RIVER_DISCHARGE
+        channel = domain.work.channel if domain.work is not None else None
+        if channel is not None and not channel.is_empty and channel.intersects(grid_box):
+            ch_polys = polygons(area(channel.intersection(grid_box)))
+            river_geoms.extend(ch_polys)
+            if is_nav:
+                nav_geoms.extend(ch_polys)
+        elif is_nav:
+            nav_geoms.append(clipped)
+    return river_geoms, nav_geoms
+
+
+def _cascade_head_field(grid: Grid, grid_box: Polygon, water: Water) -> Field:
+    """Sample waterfall/cascade waterpower head onto `grid`."""
+    x, y = grid.points()
+    head = np.zeros(x.shape, dtype=np.float64)
+    reach_box = grid_box.buffer(CASCADE_HEAD_DECAY_M * 3.0)
+    for cascade_subj in water.cascades.resolved:
+        pt = cascade_subj.centre
+        if not reach_box.covers(pt):
+            continue
+        drop_m = max(0.0, float(cascade_subj.domain.drop_m))
+        strength = drop_m / (drop_m + CASCADE_DROP_HALF_M)
+        dist = np.hypot(x - float(pt.x), y - float(pt.y))
+        head = np.maximum(head, strength * np.exp(-dist / CASCADE_HEAD_DECAY_M))
+    return head
+
+
+def _build_hydrology_fields(
+    grid: Grid,
+    grid_box: Polygon,
+    water: Water,
+    ocean_mask: Mask,
+    far_m: float,
+) -> _HydrologyFields:
+    """Build typed river vs. boat-navigable distance, power, watermill head and reach station."""
+    canvas = _ReachStampCanvas.zeros(grid)
+    river_geoms, nav_geoms = _collect_typed_water_geometries(water, grid_box, canvas)
+    river_mask = _rasterize_geometries(grid, river_geoms)
+    has_rivers = bool(river_mask.any())
+    shape = (len(grid.y), len(grid.x))
+    if has_rivers:
+        stamped = canvas.station_weight > 0.0
+        seed_mask = stamped if bool(stamped.any()) else river_mask
+        nearest_idx = ndi.distance_transform_edt(
+            ~seed_mask, return_distances=False, return_indices=True
+        )
+        idx = np.asarray(nearest_idx, dtype=np.intp)
+        river_distance_m = np.asarray(_edt_metres(river_mask, grid.step, far_m), dtype=np.float64)
+        station_field = np.where(
+            canvas.station_weight > 0.0,
+            canvas.station_sum / np.maximum(canvas.station_weight, 1e-9),
+            0.0,
+        )
+        near_station = station_field[idx[0], idx[1]]
+        river_power = canvas.power[idx[0], idx[1]] * np.exp(-river_distance_m / RIVER_POWER_DECAY_M)
+        mill_head = canvas.head[idx[0], idx[1]] * np.exp(-river_distance_m / MILL_HEAD_DECAY_M)
+    else:
+        river_distance_m = np.full(shape, far_m, dtype=np.float64)
+        river_power = np.zeros(shape, dtype=np.float64)
+        mill_head = np.zeros(shape, dtype=np.float64)
+        near_station = np.zeros(shape, dtype=np.float64)
+
+    mill_head = np.maximum(mill_head, _cascade_head_field(grid, grid_box, water))
+    nav_mask = np.asarray(ocean_mask | _rasterize_geometries(grid, nav_geoms), dtype=bool)
+    navigable_distance_m = np.asarray(_edt_metres(nav_mask, grid.step, far_m), dtype=np.float64)
+    return _HydrologyFields(
+        river_distance_m=river_distance_m,
+        navigable_water_distance_m=navigable_distance_m,
+        river_power=np.clip(river_power, 0.0, 1.0),
+        mill_head=np.clip(mill_head, 0.0, 1.0),
+        river_station=np.asarray(near_station, dtype=np.float64),
+        has_rivers=has_rivers,
+    )
+
+
+def _build_relief_fields(
+    grid: Grid,
+    height: Field,
+    slope: Field,
+    masks: tuple[Mask, Mask],
+    hydro: _HydrologyFields,
+) -> tuple[Field, Field, Field]:
+    """Compute window-relative elevation `prominence`, defensive `scarp`, and `downstream`."""
+    dry_mask, ocean_mask = masks
+    land_mask = dry_mask if bool(dry_mask.any()) else ~ocean_mask
+    ref_heights = height[land_mask] if bool(land_mask.any()) else height.ravel()
+    pcts = np.asarray(np.percentile(ref_heights, [15.0, 50.0, 85.0]), dtype=np.float64)
+    p15, p50, p85 = float(pcts.item(0)), float(pcts.item(1)), float(pcts.item(2))
+    half_span = max(0.5 * (p85 - p15), RELIEF_MIN_HALF_SPAN_M)
+
+    land_height = height
+    if ocean_mask.any() and (~ocean_mask).any():
+        nearest = np.asarray(
+            ndi.distance_transform_edt(ocean_mask, return_distances=False, return_indices=True),
+            dtype=np.intp,
+        )
+        land_height = np.where(ocean_mask, height[nearest[0], nearest[1]], height)
+
+    sigma = max(LOCAL_RIDGE_RADIUS_M / max(grid.step, MIN_STEP_M), 1.5)
+    smoothed = np.asarray(ndi.gaussian_filter(land_height, sigma=sigma, mode="nearest"))
+    local_relief = (land_height - smoothed) / max(0.35 * half_span, 9.0)
+    prominence = np.tanh(0.65 * ((land_height - p50) / half_span) + 0.45 * local_relief)
+    prominence = np.asarray(np.where(ocean_mask, -1.0, prominence), dtype=np.float64)
+    scarp = np.clip(np.maximum(0.0, prominence + 0.25) * (slope / (slope + 0.14)), 0.0, 1.0)
+
+    topo_fall = np.tanh((p50 - land_height) / half_span)
+    if hydro.has_rivers:
+        river_blend = np.exp(-hydro.river_distance_m / DOWNSTREAM_RIVER_DECAY_M)
+        downstream = np.clip(
+            river_blend * (0.65 * hydro.river_station + 0.35 * topo_fall)
+            + (1.0 - river_blend) * topo_fall,
+            -1.0,
+            1.0,
+        )
+    else:
+        downstream = topo_fall
+    return (
+        np.asarray(prominence, dtype=np.float64),
+        np.asarray(scarp, dtype=np.float64),
+        np.asarray(downstream, dtype=np.float64),
+    )
+
+
 def _build_terrain(
     grid: Grid,
     grid_box: Polygon,
@@ -546,6 +902,14 @@ def _build_terrain(
     edt_water = _edt_metres(any_water_mask, grid.step, far_m)
     water_distance_m = np.asarray(np.minimum(edt_water, ocean_distance_m), dtype=np.float64)
 
+    hydro = _build_hydrology_fields(grid, grid_box, physical.water, ocean_mask, far_m)
+    navigable_distance_m = np.asarray(
+        np.minimum(hydro.navigable_water_distance_m, ocean_distance_m), dtype=np.float64
+    )
+    prominence, scarp, downstream = _build_relief_fields(
+        grid, height, slope, (dry_mask, ocean_mask), hydro
+    )
+
     terrain = CityTerrain(
         grid=grid,
         height=height,
@@ -553,6 +917,13 @@ def _build_terrain(
         dry_mask=dry_mask,
         water_distance_m=water_distance_m,
         ocean_distance_m=ocean_distance_m,
+        river_distance_m=hydro.river_distance_m,
+        navigable_water_distance_m=navigable_distance_m,
+        river_power=hydro.river_power,
+        mill_head=hydro.mill_head,
+        prominence=prominence,
+        scarp=scarp,
+        downstream=downstream,
     )
     return terrain, water_polys
 
@@ -657,6 +1028,80 @@ def _sample_hazard(
     return np.clip(hazard, 0.0, 1.0)
 
 
+def _apply_resource_lodes(
+    grid: Grid,
+    grid_box: Polygon,
+    resources: Resources,
+    stone_clay_metal: tuple[Field, Field, Field],
+) -> tuple[Field, Field, Field]:
+    """Fold exposed and shallow mineral lodes (`stone`, `clay`, `metal`) onto `grid`."""
+    stone, clay, metal = stone_clay_metal
+    search_box = grid_box.buffer(RESOURCE_HALO_DECAY_M * 2.5)
+    for subj in resources.sources:
+        occ = resources.details.get(subj.id)
+        if occ is None:
+            continue
+        target_geom = occ.exposed if not occ.exposed.is_empty else occ.core
+        if target_geom.is_empty or not target_geom.intersects(search_box):
+            continue
+        richness = min(1.0, max(0.25, float(occ.yield_.richness)))
+        shallow = 1.0 if not occ.exposed.is_empty else exp(-float(occ.yield_.depth_m) / 45.0)
+        gain = richness * shallow
+        if gain <= MIN_RESOURCE_HALO_GAIN:
+            continue
+        mask = _rasterize_geometries(grid, [target_geom.intersection(search_box)])
+        if not bool(mask.any()):
+            continue
+        halo = gain * np.exp(
+            -_edt_metres(mask, grid.step, RESOURCE_HALO_DECAY_M * 4.0) / RESOURCE_HALO_DECAY_M
+        )
+        shares = occ.origin.earth
+        if shares.stone > 0.0:
+            stone = np.maximum(stone, shares.stone * halo)
+        if shares.clay > 0.0:
+            clay = np.maximum(clay, shares.clay * halo)
+        if shares.metal > 0.0:
+            metal = np.maximum(metal, shares.metal * halo)
+    return stone, clay, metal
+
+
+def _sample_earth_materials(
+    grid: Grid,
+    grid_box: Polygon,
+    physical: CityPhysicalInputs,
+    fertility: Field,
+    wetness: Field,
+) -> tuple[Field, Field, Field]:
+    """Sample workable building `stone`, brick/potter `clay` and `metal` ore proximity [0, 1]."""
+    x, y = grid.points()
+    ecosystems = physical.ecosystems
+    wraps = ecosystems.wraps
+    stone = 0.22 + 0.28 * (1.0 - fertility) * (1.0 - 0.5 * wetness)
+    clay = 0.16 + 0.48 * wetness * (0.45 + 0.55 * fertility)
+    metal = np.zeros(x.shape, dtype=np.float64)
+
+    substrate = physical.substrate
+    if substrate is not None:
+        rock_idx = substrate.sample_rock(x, y, wraps=wraps)
+        safe_idx = np.where((rock_idx >= 0) & (rock_idx < len(ROCK_KEYS)), rock_idx, len(ROCK_KEYS))
+        stone = np.maximum(stone, np.clip(0.85 * _ROCK_HARDNESS[safe_idx], 0.0, 1.0))
+        clay = np.maximum(
+            clay, np.clip(0.75 * _ROCK_FINE_TEXTURE[safe_idx] * (0.35 + 0.65 * wetness), 0.0, 1.0)
+        )
+
+    resources = physical.resources
+    if resources is not None:
+        if resources.ordinary.shape == ecosystems.cover.shape:
+            ord_flags = ecosystems.grid.nearest(
+                resources.ordinary.astype(np.int64), x, y, wraps=wraps
+            )
+            stone = np.maximum(stone, np.where(np.not_equal(ord_flags & 1, 0), 0.72, 0.0))
+            clay = np.maximum(clay, np.where(np.not_equal(ord_flags & 4, 0), 0.78, 0.0))
+        stone, clay, metal = _apply_resource_lodes(grid, grid_box, resources, (stone, clay, metal))
+
+    return np.clip(stone, 0.0, 1.0), np.clip(clay, 0.0, 1.0), np.clip(metal, 0.0, 1.0)
+
+
 def _build_environment(
     grid: Grid,
     grid_box: Polygon,
@@ -664,7 +1109,7 @@ def _build_environment(
     physical: CityPhysicalInputs,
     craft_fields: tuple[tuple[Craft, Field], ...],
 ) -> CityEnvironment:
-    """Sample ecological, climatic, wind and hazard grids onto the city window."""
+    """Sample ecological, climatic, wind, earth-resource and hazard grids onto the city window."""
     x, y = grid.points()
     ecosystems = physical.ecosystems
     earth = ecosystems.earth
@@ -690,7 +1135,7 @@ def _build_environment(
     fungal = fungal_sampled if float(fungal_sampled.max()) > FUNGAL_PRESENCE_FLOOR else None
 
     aridity, mean_temp_c, wind_xy = physical.climate.sample_climate(x, y, center)
-
+    stone, clay, metal = _sample_earth_materials(grid, grid_box, physical, fertility, wetness)
     hazard = _sample_hazard(grid, grid_box, physical.biogeography, craft_fields)
     return CityEnvironment(
         grid=grid,
@@ -702,6 +1147,9 @@ def _build_environment(
         mean_temp_c=mean_temp_c,
         wind_xy=wind_xy,
         fungal=fungal,
+        stone=stone,
+        clay=clay,
+        metal=metal,
     )
 
 
@@ -831,14 +1279,14 @@ def _consolidate_overland(
     return consolidated
 
 
-def _extract_approaches(
+def extract_window_approaches(
     ways: Ways,
     settlement_subject: Subject[Settlement],
     char_radius_m: float,
     grid_box: Polygon,
     selection_box: Polygon,
-) -> tuple[tuple[CityApproach, ...], list[Geometry]]:
-    """Extract consolidated overland trunks and multimodal regional ways touching the city."""
+) -> tuple[CityApproach, ...]:
+    """Extract consolidated overland trunks and multimodal regional ways touching the window."""
     settlement_id = settlement_subject.id
     center_pt = settlement_subject.centre
     bypass_limit_m = BYPASS_CORE_RADIUS_MULT * char_radius_m
@@ -878,12 +1326,11 @@ def _extract_approaches(
             non_overland.append(approach)
 
     consolidated = _consolidate_overland(overland_candidates, _corridor_angle_rad(char_radius_m))
-    overland_lines = [app.geometry for app in consolidated]
-    return (*consolidated, *non_overland), overland_lines
+    return (*consolidated, *non_overland)
 
 
 @dataclass(frozen=True)
-class _CivicMagic:
+class CivicMagicFields:
     """Sampled sanctity, craft fields and vector magic fields attached to civic grids."""
 
     sanctity: Field
@@ -892,15 +1339,74 @@ class _CivicMagic:
     pressure_flux_xy: tuple[Field, Field] | None = None
 
 
-def _build_civic(
+def _approach_bazaar_halos(
     grid: Grid,
-    overland_lines: Sequence[Geometry],
-    civilization: Civilization,
-    magic_data: _CivicMagic,
+    approaches: Sequence[CityApproach],
     far_m: float,
-) -> CityCivicFields:
-    """Compute overland road EDT and sample civilization & magic fields onto the city grid."""
+) -> tuple[Field, Field]:
+    """Local merchant demand halos near incoming corridors carrying industrial or food goods."""
+    shape = (len(grid.y), len(grid.x))
+    ind_sum = np.zeros(shape, dtype=np.float64)
+    food_sum = np.zeros(shape, dtype=np.float64)
+    for app in approaches:
+        if not app.goods or app.geometry.is_empty:
+            continue
+        ind_hits = sum(1 for g in app.goods if g.lower() in INDUSTRIAL_BAZAAR_GOODS)
+        food_hits = sum(1 for g in app.goods if g.lower() in FOOD_BAZAAR_GOODS)
+        if not ind_hits and not food_hits:
+            continue
+        mask = _rasterize_geometries(grid, [app.geometry])
+        if not bool(mask.any()):
+            continue
+        traffic_scale = max(0.0, app.traffic) / (max(0.0, app.traffic) + APPROACH_TRAFFIC_HALF)
+        halo = traffic_scale * np.exp(
+            -_edt_metres(mask, grid.step, far_m) / APPROACH_BAZAAR_DECAY_M
+        )
+        if ind_hits:
+            ind_sum += min(1.2, 0.45 * ind_hits) * halo
+        if food_hits:
+            food_sum += min(1.2, 0.45 * food_hits) * halo
+    return ind_sum, food_sum
+
+
+def _sample_bazaar_demands(
+    grid: Grid,
+    civilization: Civilization,
+    approaches: Sequence[CityApproach],
+    far_m: float,
+) -> tuple[Field, Field]:
+    """Sample industrial and food merchant demand [0, 1] from `Civilization.bazaar` and approaches."""
     x, y = grid.points()
+    ind_sum, food_sum = _approach_bazaar_halos(grid, approaches, far_m)
+    bazaar = civilization.bazaar
+    for good in bazaar.wants:
+        lower = good.lower()
+        is_ind = lower in INDUSTRIAL_BAZAAR_GOODS
+        is_food = lower in FOOD_BAZAAR_GOODS
+        if not is_ind and not is_food:
+            continue
+        strength, _ = bazaar.heard(good, x, y)
+        clipped = np.clip(strength, 0.0, 1.0)
+        if is_ind:
+            ind_sum += clipped
+        if is_food:
+            food_sum += clipped
+
+    bazaar_ind = np.clip(ind_sum / (ind_sum + BAZAAR_DEMAND_HALF), 0.0, 1.0)
+    bazaar_food = np.clip(food_sum / (food_sum + BAZAAR_DEMAND_HALF), 0.0, 1.0)
+    return np.asarray(bazaar_ind, dtype=np.float64), np.asarray(bazaar_food, dtype=np.float64)
+
+
+def build_window_civic(
+    grid: Grid,
+    civilization: Civilization,
+    magic_data: CivicMagicFields,
+    far_m: float,
+    approaches: Sequence[CityApproach] = (),
+) -> CityCivicFields:
+    """Compute road EDT and sample `Civilization` flow/law/danger/contact/bazaar & magic grids."""
+    x, y = grid.points()
+    overland_lines = [app.geometry for app in approaches if app.way_kind in OVERLAND_WAY_KINDS]
     road_mask = _rasterize_geometries(grid, overland_lines)
     road_distance_m = _edt_metres(road_mask, grid.step, far_m)
 
@@ -910,6 +1416,10 @@ def _build_civic(
     flow = np.maximum(0.0, civ_grid.linear(paths.flow, x, y, wraps=civ_wraps))
     law = np.clip(civ_grid.linear(civilization.law, x, y, wraps=civ_wraps), 0.0, 1.0)
     danger = np.clip(civ_grid.linear(civilization.danger, x, y, wraps=civ_wraps), 0.0, 1.0)
+    raw_contact = civ_grid.linear(civilization.contact, x, y, wraps=civ_wraps)
+    raw_beside = civ_grid.linear(civilization.beside, x, y, wraps=civ_wraps)
+    contact = np.clip(np.maximum(raw_contact, 0.85 * raw_beside), 0.0, 1.0)
+    bazaar_ind, bazaar_food = _sample_bazaar_demands(grid, civilization, approaches, far_m)
 
     return CityCivicFields(
         grid=grid,
@@ -921,6 +1431,9 @@ def _build_civic(
         craft_fields=magic_data.craft_fields,
         ley_axis_rad=magic_data.ley_axis_rad,
         pressure_flux_xy=magic_data.pressure_flux_xy,
+        contact=contact,
+        bazaar_industrial=bazaar_ind,
+        bazaar_food=bazaar_food,
     )
 
 
@@ -1063,7 +1576,7 @@ def build_city_ground(
     )
     outcome = surveys.run(frame, surfaces)
 
-    civic_magic = _CivicMagic(
+    civic_magic = CivicMagicFields(
         sanctity=sanctity,
         craft_fields=craft_fields,
         ley_axis_rad=outcome.ley_axis_rad,

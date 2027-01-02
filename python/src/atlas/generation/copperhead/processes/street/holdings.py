@@ -37,6 +37,7 @@ from atlas.generation.copperhead.products.street import (
 )
 from atlas.generation.copperhead.spatial import Geometry, polygons
 
+from .compounds import claim_set_piece_holdings
 from .parcels import (
     AreaParcelContext,
     StreetIndex,
@@ -203,16 +204,24 @@ def generate_holdings(
         exclusions.add_area_lots([lot.geometry for lot in precomputed])
     water_geoms = tuple(w for w in network.water if not w.is_empty)
     water_tree = STRtree(water_geoms) if water_geoms else None
+    resolved_height_fn = (
+        height_fn
+        if height_fn is not None
+        else (network.ground.sample_height if network.ground is not None else None)
+    )
     new_lots: list[Holding] = []
     for area in remaining_areas:
         faces = exclusions.subtract_batched(area.geometry)
         if not faces:
             continue
-        ctx = AreaParcelContext.build(area, controls, seed)
-        area_lots: list[Holding] = []
+        compound_lots, faces = claim_set_piece_holdings(network, area, faces, streets, seed)
+        ctx = AreaParcelContext.build(area, controls, seed, ground=network.ground)
+        area_lots: list[Holding] = list(compound_lots)
         for face_idx, face in enumerate(faces):
             face_lots = (
-                partition_working_land_face(ctx, streets, face, face_idx, height_fn=height_fn)
+                partition_working_land_face(
+                    ctx, streets, face, face_idx, height_fn=resolved_height_fn
+                )
                 if area.is_working_land
                 else partition_inhabited_face(ctx, streets, face, face_idx)
             )

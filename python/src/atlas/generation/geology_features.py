@@ -77,7 +77,7 @@ def projections(w: World) -> Iterator[Mark]:
         yield from resource_marks(stock, w.scale)
     yield from civilization(w)
     if network := w.find(Water):
-        yield from drainage(network, w.find(NaturalWonders))
+        yield from drainage(network, w.find(NaturalWonders), real_scale=w.is_real_scale)
     if sheet := w.find(Ice):
         for body in addressable(sheet.glaciers):
             yield Mark(
@@ -452,28 +452,29 @@ def falls(network: Water) -> Iterator[Mark]:
         )
 
 
-def river_mouths(network: Water) -> Iterator[Mark]:
+def river_mouths(network: Water, *, real_scale: bool = False) -> Iterator[Mark]:
     mouths = {s.domain.host: s for s in addressable(network.mouths)}
     for site in mouths.values():
         m = site.domain
-        yield Mark(
-            site.id,
-            "rivers",
-            m.kind,
-            "River mouths",
-            site.geometry,
-            {
-                "form": m.form,
-                "stageM": m.stage,
-                "receiver": m.outlet,
-                "deliveredM3": m.delivered,
-                "retainedM3": m.retained,
-                "exposure": m.exposure,
-                "drift": m.drift,
-                "outlets": sum(a.terminal for a in m.arms),
-            },
-            links=(("on-river", m.host), ("drains-into", m.receiver)),
-        )
+        if not real_scale:
+            yield Mark(
+                site.id,
+                "rivers",
+                m.kind,
+                "River mouths",
+                site.geometry,
+                {
+                    "form": m.form,
+                    "stageM": m.stage,
+                    "receiver": m.outlet,
+                    "deliveredM3": m.delivered,
+                    "retainedM3": m.retained,
+                    "exposure": m.exposure,
+                    "drift": m.drift,
+                    "outlets": sum(a.terminal for a in m.arms),
+                },
+                links=(("on-river", m.host), ("drains-into", m.receiver)),
+            )
         for arm in m.arms:
             yield Mark(
                 arm.id,
@@ -492,9 +493,14 @@ def river_mouths(network: Water) -> Iterator[Mark]:
             )
 
 
-def drainage(network: Water, wonders: NaturalWonders | None = None) -> Iterator[Mark]:
+def drainage(
+    network: Water,
+    wonders: NaturalWonders | None = None,
+    *,
+    real_scale: bool = False,
+) -> Iterator[Mark]:
     yield from falls(network)
-    yield from river_mouths(network)
+    yield from river_mouths(network, real_scale=real_scale)
     mouths = {s.domain.host: s for s in addressable(network.mouths)}
     channels: dict[int, UUID] = {}
     for river in addressable(network.rivers):
