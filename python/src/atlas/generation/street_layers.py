@@ -41,7 +41,7 @@ from .marks import Mark
 def _link_mark(link: StreetLink) -> Mark:
     tier = street_tier_spec(link.kind)
     axis = link.axis()
-    carriageway = area(axis.buffer(0.5 * link.width_m, cap_style="flat", join_style="mitre"))
+    carriageway = area(axis.buffer(0.5 * link.width_m, cap_style="round", join_style="round"))
     footprint = carriageway if not carriageway.is_empty else None
     way_id = link.source_way_id if link.source_way_id is not None else link.id
     is_trail = tier.catalogue_kind == "trail"

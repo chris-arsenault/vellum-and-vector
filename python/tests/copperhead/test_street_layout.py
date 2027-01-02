@@ -3372,3 +3372,65 @@ def test_node_and_span_avoids_parks_and_oversized_hillside_core_forms_common() -
     commons = [lot for lot in hill_holdings.lots if float(lot.geometry.area) > 8_000.0]
     assert len(commons) == 1
     assert commons[0].use_kind.value == "common"
+
+
+def test_estate_ward_with_off_axis_ley_fills_blocks_without_tracks_or_voids() -> None:
+    """`patrician-estates` ward with an off-axis Aurora ley line forms full estate blocks without dirt tracks."""
+    grid = _make_grid(520.0, 8.0)
+    flat_terrain = _make_terrain(grid)
+    ley_grid = np.full((len(grid.y), len(grid.x)), 1.08, dtype=np.float64)
+    magic = _make_magic(grid, ley_axis_rad=ley_grid)
+    ward_poly = box(60.0, 60.0, 460.0, 460.0)
+    estate_fields = UrbanFieldPoint(standing=0.86, crowding=0.12, era=0.18, civic_reach=0.64)
+    estate_ward = _make_neighborhood(
+        "narashiro_estates",
+        ward_poly,
+        _NeighborhoodOpts(
+            density=0.28,
+            social=SocialCharacter.ESTATES,
+            morphology=CityMorphology.IMPERIAL_GRID,
+            ley_axis_rad=1.08,
+            fields=estate_fields,
+        ),
+    )
+    corridors = (
+        StreetCorridor(
+            id=identity(TEST_SEED, "ave_ew"),
+            geometry=LineString([(40.0, 260.0), (480.0, 260.0)]),
+            width_m=11.5,
+            kind=StreetKind.PRINCIPAL,
+            inherited=True,
+            locally_refined=False,
+            source_way_id=identity(TEST_SEED, "way_ew"),
+        ),
+        StreetCorridor(
+            id=identity(TEST_SEED, "ave_ns"),
+            geometry=LineString([(260.0, 40.0), (260.0, 480.0)]),
+            width_m=11.5,
+            kind=StreetKind.PRINCIPAL,
+            inherited=True,
+            locally_refined=False,
+            source_way_id=identity(TEST_SEED, "way_ns"),
+        ),
+    )
+    net = generate_access_network(
+        StreetContext(
+            selection_bounds=(0.0, 0.0, 520.0, 520.0),
+            selection_geometry=box(0.0, 0.0, 520.0, 520.0),
+            terrain=flat_terrain,
+            magic=magic,
+            areas=(estate_ward,),
+            fixed_corridors=corridors,
+        ),
+        StreetLayoutControls(),
+        TEST_SEED,
+    )
+    assert all(lnk.kind is not StreetKind.TRACK for lnk in net.links)
+    holdings = generate_holdings(net, LocalHoldingsControls(), TEST_SEED)
+    huge_commons = [
+        lot
+        for lot in holdings.lots
+        if lot.use_kind.value == "common" and float(lot.geometry.area) > 8_000.0
+    ]
+    assert not huge_commons
+    assert len(holdings.lots) >= 40

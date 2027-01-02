@@ -116,6 +116,8 @@ it("keeps the City's arterial visible above local lanes at overview and uses its
     stroke({ ...avenue, kind: "street", attributes: { roadClass: "lane", widths: [3, 3] } })
   ).toBeLessThan(stroke(avenue)!);
   expect(paint(avenue, 0.5)[0].getFill()).toBeTruthy();
+  expect(paint(avenue, 0.5)[1].getStroke()).toBeNull();
+  expect(paint(avenue, 0.5)[1].getZIndex()).toBeGreaterThan(paint(avenue, 0.5)[0].getZIndex()!);
   expect(paint(avenue, 0.5).at(-1)?.getStroke()).toBeNull();
   const tree: PublishedFeature = {
     ...avenue,

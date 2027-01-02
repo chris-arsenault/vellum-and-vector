@@ -1460,3 +1460,81 @@ def test_m1_m4_site_ground_drives_relief_hydrology_earth_and_magic_across_m6() -
     mundane_site = ParcelSite(ground=SiteGround())
     assert trade_spec(TradeSpecialty.FIRE_FORGE).site_weight(live_fire_site) > 0.5
     assert trade_spec(TradeSpecialty.FIRE_FORGE).site_weight(mundane_site) == 0.0
+
+
+def test_rare_rigid_paradigms_independent_of_civic_order_and_survey_order_mixing() -> None:
+    """Rigid paradigms stay rare across all `CivicOrder`s while `ORGANIC_WEB` mixes fabric regimes."""
+    organic = city_morphology_spec(CityMorphology.ORGANIC_WEB)
+    radial = city_morphology_spec(CityMorphology.RADIAL_SANCTUM)
+    grid = city_morphology_spec(CityMorphology.IMPERIAL_GRID)
+
+    for order in CivicOrder:
+        site = MorphologySite(
+            ground=SiteGround(slope=0.02),
+            civics=SiteCivics(civic_order=order, posture=civic_order_spec(order).posture),
+        )
+        w_org = organic.eligibility_weight(site)
+        assert w_org > radial.eligibility_weight(site) * 2.0
+        assert w_org > grid.eligibility_weight(site) * 1.8
+
+    ordinary_site = MorphologySite(
+        ground=SiteGround(slope=0.02),
+        civics=SiteCivics(
+            civic_order=CivicOrder.PRINCELY_SEAT,
+            posture=civic_order_spec(CivicOrder.PRINCELY_SEAT).posture,
+        ),
+    )
+    draws = [resolve_city_morphology(TEST_SEED, k, ordinary_site) for k in range(1, 121)]
+    assert draws.count(CityMorphology.ORGANIC_WEB) >= 90
+    assert 1 <= draws.count(CityMorphology.RADIAL_SANCTUM) <= 18
+    assert 1 <= draws.count(CityMorphology.IMPERIAL_GRID) <= 18
+
+    old_core_fields = UrbanFieldPoint.from_district(
+        DistrictFieldInputs(
+            role=EconomicRole.WORKSHOPS,
+            social=SocialCharacter.NEWCOMERS,
+            posture=civic_order_spec(CivicOrder.MERCHANT_COUNCIL).posture,
+            wealth=0.48,
+            density_demand=0.74,
+            core_proximity=0.92,
+        )
+    )
+    outer_market_fields = UrbanFieldPoint.from_district(
+        DistrictFieldInputs(
+            role=EconomicRole.MARKET,
+            social=SocialCharacter.GUILD,
+            posture=civic_order_spec(CivicOrder.MERCHANT_COUNCIL).posture,
+            wealth=0.68,
+            density_demand=0.58,
+            core_proximity=0.14,
+            shore_proximity=0.65,
+        )
+    )
+    old_traits = (DistrictTrait.OLD_WALL, DistrictTrait.RUINS)
+    assert outer_market_fields.survey_order() > old_core_fields.survey_order(old_traits) + 0.40
+
+    old_tensor = organic.local_tensor(old_core_fields, traits=old_traits)
+    outer_tensor = organic.local_tensor(outer_market_fields)
+    assert outer_tensor.axial > old_tensor.axial * 2.5
+    assert outer_tensor.curl < old_tensor.curl * 0.65
+
+    controls = StreetLayoutControls()
+    old_grain = organic.resolve_grain(
+        GrainContext(
+            morphology=CityMorphology.ORGANIC_WEB,
+            posture=civic_order_spec(CivicOrder.MERCHANT_COUNCIL).posture,
+            fields=old_core_fields,
+            traits=old_traits,
+        ),
+        controls,
+    )
+    outer_grain = organic.resolve_grain(
+        GrainContext(
+            morphology=CityMorphology.ORGANIC_WEB,
+            posture=civic_order_spec(CivicOrder.MERCHANT_COUNCIL).posture,
+            fields=outer_market_fields,
+        ),
+        controls,
+    )
+    assert outer_grain.effective_order > old_grain.effective_order + 0.30
+    assert outer_grain.stagger_share < old_grain.stagger_share - 0.15

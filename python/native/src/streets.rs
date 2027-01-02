@@ -1906,7 +1906,9 @@ impl<'a> PlanarGraph<'a> {
         }
 
         let trimmed = self.fit_target_to_ground(tip, p, q_raw, heading, step_m)?;
-        Some((None, trimmed, false))
+        let hit_hard_barrier =
+            self.grid.mask_at(q_raw) == MASK_BLOCKED && dist(p, trimmed) < step_m * 0.72;
+        Some((None, trimmed, hit_hard_barrier))
     }
 
     /// Adapt `target_pt` to land on dry ground (extending across bridgeable/fordable water
@@ -2435,7 +2437,7 @@ impl<'a> PlanarGraph<'a> {
         let steps = (len / seg_target).round().clamp(2.0, 7.0) as usize;
         let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
         let perp = [-dir[1], dir[0]];
-        let organic = (1.0 - 0.88 * self.params.effective_order).clamp(0.04, 1.0);
+        let organic = (1.0 - 1.12 * self.params.effective_order).clamp(0.0, 1.0);
         let lat_cap = if self.params.meander_mult >= 1.05 && self.params.effective_order < 0.48 {
             len * 0.24
         } else {

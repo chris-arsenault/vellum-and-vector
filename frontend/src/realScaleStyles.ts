@@ -173,6 +173,22 @@ function pointStyles(
     marker,
   ];
 }
+function roadFootprintStyles(
+  geometry: OLGeometry,
+  colour: string,
+  resolution: number,
+  thoroughfare: boolean
+) {
+  return [
+    new Style({
+      geometry,
+      fill: new Fill({ color: "#897454" }),
+      stroke: new Stroke({ color: "#897454", width: Math.min(1.6, 1.4 / resolution) }),
+      zIndex: 1,
+    }),
+    new Style({ geometry, fill: new Fill({ color: colour }), zIndex: thoroughfare ? 3 : 2 }),
+  ];
+}
 function groundFootprints(
   feature: PublishedFeature,
   colour: string,
@@ -180,17 +196,17 @@ function groundFootprints(
   road: boolean
 ) {
   const styles: Style[] = [];
-  if (feature.footprint)
+  if (feature.footprint) {
+    const geometry = footprintGeometry(feature.footprint);
+    if (road) return roadFootprintStyles(geometry, colour, resolution, isMainThoroughfare(feature));
     styles.push(
       new Style({
-        geometry: footprintGeometry(feature.footprint),
+        geometry,
         fill: new Fill({ color: colour }),
-        stroke: new Stroke({
-          color: road ? "#897454" : "#00000033",
-          width: Math.min(1, 1 / resolution),
-        }),
+        stroke: new Stroke({ color: "#00000033", width: Math.min(1, 1 / resolution) }),
       })
     );
+  }
   const floors = feature.attributes.storeys ?? feature.attributes.floors;
   if (
     (feature.kind === "building" || feature.layerId === "buildings") &&
@@ -204,6 +220,12 @@ function groundFootprints(
     );
   }
   return styles;
+}
+function polygonBorder(layerId: string, resolution: number) {
+  return new Stroke({
+    color: layerId === "plots" ? "#61584175" : "#2b2620",
+    width: Math.min(1, 1 / resolution),
+  });
 }
 function groundStyles(
   feature: PublishedFeature,
@@ -219,23 +241,18 @@ function groundStyles(
   const stroke = courseStroke(feature, colour, resolution);
   if (road && stroke)
     styles.push(
-      new Style({ stroke: new Stroke({ color: "#897454", width: (stroke.getWidth() ?? 0) + 0.8 }) })
-    );
-  styles.push(
-    new Style({
-      stroke,
-      fill: line ? undefined : new Fill({ color: colour }),
-      text: base.labels ? label(feature, resolution) : undefined,
-    })
-  );
-  if (!line)
-    styles[styles.length - 1].setStroke(
-      new Stroke({
-        color: feature.layerId === "plots" ? "#61584175" : "#2b2620",
-        width: Math.min(1, 1 / resolution),
+      new Style({
+        stroke: new Stroke({ color: "#897454", width: (stroke.getWidth() ?? 0) + 0.8 }),
+        zIndex: 1,
       })
     );
-  return styles;
+  const top = new Style({
+    stroke: line ? stroke : polygonBorder(feature.layerId, resolution),
+    fill: line ? undefined : new Fill({ color: colour }),
+    text: base.labels ? label(feature, resolution) : undefined,
+    zIndex: 4,
+  });
+  return [...styles, top];
 }
 function footpathStyles(feature: PublishedFeature, resolution: number, labels?: boolean) {
   const metres = surveyedRoadWidth(feature);
@@ -269,11 +286,12 @@ function featureColour(domain: PublishedFeature, base: LayerStyle) {
   if (domain.layerId === "objects") return objectColours[domain.kind] ?? markColours.object;
   return markColours[kindMark[domain.layerId]] ?? base.color;
 }
+function isMainThoroughfare(domain: PublishedFeature) {
+  return domain.kind === "thoroughfare" || domain.attributes.roadClass === "mainStreet";
+}
 function roadColour(domain: PublishedFeature) {
   if (domain.kind === "footpath" || domain.kind === "trail") return markColours.way;
-  return domain.kind === "thoroughfare" || domain.attributes.roadClass === "mainStreet"
-    ? "#f4d69b"
-    : "#fff4d9";
+  return isMainThoroughfare(domain) ? "#f4d69b" : "#fff4d9";
 }
 /** Real-scale presentation of one feature; hidden creator layers draw nothing. A feature that
  * names no creator layer belongs to the map's first one. */

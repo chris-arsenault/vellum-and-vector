@@ -81,9 +81,9 @@ from .siting import (
 
 MIN_SETPIECE_WARD_POP = 1_100
 MIN_SETPIECE_WARD_AREA_M2 = 45_000.0
-MIN_CANDIDATE_FACE_M2 = 2_200.0
+MIN_CANDIDATE_FACE_M2 = 1_650.0
 MAX_CANDIDATE_FACE_M2 = 42_000.0
-MIN_CANDIDATE_RADIUS_M = 16.5
+MIN_CANDIDATE_RADIUS_M = 14.0
 MAX_CANDIDATE_RADIUS_M = 74.0
 WHOLE_BLOCK_MAX_M2 = 8_600.0
 MIN_WHOLE_BLOCK_SOLIDITY = 0.80
@@ -1103,6 +1103,14 @@ def _claim_hotspot_anchors(candidates: Sequence[_CandidateBlock], tracker: _Clai
             and hypot(c.center[0] - hotspot.point[0], c.center[1] - hotspot.point[1])
             <= HOTSPOT_MATCH_RADIUS_M
         ]
+        if not avail:
+            avail = [
+                c
+                for c in candidates
+                if tracker.can_claim(c, enforce_spacing=False)
+                and hypot(c.center[0] - hotspot.point[0], c.center[1] - hotspot.point[1])
+                <= HOTSPOT_MATCH_RADIUS_M * 1.6
+            ]
         if avail:
             chosen = min(
                 avail,

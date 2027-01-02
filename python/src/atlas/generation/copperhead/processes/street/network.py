@@ -44,6 +44,7 @@ from atlas.generation.copperhead.catalogues.street.tiers import (
     StreetKind,
     carriageway_width,
 )
+from atlas.generation.copperhead.catalogues.urban.districts import DistrictTrait
 from atlas.generation.copperhead.chance import fields as noise_fields
 from atlas.generation.copperhead.chance import keyed
 from atlas.generation.copperhead.grid import Grid, gradient
@@ -73,8 +74,12 @@ WATER_FALLBACK_FRONTAGE = 0.40
 FAR_DIST_M = 1e6
 
 # Tensor field coupling weights & thresholds.
-ANCHOR_REACH_M = 260.0
-ANCHOR_MIN_WEIGHT = 0.10
+ANCHOR_REACH_M = 280.0
+AVENUE_FRAME_REACH_M = 155.0
+ANCHOR_MIN_WEIGHT = 0.08
+OUTER_SURVEY_INNER_R_M = 210.0
+OUTER_SURVEY_SPAN_M = 360.0
+OUTER_SURVEY_SLOPE_MAX = 0.10
 WATER_REACH_M = 220.0
 WATER_MIN_WEIGHT = 0.02
 CURL_DRIFT_RAD = 2.45
@@ -460,11 +465,24 @@ class SiteSignals:
 
 @dataclass(frozen=True)
 class LocalTensorPulls:
-    """Measured local shore, slope, and veil pulls modulating the city's morphology tensor."""
+    """Measured local shore, slope, veil, traits and core origin modulating the morphology tensor."""
 
     shore: float = 0.0
     slope: float = 0.0
     veil: float = 0.0
+    traits: tuple[DistrictTrait, ...] = ()
+    settlement_center: XY | None = None
+
+    def outer_expansion_field(self, field: StreetField, *, is_rigid: bool) -> Field | None:
+        """Continuous `[0, 1]` outer-ring expansion grid pull relative to `settlement_center`."""
+        if self.settlement_center is None or is_rigid:
+            return None
+        x, y = field.grid.points()
+        cx, cy = self.settlement_center
+        r_core = np.hypot(x - cx, y - cy)
+        radial_out = np.clip((r_core - OUTER_SURVEY_INNER_R_M) / OUTER_SURVEY_SPAN_M, 0.0, 1.0)
+        flat_ground = np.clip(1.0 - field.slope / OUTER_SURVEY_SLOPE_MAX, 0.0, 1.0)
+        return np.asarray(radial_out * flat_ground, dtype=np.float64)
 
 
 DEFAULT_TENSOR_PULLS = LocalTensorPulls()
@@ -491,7 +509,19 @@ class TensorContext:
             shore_pull=self.pulls.shore,
             slope_pull=self.pulls.slope,
             veil_pull=self.pulls.veil,
+            traits=self.pulls.traits,
         )
+
+    def outer_expansion_field(self, field: StreetField) -> Field | None:
+        """Return outer expansion survey pull `[0, 1]` across `field.grid` when applicable."""
+        return self.pulls.outer_expansion_field(
+            field, is_rigid=city_morphology_spec(self.morphology).is_rigid_paradigm
+        )
+
+    def ley_weight(self, anchor_near: Field) -> Field:
+        """Return spatially damped Aurora ley coupling weight yielding cleanly near M5 avenues."""
+        _ = self.morphology
+        return np.asarray(AURORA_LEY_WEIGHT * (1.0 - 0.90 * anchor_near), dtype=np.float64)
 
 
 def _add_fold(
@@ -511,13 +541,16 @@ def _compute_raw_tensor(
     curl_drift: Field,
 ) -> Field:
     """Evaluate 2-fold anisotropic or 4-fold isotropic tensor major angle across `field.grid`."""
+    spec = city_morphology_spec(ctx.morphology)
     tensor = ctx.resolved_tensor()
     x, y = field.grid.points()
     contour = np.arctan2(field.grad_y, field.grad_x) + _HALF_PI
     anchor_w = np.clip(1.0 - field.anchor_dist / ANCHOR_REACH_M, 0.0, 1.0)
+    anchor_near = np.clip(1.0 - field.anchor_dist / AVENUE_FRAME_REACH_M, 0.0, 1.0)
     water_w = np.clip(1.0 - field.water_dist / WATER_REACH_M, 0.0, 1.0)
     ax = np.where(anchor_w > ANCHOR_MIN_WEIGHT, field.anchor_angle, ctx.base_angle)
     wind_w = np.maximum(field.wind_strength - WIND_MIN_STRENGTH, 0.0)
+    outer_survey = ctx.outer_expansion_field(field)
 
     sx = np.zeros_like(x)
     sy = np.zeros_like(x)
@@ -547,20 +580,37 @@ def _compute_raw_tensor(
                 water_w > WATER_MIN_WEIGHT, tensor.water * (0.25 + 1.3 * water_w), 0.0
             )
             sx, sy = _add_fold(sx, sy, field.water_angle, w_pull, fold)
-        curl_w = max(tensor.curl, 0.05)
+        curl_w: Field | float = max(tensor.curl, 0.05)
     else:
         slope_w = tensor.contour * np.clip(
             (field.slope - SLOPE_ISO_START) / SLOPE_ISO_SPAN, 0.0, 1.5
         )
         sx, sy = _add_fold(sx, sy, contour, slope_w, fold)
         sx, sy = _add_fold(sx, sy, field.water_angle, tensor.water * water_w, fold)
-        curl_w = max(tensor.curl * (0.35 + 1.15 * (1.0 - ctx.effective_order)), 0.04)
+        base_curl = max(tensor.curl * (0.35 + 1.15 * (1.0 - ctx.effective_order)), 0.04)
+        curl_w = (
+            base_curl * (1.0 - 0.72 * outer_survey) * (1.0 - 0.65 * anchor_near)
+            if outer_survey is not None
+            else base_curl * (1.0 - 0.55 * anchor_near)
+        )
 
-    if city_morphology_spec(ctx.morphology).is_axial_grid:
+    if spec.is_axial_grid:
         sx, sy = _add_fold(sx, sy, ctx.base_angle, tensor.axial + tensor.compass, fold)
-        sx, sy = _add_fold(sx, sy, field.anchor_angle, 0.18 * tensor.axial * anchor_w, fold)
+        sx, sy = _add_fold(sx, sy, field.anchor_angle, 0.35 * tensor.axial * anchor_near, fold)
     else:
-        sx, sy = _add_fold(sx, sy, ax, tensor.axial * (0.45 + 0.75 * anchor_w), fold)
+        avenue_frame = (0.55 + 1.05 * ctx.effective_order) * np.power(anchor_near, 1.35)
+        expansion_grid = (
+            (1.0 - spec.paradigm_dominance) * 2.10 * outer_survey * (0.35 + 0.65 * anchor_w)
+            if outer_survey is not None
+            else 0.0
+        )
+        sx, sy = _add_fold(
+            sx,
+            sy,
+            ax,
+            tensor.axial * (0.45 + 0.75 * anchor_w) + avenue_frame + expansion_grid,
+            fold,
+        )
         sx, sy = _add_fold(sx, sy, 0.0, tensor.compass, fold)
     sx, sy = _add_fold(sx, sy, field.wind_angle, tensor.wind * wind_w, fold)
     sx, sy = _add_fold(sx, sy, ctx.base_angle + curl_drift, curl_w, fold)
@@ -621,13 +671,15 @@ def _apply_magic_tensor_mods(
     x, y = field.grid.points()
     sx = np.cos(2.0 * major)
     sy = np.sin(2.0 * major)
+    anchor_near = np.clip(1.0 - field.anchor_dist / AVENUE_FRAME_REACH_M, 0.0, 1.0)
+    ley_w = ctx.ley_weight(anchor_near)
 
     if magic.ley_axis_rad is not None:
         valid_ley = np.isfinite(magic.ley_axis_rad)
         safe_ley = np.where(valid_ley, magic.ley_axis_rad, 0.0)
-        sx, sy = _add_fold(sx, sy, safe_ley, np.where(valid_ley, AURORA_LEY_WEIGHT, 0.0), 2.0)
+        sx, sy = _add_fold(sx, sy, safe_ley, np.where(valid_ley, ley_w, 0.0), 2.0)
     elif ctx.ley_axis_rad is not None:
-        sx, sy = _add_fold(sx, sy, ctx.ley_axis_rad, AURORA_LEY_WEIGHT, 2.0)
+        sx, sy = _add_fold(sx, sy, ctx.ley_axis_rad, ley_w, 2.0)
 
     if magic.pressure_flux_xy is not None:
         fx, fy = magic.pressure_flux_xy
@@ -1346,7 +1398,7 @@ class _LinkSizingRule:
         if self.owner is None or self.owner.is_working_land:
             return StreetKind.TRACK
         if self.link.kind in (StreetKind.ALLEY, StreetKind.TRACK):
-            return self.link.kind
+            return StreetKind.ALLEY if not self.owner.is_standalone else self.link.kind
         return self._classify_interior(controls)
 
     def _classify_interior(self, controls: StreetLayoutControls) -> StreetKind:

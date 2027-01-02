@@ -331,7 +331,7 @@ class _AreaPlan:
     def uses_collar(self) -> bool:
         if self.has_boundary_wall:
             return False
-        return self.is_district or self.is_coastal_fringe
+        return self.is_district
 
     def reach_geometry(self) -> Geometry:
         """Neighborhood polygon expanded by `DISTRICT_COLLAR_M` for districts & marsh fringes."""
@@ -662,6 +662,7 @@ def _resolve_area_plans(
             is_district=not updated.is_standalone,
             is_working_land=updated.is_working_land,
             extent_radius_m=equiv_r,
+            mean_slope=site.mean_slope,
             encounter_grove=site.encounter_grove,
             encounter_sacred=site.encounter_sacred,
             hallowed_interior=updated.hallowed_interior,
@@ -674,10 +675,10 @@ def _resolve_area_plans(
             rep = updated.geometry.representative_point()
         center = (float(rep.x), float(rep.y))
         anchor_ang, _ = field.anchor_at(center)
-        if updated.ley_axis_rad is not None:
-            base_angle = updated.ley_axis_rad
-        elif spec.is_axial_grid and not updated.is_standalone:
+        if spec.is_axial_grid and not updated.is_standalone:
             base_angle = grid_axis_angle(updated.settlement_id, seed)
+        elif updated.ley_axis_rad is not None and not spec.is_rigid_paradigm:
+            base_angle = updated.ley_axis_rad
         else:
             base_angle = anchor_ang
         has_wall = _wonder_has_boundary_wall(updated, ground)
@@ -3063,6 +3064,8 @@ def _grow_ground_areas(
                 shore=site_sig.water_frontage,
                 slope=unit((site_sig.mean_slope - 0.06) / 0.16),
                 veil=1.0 if DistrictTrait.VEIL in plan.area.traits else 0.0,
+                traits=plan.area.traits,
+                settlement_center=plan.area.settlement_center,
             ),
             ley_axis_rad=plan.area.ley_axis_rad,
             hallowed_interior=plan.area.hallowed_interior,
